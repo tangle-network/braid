@@ -1355,7 +1355,13 @@ test('protected Bridge auth survives setup, restart, and a real turn without per
     })
     await secondReceipt.admissionReady
     const secondState = await secondReceipt.completion
-    assert.equal(secondState.runs.at(-1)?.status, 'completed')
+    // Under a loaded full suite this run once ended unknown with no detail recorded (main
+    // 11e7452e, beelink2); the run's own record names the cause the next time.
+    assert.equal(
+      secondState.runs.at(-1)?.status,
+      'completed',
+      JSON.stringify(secondState.runs.at(-1)),
+    )
     const secondRequest = bridge.requests[1]
     assert.ok(secondRequest)
     if (!secondRequest) return
