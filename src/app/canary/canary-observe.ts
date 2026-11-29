@@ -120,7 +120,9 @@ export async function observeCanary(
   // `sdk-cli` prompt), not a typed one: the assignment line is read from both.
   for (const session of read.sessions)
     for (const id of lineOf(
-      [...(session.turns ?? []), ...(session.injectedTurns ?? [])].map((turn) => turn.text).join('\n'),
+      [...(session.turns ?? []), ...(session.injectedTurns ?? [])]
+        .map((turn) => turn.text)
+        .join('\n'),
     ))
       byAssignment.set(id, [...(byAssignment.get(id) ?? []), session])
   const rows = entries
