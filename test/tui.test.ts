@@ -954,10 +954,12 @@ function reportingRunsExecution(clock: Clock): {
       stream.reported += count
       const target = stream.reported
       stream.push(count)
+      // A guard against a lost event, not a speed check: a burst of 260 takes about 3 s on an idle
+      // gate host and passed 10 s on one whose CPU was saturated by other gates.
       await waitUntil(
         () =>
           (app.state().runs.find((run) => run.id === runId)?.lastProviderSequence ?? 0) >= target,
-        10_000,
+        60_000,
       )
     },
   }

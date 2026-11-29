@@ -279,7 +279,7 @@ test('generic pending credential recovery removes an interrupted Tangle secret',
 })
 
 test('public plain startup uses private origin-bound Bridge auth and preserves stored references', {
-  timeout: 60_000,
+  timeout: 240_000,
 }, async () => {
   const { startRuntimeBridgeServer } = await import('./support/runtime-bridge-server.js')
   const root = await mkdtemp(join(tmpdir(), 'braid-private-bootstrap-'))
@@ -432,7 +432,8 @@ test('public plain startup uses private origin-bound Bridge auth and preserves s
         {
           cwd: workspace,
           env,
-          signal: AbortSignal.timeout(scenario.endsWith('-conversation') ? 10_000 : 15_000),
+          // Each start takes 1 to 4 s on an idle gate host; one passed 10 s on a saturated host.
+          signal: AbortSignal.timeout(45_000),
           stdio: ['pipe', 'pipe', 'pipe'],
         },
       )
