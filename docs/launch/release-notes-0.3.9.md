@@ -46,6 +46,9 @@
   cursor, so resume and gap detection hold.
 - A reasoning part now shows its whole text. Its text stayed at the first update,
   because each later update was appended as an empty delta.
+- A burst of tool calls no longer slows the terminal down as the transcript
+  grows. Each card of a render worked out the list of cards that Ctrl+E steps
+  through, so every committed event formatted every card's detail once per card.
 
 ## Release proofs
 
