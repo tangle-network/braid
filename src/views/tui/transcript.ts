@@ -27,6 +27,9 @@ export class TranscriptView extends Container {
   #lastLines: readonly string[] = []
   readonly #expandedParts = new Set<string>()
   #detailCursorId: string | undefined
+  #detailPartsOf:
+    | { readonly view: BraidViewModel; readonly parts: readonly TranscriptPartView[] }
+    | undefined
 
   constructor(theme: BraidTheme) {
     super()
@@ -329,12 +332,20 @@ export class TranscriptView extends Container {
     )
   }
 
-  #detailParts(): TranscriptPartView[] {
-    return (
-      this.#view?.messages
+  /**
+   * The parts Ctrl+E steps through, worked out once per view. Every card of a render reads them;
+   * working them out per card formatted every card's detail once for each card on every event.
+   */
+  #detailParts(): readonly TranscriptPartView[] {
+    const view = this.#view
+    if (view === undefined) return []
+    if (this.#detailPartsOf?.view !== view) {
+      const parts = view.messages
         .flatMap((message) => message.parts)
-        .filter((part) => COLLAPSIBLE_KINDS.has(part.kind) && hasPartDetail(part)) ?? []
-    )
+        .filter((part) => COLLAPSIBLE_KINDS.has(part.kind) && hasPartDetail(part))
+      this.#detailPartsOf = { view, parts }
+    }
+    return this.#detailPartsOf.parts
   }
 }
 
