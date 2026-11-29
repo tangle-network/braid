@@ -8,6 +8,7 @@ import test from 'node:test'
 import { MemoryCredentialStore } from '../src/adapters/credentials/memory.js'
 import { createDurableBraidApplication, DETERMINISTIC_PROFILE } from '../src/app/composition.js'
 import type { BraidRuntimeEvent, RuntimeEventEnvelope } from '../src/domain/runtime-events.js'
+import { DEFAULT_RUN_CAPABILITIES } from '../src/ports/execution.js'
 import { SequenceIds } from '../src/ports/ids.js'
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -65,6 +66,10 @@ for (let trial = 1; trial <= 8; trial += 1) {
       profile: DETERMINISTIC_PROFILE,
       ids: new SequenceIds(),
       execution: {
+        capabilities: () => ({
+          ...DEFAULT_RUN_CAPABILITIES,
+          events: { stableIdentity: true, sequence: true, cursor: true },
+        }),
         streamTurn: (input: { readonly runId: string; readonly signal: AbortSignal }) => {
           const abort = new AbortController()
           input.signal.addEventListener('abort', () => abort.abort(), { once: true })
