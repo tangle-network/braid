@@ -458,12 +458,7 @@ export class BraidApplication {
 
   storageFailure(): string | undefined {
     if (this.#storageFailure === undefined) return undefined
-    // DEBUG ONLY (never merged): carry the latched error's stack into the recorded frame.
-    if (!(this.#storageFailure instanceof Error)) return 'Storage failure'
-    const frames = (this.#storageFailure.stack ?? '').split('\n').slice(1, 14).map((l) => l.trim())
-    const cause = (this.#storageFailure as { cause?: unknown }).cause
-    const causeStack = cause instanceof Error ? (cause.stack ?? '').split('\n').slice(0, 10).map((l) => l.trim()) : []
-    return [this.#storageFailure.message, ...frames, 'cause:', ...causeStack].join(' | ')
+    return this.#storageFailure instanceof Error ? this.#storageFailure.message : 'Storage failure'
   }
 
   /** Calls the listener once when a failed commit latches this application read-only. */

@@ -554,10 +554,11 @@ test('a refused provider event never reaches the encrypted journal, so reopening
       await first.app.whenDurable()
       const send = first.app.send({ operationId: 'operation-refused-event', text: 'ask' })
       await waitUntil(() => first.app.storageFailure() !== undefined, 'the latched failure')
-      assert.match(
-        first.app.storageFailure() ?? '',
-        /Interaction interaction-[0-9a-f]+ is unknown/u,
-      )
+      const failure = first.app.storageFailure() ?? ''
+      assert.match(failure, /Interaction interaction-[0-9a-f]+ is unknown/u)
+      // The latched failure is the error's message alone: the terminal shows it and the refusal
+      // it raises carries it, so neither may carry a stack.
+      assert.doesNotMatch(failure, /\s\|\s|\bat .+:\d+:\d+/u, failure)
       release()
       await Promise.race([
         send.completion.catch(() => undefined),
