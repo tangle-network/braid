@@ -6,8 +6,15 @@ import {
 
 type StreamItem = BraidRuntimeEvent | RuntimeEventEnvelope
 
-/** Most provider events one merged event may stand for; the stream yields to the loop between groups. */
+/** Most provider events one merged event may stand for. */
 export const MAX_COALESCED_EVENTS = 256
+
+/**
+ * Longest the stream holds the loop with a backlog before it waits for the loop's turn: one frame
+ * of the terminal's render interval. A yield after every event let a frame render between every two
+ * commits, so a burst of events that cannot merge, such as tool calls, took one frame each.
+ */
+export const LOOP_SLICE_MS = 16
 
 interface PartUpdate {
   readonly type: 'message.part.updated'
@@ -103,8 +110,6 @@ class Group {
   }
 }
 
-const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
-
 /**
  * Merges the provider events that are already waiting when Braid reads the stream.
  *
@@ -124,6 +129,15 @@ export function coalesceReadyEvents<T extends StreamItem>(
       let carried: Promise<IteratorResult<T>> | undefined
       let held: T | undefined
       let delivered = false
+      let turnedAt = performance.now()
+      // Every turn of the loop, awaited or not, restarts the slice.
+      const turn = (): Promise<void> =>
+        new Promise((resolve) =>
+          setImmediate(() => {
+            turnedAt = performance.now()
+            resolve()
+          }),
+        )
       let finished = false
       let failure: { readonly error: unknown } | undefined
       const pull = (): Promise<IteratorResult<T>> => {
@@ -183,9 +197,10 @@ export function coalesceReadyEvents<T extends StreamItem>(
               }
             }
             ready.push(...(group.merged() as T[]))
-            // A backlog read in one go must not hold timers and input behind the commits it feeds.
-            // The first group goes out at once so a lone first event is never delayed.
-            if (!turned && delivered) await looped
+            // A backlog read in one go must not hold timers and input behind the commits it feeds
+            // for longer than a slice. The first group goes out at once so a lone first event is
+            // never delayed.
+            if (!turned && delivered && performance.now() - turnedAt >= LOOP_SLICE_MS) await looped
             delivered = true
           }
         },
