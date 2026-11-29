@@ -2,7 +2,7 @@
  * The canary's secondary measures, read from this host's own sessions.
  *
  * Every brief in either arm carries its assignment line, so the sessions that
- * did a task are those whose human turns hold `Braid-Assignment: <id>`. For
+ * did a task are those whose user turns, typed or injected, hold `Braid-Assignment: <id>`. For
  * each assignment Braid reads those sessions with the sealed procedure
  * contract, and reports the procedure mistakes they made per rule, the tokens
  * their model calls used, and the span from their first to their last event.
@@ -116,8 +116,12 @@ export async function observeCanary(
     contracts: [compileTraceContractSpec(options.contract)],
   })
   const byAssignment = new Map<string, SkillSessionRecord[]>()
+  // A coordinator sends the brief, so a fleet lane's arrives as an injected turn (a CLI Bridge's
+  // `sdk-cli` prompt), not a typed one: the assignment line is read from both.
   for (const session of read.sessions)
-    for (const id of lineOf((session.turns ?? []).map((turn) => turn.text).join('\n')))
+    for (const id of lineOf(
+      [...(session.turns ?? []), ...(session.injectedTurns ?? [])].map((turn) => turn.text).join('\n'),
+    ))
       byAssignment.set(id, [...(byAssignment.get(id) ?? []), session])
   const rows = entries
     .filter((entry): entry is AssignmentEntry => entry.kind === 'assignment')

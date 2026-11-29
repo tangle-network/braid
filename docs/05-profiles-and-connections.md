@@ -306,7 +306,7 @@ A procedure contract supplies the procedures: agent-eval trace-contract rules ov
 4. **Watch.** `braid canary status` verifies the ledger's chain and counts assignments by arm.
    `braid canary observe --contract <file>` reads this host's sessions since the seal.
    The contract must be the one the protocol sealed.
-   For each assignment, observe finds the sessions whose human turns carry its line and reports their procedure mistakes per rule, input and output tokens, and the time from first to last event.
+   For each assignment, observe finds the sessions whose user turns carry its line, typed or injected (a brief a coordinator sends through a CLI Bridge arrives as an injected turn), and reports their procedure mistakes per rule, input and output tokens, and the time from first to last event.
    A value with no evidence behind it stays null and is never counted as zero.
 
 The ledger is a hash-chained JSONL file: each entry names the digest of the one before it.

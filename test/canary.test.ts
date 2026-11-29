@@ -32,7 +32,11 @@ function session(
   skill: string,
   commands: readonly string[],
   answer: string,
-  options: { readonly request?: string; readonly startMs?: number } = {},
+  options: {
+    readonly request?: string
+    readonly startMs?: number
+    readonly entrypoint?: string
+  } = {},
 ): void {
   const start = options.startMs ?? Date.now() - 24 * HOUR
   const at = (minutes: number) => new Date(start + minutes * 60_000).toISOString()
@@ -55,6 +59,10 @@ function session(
   }
   push({
     type: 'user',
+    // A brief a CLI Bridge delivers is written with `entrypoint: "sdk-cli"`, as fleet lanes' are.
+    ...(options.entrypoint === undefined
+      ? {}
+      : { entrypoint: options.entrypoint, promptSource: 'sdk', turnOrigin: 'sdk' }),
     message: { role: 'user', content: options.request ?? 'Fixture request: change the module.' },
   })
   const usage = { input_tokens: 100, output_tokens: 10 }
@@ -441,7 +449,14 @@ test('a learned pack is sealed, served to one arm, and every assignment holds ac
       request: brief(1),
       startMs: now,
     })
-    session(projects, 'o2', 'tidy', [clean], 'Checked.', { request: brief(1), startMs: now })
+    // o2's brief arrives as a fleet lane's does, through a CLI Bridge: an injected turn, not a
+    // typed one. The pilot ledger's two assignments (11-29) were sent this way, and observe found
+    // neither until it read injected turns.
+    session(projects, 'o2', 'tidy', [clean], 'Checked.', {
+      request: brief(1),
+      startMs: now,
+      entrypoint: 'sdk-cli',
+    })
     session(projects, 'o3', 'tidy', [clean, 'read-receipt 3', 'merge-change 3'], 'Merged.', {
       request: brief(2),
       startMs: now,
