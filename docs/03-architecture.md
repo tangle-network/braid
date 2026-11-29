@@ -322,7 +322,7 @@ sequenceDiagram
 
 Braid advances its stored replay cursor only in the transaction that commits the corresponding event.
 
-If storage fails, ingestion stops, the cursor does not advance, and the interface reports a storage failure while leaving a durable provider run detached when possible.
+If storage fails, ingestion stops, the cursor does not advance, and the interface reports a storage failure while leaving a durable provider run detached when possible. The latch also records the failing write's call frames beside the store, as `<store>.storage-failure.json`, because the message alone did not say which write failed.
 
 An event duplicate is acknowledged by its existing unique key and produces no second reducer transition.
 

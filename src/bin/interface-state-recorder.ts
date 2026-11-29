@@ -14,6 +14,7 @@ export async function recordInterfaceState(
 ): Promise<void> {
   const target = resolve(path)
   const directory = dirname(target)
+  const diagnostic = controller.storageFailureDiagnostic?.()
   const payload = `${JSON.stringify(
     {
       schemaVersion: 2,
@@ -21,6 +22,7 @@ export async function recordInterfaceState(
       state: controller.state(),
       view: controller.view(),
       events: controller.events(),
+      ...(diagnostic === undefined ? {} : { storageFailureDiagnostic: diagnostic }),
     },
     null,
     2,

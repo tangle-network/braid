@@ -1,3 +1,4 @@
+import type { StorageFailureDiagnostic } from '../../app/storage-failure-diagnostic.js'
 import type { AutomationRuleScope } from '../../domain/entities-interactions.js'
 import type { RunAdmissionReceipt } from '../../domain/receipts.js'
 import type { CommandName } from './command-table.js'
@@ -161,6 +162,8 @@ export interface UiSubscriptionOptions {
 export interface BraidUiController {
   view(): import('./models.js').BraidViewModel
   state(): import('./models.js').HeadlessState
+  /** The latched storage failure and the frames of the write that failed, once storage failed. */
+  storageFailureDiagnostic?(): StorageFailureDiagnostic | undefined
   events(): readonly UiEvent[]
   initialize(workspace: string): Promise<UiDispatchResult>
   subscribe(subscriber: UiSubscriber, options?: UiSubscriptionOptions): () => void
