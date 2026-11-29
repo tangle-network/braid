@@ -835,8 +835,13 @@ class Driver {
       // npm can accept a publish and serve it only after the run's wait ends. Rerunning the
       // run's failed jobs is the recovery: its registry check reads the identical tarball as
       // already published, skips publishing and finishes provenance, smoke, endorsement and tag.
-      const shown = await run('git', ['show', `${commit}:package.json`])
-      const version = shown.code === 0 ? JSON.parse(shown.out).version : 'unknown'
+      // The --pr flow's merge commit exists only on GitHub, so read the version there.
+      const version = await this.gh([
+        'api',
+        `repos/${REPO}/contents/package.json?ref=${commit}`,
+        '--jq',
+        '.content | @base64d | fromjson | .version',
+      ]).catch(() => 'unknown')
       const listed = await fetch(`https://registry.npmjs.org/@tangle-network/braid/${version}`)
         .then((r) => r.ok)
         .catch(() => false)
