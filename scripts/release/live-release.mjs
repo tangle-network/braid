@@ -831,8 +831,22 @@ class Driver {
       publish: 'true',
       live_evidence_run_id: evidence.id,
     })
-    if (publish.conclusion !== 'success')
-      this.finish(`publish ${publish.id} ended ${publish.conclusion}`)
+    if (publish.conclusion !== 'success') {
+      // npm can accept a publish and serve it only after the run's wait ends. Rerunning the
+      // run's failed jobs is the recovery: its registry check reads the identical tarball as
+      // already published, skips publishing and finishes provenance, smoke, endorsement and tag.
+      const shown = await run('git', ['show', `${commit}:package.json`])
+      const version = shown.code === 0 ? JSON.parse(shown.out).version : 'unknown'
+      const listed = await fetch(`https://registry.npmjs.org/@tangle-network/braid/${version}`)
+        .then((r) => r.ok)
+        .catch(() => false)
+      this.finish(
+        `publish ${publish.id} ended ${publish.conclusion}` +
+          (listed
+            ? `; npm serves ${version}, so finish it with: gh run rerun ${publish.id} --failed --repo ${REPO}`
+            : `; npm does not serve ${version}`),
+      )
+    }
     const latest = await fetch('https://registry.npmjs.org/@tangle-network/braid')
       .then((r) => r.json())
       .then((r) => r['dist-tags']?.latest)

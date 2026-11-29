@@ -256,7 +256,8 @@ jobs:
     needs: [candidate, endorse-candidate, platform-smoke, verify-live-10]
     if: ${{ inputs.publish && needs.verify-live-10.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The provenance step waits up to 30 minutes for the registry to serve the publish.
+    timeout-minutes: 45
     environment: npm
     permissions:
       contents: read
