@@ -33,6 +33,8 @@ export type PythonCommandProbeStatus = 'ok' | 'not-found' | 'failed' | 'timed-ou
 export interface PythonCommandProbeResult {
   readonly status: PythonCommandProbeStatus
   readonly exitCode?: number
+  /** The spawn error's code (`EAGAIN`, `EACCES`, …) when the process could not start. */
+  readonly errorCode?: string
 }
 
 export type PythonCommandProbe = (
@@ -90,6 +92,15 @@ function normalizedRunner(
   }
 }
 
+/** Why a readiness probe did not answer ok, in words: the cause a caller would otherwise guess. */
+function probeFailure(result: PythonCommandProbeResult, timeoutMs: number): string {
+  if (result.status === 'timed-out') return `no answer within ${timeoutMs} ms`
+  if (result.status === 'not-found') return 'its command was not found'
+  if (result.errorCode !== undefined) return `spawn failed: ${result.errorCode}`
+  if (result.exitCode !== undefined) return `exited ${result.exitCode}`
+  return result.status
+}
+
 async function defaultProbe(
   command: string,
   args: readonly string[],
@@ -117,7 +128,10 @@ async function defaultProbe(
     }
 
     child.once('error', (error: NodeJS.ErrnoException) => {
-      finish({ status: error.code === 'ENOENT' ? 'not-found' : 'failed' })
+      finish({
+        status: error.code === 'ENOENT' ? 'not-found' : 'failed',
+        ...(error.code === undefined ? {} : { errorCode: error.code }),
+      })
     })
     child.once('exit', (exitCode) => {
       finish(
@@ -308,7 +322,7 @@ export async function resolvePythonRunner(
         message:
           managedRuntimeReadiness === 'complete'
             ? 'The managed trace-analysis runtime could not resolve Python 3.12 and the pinned Agent Eval package.'
-            : 'The managed trace-analysis launcher could not be started.',
+            : `The managed trace-analysis launcher could not be started (${probeFailure(readiness, timeoutMs)}).`,
       }
     }
   }
