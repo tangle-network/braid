@@ -217,6 +217,10 @@ export class ApplicationUiController implements BraidUiController {
     )
   }
 
+  storageFailureDiagnostic() {
+    return this.#app.storageFailureDiagnostic()
+  }
+
   events(): readonly UiEvent[] {
     return freezeView(this.#app.events().map(toEvent))
   }

@@ -114,6 +114,10 @@ import {
 } from './configuration-action-transition.js'
 import { createInMemoryOperationFingerprint } from './operation-fingerprint.js'
 import { RuntimeSelection } from './runtime-selection.js'
+import {
+  describeStorageFailure,
+  type StorageFailureDiagnostic,
+} from './storage-failure-diagnostic.js'
 
 export type { BraidApplicationOptions, CancelInput, CancelReceipt } from './application-options.js'
 
@@ -156,6 +160,7 @@ export class BraidApplication {
   readonly #durableSender: ReturnType<typeof createDurableSender>
   #transitionTail: Promise<void> = Promise.resolve()
   #storageFailure: unknown
+  #storageFailureAt: string | undefined
   readonly #storageFailureListeners = new Set<() => void>()
   #cleanupUncertain: string | undefined
   #restartReconciliation: Promise<void> = Promise.resolve()
@@ -461,6 +466,12 @@ export class BraidApplication {
     return this.#storageFailure instanceof Error ? this.#storageFailure.message : 'Storage failure'
   }
 
+  /** The latched failure and the frames of the write that failed; undefined while healthy. */
+  storageFailureDiagnostic(): StorageFailureDiagnostic | undefined {
+    if (this.#storageFailure === undefined) return undefined
+    return describeStorageFailure(this.#storageFailure, this.#storageFailureAt ?? this.#clock.now())
+  }
+
   /** Calls the listener once when a failed commit latches this application read-only. */
   onStorageFailure(listener: () => void): () => void {
     this.#storageFailureListeners.add(listener)
@@ -470,6 +481,7 @@ export class BraidApplication {
   #latchStorageFailure(error: unknown): void {
     if (this.#storageFailure !== undefined) return
     this.#storageFailure = error
+    this.#storageFailureAt = this.#clock.now()
     // No journal event records the latch, so subscribers would otherwise keep the last frame.
     for (const listener of this.#storageFailureListeners) {
       try {

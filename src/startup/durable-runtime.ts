@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import type { HeadlessKeySource } from '../adapters/credentials/headless-key.js'
 import { createOperatingSystemCredentialStore } from '../adapters/credentials/os.js'
@@ -6,6 +6,7 @@ import {
   AgentRuntimeExecutionPort,
   type AgentTurnBackendResolver,
 } from '../adapters/runtime/agent-runtime-execution.js'
+import { replacePrivateFile } from '../adapters/persistence/safe-file-io.js'
 import { LazyExecutionPort } from '../adapters/runtime/lazy-execution.js'
 import { UnavailableExecutionPort } from '../adapters/runtime/unavailable-execution.js'
 import {
@@ -193,6 +194,7 @@ export async function createDurableBraidApplication(
       ...(options.readOnly === true ? { readOnly: true } : {}),
     })
     reportStartupStage(options.startupObserver, 'application-create', stageStarted)
+    recordStorageFailures(app, options.path)
     return {
       app,
       storage,
@@ -204,6 +206,29 @@ export async function createDurableBraidApplication(
     await storage.close().catch(() => undefined)
     throw error
   }
+}
+
+/**
+ * Writes the latched storage failure beside the store it failed, as `<store>.storage-failure.json`:
+ * a lane whose store failed keeps running read-only, and its message alone did not say which write
+ * failed (tangle-network/braid#261).
+ */
+export function storageFailurePath(storePath: string): string {
+  return `${storePath}.storage-failure.json`
+}
+
+function recordStorageFailures(app: BraidApplication, storePath: string): void {
+  if (!isAbsolute(storePath)) return
+  app.onStorageFailure(() => {
+    const diagnostic = app.storageFailureDiagnostic()
+    if (diagnostic === undefined) return
+    const record = `${JSON.stringify(diagnostic, null, 2)}\n`
+    try {
+      replacePrivateFile(storageFailurePath(storePath), record, { overwrite: true })
+    } catch {
+      // A diagnostic cannot change the latched failure.
+    }
+  })
 }
 
 function reportObservedStartupStage(
