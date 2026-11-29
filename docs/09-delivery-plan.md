@@ -480,6 +480,9 @@ With `--pr`, the command runs these steps in order and stops at the first failur
 5. Dispatch `release.yml` with `publish=false` on the merge commit.
    Then dispatch `Release Live Evidence` after a settled account, retrying once on failure.
    Then dispatch `release.yml` with `publish=true` and that evidence run.
+   npm can accept the publish and serve it only later: its provenance step waits up to 30 minutes, and 0.3.11 took about 18.
+   If the publish run still fails after npm serves the version, rerun that run's failed jobs (`gh run rerun <publish run> --failed`).
+   Its registry check reads the identical tarball as already published, skips publishing, and finishes provenance, smoke, endorsement, finalize and the tag; the command's final line prints that rerun when npm already serves the version.
 
 `--commit` runs step 5 only.
 The router and Sandbox keys are read on the Beelink from `router.key` and `sandbox.key` in `--key-dir` (default `~/.braid-live`).

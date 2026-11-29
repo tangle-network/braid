@@ -2,9 +2,10 @@
 
 set -euo pipefail
 
-# npm can take several minutes to serve a provenance publish ("being processed").
-# 0.3.0 appeared about 4 minutes after npm accepted it, so allow 10 minutes.
-attempts="${BRAID_REGISTRY_ATTEMPTS:-120}"
+# npm can take many minutes to serve a provenance publish ("being processed"). Measured from
+# npm accepting the publish to the registry serving it: 0.3.0 about 4 minutes, 0.3.10 about
+# 3, 0.3.11 about 18 (2026-11-29, after a 10-minute wait had already failed the run). Allow 30.
+attempts="${BRAID_REGISTRY_ATTEMPTS:-360}"
 delay_seconds="${BRAID_REGISTRY_DELAY_SECONDS:-5}"
 
 if [[ ! "$attempts" =~ ^[1-9][0-9]*$ ]]; then
