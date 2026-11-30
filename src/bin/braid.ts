@@ -2,6 +2,7 @@
 
 import { enableCompileCache } from 'node:module'
 import { CliUsageError, HELP, parseArgs } from './args.js'
+import { EXIT_STORAGE_FAILURE } from './storage-failure-exit.js'
 
 async function launch(): Promise<number> {
   const command = process.argv[2]
@@ -43,5 +44,6 @@ launch()
   .catch(async (error: unknown) => {
     const { formatProductionStartupError } = await import('./production-startup.js')
     process.stderr.write(`${formatProductionStartupError(error)}\n`)
-    process.exitCode = 1
+    // A latched store already set its exit; an error while closing must not replace it.
+    if (process.exitCode !== EXIT_STORAGE_FAILURE) process.exitCode = 1
   })

@@ -12,11 +12,13 @@
  * | the same latch without it | nothing stops; a person's session keeps the read-only view |
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { MemoryCredentialStore } from '../src/adapters/credentials/memory.js'
 import { assertJournalEventInput } from '../src/adapters/storage/storage-validation.js'
 import { createDurableBraidApplication, DETERMINISTIC_PROFILE } from '../src/app/composition.js'
@@ -104,10 +106,29 @@ test("a lane's latched store ends its interface; a person's session keeps the re
       await app.whenDurable()
       let laneStops = 0
       let personStops = 0
-      const lane = watchStorageFailure(app, () => laneStops++, {
-        BRAID_EXIT_ON_STORAGE_FAILURE: '1',
-      })
-      const person = watchStorageFailure(app, () => personStops++, {})
+      const effects: string[] = []
+      const host = {
+        setExitCode: (code: number) => effects.push(`exit code ${code}`),
+        ignoreRejections: () => effects.push('ignore rejections'),
+        exitAfter: (code: number, ms: number) => effects.push(`exit ${code} after ${ms} ms`),
+      }
+      const lane = watchStorageFailure(
+        app,
+        () => laneStops++,
+        { BRAID_EXIT_ON_STORAGE_FAILURE: '1' },
+        host,
+      )
+      const personEffects: string[] = []
+      const person = watchStorageFailure(
+        app,
+        () => personStops++,
+        {},
+        {
+          setExitCode: () => personEffects.push('exit code'),
+          ignoreRejections: () => personEffects.push('ignore'),
+          exitAfter: () => personEffects.push('exit after'),
+        },
+      )
       const send = app.send({ operationId: 'operation-refused-event', text: 'ask' })
       await waitUntil(() => app.storageFailure() !== undefined, 'the latched failure')
 
@@ -116,8 +137,10 @@ test("a lane's latched store ends its interface; a person's session keeps the re
       assert.equal(EXIT_STORAGE_FAILURE, 75)
       assert.match(lane.line(), /^braid: storage failure: .+; exiting 75\n$/u)
       assert.match(lane.line(), /Interaction interaction-[0-9a-f]+ is unknown/u)
+      assert.deepEqual(effects, ['exit code 75', 'ignore rejections', 'exit 75 after 30000 ms'])
       assert.equal(personStops, 0)
       assert.equal(person.failed(), false)
+      assert.deepEqual(personEffects, [])
       lane.dispose()
       person.dispose()
       release()
@@ -129,6 +152,26 @@ test("a lane's latched store ends its interface; a person's session keeps the re
       release()
       await opened.storage.close()
     }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a lane's process exits 75 even when the latched store's writes reject unhandled", async () => {
+  // 2026-11-30, a real lane: Braid printed its storage-failure line, then a write the latched
+  // journal rejected went unhandled and Node ended the process with exit 1, which the lane read as
+  // a crash and restarted five times. The child latches a real store the way a lane's Braid does,
+  // leaves its send's rejection unhandled, and must still exit 75.
+  const root = await mkdtemp(join(tmpdir(), 'braid-storage-exit-child-'))
+  try {
+    const child = new URL('./support/storage-exit-child.js', import.meta.url)
+    const result = spawnSync(process.execPath, [fileURLToPath(child), root], {
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
+    assert.equal(result.status, EXIT_STORAGE_FAILURE, `${result.stdout}\n${result.stderr}`)
+    assert.doesNotMatch(result.stderr, /triggerUncaughtException/u, result.stderr)
+    assert.match(result.stdout, /^latched: Interaction interaction-[0-9a-f]+ is unknown$/mu)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
