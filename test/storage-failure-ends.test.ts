@@ -119,11 +119,16 @@ test("a lane's latched store ends its interface; a person's session keeps the re
         host,
       )
       const personEffects: string[] = []
-      const person = watchStorageFailure(app, () => personStops++, {}, {
-        setExitCode: () => personEffects.push('exit code'),
-        ignoreRejections: () => personEffects.push('ignore'),
-        exitAfter: () => personEffects.push('exit after'),
-      })
+      const person = watchStorageFailure(
+        app,
+        () => personStops++,
+        {},
+        {
+          setExitCode: () => personEffects.push('exit code'),
+          ignoreRejections: () => personEffects.push('ignore'),
+          exitAfter: () => personEffects.push('exit after'),
+        },
+      )
       const send = app.send({ operationId: 'operation-refused-event', text: 'ask' })
       await waitUntil(() => app.storageFailure() !== undefined, 'the latched failure')
 
