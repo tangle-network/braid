@@ -13,35 +13,43 @@ import type { EffectRecord } from '../../ports/effect-storage.js'
 import type { JournalEvent, JsonValue, OperationIntent } from '../../ports/storage.js'
 import { StorageError } from './sqlite-errors.js'
 
-export function assertJournalEventInput(event: JournalEvent): void {
+/** Parses one identifier field, naming the field and the parse's own reason when it is refused. */
+function identifierField(field: string, value: unknown, parse: (value: unknown) => unknown): void {
   try {
-    parseWorkspaceId(event.workspaceId)
-    parseConversationId(event.conversationId)
-    parseRunId(event.runId)
-    parseEventId(event.eventId)
-    if (
-      event.providerEventId !== undefined &&
-      (typeof event.providerEventId !== 'string' ||
-        event.providerEventId.length === 0 ||
-        event.providerEventId.length > 4096 ||
-        event.providerEventId.includes('\u0000') ||
-        event.providerEventId.includes('\r') ||
-        event.providerEventId.includes('\n'))
-    ) {
-      throw new StorageError(
-        'EVENT_INVALID',
-        'Provider event identity must be a bounded single-line string',
-      )
-    }
-    if (event.operationId !== undefined) parseOperationId(event.operationId)
-    if (event.cursor !== undefined) parseReplayCursor(event.cursor)
+    parse(value)
   } catch (error) {
     throw new StorageError(
       'EVENT_INVALID',
-      'Journal event contains an identifier from the wrong domain',
+      `Journal event ${field} is invalid: ${error instanceof Error ? error.message : 'unreadable'}`,
       { cause: error },
     )
   }
+}
+
+export function assertJournalEventInput(event: JournalEvent): void {
+  // Each refusal names its field: "an identifier from the wrong domain" alone could not be traced
+  // when it latched fleet lanes read-only (tangle-network/braid#261).
+  identifierField('workspaceId', event.workspaceId, parseWorkspaceId)
+  identifierField('conversationId', event.conversationId, parseConversationId)
+  identifierField('runId', event.runId, parseRunId)
+  identifierField('eventId', event.eventId, parseEventId)
+  if (
+    event.providerEventId !== undefined &&
+    (typeof event.providerEventId !== 'string' ||
+      event.providerEventId.length === 0 ||
+      event.providerEventId.length > 4096 ||
+      event.providerEventId.includes('\u0000') ||
+      event.providerEventId.includes('\r') ||
+      event.providerEventId.includes('\n'))
+  ) {
+    throw new StorageError(
+      'EVENT_INVALID',
+      'Provider event identity must be a bounded single-line string',
+    )
+  }
+  if (event.operationId !== undefined)
+    identifierField('operationId', event.operationId, parseOperationId)
+  if (event.cursor !== undefined) identifierField('cursor', event.cursor, parseReplayCursor)
   if (!Number.isSafeInteger(event.sequence) || event.sequence < 1) {
     throw new StorageError('EVENT_INVALID', 'Journal event sequence must be a positive integer')
   }

@@ -18,6 +18,7 @@ import type { CliOptions } from './args.js'
 import { holdConsoleWhileRendering } from './console-hold.js'
 import { createInterfaceSignalLifecycle } from './interface-signal-lifecycle.js'
 import { recordInterfaceState } from './interface-state-recorder.js'
+import { EXIT_STORAGE_FAILURE, watchStorageFailure } from './storage-failure-exit.js'
 import { createNativeInteractiveUiActions } from './native-interactive-actions.js'
 import { runPlain, startupTargetError } from './plain.js'
 import { ProductionConnectionActions } from './production-connection-actions.js'
@@ -234,19 +235,26 @@ export async function runInterface(input: InterfaceRunnerInput): Promise<number>
     ...(input.startupPreview === undefined ? {} : { startupPreview: input.startupPreview }),
   })
   nativeLifecycle.signals = signals
+  const storageExit = watchStorageFailure(active.current.app, () => view.stop())
   const restoreConsole = holdConsoleWhileRendering()
   try {
     if (!signals.interrupted()) {
       const startupInput = input.startupPreview?.adopt().input ?? []
       await view.start(startupInput)
-      await active.current.app.waitForIdle()
+      // A latched store never settles its run, so waiting for idle would keep the process alive.
+      if (!storageExit.failed()) await active.current.app.waitForIdle()
     }
   } finally {
+    storageExit.dispose()
     await signals.settle()
     signals.dispose()
     view.stop()
     restoreConsole()
   }
   if (options.recordState) await recordInterfaceState(options.recordState, controller)
+  if (storageExit.failed()) {
+    process.stderr.write(storageExit.line())
+    return EXIT_STORAGE_FAILURE
+  }
   return signals.exitCode()
 }
