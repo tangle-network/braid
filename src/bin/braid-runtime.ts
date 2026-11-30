@@ -69,7 +69,10 @@ export async function runBraid(options: CliOptions): Promise<number> {
     })
   } finally {
     startupPreview?.close()
-    await active.current.close()
+    // A latched store already recorded its failure; closing it must not replace that exit.
+    await active.current.close().catch((error: unknown) => {
+      if (active.current.app.storageFailure() === undefined) throw error
+    })
   }
 }
 async function openApplication(

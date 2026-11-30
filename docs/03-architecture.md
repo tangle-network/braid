@@ -322,7 +322,7 @@ sequenceDiagram
 
 Braid advances its stored replay cursor only in the transaction that commits the corresponding event.
 
-If storage fails, ingestion stops, the cursor does not advance, and the interface reports a storage failure while leaving a durable provider run detached when possible. The latch also records the failing write's call frames beside the store, as `<store>.storage-failure.json`, because the message alone did not say which write failed.
+If storage fails, ingestion stops, the cursor does not advance, and the interface reports a storage failure while leaving a durable provider run detached when possible. The latch also records the failing write's call frames and its cause chain beside the store, as `<store>.storage-failure.json`, because the message alone did not say which write failed; an identifier refusal names its field and the parse's reason. With `BRAID_EXIT_ON_STORAGE_FAILURE=1`, which a fleet lane sets, a latch ends the interactive process with exit code 75 after recording state and printing one line that names the refusal, so its supervisor can restart it or end the lane instead of leaving a read-only process that still shows a run working; without it, a person's session keeps the read-only view.
 
 An event duplicate is acknowledged by its existing unique key and produces no second reducer transition.
 
