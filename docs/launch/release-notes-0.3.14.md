@@ -1,4 +1,5 @@
 # Braid 0.3.14 release notes
 
-Braid's managed trace analyst uses DSPy 3.5.0. The Python bridge matches the
-installed Agent Eval package in both Braid and `tangle graph analyze`.
+Braid includes newer Agent Eval trace-analysis fixes. The managed Python
+bridge uses the matching Eval release and continues to run DSPy 3.5.0 in
+both Braid and `tangle graph analyze`.
