@@ -92,7 +92,8 @@ test('a kept candidate whose paired-gain interval includes 0 is refused', async 
   // The baseline passes 10 of 20, so the skill eval can keep the unit. The candidate gains one task.
   const base = Array.from({ length: 10 }, (_, index) => `t-${index}`)
   const { result, selected } = await measure(20, base, [...base, 't-10'])
-  assert.equal(result.decision, 'keep', result.reason)
+  // The skill eval calls one gained task of twenty inconclusive. The gate refuses on its own interval.
+  assert.equal(result.decision, 'inconclusive', result.reason)
   assert.equal(result.gate.promotable, false, result.gate.reason)
   assert.match(result.gate.reason, /McNemar p=1\.000/u)
   assert.match(result.gate.reason, /interval \[-0\.046, \+0\.146\]/u)

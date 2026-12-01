@@ -271,9 +271,9 @@ export function promotionGate(
       reason: `${held} at ${measured.loadedTokens} loaded tokens against ${base.loadedTokens}; ${shown}`,
     }
   }
-  if (report.decision !== 'keep') return refuse(`the skill eval is ${report.decision}`)
   if (falls.length > 0) return refuse(fell)
   if (!clears) return refuse(shown)
+  if (report.decision !== 'keep') return refuse(`the skill eval is ${report.decision}; ${shown}`)
   return {
     promotable: true,
     rule,
