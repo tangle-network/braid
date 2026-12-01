@@ -51,7 +51,13 @@ export function familyChanges(
     const before = replays.get(`${baseDigest}:${task.id}`)?.pass
     const after = replays.get(`${candidateDigest}:${task.id}`)?.pass
     if (typeof before !== 'boolean' || typeof after !== 'boolean') continue
-    const family = byFamily.get(task.family) ?? { paired: 0, base: 0, candidate: 0, lost: 0, gained: 0 }
+    const family = byFamily.get(task.family) ?? {
+      paired: 0,
+      base: 0,
+      candidate: 0,
+      lost: 0,
+      gained: 0,
+    }
     family.paired++
     if (before) family.base++
     if (after) family.candidate++
