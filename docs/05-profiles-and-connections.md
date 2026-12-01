@@ -237,6 +237,7 @@ Every promotion is a new profile version you can roll back.
    - addition (more loaded tokens): the skill eval keeps it and no family falls;
    - compression (equal or fewer loaded tokens): no family falls, and the skill eval does not keep what was removed.
    - A family falls when, over its tasks both profiles finished, the candidate fails at least two more that the active profile passed than it passes that the active profile failed. Each task replays once per profile, so one flipped task is within run noise; the refusal names the family and both counts.
+   - The paired gain is the candidate pass rate minus the active pass rate on those tasks. The gate shows its 95% Wald interval and the exact two-sided McNemar p. An addition is refused when the interval's lower bound is at or below 0. A compression may tie: fewer tokens at the same pass rate is the point of removing something.
    Any task without a result blocks promotion.
    `/learn promote [candidate]` selects the chosen candidate, by default the promotable one with the highest worst-family success and then the fewest loaded tokens, as profile version `learn.N`.
    `--override` promotes a candidate the gate refused and records that it was overridden.
