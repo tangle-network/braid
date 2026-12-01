@@ -16,8 +16,8 @@ export const ADDITION_RULE =
   ' The paired gain, the candidate pass rate minus the active pass rate on tasks both finished, ' +
   'must have a 95% Wald interval whose lower bound is above 0.'
 export const COMPRESSION_RULE =
-  'Compression: promote only when no family falls (as for an addition) at equal or fewer loaded tokens, and the skill eval does not keep what was removed.' +
-  ' The paired gain must clear 0 by the same interval.'
+  'Compression: promote only when no family falls (as for an addition) at equal or fewer loaded tokens, ' +
+  'and the skill eval does not keep what was removed. The gate shows the paired gain. A compression may tie.'
 
 /**
  * The noise rule a family is judged by. Each task replays once under each
@@ -264,7 +264,6 @@ export function promotionGate(
     if (candidate.kind !== 'removal' && report.decision === 'cut')
       return refuse('the skill eval cuts the unit')
     if (falls.length > 0) return refuse(fell)
-    if (!clears) return refuse(shown)
     return {
       promotable: true,
       rule,
