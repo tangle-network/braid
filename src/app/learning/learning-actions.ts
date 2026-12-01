@@ -460,7 +460,7 @@ export function createLearningActions(
 
     async rollback(input) {
       const versions = store.versions()
-      const current = active(versions)
+      const current = activeVersion(base(), versions)
       if (current === null || current.action !== 'promote')
         throw new AppError(
           'LEARNING_NOTHING_TO_ROLL_BACK',
