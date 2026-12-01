@@ -158,3 +158,47 @@ test('learn.2 compression is refused: 1 gained and 2 lost of 6', async () => {
   assert.doesNotMatch(result.gate.reason, /no family falls/u)
   assert.equal(output.selected, null)
 })
+
+test('learn.1 compression shape stays promotable above the margin', async () => {
+  // 39 paired tasks in one family: 21 both pass, 8 both fail, 9 only the removal, 1 only the base.
+  const both = Array.from({ length: 21 }, (_, index) => `t-${index}`)
+  const lost = ['t-21']
+  const gained = Array.from({ length: 9 }, (_, index) => `t-${30 + index}`)
+  const tasks = Array.from({ length: 39 }, (_, index) => task(`t-${index}`))
+  const profile: AgentProfile = { name: 'invented-profile' }
+  const removal: LearningCandidate = {
+    id: 'removal-invented',
+    kind: 'removal',
+    name: 'AGENTS.md:36',
+    summary: 'An invented removal',
+    evidence: [],
+    unitText: 'The invented block the removal takes out.',
+    unitDigest: 'sha256:unit',
+    profile: { name: 'invented-profile', description: 'without the block' },
+    profileDigest: CANDIDATE,
+    loadedTokens: 80,
+    changes: null,
+  }
+  const output = await measureCandidates({
+    host: undefined as never,
+    base: profile,
+    baseDigest: BASE,
+    baseLoadedTokens: 100,
+    candidates: [removal],
+    tasks,
+    replayRoot: '/nonexistent',
+    timeoutMs: 1_000,
+    seed: 1,
+    concurrency: 1,
+    replayer: scripted({
+      [BASE]: new Set([...both, ...lost]),
+      [CANDIDATE]: new Set([...both, ...gained]),
+    }),
+  })
+  const [result] = output.results
+  assert(result !== undefined)
+  assert.equal(result.gate.promotable, true, result.gate.reason)
+  assert.match(result.gate.reason, /no family falls/u)
+  assert.match(result.gate.reason, /interval \[\+0\.060, \+0\.350\]/u)
+  assert.equal(output.selected, 'removal-invented')
+})

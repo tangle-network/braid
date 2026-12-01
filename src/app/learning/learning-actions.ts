@@ -20,6 +20,7 @@ import {
 import { proposeCandidates } from './learning-candidates.js'
 import { recordLearnerLedger, recordLearningLedger } from './learning-ledger.js'
 import { measureCandidates } from './learning-measure.js'
+import type { TaskReplay } from './learning-replay.js'
 import { loadedTokens, profileDigest, sha256Hex } from './learning-profile.js'
 import { braidHistory, readHarnessSessions } from './learning-sources.js'
 import { LearningStore } from './learning-store.js'
@@ -127,6 +128,37 @@ function servedRun(state: BraidState): ServedRun | null {
   return null
 }
 
+function loggedProfileDigest(profile: AgentProfile, versions: readonly LearningVersion[]): string {
+  const logged = [...versions]
+    .reverse()
+    .find((item) => item.action === 'promote' && item.version === profile.version)
+  return logged?.profileDigest ?? profileDigest(profile)
+}
+
+function activeVersion(
+  profile: AgentProfile,
+  versions: readonly LearningVersion[],
+): LearningVersion | null {
+  const latest = versions.at(-1)
+  if (latest === undefined) return null
+  if (latest.profileDigest === profileDigest(profile)) return latest
+  // A journal snapshot redacts model metadata, so the loaded profile's digest
+  // can differ from the version entry of the same profile. The version name
+  // still chains the log to that entry.
+  if (latest.action === 'promote' && profile.version === latest.version) return latest
+  return null
+}
+
+function seatOf(replays: ReadonlyMap<string, TaskReplay>): { runner?: string; model?: string } {
+  for (const replay of replays.values()) {
+    const seat: { runner?: string; model?: string } = {}
+    if (typeof replay.runner === 'string' && replay.runner.length > 0) seat.runner = replay.runner
+    if (typeof replay.model === 'string' && replay.model.length > 0) seat.model = replay.model
+    if (seat.runner !== undefined || seat.model !== undefined) return seat
+  }
+  return {}
+}
+
 export function createLearningActions(
   app: BraidApplication,
   configuration: LearningConfiguration,
@@ -195,12 +227,6 @@ export function createLearningActions(
     }
   }
 
-  const active = (versions: readonly LearningVersion[]): LearningVersion | null => {
-    const digest = profileDigest(base())
-    const latest = versions.at(-1)
-    return latest !== undefined && latest.profileDigest === digest ? latest : null
-  }
-
   return {
     store,
     status() {
@@ -211,7 +237,7 @@ export function createLearningActions(
         proposal: store.proposal(),
         measurement: store.measurement(),
         versions,
-        active: active(versions),
+        active: activeVersion(base(), versions),
         served: servedRun(app.state()),
         learner: learnerStatus(),
       }
@@ -252,7 +278,7 @@ export function createLearningActions(
       const learner = activeLearner()
       const { sinceMs, feedback, harness, agentDirectories } = await readSources(days)
       const history = braidHistory(app.state(), feedback, sinceMs)
-      const digest = profileDigest(profile)
+      const digest = loggedProfileDigest(profile, store.versions())
       // Instruction blocks are ranked against what the active profile failed when it was last measured.
       const measured = store.measurement()
       const { candidates, skipped } = await proposeCandidates({
@@ -293,7 +319,7 @@ export function createLearningActions(
       if (proposal === null || proposal.candidates.length === 0)
         throw new AppError('LEARNING_NO_CANDIDATES', 'Propose candidates first: /learn propose')
       const profile = base()
-      const digest = profileDigest(profile)
+      const digest = loggedProfileDigest(profile, store.versions())
       if (digest !== proposal.baseProfileDigest)
         throw new AppError(
           'LEARNING_PROPOSAL_STALE',
@@ -373,6 +399,7 @@ export function createLearningActions(
         ledgerPath,
         results: output.results,
         selected: output.selected,
+        ...seatOf(output.replays),
       }
       store.saveMeasurement(measurement)
       return measurement
@@ -399,13 +426,13 @@ export function createLearningActions(
           `${candidate.name} did not pass the gate: ${result.gate.reason}. Use --override to promote it anyway.`,
         )
       const current = base()
-      const parentDigest = profileDigest(current)
+      const versions = store.versions()
+      const parentDigest = loggedProfileDigest(current, versions)
       if (parentDigest !== proposal.baseProfileDigest)
         throw new AppError(
           'LEARNING_PROPOSAL_STALE',
           'The active profile changed since the measurement; propose and measure again',
         )
-      const versions = store.versions()
       const version = `${VERSION_PREFIX}${versions.filter((item) => item.action === 'promote').length + 1}`
       const parentPath = store.saveProfile(`parent-${parentDigest.slice(7, 23)}`, current)
       const promoted: AgentProfile = { ...candidate.profile, version }
@@ -424,6 +451,8 @@ export function createLearningActions(
         learner: measurement.learner,
         override: !result.gate.promotable,
         reason: result.gate.promotable ? result.gate.reason : `override: ${result.gate.reason}`,
+        ...(measurement.runner === undefined ? {} : { runner: measurement.runner }),
+        ...(measurement.model === undefined ? {} : { model: measurement.model }),
       }
       store.appendVersion(entry)
       return entry

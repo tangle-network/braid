@@ -17,7 +17,8 @@ export const ADDITION_RULE =
   'must have a 95% Wald interval whose lower bound is above 0.'
 export const COMPRESSION_RULE =
   'Compression: promote only when no family falls (as for an addition) at equal or fewer loaded tokens, ' +
-  'and the skill eval does not keep what was removed. The gate shows the paired gain. A compression may tie.'
+  'and the skill eval does not keep what was removed. The paired-gain interval lower bound must be above ' +
+  'the non-inferiority margin. A compression may tie when that bound is above the margin.'
 
 /**
  * The noise rule a family is judged by. Each task replays once under each
@@ -98,6 +99,21 @@ function fallen(changes: readonly FamilyChange[]): FamilyChange[] {
  */
 const WALD_Z = 1.96
 
+/**
+ * Non-inferiority margin for a compression. One flipped replay is noise, and the
+ * Wald interval of a tie is widest when every pair is discordant and the flips
+ * split evenly: half-width z/sqrt(n). At the 39 paired tasks of the measure that
+ * published learn.1's interval, that half-width is z/sqrt(39) = 0.31385, which
+ * this gate states at its 3-decimal rounding, 0.314. A compression promotes only
+ * when its lower bound is above -0.314. A rate above the margin whose interval
+ * is not names the paired count that rate would need; a rate already below the
+ * margin cannot be cleared by a larger measure.
+ */
+const NONINFERIORITY_REFERENCE = 39
+export const NONINFERIORITY_MARGIN = -Number(
+  (WALD_Z / Math.sqrt(NONINFERIORITY_REFERENCE)).toFixed(3),
+)
+
 export interface PairedGain {
   readonly paired: number
   readonly gained: number
@@ -163,6 +179,50 @@ function gainText(gain: PairedGain): string {
 
 function described(change: FamilyChange): string {
   return `${change.family} ${change.basePassed}/${change.paired} to ${change.candidatePassed}/${change.paired} (${change.lost} lost, ${change.gained} gained)`
+}
+
+function displayed(value: number): number {
+  return Number(value.toFixed(3))
+}
+
+function aboveMargin(low: number): boolean {
+  return displayed(low) > displayed(NONINFERIORITY_MARGIN)
+}
+
+/** Paired tasks a rate above the margin needs before its lower bound clears it. Null when no larger n can. */
+function pairedTasksToClear(gain: PairedGain): number | null {
+  const margin = displayed(NONINFERIORITY_MARGIN)
+  if (gain.difference <= margin || gain.paired === 0) return null
+  const discordantRate = (gain.gained + gain.lost) / gain.paired
+  const variance = discordantRate - gain.difference * gain.difference
+  if (variance <= 0) return null
+  const gap = gain.difference - margin
+  return Math.ceil((WALD_Z * WALD_Z * variance) / (gap * gap) - 1e-9)
+}
+
+function familyReport(changes: readonly FamilyChange[]): {
+  readonly falls: FamilyChange[]
+  readonly text: string
+} {
+  const applicable = changes.filter((change) => change.paired >= FAMILY_FALL_TASKS)
+  const falls = fallen(applicable)
+  if (applicable.length === 0) {
+    const largest = changes.reduce((size, change) => Math.max(size, change.paired), 0)
+    const noun = largest === 1 ? 'task' : 'tasks'
+    return {
+      falls,
+      text:
+        `family check not applicable (a family falls at ${FAMILY_FALL_TASKS} net losses; ` +
+        `largest family has ${largest} paired ${noun})`,
+    }
+  }
+  const held = `no family falls (${applicable.map(described).join('; ')})`
+  const skipped = changes.filter((change) => change.paired < FAMILY_FALL_TASKS)
+  if (skipped.length === 0) return { falls, text: held }
+  return {
+    falls,
+    text: `${held}; family check not applicable for ${skipped.map((change) => change.family).join(', ')}`,
+  }
 }
 
 export interface MeasureInput {
@@ -252,31 +312,40 @@ export function promotionGate(
   if (measured.known < tasks)
     return refuse(`${tasks - measured.known} of ${tasks} candidate replays have no check result`)
   if (changes.length === 0) return refuse('no family has a task both profiles finished')
-  const falls = fallen(changes)
-  const fell = `${falls.length === 1 ? 'a family falls' : `${falls.length} families fall`}: ${falls.map(described).join('; ')}`
-  const held = `no family falls (${changes.map(described).join('; ')})`
+  const family = familyReport(changes)
+  const fallWord = family.falls.length === 1 ? 'a family falls' : `${family.falls.length} families fall`
+  const fell = `${fallWord}: ${family.falls.map(described).join('; ')}`
   const gain = pairedGain(changes)
   const shown = gainText(gain)
   const clears = signed(gain.low).startsWith('+') && signed(gain.low) !== '+0.000'
+  const margin = signed(NONINFERIORITY_MARGIN)
   if (compression) {
     if (candidate.kind === 'removal' && report.decision === 'keep')
       return refuse(`the skill eval keeps ${candidate.name}: removing it loses answers`)
     if (candidate.kind !== 'removal' && report.decision === 'cut')
       return refuse('the skill eval cuts the unit')
-    if (falls.length > 0) return refuse(fell)
+    if (family.falls.length > 0) return refuse(fell)
+    if (!aboveMargin(gain.low)) {
+      const needed = pairedTasksToClear(gain)
+      const short =
+        needed === null
+          ? `the paired gain ${signed(gain.difference)} is below margin ${margin}; a larger measure cannot clear it`
+          : `${shown} is not above margin ${margin}; this rate needs ${needed} paired tasks`
+      return refuse(`${family.text}; ${short}`)
+    }
     return {
       promotable: true,
       rule,
-      reason: `${held} at ${measured.loadedTokens} loaded tokens against ${base.loadedTokens}; ${shown}`,
+      reason: `${family.text} at ${measured.loadedTokens} loaded tokens against ${base.loadedTokens}; ${shown}`,
     }
   }
-  if (falls.length > 0) return refuse(fell)
+  if (family.falls.length > 0) return refuse(fell)
   if (!clears) return refuse(shown)
   if (report.decision !== 'keep') return refuse(`the skill eval is ${report.decision}; ${shown}`)
   return {
     promotable: true,
     rule,
-    reason: `kept by the skill eval; ${held}; ${measured.loadedTokens - base.loadedTokens} more loaded tokens; ${shown}`,
+    reason: `kept by the skill eval; ${family.text}; ${measured.loadedTokens - base.loadedTokens} more loaded tokens; ${shown}`,
   }
 }
 
