@@ -1,0 +1,114 @@
+/**
+ * The promotion gate shows the paired held-out gain beside the skill eval:
+ * exact McNemar p and the Wald interval of the pass-rate difference. A
+ * candidate the judges keep, and whose families do not fall, is still refused
+ * when that interval's lower bound is at or below 0.
+ *
+ * These cases run Braid's measure. Only the replays are scripted.
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import type { AgentProfile } from '@tangle-network/agent-interface'
+import { measureCandidates, type Replayer } from '../src/app/learning/learning-measure.js'
+import type { TaskReplay } from '../src/app/learning/learning-replay.js'
+import type { LearningCandidate, LearningTask } from '../src/app/learning/learning-types.js'
+
+const BASE = 'sha256:base'
+const CANDIDATE = 'sha256:candidate'
+
+function task(id: string): LearningTask {
+  return {
+    id,
+    runId: `run-${id}`,
+    recordedAt: '2026-12-01T00:00:00.000Z',
+    prompt: `Invented task ${id}`,
+    check: { argv: ['true'], timeoutMs: 1_000 },
+    family: 'held-out',
+    workspace: { kind: 'empty' },
+  }
+}
+
+function scripted(passes: Record<string, ReadonlySet<string>>): Replayer {
+  const replays = new Map<string, TaskReplay>()
+  return {
+    replays,
+    async replay(_profile, digest, item) {
+      const pass = passes[digest]?.has(item.id) ?? false
+      const result: TaskReplay = {
+        taskId: item.id,
+        family: item.family,
+        pass,
+        error: null,
+        answer: pass ? 'done' : 'not done',
+        runId: null,
+        runner: null,
+        model: null,
+        trace: { toolCalls: null, toolErrors: null, wallMs: null, costUsd: null },
+      } as TaskReplay
+      replays.set(`${digest}:${item.id}`, result)
+      return result
+    },
+  }
+}
+
+async function measure(count: number, baseIds: readonly string[], candidateIds: readonly string[]) {
+  const tasks = Array.from({ length: count }, (_, index) => task(`t-${index}`))
+  const profile: AgentProfile = { name: 'invented-profile' }
+  const unit: LearningCandidate = {
+    id: 'instruction-block-invented',
+    kind: 'instruction-block',
+    name: 'AGENTS.md:7',
+    summary: 'An invented rule',
+    evidence: [],
+    unitText: 'Run the invented check before you answer.',
+    unitDigest: 'sha256:unit',
+    profile: { name: 'invented-profile', description: 'with the rule' },
+    profileDigest: CANDIDATE,
+    loadedTokens: 120,
+    changes: null,
+  }
+  const output = await measureCandidates({
+    host: undefined as never,
+    base: profile,
+    baseDigest: BASE,
+    baseLoadedTokens: 100,
+    candidates: [unit],
+    tasks,
+    replayRoot: '/nonexistent',
+    timeoutMs: 1_000,
+    seed: 1,
+    concurrency: 1,
+    replayer: scripted({
+      [BASE]: new Set(baseIds),
+      [CANDIDATE]: new Set(candidateIds),
+    }),
+  })
+  const [result] = output.results
+  assert(result !== undefined)
+  return { result, selected: output.selected }
+}
+
+test('a kept candidate whose paired-gain interval includes 0 is refused', async () => {
+  const ids = Array.from({ length: 10 }, (_, index) => `t-${index}`)
+  const { result, selected } = await measure(10, [], [ids[0] as string])
+  assert.equal(result.decision, 'keep', result.reason)
+  assert.equal(result.gate.promotable, false, result.gate.reason)
+  assert.match(result.gate.reason, /McNemar p=/u)
+  assert.match(result.gate.reason, /interval \[/u)
+  assert.equal(selected, null)
+})
+
+test('learn.1 shape stays promotable and the gate names the interval above 0', async () => {
+  // 39 paired tasks: 21 both pass, 8 both fail, 9 only the candidate, 1 only the base.
+  const both = Array.from({ length: 21 }, (_, index) => `t-${index}`)
+  const lost = ['t-21']
+  const gained = Array.from({ length: 9 }, (_, index) => `t-${30 + index}`)
+  const base = [...both, ...lost]
+  const candidate = [...both, ...gained]
+  const { result, selected } = await measure(39, base, candidate)
+  assert.equal(result.decision, 'keep', result.reason)
+  assert.equal(result.gate.promotable, true, result.gate.reason)
+  assert.match(result.gate.reason, /McNemar p=0\.021/u)
+  assert.match(result.gate.reason, /interval \[\+0\.060, \+0\.350\]/u)
+  assert.equal(selected, 'instruction-block-invented')
+})
