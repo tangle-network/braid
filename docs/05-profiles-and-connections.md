@@ -234,8 +234,9 @@ Every promotion is a new profile version you can roll back.
    The panel shows the decision (`keep`, `cut` or `inconclusive`) and why, wins, losses and ties, pass rates, the worst family on each side, and each side's loaded tokens.
    Loaded tokens are an estimate (characters / 4) of the text the profile always loads: prompts, instructions, inline skills, tools, agents and commands.
 4. **Promote.** A candidate is promotable under one of two rules, and the panel names the rule it was judged by:
-   - addition (more loaded tokens): the skill eval keeps it and worst-family success does not fall;
-   - compression (equal or fewer loaded tokens): worst-family success holds or rises, and the skill eval does not keep what was removed.
+   - addition (more loaded tokens): the skill eval keeps it and no family falls;
+   - compression (equal or fewer loaded tokens): no family falls, and the skill eval does not keep what was removed.
+   - A family falls when, over its tasks both profiles finished, the candidate fails at least two more that the active profile passed than it passes that the active profile failed. Each task replays once per profile, so one flipped task is within run noise; the refusal names the family and both counts.
    Any task without a result blocks promotion.
    `/learn promote [candidate]` selects the chosen candidate, by default the promotable one with the highest worst-family success and then the fewest loaded tokens, as profile version `learn.N`.
    `--override` promotes a candidate the gate refused and records that it was overridden.

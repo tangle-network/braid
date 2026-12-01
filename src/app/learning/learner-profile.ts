@@ -43,7 +43,7 @@ export const DEFAULT_LEARNER_SETTINGS: LearnerSettings = Object.freeze({
     maxInstructionBlocks: 2,
   }),
   measure: 'agent-eval runSkillEval; judge: check pass beats fail, otherwise tie',
-  gate: 'addition: keep and worst-family success does not fall; compression: worst-family success holds at equal or fewer loaded tokens',
+  gate: 'addition: keep and no family falls by two or more paired tasks; compression: no family falls at equal or fewer loaded tokens',
   seed: 1,
   concurrency: 1,
 })
