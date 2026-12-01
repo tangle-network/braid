@@ -313,7 +313,8 @@ export function promotionGate(
     return refuse(`${tasks - measured.known} of ${tasks} candidate replays have no check result`)
   if (changes.length === 0) return refuse('no family has a task both profiles finished')
   const family = familyReport(changes)
-  const fallWord = family.falls.length === 1 ? 'a family falls' : `${family.falls.length} families fall`
+  const fallWord =
+    family.falls.length === 1 ? 'a family falls' : `${family.falls.length} families fall`
   const fell = `${fallWord}: ${family.falls.map(described).join('; ')}`
   const gain = pairedGain(changes)
   const shown = gainText(gain)

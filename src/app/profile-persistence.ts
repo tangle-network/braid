@@ -72,7 +72,8 @@ function redactMetadata(value: unknown): unknown {
   const source = value.credentialSource
   const keepSource = source === 'managed' || source === 'subscription'
   const others = Object.keys(value).filter((key) => key !== 'credentialSource')
-  if (others.length === 0) return keepSource ? { credentialSource: source } : { redacted: '[redacted]' }
+  if (others.length === 0)
+    return keepSource ? { credentialSource: source } : { redacted: '[redacted]' }
   return { ...(keepSource ? { credentialSource: source } : {}), redacted: '[redacted]' }
 }
 
