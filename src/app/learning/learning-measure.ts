@@ -46,7 +46,10 @@ export function familyChanges(
   baseDigest: string,
   candidateDigest: string,
 ): FamilyChange[] {
-  const byFamily = new Map<string, { paired: number; base: number; candidate: number; lost: number; gained: number }>()
+  const byFamily = new Map<
+    string,
+    { paired: number; base: number; candidate: number; lost: number; gained: number }
+  >()
   for (const task of tasks) {
     const before = replays.get(`${baseDigest}:${task.id}`)?.pass
     const after = replays.get(`${candidateDigest}:${task.id}`)?.pass
