@@ -10,8 +10,11 @@ import type {
 } from './learning-types.js'
 
 export const ADDITION_RULE =
-  'Addition: promote only when the skill eval keeps the unit and no family falls: over the tasks of a family both profiles finished, the candidate may fail at most one more the active profile passed than it passes the active profile failed.' +
-  ' The paired gain, the candidate pass rate minus the active pass rate on tasks both finished, must have a 95% Wald interval whose lower bound is above 0.'
+  'Addition: promote only when the skill eval keeps the unit and no family falls: ' +
+  'over the tasks of a family both profiles finished, the candidate may fail at most one more ' +
+  'the active profile passed than it passes the active profile failed.' +
+  ' The paired gain, the candidate pass rate minus the active pass rate on tasks both finished, ' +
+  'must have a 95% Wald interval whose lower bound is above 0.'
 export const COMPRESSION_RULE =
   'Compression: promote only when no family falls (as for an addition) at equal or fewer loaded tokens, and the skill eval does not keep what was removed.' +
   ' The paired gain must clear 0 by the same interval.'
