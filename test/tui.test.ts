@@ -18,8 +18,9 @@ import {
   rebindInteractionRequest,
 } from '../src/app/interaction-request.js'
 import { MemoryJournal } from '../src/app/journal.js'
+import { canonicalDigest } from '../src/domain/canonical.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
-import { createConnectionId } from '../src/domain/ids.js'
+import { createConnectionId, createOperationId } from '../src/domain/ids.js'
 import type { BraidRuntimeEvent } from '../src/domain/runtime-events.js'
 import { type Clock, FixedClock } from '../src/ports/clock.js'
 import { DEFAULT_RUN_CAPABILITIES, type ExecutionPort } from '../src/ports/execution.js'
@@ -1249,6 +1250,23 @@ test('Claude Code tool cards through a CLI Bridge name their target and outcome'
   })
   try {
     app.initialize('/workspace')
+    await app.configuration.selectConnection({
+      connection,
+      operation: {
+        id: createOperationId('operation-select-local-bridge'),
+        kind: 'connection-change',
+        requestDigest: canonicalDigest({
+          command: 'select_connection',
+          connectionId: connection.id,
+        }),
+        status: 'acknowledged',
+        target: { kind: 'connection', id: connection.id },
+        result: { connectionId: connection.id },
+        createdAt: at,
+        updatedAt: at,
+        acknowledgedAt: at,
+      },
+    })
     const done = view.start()
     try {
       terminal.sendInput('Make the failing test pass.')
@@ -1259,7 +1277,8 @@ test('Claude Code tool cards through a CLI Bridge name their target and outcome'
           JSON.stringify({
             status: run?.status,
             complete: run?.complete,
-            run: JSON.stringify(run).slice(0, 4000),
+            run: String(JSON.stringify(run)).slice(0, 4000),
+            state: String(JSON.stringify(app.state().messages)).slice(0, 2000),
             requests: bridge.requests.map((request) => request.body.model),
             screen: terminal.getViewport().map((line) => line.trimEnd()),
           }),
