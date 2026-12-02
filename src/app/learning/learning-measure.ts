@@ -252,7 +252,8 @@ export function createReplayer(
 /**
  * The skill eval's preference reads the check verdict this measure wrote into
  * the answer. A pass is preferred to a fail. Anything else is a tie. It is not
- * a separate judge, so its wording is not shown as one.
+ * a separate judge, so its wording is not shown as one. The three replacements
+ * are the three sentences the skill eval emits.
  */
 function checkPreferenceReason(reason: string): string {
   return reason
