@@ -6,6 +6,7 @@ import {
   chalkLevel,
   resolveColorMode,
 } from '../shared/appearance.js'
+import { brandDarkPalette as palette } from './brand-palette.generated.js'
 
 export interface BraidTheme {
   readonly color: ColorMode
@@ -21,6 +22,8 @@ export interface BraidTheme {
   readonly success: (text: string) => string
   readonly userBackground: (text: string) => string
   readonly progress: (text: string) => string
+  readonly diffAdded: (text: string) => string
+  readonly diffRemoved: (text: string) => string
   readonly editor: EditorTheme
   readonly markdown: MarkdownTheme
   readonly select: SelectListTheme
@@ -45,11 +48,11 @@ export function createBraidTheme(options: boolean | BraidThemeOptions): BraidThe
   const terminalMetadata = color !== 'none' && !reducedMotion
   const chalk = new Chalk({ level: chalkLevel(color) })
   const accent = (text: string) =>
-    highContrast ? chalk.bold.white(text) : chalk.rgb(119, 166, 255)(text)
+    highContrast ? chalk.bold.white(text) : chalk.hex(palette.accentText)(text)
   const muted = (text: string) =>
-    highContrast ? chalk.white(text) : chalk.rgb(135, 145, 165)(text)
+    highContrast ? chalk.white(text) : chalk.hex(palette.inkMuted)(text)
   const text = (value: string) =>
-    highContrast ? chalk.bold.white(value) : chalk.rgb(225, 230, 240)(value)
+    highContrast ? chalk.bold.white(value) : chalk.hex(palette.ink)(value)
   const semanticMuted = highContrast ? (value: string) => chalk.white(value) : muted
   const select: SelectListTheme = {
     selectedPrefix: accent,
@@ -63,30 +66,40 @@ export function createBraidTheme(options: boolean | BraidThemeOptions): BraidThe
     highContrast,
     reducedMotion,
     terminalMetadata,
-    brand: (text) => (highContrast ? chalk.bold.white(text) : chalk.bold.rgb(151, 190, 255)(text)),
+    brand: (text) =>
+      highContrast ? chalk.bold.white(text) : chalk.bold.hex(palette.brandVibrant)(text),
     accent,
     text,
     muted: semanticMuted,
     danger: highContrast
       ? (value) => chalk.bold.underline.white(value)
-      : (value) => chalk.rgb(255, 111, 120)(value),
+      : (value) => chalk.hex(palette.dangerText)(value),
     warning: highContrast
       ? (value) => chalk.bold.white(value)
-      : (value) => chalk.rgb(255, 194, 92)(value),
+      : (value) => chalk.hex(palette.warningText)(value),
     success: highContrast
       ? (value) => chalk.bold.white(value)
-      : (value) => chalk.rgb(112, 211, 151)(value),
+      : (value) => chalk.hex(palette.successText)(value),
     userBackground: highContrast
       ? (value) => chalk.bgWhite.black(value)
-      : (value) => chalk.bgRgb(34, 48, 70)(value),
+      : (value) => chalk.bgHex(palette.card)(value),
     progress: (value) => (reducedMotion || value.endsWith('…') ? value : `${value}…`),
-    editor: { borderColor: muted, selectList: select },
+    diffAdded: highContrast
+      ? (value) => chalk.bold.white(value)
+      : (value) => chalk.hex(palette.successText).bgHex(palette.successBg)(value),
+    diffRemoved: highContrast
+      ? (value) => chalk.strikethrough.white(value)
+      : (value) => chalk.hex(palette.dangerText).bgHex(palette.dangerBg)(value),
+    editor: {
+      borderColor: highContrast ? muted : (value) => chalk.hex(palette.hairline)(value),
+      selectList: select,
+    },
     markdown: {
       heading: (text) => chalk.bold(accent(text)),
       link: accent,
       linkUrl: muted,
-      code: (text) => chalk.rgb(255, 205, 117)(text),
-      codeBlock: (text) => chalk.rgb(189, 211, 255)(text),
+      code: (text) => chalk.hex(palette.warningText)(text),
+      codeBlock: (text) => chalk.hex(palette.infoText)(text),
       codeBlockBorder: muted,
       quote: (text) => chalk.italic(text),
       quoteBorder: muted,
