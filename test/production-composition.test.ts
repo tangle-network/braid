@@ -22,7 +22,6 @@ import {
   canonicalCandidateJson,
   defineAgentProfile,
 } from '@tangle-network/agent-interface'
-import { cliBridgeModelValidationRequest } from '../src/adapters/connections/cli-bridge-model-validation.js'
 import { bindCredentialToOrigin } from '../src/adapters/connections/production-connection-credentials.js'
 import { HeadlessCredentialStore } from '../src/adapters/credentials/headless-store.js'
 import { MemoryCredentialStore } from '../src/adapters/credentials/memory.js'
@@ -2359,10 +2358,38 @@ test('first-run OpenCode model validation uses the supported total completion ca
   assert.equal('effort' in (body ?? {}), false)
 })
 
-test('OpenCode validation still sends a visible ceiling the profile declared', () => {
-  const request = cliBridgeModelValidationRequest(
+test('an OpenCode profile that declares a visible ceiling stays unverified', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-production-opencode-ceiling-'))
+  const setup = await loadProductionSetup({
+    workspace: root,
+    fetch: async (input) => {
+      const url = String(input)
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({ status: 'ok', backends: [{ name: 'opencode', state: 'ready' }] }),
+          { status: 200 },
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          data: [{ id: 'opencode/zai-coding-plan/glm-5.4', backend: 'opencode' }],
+        }),
+        { status: 200 },
+      )
+    },
+  })
+  const advertised = setup.profiles[0]
+  const connection = setup.connections[0]
+  assert.ok(advertised)
+  assert.ok(connection)
+  if (!advertised || !connection) return
+  const profile = createProfileRecord(
+    advertised.source,
     defineAgentProfile({
-      name: 'declared ceiling',
+      name: advertised.profile.name ?? 'OpenCode',
+      ...(advertised.profile.description === undefined
+        ? {}
+        : { description: advertised.profile.description }),
       harness: 'opencode',
       model: {
         default: 'zai-coding-plan/glm-5.4',
@@ -2371,9 +2398,71 @@ test('OpenCode validation still sends a visible ceiling the profile declared', (
       },
     }),
   )
-  assert.equal(request.max_tokens, 256)
-  assert.equal(request.agent_profile.model?.maxVisibleOutputTokens, 256)
-  assert.equal(request.agent_profile.model?.maxTotalOutputTokens, 256)
+  const selection = {
+    profile,
+    connection,
+    profileDigest: profile.digest,
+    connectionDigest: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+  }
+  const temporary = createBraidApplication({ fixture: 'deterministic' })
+  let opened = false
+  try {
+    await assert.rejects(
+      () =>
+        transitionProductionSelection({
+          setup,
+          startupOptions: {
+            workspace: root,
+            fetch: async (_input, init) => {
+              const body = JSON.parse(String(init?.body)) as {
+                agent_profile?: { model?: { maxVisibleOutputTokens?: unknown } }
+              }
+              if (body.agent_profile?.model?.maxVisibleOutputTokens === undefined) {
+                return new Response(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), {
+                  status: 200,
+                })
+              }
+              return new Response(
+                JSON.stringify({
+                  error: {
+                    type: 'not_configured',
+                    message:
+                      'backend opencode cannot enforce agent_profile.model field(s): maxVisibleOutputTokens',
+                  },
+                }),
+                { status: 501 },
+              )
+            },
+          },
+          selection,
+          workspace: root,
+          controller: {
+            replaceApplication: async () => {
+              opened = true
+            },
+          },
+          active: {
+            current: {
+              app: temporary,
+              close: async () => temporary.close(),
+            },
+          },
+          openApplication: async () => {
+            opened = true
+            throw new Error('the durable application must not open after a refused ceiling')
+          },
+        }),
+      /501 not_configured.*maxVisibleOutputTokens/isu,
+    )
+    assert.equal(opened, false)
+    await assert.rejects(
+      () => access(join(root, '.braid', 'config.json')),
+      (error: unknown) =>
+        error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT',
+    )
+  } finally {
+    await temporary.close()
+  }
 })
 
 test('failed controller activation rolls back persisted config and keeps controller and active app aligned', async () => {
