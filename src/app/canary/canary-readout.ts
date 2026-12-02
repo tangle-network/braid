@@ -17,11 +17,7 @@ import {
 } from '@tangle-network/agent-eval/experiment'
 import { AppError } from '../errors.js'
 import { type AssignmentEntry, type LedgerEntry, readLedger } from './canary-ledger.js'
-import {
-  type CanaryConfig,
-  armFor,
-  readCanarySeed,
-} from './canary-protocol.js'
+import { type CanaryConfig, armFor, readCanarySeed } from './canary-protocol.js'
 
 /** One assignment's checked outcome, as the checker named in the protocol recorded it. */
 export interface CanaryCheckedOutcome {
@@ -73,10 +69,7 @@ function atOrBeforeCutoff(entry: AssignmentEntry, cutoff: string): boolean {
 }
 
 /** Assignments the registered cutoff still includes, in ledger order. */
-function cohortAssignments(
-  entries: readonly LedgerEntry[],
-  cutoff: string,
-): AssignmentEntry[] {
+function cohortAssignments(entries: readonly LedgerEntry[], cutoff: string): AssignmentEntry[] {
   return entries.filter(
     (entry): entry is AssignmentEntry =>
       entry.kind === 'assignment' && atOrBeforeCutoff(entry, cutoff),

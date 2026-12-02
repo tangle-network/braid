@@ -17,10 +17,7 @@ import {
   readCanaryConfig,
   sealCanary,
 } from '../src/app/canary/canary-protocol.js'
-import {
-  type CanaryCheckedOutcome,
-  readCanaryDecision,
-} from '../src/app/canary/canary-readout.js'
+import { type CanaryCheckedOutcome, readCanaryDecision } from '../src/app/canary/canary-readout.js'
 
 const HOUR = 3_600_000
 
