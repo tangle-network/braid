@@ -319,7 +319,7 @@ test('a switched agent receives each tool call with its target, change and outco
         },
       },
     )
-    assert.equal(planned.kind, 'accepted', JSON.stringify(planned))
+    assert.equal(planned?.kind, 'accepted', JSON.stringify(planned))
     assert.match(
       preview?.fields.find((field) => field.label === 'copied context')?.destination ?? '',
       /3 tool calls as text \(output cut to 2 KiB\)/u,
