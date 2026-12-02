@@ -134,7 +134,10 @@ export function armSummary(
   }
 }
 
-/** The promotion gate: the skill eval, then agent-eval's paired decision. */
+/**
+ * The promotion gate: the skill eval, then agent-eval's paired decision.
+ * A family losing tasks is not a separate refusal.
+ */
 export function promotionGate(
   candidate: LearningCandidate,
   report: Pick<SkillEvalReport, 'decision'>,
