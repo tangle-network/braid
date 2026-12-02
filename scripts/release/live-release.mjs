@@ -66,7 +66,7 @@ const KEY_FILES = { router: 'router.key', sandbox: 'sandbox.key' }
 const MINUTE = 60_000
 const SETTLED_AGE_MINUTES = 10
 const REPORT_LINE =
-  /^(live-run |live-tangle rc=|ROW |RESULT |SOAK |WAIT |EVIDENCE |ATTEMPT |PERMISSION |LIVE-07 |build failed)|beelink-gate receipt|beelink-gate: .*(TEMPFAIL|unavailable|hold limit)/
+  /^(live-run |live-tangle rc=|ROW |RESULT |SOAK |WAIT |EVIDENCE |PROOF_EVIDENCE |ATTEMPT |PERMISSION |LIVE-07 |build failed)|beelink-gate receipt|beelink-gate: .*(TEMPFAIL|unavailable|hold limit)/
 
 const redact = (text) => String(text).replace(/(sk|tan|tg)[-_][A-Za-z0-9_-]{12,}/g, '<redacted>')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -192,6 +192,7 @@ function summarize(logFile, receiptsFile, evidenceDir, since) {
   const text = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : ''
   for (const entry of text.split('\n')) {
     if (entry.startsWith('BRAID_RELEASE_RESULT_JSON=')) line('RESULT', entry.slice(26), 1500)
+    if (entry.startsWith('PROOF_EVIDENCE ')) line('PROOF_EVIDENCE', entry.slice(15), 200_000)
     if (entry.startsWith('BRAID_SANDBOX_SOAK_DIAGNOSTIC_JSON=')) line('SOAK', entry.slice(35), 2500)
     if (/Waiting .* usage period/.test(entry)) line('WAIT', entry, 300)
   }
