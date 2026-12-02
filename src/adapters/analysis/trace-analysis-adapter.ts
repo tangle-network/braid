@@ -40,17 +40,11 @@ import {
   type PythonRunnerSpec,
   resolvePythonRunner,
 } from './python-runner.js'
-import {
-  BRAID_QUESTION_ANALYST_DEFINITION,
-  registerBraidQuestionAnalyst,
-} from './question-analyst.js'
+import { registerBraidQuestionAnalyst } from './question-analyst.js'
 import { createRuntimeTraceModelOwner, type RuntimeTraceModelOwner } from './runtime-model-owner.js'
 
 const DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS = 4_096
 const DEFAULT_ANALYSIS_REASONING_MULTIPLIER = 4
-const MINIMUM_ANALYSIS_INPUT_HEADROOM_USD = 1
-// The question analyst batches its sub-queries; each holds a full reservation while in flight.
-const ANALYSIS_PARALLEL_MODEL_CALLS = BRAID_QUESTION_ANALYST_DEFINITION.limits.maxLlmCalls
 
 export type TraceAnalysisDiagnosticKind =
   | 'missing-python'
@@ -186,22 +180,16 @@ function engineConfigurationMessage(error: unknown): string {
   return 'The published agent-eval trace engine rejected the selected configuration.'
 }
 
-function defaultModelCostCeiling(
-  pricing: CustomTokenPricing,
-  maxOutputTokens: number,
-  maxReasoningTokens: number,
-): number {
-  const maximumOutputCost =
-    ((maxOutputTokens + maxReasoningTokens) * pricing.outputUsdPerMillion) / 1_000_000
-  // The proxy reserves the complete output and reasoning limits of every call in flight, so the
-  // ceiling admits one batch of sub-queries plus room for the control prompts already charged.
-  return (
-    Math.ceil(
-      (maximumOutputCost * ANALYSIS_PARALLEL_MODEL_CALLS +
-        Math.max(MINIMUM_ANALYSIS_INPUT_HEADROOM_USD, maximumOutputCost * 0.25)) *
-        1_000_000,
-    ) / 1_000_000
-  )
+/**
+ * Claude Code through CLI Bridge does not honour max_tokens. The cap stays advisory there so
+ * the investigation ceiling, not one response, bounds spend. Every other route keeps the
+ * engine default, which refuses a completion past the requested limit.
+ */
+export function traceAnalysisOutputTokenCap(
+  connectionKind: ConnectionKind,
+  harness: AgentProfile['harness'],
+): 'advisory' | undefined {
+  return connectionKind === 'cli-bridge' && harness === 'claude-code' ? 'advisory' : undefined
 }
 
 interface AnalysisTokenLimits {
@@ -383,10 +371,9 @@ export async function createTraceAnalysisAdapter(
       )
     }
     const { maxOutputTokens, maxReasoningTokens } = limits
-    const maxCostUsd =
-      owner.pricing === undefined
-        ? undefined
-        : defaultModelCostCeiling(owner.pricing, maxOutputTokens, maxReasoningTokens)
+    // Leave maxCostUsd unset. The engine's investigation ceiling covers every model call,
+    // input included. A pinned one-batch ceiling refuses the warm trace before the answer.
+    const outputTokenCap = traceAnalysisOutputTokenCap(connection.kind, profile.harness)
     const engine = createDspyRlmTraceEngine({
       call: owner.call,
       callRef: owner.callRef,
@@ -395,7 +382,7 @@ export async function createTraceAnalysisAdapter(
       // Coding models often return natural code and prose from RLM control turns.
       controlAdapter: 'tolerant',
       ...(owner.pricing === undefined ? {} : { pricing: { ...owner.pricing } }),
-      ...(maxCostUsd === undefined ? {} : { maxCostUsd }),
+      ...(outputTokenCap === undefined ? {} : { outputTokenCap }),
       maxOutputTokens,
       maxReasoningTokens,
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
