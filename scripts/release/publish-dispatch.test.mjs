@@ -46,6 +46,8 @@ test('a publish run is refused unless it was dispatched at the commit it publish
   await mkdir(origin)
   await mkdir(checkout)
   git(origin, 'init', '-q', '-b', 'main')
+  git(origin, 'config', 'user.email', 'release@test.invalid')
+  git(origin, 'config', 'user.name', 'Release test')
   const a = commit(origin, 'A')
   const b = commit(origin, 'B', a)
   git(origin, 'update-ref', 'refs/heads/main', b)
