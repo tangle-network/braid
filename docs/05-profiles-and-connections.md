@@ -234,10 +234,10 @@ Every promotion is a new profile version you can roll back.
    The panel shows the decision (`keep`, `cut` or `inconclusive`) and why, wins, losses and ties, pass rates, the worst family on each side, and each side's loaded tokens.
    Loaded tokens are an estimate (characters / 4) of the text the profile always loads: prompts, instructions, inline skills, tools, agents and commands.
 4. **Promote.** A candidate is promotable under one of two rules, and the panel names the rule it was judged by:
-   - addition (more loaded tokens): the skill eval keeps it and no family falls;
-   - compression (equal or fewer loaded tokens): no family falls, and the skill eval does not keep what was removed.
-   - A family falls when, over its tasks both profiles finished, the candidate fails at least two more that the active profile passed than it passes that the active profile failed. Each task replays once per profile, so one flipped task is within run noise; the refusal names the family and both counts.
-   - The paired gain is the candidate pass rate minus the active pass rate on those tasks. The gate shows its 95% Wald interval and the exact two-sided McNemar p. An addition is refused when the interval's lower bound is at or below 0. A compression may tie: fewer tokens at the same pass rate is the point of removing something.
+   - addition (more loaded tokens): the skill eval keeps it, and the paired decision clears 0;
+   - compression (equal or fewer loaded tokens): the skill eval does not keep what was removed, and the paired decision clears the margin.
+   - The paired decision is agent-eval `decidePairedPromotion`: Tango's score interval on pass/fail pairs, a McNemar exact veto only when the threshold is not negative, and a refusal of a zero-width interval. Replays that share a task count once. An addition must clear 0. A compression is non-inferiority and must clear -0.314, the noise bound of the 39-task learn.1 measure. A measure below the decision's minimum paired tasks refuses, and the refusal names that n.
+   - A family losing tasks is not a separate refusal. Braid does not count net losses per family.
    Any task without a result blocks promotion.
    `/learn promote [candidate]` selects the chosen candidate, by default the promotable one with the highest worst-family success and then the fewest loaded tokens, as profile version `learn.N`.
    `--override` promotes a candidate the gate refused and records that it was overridden.

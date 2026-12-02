@@ -1,5 +1,58 @@
+import { assertPresentableFrame, presentableFrameProblems } from './live-demo/public-safety.mjs'
+
 export function isRunningWorkStripRow(line) {
   return /^(?:focus|work) .+ · running(?: ·|\s|$)/u.test(line.trimStart())
+}
+
+/**
+ * The README and recordings show these screens. Fixture captures name their
+ * deterministic provider, so they run the presentable-frame patterns without the
+ * fixture-word check that live public captures also apply.
+ */
+export function assertPresentableFixtureFrame(screen, options = {}) {
+  const problems = presentableFrameProblems(screen, options)
+  if (problems.length > 0)
+    throw new Error(`Frame is not presentable:\n${problems.join('\n')}\n${screen}`)
+}
+
+/**
+ * The review screen a README frame shows: findings first, receipt behind `i`. Sending a finding
+ * needs a durable analysis, which test/review-screen.test.ts drives through the real root.
+ */
+function analysisDefinition(columns, normalized) {
+  return {
+    name: columns === 80 ? 'analysis' : `analysis-${columns}`,
+    columns,
+    rows: 24,
+    uiFixture: 'analysis',
+    presentableFrame: {},
+    run: async (terminal) => {
+      terminal.input('/ask What did this run prove, and what is still untested?')
+      terminal.input('\r')
+      await terminal.waitFor(
+        () => normalized(terminal.screen()).includes('findings, all quoted'),
+        'review summary',
+      )
+      const { point, record } = await terminal.captureState()
+      terminal.input('i')
+      terminal.input('\u001b[F')
+      await terminal.waitFor(
+        () =>
+          normalized(terminal.screen()).includes('source complete') &&
+          normalized(terminal.screen()).includes('analysis time'),
+        'review receipt',
+      )
+      terminal.input('i')
+      await terminal.waitFor(
+        () => normalized(terminal.screen()).includes('findings, all quoted'),
+        'review summary again',
+      )
+      // The flag guards the captured summary; this guards the summary after the receipt closes.
+      assertPresentableFrame(terminal.screen())
+      await terminal.closeNormally()
+      return { point, record }
+    },
+  }
 }
 
 export function createStateDefinitions(normalized) {
@@ -189,6 +242,7 @@ export function createStateDefinitions(normalized) {
       name: 'graph-or-analysis',
       columns: 80,
       rows: 24,
+      presentableFrame: {},
       run: async (terminal) => {
         terminal.input('\u0007')
         await terminal.waitFor(
@@ -200,23 +254,7 @@ export function createStateDefinitions(normalized) {
         return { point, record }
       },
     },
-    {
-      name: 'analysis',
-      columns: 80,
-      rows: 24,
-      uiFixture: 'analysis',
-      run: async (terminal) => {
-        terminal.input('/ask Where did this run waste time?')
-        terminal.input('\r')
-        await terminal.waitFor(
-          () => normalized(terminal.screen()).includes('/ask · frozen question'),
-          'analysis result',
-        )
-        const { point, record } = await terminal.captureState()
-        await terminal.closeNormally()
-        return { point, record }
-      },
-    },
+    ...[80, 90].map((columns) => analysisDefinition(columns, normalized)),
     {
       name: 'comparison',
       columns: 80,
@@ -285,6 +323,7 @@ function forkPreviewDefinition(columns, normalized) {
     columns,
     rows: columns === 40 ? 12 : columns === 80 ? 24 : columns === 120 ? 40 : 60,
     uiFixture: 'fork',
+    presentableFrame: {},
     run: async (terminal) => {
       terminal.input('/fork')
       await terminal.waitFor(
@@ -312,6 +351,7 @@ function conversationForkPreviewDefinition(columns, normalized) {
     name: `conversation-fork-preview-${columns}`,
     columns,
     rows,
+    presentableFrame: {},
     run: async (terminal) => {
       terminal.input('/fork')
       await terminal.waitFor(
@@ -322,6 +362,8 @@ function conversationForkPreviewDefinition(columns, normalized) {
       await terminal.waitFor(
         () =>
           normalized(terminal.screen()).includes('same conversation · new branch') &&
+          normalized(terminal.screen()).includes('from main · ') &&
+          normalized(terminal.screen()).includes('to branch 2') &&
           normalized(terminal.screen()).includes('enter/y create fork'),
         'conversation fork preview',
       )
@@ -338,6 +380,8 @@ function connectionForkPreviewDefinition(columns, normalized) {
     columns,
     rows: columns === 40 ? 12 : columns === 80 ? 24 : columns === 120 ? 40 : 60,
     uiFixture: 'product-demo',
+    // This preview is about choosing a connection, so it may name one.
+    presentableFrame: { allowConnectionName: true },
     run: async (terminal) => {
       terminal.input('/connection select connection-local-cli-bridge')
       await terminal.waitForStable('connection selection draft')
@@ -442,10 +486,10 @@ function commandPaletteDefinition(columns, normalized) {
   }
 }
 
-// The README records at 90x24; 120x40 is the first wide layout. A definition marked
-// `presentable` must pass the public frame guard (scripts/live-demo/public-safety.mjs):
-// no ids, hosts, limits, usage or connection names. `presentable: { allowConnectionName:
-// true }` admits the connection name on setup screens. capture:frames runs the guard.
+// The README records at 90x24; 120x40 is the first wide layout. A definition with
+// `presentableFrame` must pass the public frame guard (scripts/live-demo/public-safety.mjs):
+// no ids, hosts, limits, usage or connection names. `{ allowConnectionName: true }` admits
+// the connection name on setup screens. capture:frames runs the guard on every such state.
 function presentableStatusDefinitions(columns, rows, normalized) {
   const size = `${columns}x${rows}`
   return [
@@ -453,7 +497,7 @@ function presentableStatusDefinitions(columns, rows, normalized) {
       name: `empty-${size}`,
       columns,
       rows,
-      presentable: true,
+      presentableFrame: {},
       run: async (terminal) => {
         const { point, record } = await terminal.captureState()
         await terminal.closeNormally()
@@ -465,7 +509,7 @@ function presentableStatusDefinitions(columns, rows, normalized) {
       columns,
       rows,
       environment: { BRAID_FIXTURE_CHUNK_DELAY_MS: '1000' },
-      presentable: true,
+      presentableFrame: {},
       run: async (terminal) => {
         terminal.input('W6 active streaming')
         terminal.input('\r')

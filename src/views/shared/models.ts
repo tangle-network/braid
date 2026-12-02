@@ -76,6 +76,8 @@ export interface MessageView {
   readonly partsTruncated?: boolean
   /** Why the run failed or ended unverified, or that the provider gave no cause. */
   readonly outcome?: string
+  /** Review findings sent into this conversation about this turn's run. */
+  readonly reviewFindings?: readonly string[]
 }
 
 export interface UsageView {
@@ -385,11 +387,31 @@ export interface ActivityItemView {
   readonly parentId?: string
   readonly depth?: number
   readonly supervisorId?: string
-  readonly analysisFindings?: readonly {
-    readonly id: string
-    readonly title: string
-    readonly supported: boolean
-  }[]
+  readonly analysisReview?: AnalysisReviewView
+}
+
+/** What the review screen shows of one analysis; ids, digests and timings stay in its receipt. */
+export interface AnalysisReviewView {
+  readonly question?: string
+  readonly recipe?: string
+  readonly runner?: string
+  readonly model?: string
+  /** The missing range when the reviewed run's history was incomplete. */
+  readonly sourceIncomplete?: string
+  readonly citationCheckFailed: boolean
+  readonly error?: string
+  readonly findings: readonly AnalysisReviewFindingView[]
+}
+
+export interface AnalysisReviewFindingView {
+  readonly id: string
+  readonly title: string
+  readonly supported: boolean
+  /** Set only when it is not "info". */
+  readonly severity?: string
+  /** What the first citation points to, such as "Edit src/slugify.js", or its quote. */
+  readonly citation?: string
+  readonly sent: boolean
 }
 
 export type GraphNodeType =
@@ -562,6 +584,10 @@ export interface ForkPreviewView {
   readonly plan?: Readonly<ForkPlan>
   readonly source: string
   readonly destination: string
+  /** What the preview shows for the source: the branch label, such as "main". */
+  readonly sourceLabel?: string
+  /** What the preview shows for the new branch, such as "branch 2". */
+  readonly destinationLabel?: string
   readonly kind: 'conversation' | 'workspace' | 'cross-runner'
   /** Exact retry-safe identity consumed by the controller, never rendered as decision copy. */
   readonly execution?: {
@@ -612,6 +638,8 @@ export interface BraidViewModel {
     readonly updatedAt: string
   }[]
   readonly branch: string
+  /** The branch's name for people: "main", "branch 2", and so on. Never an id. */
+  readonly branchLabel?: string
   readonly status: ViewStatus
   readonly statusText: string
   readonly elapsedMs?: number

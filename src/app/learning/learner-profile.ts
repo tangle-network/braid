@@ -43,7 +43,9 @@ export const DEFAULT_LEARNER_SETTINGS: LearnerSettings = Object.freeze({
     maxInstructionBlocks: 2,
   }),
   measure: 'agent-eval runSkillEval; judge: check pass beats fail, otherwise tie',
-  gate: 'addition: keep and no family falls by two or more paired tasks; compression: no family falls at equal or fewer loaded tokens',
+  gate:
+    'addition: the skill eval keeps the unit and the paired decision clears 0; ' +
+    'compression: the removal is not kept and the paired decision clears the margin',
   seed: 1,
   concurrency: 1,
 })

@@ -48,7 +48,8 @@ import { interactionResponseRunCapabilities } from './support/run-capabilities.j
 
 const NOW = '2026-08-09T00:00:00.000Z'
 const RESPONSE_TIMEOUT_MS = 25
-const RESPONSE_SETTLE_TIMEOUT_MS = 150
+// An upper bound for "settles at all", not a latency bar: gate hosts run under heavy CPU pressure.
+const RESPONSE_SETTLE_TIMEOUT_MS = 2_000
 const SNAPSHOT_SEQUENCE = 128
 
 function interactionRequest(id: string, runId = 'run-response-durability'): InteractionRequest {

@@ -214,6 +214,17 @@ test('profile files save atomically, verify bytes, reject races and symlinks, an
     assert.equal(acknowledged.digest, exported.document.profileDigest)
     assert.deepEqual(acknowledged.profile.metadata, { redacted: '[redacted]' })
     assert.deepEqual(acknowledged.profile.model?.metadata, { redacted: '[redacted]' })
+    const model = fullProfile.model
+    assert(model !== undefined)
+    const withSource = exportProfileJson(
+      {
+        ...fullProfile,
+        model: { ...model, metadata: { credentialSource: 'subscription' } },
+      },
+      { redact: true },
+    )
+    const sourceKept = importProfileJson(withSource, { allowRedacted: true })
+    assert.deepEqual(sourceKept.profile.model?.metadata, { credentialSource: 'subscription' })
     assert.deepEqual(acknowledged.profile.mcp?.local?.metadata, { redacted: '[redacted]' })
     assert.throws(
       () => exportProfileFile(exportPath, fullProfile),

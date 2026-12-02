@@ -481,7 +481,7 @@ The projection retains at most 512 children and 8,192 source event identities pe
 | AN-01 | `/ask` freezes one immutable source digest and late events cannot change the running or completed analysis. |
 | AN-02 | `/ask` creates no message or context mutation in the source branch before explicit promotion. |
 | AN-03 | Every cited finding resolves to the frozen event or span range and an invalid citation is deterministically rejected. |
-| AN-04 | Analysis result shows source, analyst profile, model, tools, tokens, cost, wall time, completeness, deterministic checks, and every finding field. |
+| AN-04 | The analysis result leads with findings and their citations; its receipt view shows source, analyst profile, model, tools, tokens, cost, wall time, completeness, deterministic checks, and every finding field. |
 | AN-05 | Failure, cost, tools, improvement, and comparison recipes execute through `agent-eval`, not duplicated Braid logic. |
 | AN-06 | A calibrated judge separates seeded useful and useless analyses before evaluating release cases. |
 | AN-07 | Promoting selected findings creates an explicit provenance attachment and excludes every unselected finding. |

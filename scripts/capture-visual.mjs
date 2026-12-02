@@ -7,7 +7,11 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import xterm from '@xterm/headless'
 import * as pty from 'node-pty'
-import { createStateDefinitions, isRunningWorkStripRow } from './capture-visual-definitions.mjs'
+import {
+  assertPresentableFixtureFrame,
+  createStateDefinitions,
+  isRunningWorkStripRow,
+} from './capture-visual-definitions.mjs'
 import {
   captureProvenance,
   createArtifactFor,
@@ -16,7 +20,6 @@ import {
   writeRaster,
 } from './capture-visual-support.mjs'
 import { readFreshStateFrame, stateFrameVersion } from './interface-state-frame.mjs'
-import { assertPresentableFrame } from './live-demo/public-safety.mjs'
 import { installPackedBraid } from './packed-binary.mjs'
 
 if (process.argv.includes('--remote-env')) {
@@ -483,11 +486,8 @@ try {
     try {
       await terminal.waitForInterface()
       const result = await definition.run(terminal)
-      if (definition.presentable !== undefined) {
-        assertPresentableFrame(
-          presentableText(result.point.screen),
-          definition.presentable === true ? {} : definition.presentable,
-        )
+      if (definition.presentableFrame !== undefined) {
+        assertPresentableFixtureFrame(result.point.screen, definition.presentableFrame)
         guardedStates.push(definition.name)
       }
       const provenance = await captureProvenance()
@@ -567,8 +567,8 @@ try {
       )
         throw new Error('fork capture serialized confidential request details')
       if (
-        definition.name === 'analysis' &&
-        !normalized(result.point.screen).includes('/ask · frozen question')
+        definition.name.startsWith('analysis') &&
+        !normalized(result.point.screen).includes('Review ·')
       )
         throw new Error('analysis capture did not contain a saved analysis result')
       if (
@@ -699,7 +699,7 @@ try {
     }
   }
 
-  if (guardedStates.length === 0) throw new Error('No capture definition is marked presentable')
+  if (guardedStates.length === 0) throw new Error('No capture definition sets presentableFrame')
   if (framesOnly) await writeFramesManifest(artifacts, stateManifests, guardedStates)
   else await writeVisualManifest(artifacts, stateManifests)
 } finally {
@@ -721,18 +721,6 @@ async function assertRasterTools() {
       )
     }
   }
-}
-
-/**
- * The deterministic backend's reply names itself as a fixture, which the public capture check
- * refuses. That transcript line is the fixture's own text, so it is left out of the guarded
- * frame; everything Braid draws around it is guarded.
- */
-function presentableText(screen) {
-  return screen
-    .split('\n')
-    .filter((line) => !line.includes('Fixture response through'))
-    .join('\n')
 }
 
 async function writeFramesManifest(artifacts, stateManifests, guardedStates) {

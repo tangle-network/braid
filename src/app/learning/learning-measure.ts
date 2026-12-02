@@ -1,4 +1,8 @@
-import type { SkillEvalReport } from '@tangle-network/agent-eval'
+import {
+  type PairedPromotionDecision,
+  type SkillEvalReport,
+  decidePairedPromotion,
+} from '@tangle-network/agent-eval'
 import type { AgentProfile } from '@tangle-network/agent-interface'
 import { type ReplayHost, type TaskReplay, replayTask } from './learning-replay.js'
 import type {
@@ -10,159 +14,52 @@ import type {
 } from './learning-types.js'
 
 export const ADDITION_RULE =
-  'Addition: promote only when the skill eval keeps the unit and no family falls: ' +
-  'over the tasks of a family both profiles finished, the candidate may fail at most one more ' +
-  'the active profile passed than it passes the active profile failed.' +
-  ' The paired gain, the candidate pass rate minus the active pass rate on tasks both finished, ' +
-  'must have a 95% Wald interval whose lower bound is above 0.'
+  'Addition: promote only when the skill eval keeps the unit. The paired decision is ' +
+  'agent-eval decidePairedPromotion. An addition must clear a threshold of 0.'
 export const COMPRESSION_RULE =
-  'Compression: promote only when no family falls (as for an addition) at equal or fewer loaded tokens, ' +
-  'and the skill eval does not keep what was removed. The gate shows the paired gain. A compression may tie.'
+  'Compression: promote only at equal or fewer loaded tokens, ' +
+  'and the skill eval does not keep what was removed. A compression is non-inferiority: ' +
+  'decidePairedPromotion must clear a negative threshold, the margin.'
 
 /**
- * The noise rule a family is judged by. Each task replays once under each
- * profile, so one task can flip on run noise alone; the gate has, per family,
- * the paired outcomes of the tasks both profiles finished. A family falls when
- * the candidate fails at least this many more of them that the active profile
- * passed than it passes of those the active profile failed: the smallest fall
- * one flipped replay cannot make. A significance test cannot fire at the
- * family sizes measures have (three to ten tasks): a sign test calls even
- * 3 of 3 falling to 0 of 3 p = 0.125.
+ * Compression non-inferiority threshold, in pass-rate units, passed to
+ * decidePairedPromotion. A negative threshold is non-inferiority: the McNemar
+ * veto does not apply, and the Tango lower bound must clear this margin.
+ * -0.314 is the noise bound of the 39-task measure that published learn.1.
+ * The interval is agent-eval's; this file does not compute one.
  */
-export const FAMILY_FALL_TASKS = 2
-
-/** One family's paired outcomes: the tasks both profiles finished, and which way they moved. */
-export interface FamilyChange {
-  readonly family: string
-  /** Tasks of the family both profiles finished. */
-  readonly paired: number
-  readonly basePassed: number
-  readonly candidatePassed: number
-  /** Passed under the active profile and failed under the candidate. */
-  readonly lost: number
-  /** Failed under the active profile and passed under the candidate. */
-  readonly gained: number
-}
-
-/** Each family's paired outcomes between the active profile and a candidate. */
-export function familyChanges(
-  tasks: readonly LearningTask[],
-  replays: ReadonlyMap<string, TaskReplay>,
-  baseDigest: string,
-  candidateDigest: string,
-): FamilyChange[] {
-  const byFamily = new Map<
-    string,
-    { paired: number; base: number; candidate: number; lost: number; gained: number }
-  >()
-  for (const task of tasks) {
-    const before = replays.get(`${baseDigest}:${task.id}`)?.pass
-    const after = replays.get(`${candidateDigest}:${task.id}`)?.pass
-    if (typeof before !== 'boolean' || typeof after !== 'boolean') continue
-    const family = byFamily.get(task.family) ?? {
-      paired: 0,
-      base: 0,
-      candidate: 0,
-      lost: 0,
-      gained: 0,
-    }
-    family.paired++
-    if (before) family.base++
-    if (after) family.candidate++
-    if (before && !after) family.lost++
-    if (!before && after) family.gained++
-    byFamily.set(task.family, family)
-  }
-  return [...byFamily.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([family, value]) => ({
-      family,
-      paired: value.paired,
-      basePassed: value.base,
-      candidatePassed: value.candidate,
-      lost: value.lost,
-      gained: value.gained,
-    }))
-}
-
-function fallen(changes: readonly FamilyChange[]): FamilyChange[] {
-  return changes.filter((change) => change.lost - change.gained >= FAMILY_FALL_TASKS)
-}
-
-/**
- * Exact two-sided McNemar p and the 95% Wald interval of the paired pass-rate
- * difference. z is 1.96, the rounding that produced learn.1's published
- * interval of +0.205 [+0.060, +0.350] on 9 gained and 1 lost of 39.
- * One flipped replay cannot put that lower bound above 0 at the sizes a
- * measure holds out.
- */
-const WALD_Z = 1.96
-
-export interface PairedGain {
-  readonly paired: number
-  readonly gained: number
-  readonly lost: number
-  readonly difference: number
-  readonly p: number
-  readonly low: number
-  readonly high: number
-}
-
-export function pairedGain(changes: readonly FamilyChange[]): PairedGain {
-  let paired = 0
-  let gained = 0
-  let lost = 0
-  for (const change of changes) {
-    paired += change.paired
-    gained += change.gained
-    lost += change.lost
-  }
-  const difference = paired === 0 ? 0 : (gained - lost) / paired
-  const discordant = gained + lost
-  const shift = gained - lost
-  const variance = paired === 0 ? 0 : (discordant - (shift * shift) / paired) / (paired * paired)
-  const margin = WALD_Z * Math.sqrt(Math.max(0, variance))
-  return {
-    paired,
-    gained,
-    lost,
-    difference,
-    p: mcnemarP(gained, lost),
-    low: difference - margin,
-    high: difference + margin,
-  }
-}
-
-function mcnemarP(gained: number, lost: number): number {
-  const discordant = gained + lost
-  if (discordant === 0) return 1
-  const smaller = Math.min(gained, lost)
-  let term = 1
-  for (let bit = 0; bit < discordant; bit++) term /= 2
-  let tail = term
-  for (let count = 0; count < smaller; count++) {
-    term = (term * (discordant - count)) / (count + 1)
-    tail += term
-  }
-  return Math.min(1, 2 * tail)
-}
+export const NONINFERIORITY_MARGIN = -0.314
 
 function signed(value: number): string {
   const text = Math.abs(value).toFixed(3)
   return `${value < 0 && text !== '0.000' ? '-' : '+'}${text}`
 }
 
-function gainText(gain: PairedGain): string {
-  const interval = `[${signed(gain.low)}, ${signed(gain.high)}]`
-  const counts = `${gain.gained} gained, ${gain.lost} lost of ${gain.paired}`
-  return (
-    `paired gain ${signed(gain.difference)} interval ${interval} ` +
-    `(McNemar p=${gain.p.toFixed(3)}; ${counts})`
-  )
+/** One 0/1 pair per task. Replays that share a task id count once. */
+function pairedUnits(
+  tasks: readonly LearningTask[],
+  replays: ReadonlyMap<string, TaskReplay>,
+  baseDigest: string,
+  candidateDigest: string,
+): { before: number[]; after: number[] } {
+  const seen = new Set<string>()
+  const before: number[] = []
+  const after: number[] = []
+  for (const task of tasks) {
+    if (seen.has(task.id)) continue
+    seen.add(task.id)
+    const left = replays.get(`${baseDigest}:${task.id}`)?.pass
+    const right = replays.get(`${candidateDigest}:${task.id}`)?.pass
+    if (typeof left !== 'boolean' || typeof right !== 'boolean') continue
+    before.push(left ? 1 : 0)
+    after.push(right ? 1 : 0)
+  }
+  return { before, after }
 }
 
-function described(change: FamilyChange): string {
-  return `${change.family} ${change.basePassed}/${change.paired} to ${change.candidatePassed}/${change.paired} (${change.lost} lost, ${change.gained} gained)`
+function decisionText(decision: PairedPromotionDecision): string {
+  const interval = `[${signed(decision.low)}, ${signed(decision.high)}]`
+  return `paired ${decision.label} ${signed(decision.delta)} interval ${interval}`
 }
 
 export interface MeasureInput {
@@ -237,46 +134,65 @@ export function armSummary(
   }
 }
 
-/** The promotion gate: the skill eval's decision, then every shared family's paired outcomes at the candidate's cost. */
+/**
+ * The promotion gate: the skill eval, then agent-eval's paired decision.
+ * A family losing tasks is not a separate refusal.
+ */
 export function promotionGate(
   candidate: LearningCandidate,
   report: Pick<SkillEvalReport, 'decision'>,
   base: ArmSummary,
   measured: ArmSummary,
-  tasks: number,
-  changes: readonly FamilyChange[],
+  tasks: readonly LearningTask[],
+  replays: ReadonlyMap<string, TaskReplay>,
+  baseDigest: string,
 ): CandidateMeasurement['gate'] {
   const compression = candidate.kind === 'removal' || measured.loadedTokens <= base.loadedTokens
   const rule = compression ? COMPRESSION_RULE : ADDITION_RULE
   const refuse = (reason: string) => ({ promotable: false, rule, reason })
-  if (measured.known < tasks)
-    return refuse(`${tasks - measured.known} of ${tasks} candidate replays have no check result`)
-  if (changes.length === 0) return refuse('no family has a task both profiles finished')
-  const falls = fallen(changes)
-  const fell = `${falls.length === 1 ? 'a family falls' : `${falls.length} families fall`}: ${falls.map(described).join('; ')}`
-  const held = `no family falls (${changes.map(described).join('; ')})`
-  const gain = pairedGain(changes)
-  const shown = gainText(gain)
-  const clears = signed(gain.low).startsWith('+') && signed(gain.low) !== '+0.000'
+  if (measured.known < tasks.length) {
+    const missing = tasks.length - measured.known
+    return refuse(`${missing} of ${tasks.length} candidate replays have no check result`)
+  }
+  const units = pairedUnits(tasks, replays, baseDigest, candidate.profileDigest)
+  if (units.before.length === 0) return refuse('no task both profiles finished')
+  const threshold = compression ? NONINFERIORITY_MARGIN : 0
+  const decision = decidePairedPromotion(units.before, units.after, {
+    threshold,
+    binaryScale: 1,
+  })
+  const shown = decisionText(decision)
+  const short = !decision.sufficient
+    ? `${decision.n} paired tasks is below ${decision.minimumPairs} required`
+    : decision.indeterminate
+      ? `${decision.indeterminateCause}; ${shown} carries no direction`
+      : decision.exactTestVetoes
+        ? `${shown}; McNemar veto p=${(decision.mcnemar?.pValue ?? 1).toFixed(3)}`
+        : !decision.clearsThreshold
+          ? `${shown} is not above margin ${signed(threshold)}`
+          : null
   if (compression) {
     if (candidate.kind === 'removal' && report.decision === 'keep')
       return refuse(`the skill eval keeps ${candidate.name}: removing it loses answers`)
     if (candidate.kind !== 'removal' && report.decision === 'cut')
       return refuse('the skill eval cuts the unit')
-    if (falls.length > 0) return refuse(fell)
+    if (short !== null) return refuse(short)
     return {
       promotable: true,
       rule,
-      reason: `${held} at ${measured.loadedTokens} loaded tokens against ${base.loadedTokens}; ${shown}`,
+      reason: `${measured.loadedTokens} loaded tokens against ${base.loadedTokens}; ${shown}`,
     }
   }
-  if (falls.length > 0) return refuse(fell)
-  if (!clears) return refuse(shown)
+  if (short !== null) return refuse(short)
   if (report.decision !== 'keep') return refuse(`the skill eval is ${report.decision}; ${shown}`)
   return {
     promotable: true,
     rule,
-    reason: `kept by the skill eval; ${held}; ${measured.loadedTokens - base.loadedTokens} more loaded tokens; ${shown}`,
+    reason: [
+      'kept by the skill eval',
+      `${measured.loadedTokens - base.loadedTokens} more loaded tokens`,
+      shown,
+    ].join('; '),
   }
 }
 
@@ -408,8 +324,9 @@ export async function measureCandidates(input: MeasureInput): Promise<MeasureOut
         report,
         base,
         measured,
-        input.tasks.length,
-        familyChanges(input.tasks, replays, input.baseDigest, candidate.profileDigest),
+        input.tasks,
+        replays,
+        input.baseDigest,
       ),
       failures: report.failures.map(
         (failure) =>

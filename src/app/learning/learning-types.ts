@@ -170,11 +170,14 @@ export interface LearningMeasurement {
   readonly results: readonly CandidateMeasurement[]
   /** The candidate the ledger selected, or null when the base profile stays. */
   readonly selected: string | null
+  /** The runner and model the replays used. Absent on measurements that did not record a seat. */
+  readonly runner?: string
+  readonly model?: string
 }
 
 export interface LearningVersion {
   readonly version: string
-  readonly action: 'promote' | 'rollback'
+  readonly action: 'promote' | 'rollback' | 'void'
   readonly at: string
   readonly profileDigest: string
   readonly parentDigest: string
@@ -187,6 +190,9 @@ export interface LearningVersion {
   readonly learner?: LearnerRef
   readonly override: boolean
   readonly reason: string
+  /** The seat the measurement replayed on. Absent when the measurement did not record one. */
+  readonly runner?: string
+  readonly model?: string
 }
 
 /** A Braid run served by a learned version, read from its profile snapshot. */

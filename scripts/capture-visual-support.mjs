@@ -41,22 +41,28 @@ export async function writeRaster(frameCastPath, pngPath, gifPath) {
 }
 
 export async function writeCastGif(castPath, gifPath, options = {}) {
+  // The README recordings pass their brand theme, fonts and timing; other captures
+  // keep the defaults below.
   const args = [
     '--quiet',
     '--theme',
-    'github-dark',
+    options.theme ?? 'github-dark',
     '--font-size',
-    '16',
+    String(options.fontSize ?? 16),
     '--idle-time-limit',
-    '1',
+    String(options.idleTimeLimit ?? 1),
     '--last-frame-duration',
-    '1',
+    String(options.lastFrameDuration ?? 1),
     '--font-family',
-    'DejaVu Sans Mono',
+    options.fontFamily ?? 'DejaVu Sans Mono',
+    ...(options.lineHeight === undefined ? [] : ['--line-height', String(options.lineHeight)]),
+    ...(options.fontDir === undefined ? [] : ['--font-dir', options.fontDir]),
+    ...(options.fpsCap === undefined ? [] : ['--fps-cap', String(options.fpsCap)]),
+    ...(options.speed === undefined ? [] : ['--speed', String(options.speed)]),
+    ...(options.loop === true ? [] : ['--no-loop']),
     castPath,
     gifPath,
   ]
-  if (options.loop !== true) args.splice(-4, 0, '--no-loop')
   await run('agg', args)
 }
 

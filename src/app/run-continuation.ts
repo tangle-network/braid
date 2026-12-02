@@ -105,17 +105,27 @@ export function branchHistoryBlocked(input: {
   )
 }
 
-/** The portable-context answer this connection gave in its latest admission receipt. */
+/**
+ * The portable-context answer this connection gave for the same runner and model in its latest
+ * admission receipt. One connection can serve several agents (a CLI Bridge serves Claude Code and
+ * Codex), and each decides for itself whether it imports history, so another route's answer says
+ * nothing about this one. With no receipt for this route, admission decides from its own receipt.
+ */
 export function reportedPortableContext(
   state: BraidState,
   connectionId: string | undefined,
+  route: { readonly runner?: string; readonly model?: string } = {},
 ): unknown {
   if (connectionId === undefined) return undefined
-  const run = state.runs.findLast(
-    (candidate) =>
+  const run = state.runs.findLast((candidate) => {
+    const receipt = candidate.receipt.materializationReceipt
+    return (
       (candidate.connectionId ?? candidate.receipt.requested.connectionId) === connectionId &&
-      candidate.receipt.materializationReceipt !== undefined,
-  )
+      receipt !== undefined &&
+      (receipt.runner === undefined || receipt.runner === route.runner) &&
+      (receipt.model === undefined || receipt.model === route.model)
+    )
+  })
   return run?.receipt.materializationReceipt?.portableContext
 }
 

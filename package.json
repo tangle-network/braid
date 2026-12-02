@@ -1,6 +1,6 @@
 {
   "name": "@tangle-network/braid",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "description": "A universal terminal interface for portable agent profiles",
   "type": "module",
   "bin": {
@@ -49,7 +49,8 @@
     "capture:stream-stall": "pnpm run build && pnpm exec tsc -p tsconfig.test.json --outDir .test-dist-stream-stall && node scripts/capture-stream-stall.mjs",
     "capture:workspace": "pnpm run build && node scripts/capture-workspace-request.mjs",
     "capture:demo:live": "pnpm run build && node scripts/live-demo.mjs",
-    "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run boundaries && pnpm run dependencies:check && pnpm run attribution && pnpm run licenses:check && pnpm run test && pnpm run test:live:bridge:matrix && pnpm run check:release",
+    "demo:hero": "node scripts/live-demo.mjs --scene hero --clips switch,fork && node scripts/live-demo/retime.mjs artifacts/demo/hero/raw.cast && node scripts/live-demo/compose.mjs artifacts/demo/hero",
+    "check": "pnpm run format:check && pnpm run check:brand-palette && pnpm run lint && pnpm run typecheck && pnpm run boundaries && pnpm run dependencies:check && pnpm run attribution && pnpm run licenses:check && pnpm run test && pnpm run test:live:bridge:matrix && pnpm run check:release",
     "clean": "node scripts/clean.mjs",
     "format": "biome format --write .",
     "format:check": "biome format .",
@@ -95,6 +96,8 @@
     "test:upstream": "node scripts/release/verify-upstream.mjs",
     "test:package": "pnpm run build && node scripts/verify-package.mjs",
     "pack:check": "pnpm pack --pack-destination .tmp",
+    "check:brand-palette": "node scripts/generate-brand-palette.mjs --check",
+    "brand-palette:generate": "node scripts/generate-brand-palette.mjs",
     "check:release": "node scripts/test-script-files.mjs scripts/release/registry-collision.test.mjs && node scripts/check-release.mjs",
     "release:check": "pnpm run check:release",
     "release:prepare": "node scripts/release/prepare-candidate.mjs",
@@ -127,6 +130,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
+    "@tangle-network/brand": "1.31.14",
     "@types/node": "26.6.4",
     "@xterm/headless": "6.0.0",
     "esbuild": "0.28.2",
