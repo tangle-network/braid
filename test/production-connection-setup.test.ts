@@ -858,13 +858,14 @@ test('/learn opens right after first-run setup applies, without a restart', {
     child.write('/learn')
     await waitFor(() => screen().includes('/learn'))
     child.write('\r')
-    await waitFor(
-      () => screen().includes('held-out tasks') || screen().includes('LEARNING_UNAVAILABLE'),
-    )
+    // The command palette's /learn entry also says "held-out tasks", so wait for the panel's own
+    // count line; the palette can still be on screen before the submit is handled.
+    const learnPanel = /\d+ held-out tasks · \d+ candidates/
+    await waitFor(() => learnPanel.test(screen()) || screen().includes('LEARNING_UNAVAILABLE'))
     assert.ok(!screen().includes('LEARNING_UNAVAILABLE'), screen())
     assert.match(screen(), /0 held-out tasks · 0 candidates/)
     child.write('\u001b')
-    await waitFor(() => !screen().includes('held-out tasks'))
+    await waitFor(() => !learnPanel.test(screen()))
     child.write('\u0003')
     await waitFor(() => screen().toLowerCase().includes('ctrl+c again to quit'))
     child.write('\u0003')
