@@ -362,7 +362,7 @@ function conversationForkPreviewDefinition(columns, normalized) {
       await terminal.waitFor(
         () =>
           normalized(terminal.screen()).includes('New branch: branch 2') &&
-          normalized(terminal.screen()).includes('Keeps the ') &&
+          normalized(terminal.screen()).includes('Shares the project files') &&
           normalized(terminal.screen()).includes('enter/y create fork'),
         'conversation fork preview',
       )
