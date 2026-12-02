@@ -54,6 +54,12 @@ export class MainLock {
     })
     if (!Number.isInteger(created?.id)) throw new Error('the main lock ruleset returned no id')
     this.id = created.id
+    process.on('exit', () => this.release())
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
+      process.once(signal, () => {
+        this.log(`${signal}: releasing the main lock`)
+        process.exit(130)
+      })
     const read = api(this.gh, 'GET', `repos/${this.repo}/rulesets/${this.id}`)
     const types = new Set((read?.rules ?? []).map((rule) => rule.type))
     const enforced =
