@@ -22,3 +22,46 @@ export function assertPublicCapture(value) {
   assert.doesNotMatch(value, /backend\s+fixture/iu)
   assert.doesNotMatch(value, /\b(?:unknown|not reported)\b/iu)
 }
+
+// A README or recording frame shows what a reader can act on. These patterns name
+// the bookkeeping a public frame must not carry: internal ids, hashes, routes,
+// timings, hosts, money and local paths. They add to the credential checks above.
+const PRESENTABLE_FRAME_PATTERNS = [
+  [
+    'internal id',
+    /\b(?:run|event|branch|analysis|session|conversation|environment|attachment|trajectory)-[0-9a-f]{6,}/iu,
+  ],
+  ['UUID', /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/iu],
+  ['hex hash', /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b/iu],
+  ['middle-truncated id', /[0-9a-z]{3,}…[0-9a-f]{4,}/iu],
+  ['ISO timestamp', /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/u],
+  ['raw milliseconds', /\b\d+(?:\.\d+)?ms\b/u],
+  ['confidence score', /\bconfidence\b/iu],
+  ['bookkeeping word', /\b(?:digest|frozen|recipe|route|analyst|sha256)\b/iu],
+  ['provider/model route', /\b(?:tangle-router|claude-code|codex|opencode|pi)\/[\w.-]+/u],
+  ['host or machine fact', /\.tangle\.sh\b|\bmachine \w/u],
+  ['money', /\$\d/u],
+  ['token caps', /\bcaps\b|\bvis \d|\breas \d/u],
+  ['home or temp path', /(?:\/home\/|\/Users\/|\/root\/|\/tmp\/|\/private\/|\/var\/folders\/)/u],
+  ['email address', /[\w.+-]+@[\w-]+\.[\w.-]+/u],
+  ['headless command', /\bget_graph\b|\bpromote\b/u],
+]
+const CONNECTION_NAME_PATTERNS = [['connection name', /Local CLI Bridge|\bbackend \w/u]]
+
+export function presentableFrameProblems(value, { allowConnectionName = false } = {}) {
+  const patterns = allowConnectionName
+    ? PRESENTABLE_FRAME_PATTERNS
+    : [...PRESENTABLE_FRAME_PATTERNS, ...CONNECTION_NAME_PATTERNS]
+  const problems = []
+  for (const [label, pattern] of patterns) {
+    const match = pattern.exec(value)
+    if (match !== null) problems.push(`${label}: ${JSON.stringify(match[0])}`)
+  }
+  return problems
+}
+
+export function assertPresentableFrame(value, options = {}) {
+  assertPublicCapture(value)
+  const problems = presentableFrameProblems(value, options)
+  assert.deepEqual(problems, [], `Frame is not presentable:\n${problems.join('\n')}`)
+}
