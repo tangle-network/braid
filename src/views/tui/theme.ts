@@ -66,7 +66,8 @@ export function createBraidTheme(options: boolean | BraidThemeOptions): BraidThe
     highContrast,
     reducedMotion,
     terminalMetadata,
-    brand: (text) => (highContrast ? chalk.bold.white(text) : chalk.bold.hex(palette.brandVibrant)(text)),
+    brand: (text) =>
+      highContrast ? chalk.bold.white(text) : chalk.bold.hex(palette.brandVibrant)(text),
     accent,
     text,
     muted: semanticMuted,
