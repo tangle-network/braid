@@ -1,4 +1,9 @@
-import { type Component, type Focusable, matchesKey, wrapTextWithAnsi } from '@earendil-works/pi-tui'
+import {
+  type Component,
+  type Focusable,
+  matchesKey,
+  wrapTextWithAnsi,
+} from '@earendil-works/pi-tui'
 import { sanitizeTerminalText } from '../shared/sanitize.js'
 import { focusedSurfaceLines } from './focused-surface.js'
 import type { BraidTheme } from './theme.js'
@@ -67,7 +72,9 @@ export class FindingPicker implements Component, Focusable {
   render(width: number): string[] {
     const rows = Math.max(4, Math.floor(this.#options.rows()))
     const bodyRows = rows - 4
-    const blocks = this.#options.findings.map((finding, index) => this.#block(finding, index, width))
+    const blocks = this.#options.findings.map((finding, index) =>
+      this.#block(finding, index, width),
+    )
     const body: string[] = []
     let selectedStart = 0
     let selectedEnd = 0

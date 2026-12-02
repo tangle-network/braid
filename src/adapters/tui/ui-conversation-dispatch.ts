@@ -18,6 +18,7 @@ import { freezeView, type BraidViewModel, type ForkPreviewView } from '../../vie
 import { runnerDisplayName } from '../../views/shared/runner-display-name.js'
 import { sanitizeTerminalText } from '../../views/shared/sanitize.js'
 import { selectedRunConfiguration } from '../../app/effective-run-configuration.js'
+import { messagesVisibleOnBranch } from '../../app/conversation-visibility.js'
 import { branchLabel, nextBranchLabel } from './ui-projection.js'
 
 type RunCommandIntent = Extract<BraidIntent, { readonly type: 'run-command' }>
@@ -438,11 +439,7 @@ function forkText(args: readonly string[], boundary: string | undefined): string
   return text === '' ? undefined : text
 }
 
-function forkPreview(
-  plan: ForkPlan,
-  input: ForkPlanInput,
-  state: BraidState,
-): ForkPreviewView {
+function forkPreview(plan: ForkPlan, input: ForkPlanInput, state: BraidState): ForkPreviewView {
   const {
     operationId: _operationId,
     kind: _kind,
@@ -541,7 +538,7 @@ function forkSummary(
     `New branch: ${destinationLabel} · from ${sourceLabel}`,
     messages === 0
       ? 'Starts with no messages'
-      : plan.throughMessageId === undefined
+      : messages >= messagesVisibleOnBranch(state, plan.sourceBranchId).length
         ? `Keeps the ${messages} ${noun} so far`
         : `Keeps the first ${messages} ${noun}`,
   ]

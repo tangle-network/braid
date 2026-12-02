@@ -457,8 +457,14 @@ test('the finding picker covers the review and a sent finding reads as the perso
     assert.ok(chat.some((line) => /^ › Fix the gap the review found, with a test\.$/u.test(line)))
 
     // The agent still received the exact recorded text: the heading, the quote, then the typed words.
-    const sent = app.state().messages.filter((message) => message.role === 'user').at(-1)
-    assert.match(sent?.text ?? '', /^Review finding sent into this conversation .*not your own reply\):\n> /u)
+    const sent = app
+      .state()
+      .messages.filter((message) => message.role === 'user')
+      .at(-1)
+    assert.match(
+      sent?.text ?? '',
+      /^Review finding sent into this conversation .*not your own reply\):\n> /u,
+    )
     assert.ok(sent?.text.endsWith('\n\nFix the gap the review found, with a test.'))
   } finally {
     view.stop()
@@ -496,7 +502,10 @@ const lowercaseToolExecution: ExecutionPort = {
 
 test("one runner's lower-case tool names read as every runner's do", async () => {
   const terminal = new VirtualTerminal(90, 24)
-  const app = createBraidApplication({ fixture: 'deterministic', execution: lowercaseToolExecution })
+  const app = createBraidApplication({
+    fixture: 'deterministic',
+    execution: lowercaseToolExecution,
+  })
   app.initialize('/workspace')
   let operation = 0
   const view = new BraidTerminalApp({

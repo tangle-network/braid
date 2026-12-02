@@ -273,7 +273,9 @@ export class TranscriptView extends Container {
       container.addChild(new Text(this.#theme.warning(this.#theme.progress('working')), 1, 0))
     }
     for (const finding of message.reviewFindings ?? [])
-      container.addChild(new Text(this.#theme.muted(reviewFindingLine(finding)), 1, 0))
+      container.addChild(
+        new HangingText(this.#theme.muted('↳ '), this.#theme.muted(reviewFindingLine(finding)), 1),
+      )
     return container
   }
 
@@ -463,7 +465,7 @@ function reviewFindingLine(finding: string): string {
     characters.length <= MAX_REVIEW_FINDING_CHARACTERS
       ? characters.join('')
       : `${characters.slice(0, MAX_REVIEW_FINDING_CHARACTERS - 1).join('')}…`
-  return `↳ Review finding: ${shown}`
+  return `Review finding: ${shown}`
 }
 
 /** The transcript names the cause; /activity keeps the whole record. */
