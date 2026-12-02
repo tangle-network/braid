@@ -7,7 +7,6 @@ import { join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 import { writeCastGif, writeRaster } from './capture-visual-support.mjs'
-import { releaseTargetDefinitions } from './live-bridge/bridge.mjs'
 import { configureWithPublicTui } from './live-core/setup-tui.mjs'
 import { bridgeSetupJsonRequest, jsonRequest, pollJsonRequest } from './live-demo/http.mjs'
 import {
@@ -71,6 +70,8 @@ function assertLocalEndpoint(value) {
 }
 
 async function bridgeProof(baseUrl) {
+  // Loaded here so the hero scene never builds the release proof tools.
+  const { releaseTargetDefinitions } = await import('./live-bridge/bridge.mjs')
   const [health, models] = await Promise.all([
     bridgeSetupJsonRequest(`${baseUrl}/health`),
     bridgeSetupJsonRequest(`${baseUrl}/v1/models`),
@@ -684,4 +685,38 @@ async function main() {
   process.stdout.write(manifestText)
 }
 
-await main()
+async function heroScene(argv) {
+  const scene = argv[argv.indexOf('--scene') + 1]
+  assert.equal(scene, 'hero', `Unknown live demo scene ${scene}`)
+  const clipsIndex = argv.indexOf('--clips')
+  const clips =
+    clipsIndex < 0 ? [] : argv[clipsIndex + 1].split(',').filter((name) => name.length > 0)
+  const binary = process.env.BRAID_LIVE_DEMO_BINARY
+  assert.ok(binary, 'The hero scene records an installed Braid: set BRAID_LIVE_DEMO_BINARY')
+  const { recordHero } = await import('./live-demo/hero.mjs')
+  const result = await recordHero({
+    binary: resolve(binary),
+    endpoint: assertLocalEndpoint(endpoint),
+    runner: process.env.BRAID_LIVE_DEMO_RUNNER ?? 'codex',
+    model: process.env.BRAID_LIVE_DEMO_MODEL ?? 'default',
+    ...(process.env.BRAID_LIVE_DEMO_SWITCH_RUNNER === undefined
+      ? {}
+      : {
+          switchTo: {
+            runner: process.env.BRAID_LIVE_DEMO_SWITCH_RUNNER,
+            model: process.env.BRAID_LIVE_DEMO_SWITCH_MODEL ?? 'default',
+          },
+        }),
+    output: process.env.BRAID_LIVE_DEMO_OUTPUT
+      ? resolve(process.env.BRAID_LIVE_DEMO_OUTPUT)
+      : join(repository, 'artifacts', 'demo', 'hero'),
+    clips,
+    rehearsal: argv.includes('--rehearsal'),
+    columns: Number(process.env.BRAID_LIVE_DEMO_COLUMNS ?? 90),
+    rows: Number(process.env.BRAID_LIVE_DEMO_ROWS ?? 24),
+  })
+  process.stdout.write(`${JSON.stringify({ status: result.status, warnings: result.warnings }, null, 2)}\n`)
+}
+
+if (process.argv.includes('--scene')) await heroScene(process.argv.slice(2))
+else await main()

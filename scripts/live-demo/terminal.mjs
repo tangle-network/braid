@@ -176,10 +176,14 @@ export async function createCapturedTerminal(options) {
     events.push([Number(((performance.now() - startedAt) / 1000).toFixed(6)), 'i', data])
     session.write(data)
   }
+  const mark = (label) => {
+    events.push([Number(((performance.now() - startedAt) / 1000).toFixed(6)), 'm', label])
+  }
   const waitForStable = (label = 'stable terminal') =>
     waitFor(() => pendingWrites === 0 && performance.now() - lastOutputAt >= 100, label, 10_000)
-  const captureState = async (timeoutMs = 10_000) => {
-    await waitForStable()
+  // A running review keeps animating, so waits on its state frame skip the stable wait.
+  const captureState = async (timeoutMs = 10_000, { stable = true } = {}) => {
+    if (stable) await waitForStable()
     const previousVersion = await stateFrameVersion(`${options.recordPath}.frame`)
     process.kill(session.pid, 'SIGUSR2')
     let frame
@@ -227,6 +231,7 @@ export async function createCapturedTerminal(options) {
     rows: options.rows,
     events,
     input,
+    mark,
     output: () => output,
     screen: () => screen,
     snapshot: () => ({
