@@ -102,15 +102,6 @@ class StartupFrame implements Component {
       ...(state.profile.model?.reasoningEffort === undefined
         ? {}
         : { effort: state.profile.model.reasoningEffort }),
-      ...(state.profile.model?.maxVisibleOutputTokens === undefined
-        ? {}
-        : { maxVisibleOutputTokens: state.profile.model.maxVisibleOutputTokens }),
-      ...(state.profile.model?.maxReasoningTokens === undefined
-        ? {}
-        : { maxReasoningTokens: state.profile.model.maxReasoningTokens }),
-      ...(state.profile.model?.maxTotalOutputTokens === undefined
-        ? {}
-        : { maxTotalOutputTokens: state.profile.model.maxTotalOutputTokens }),
     }
     this.#theme = theme
     this.#rows = rows

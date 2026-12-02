@@ -227,7 +227,8 @@ test('Alt+A creates a session rule and answers the real pending interaction', as
 })
 
 test('the real Braid root renders and sends at all four reference sizes', async () => {
-  for (const [columns, rows] of SIZES) {
+  // 90x24 is the README recording size: standard layout, no wide rows.
+  for (const [columns, rows] of [...SIZES, [90, 24] as const]) {
     const terminal = new VirtualTerminal(columns, rows)
     const tui = new TuiMainScreen(terminal)
     const app = createBraidApplication({ fixture: 'deterministic' })
@@ -257,6 +258,18 @@ test('the real Braid root renders and sends at all four reference sizes', async 
       '',
     )
     for (const line of terminal.getViewport()) assert.ok(visibleWidth(line) <= columns)
+
+    // The status line names the profile, the agent by its product name and where it runs.
+    const identityRow = terminal
+      .getViewport()
+      .find((line) => line.trimStart().startsWith('Braid starter'))
+    assert.ok(identityRow, `${columns}x${rows} has no status line`)
+    for (const bookkeeping of ['profile ', 'via ', 'backend', 'caps', '$', 'host ', 'runner '])
+      assert.ok(
+        !identityRow.includes(bookkeeping),
+        `${columns}x${rows} status line shows ${JSON.stringify(bookkeeping)}: ${identityRow}`,
+      )
+    if (columns >= 60) assert.match(identityRow, /^Braid starter · Pi · local\b/u)
 
     view.stop()
     await done
@@ -468,7 +481,7 @@ test('the searchable command overlay restores editor focus after close', async (
   terminal.sendInput('\u001b')
   await terminal.waitForRender()
   const restored = terminal.getViewport().join('\n')
-  assert.match(restored, /profile Braid starter/u)
+  assert.match(restored, /Braid starter · Pi/u)
   assert.match(restored, /type \/ for commands/u)
   terminal.sendInput('focus restored')
   assert.equal(view.editor.getText(), 'focus restored')
