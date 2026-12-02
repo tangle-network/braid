@@ -2418,10 +2418,9 @@ test('an OpenCode profile that declares a visible ceiling stays unverified', asy
                 agent_profile?: { model?: { maxVisibleOutputTokens?: unknown } }
               }
               if (body.agent_profile?.model?.maxVisibleOutputTokens === undefined) {
-                return new Response(
-                  JSON.stringify({ choices: [{ message: { content: 'OK' } }] }),
-                  { status: 200 },
-                )
+                return new Response(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), {
+                  status: 200,
+                })
               }
               return new Response(
                 JSON.stringify({
