@@ -379,3 +379,152 @@ test('a long review finding wraps under its own text, never at the panel edge', 
     await done
   }
 })
+
+const LONG_CLAIM =
+  'The run proved that all six existing slugify tests pass after the accent stripping edit, including the new removes accents case.'
+
+test('the finding picker covers the review and a sent finding reads as the person sent it', async () => {
+  const terminal = new VirtualTerminal(90, 24)
+  const app = createBraidApplication({
+    fixture: 'deterministic',
+    execution: codingExecution,
+    intelligence: { analyst: new ToolCitingAnalyst(LONG_CLAIM) },
+  })
+  app.initialize('/workspace')
+  let operation = 0
+  const view = new BraidTerminalApp({
+    controller: createApplicationUiController(app),
+    tui: new TuiMainScreen(terminal),
+    theme: createBraidTheme({ color: 'truecolor' }),
+    workspace: '/workspace',
+    nextOperationId: () => `op-review-picker-${++operation}`,
+  })
+  const done = view.start()
+  const rows = () => terminal.getViewport().map((line) => line.trimEnd())
+  const screen = () => rows().join('\n')
+  const flat = (value: string) => value.replace(/\s+/gu, ' ')
+  try {
+    terminal.sendInput('Make the failing test pass.')
+    terminal.sendInput('\r')
+    await waitUntil(() => app.state().runs.length === 1, 'the coding run')
+    await app.waitForIdle()
+    terminal.sendInput('/ask What did this run prove?')
+    terminal.sendInput('\r')
+    await waitUntil(() => app.state().analyses.some((a) => a.status === 'completed'), 'the review')
+    await terminal.waitForRender()
+    await waitUntil(() => /2 findings, all quoted/u.test(screen()), 'the review summary')
+
+    terminal.sendInput('p')
+    await terminal.waitForRender()
+    const picker = rows()
+    console.log(`finding picker at 90x24:\n${picker.join('\n')}`)
+    assert.match(picker[0] ?? '', /Send a finding to this conversation/u)
+    // Nothing of the review behind it shows anywhere in the picker's frame.
+    assert.doesNotMatch(
+      picker.join('\n'),
+      /Review ·|What did this run prove|findings, all quoted|p send to chat|i receipt/u,
+    )
+    // Each finding reads in full; it wraps under its own text instead of being cut.
+    assert.ok(flat(picker.join(' ')).includes(LONG_CLAIM), picker.join('\n'))
+    const first = picker.findIndex((line) => line.includes('1. The run proved'))
+    assert.ok(first >= 0, picker.join('\n'))
+    const column = picker[first]?.indexOf('The run proved') ?? -1
+    assert.equal(picker[first + 1]?.slice(0, column).trim(), '', picker.join('\n'))
+    assert.notEqual(picker[first + 1]?.charAt(column), ' ', picker.join('\n'))
+    assert.ok(picker.some((line) => line.includes('↳ Edit src/slugify.js')))
+    assert.match(picker.at(-1) ?? '', /enter send · esc cancel/u)
+
+    terminal.sendInput('\r')
+    await waitUntil(() => app.state().analysisAttachments.length === 1, 'the sent finding')
+    await waitUntil(() => /Sent to this conversation/u.test(screen()), 'the sent notice')
+    terminal.sendInput('\u001b')
+    await terminal.waitForRender()
+
+    terminal.sendInput('Fix the gap the review found, with a test.')
+    terminal.sendInput('\r')
+    await waitUntil(() => app.state().runs.length === 2, 'the follow-up run')
+    await app.waitForIdle()
+    await waitUntil(() => /› Fix the gap the review found/u.test(screen()), 'the follow-up turn')
+    const chat = rows()
+    console.log(`sent finding in the transcript at 90x24:\n${chat.join('\n')}`)
+    assert.doesNotMatch(chat.join('\n'), /not your own reply|sent into this conversation \(/u)
+    const label = chat.findIndex((line) => /› Review finding$/u.test(line.trim()))
+    assert.ok(label >= 0, chat.join('\n'))
+    const quote = chat.slice(label + 1).filter((line) => line.trimStart().startsWith('│ '))
+    assert.ok(quote.length >= 2, chat.join('\n'))
+    for (const line of quote) assert.match(line, /^ {3}│ \S/u, chat.join('\n'))
+    assert.ok(flat(quote.map((line) => line.replace(/^\s*│ /u, '')).join(' ')).includes(LONG_CLAIM))
+    assert.ok(chat.some((line) => /^ › Fix the gap the review found, with a test\.$/u.test(line)))
+
+    // The agent still received the exact recorded text: the heading, the quote, then the typed words.
+    const sent = app.state().messages.filter((message) => message.role === 'user').at(-1)
+    assert.match(sent?.text ?? '', /^Review finding sent into this conversation .*not your own reply\):\n> /u)
+    assert.ok(sent?.text.endsWith('\n\nFix the gap the review found, with a test.'))
+  } finally {
+    view.stop()
+    await done
+  }
+})
+
+/** OpenCode reports its tools in lower case. */
+const lowercaseToolExecution: ExecutionPort = {
+  capabilities: () => DEFAULT_RUN_CAPABILITIES,
+  async *streamTurn(input) {
+    const calls = [
+      ['read', { filePath: '/workspace/src/slugify.js' }],
+      ['read', { filePath: '/workspace/test/slugify.test.js' }],
+      ['grep', { pattern: 'normalize' }],
+      ['edit', { filePath: '/workspace/src/slugify.js', oldString: 'a', newString: 'b' }],
+      ['edit', { filePath: '/workspace/src/slugify.js', oldString: 'b', newString: 'c' }],
+      ['bash', { command: 'npm test' }],
+    ] as const
+    for (const [index, [toolName, args]] of calls.entries()) {
+      const toolCallId = `call-${index + 1}`
+      yield { type: 'tool_call', toolName, toolCallId, args }
+      yield { type: 'tool_result', toolName, toolCallId, result: 'ok' }
+    }
+    yield {
+      type: 'final',
+      status: 'completed',
+      reason: 'completed',
+      text: 'All 9 tests pass.',
+      task: { id: `task-${input.runId}`, intent: input.text },
+      timestamp: '2026-12-01T00:00:00.000Z',
+    }
+  },
+}
+
+test("one runner's lower-case tool names read as every runner's do", async () => {
+  const terminal = new VirtualTerminal(90, 24)
+  const app = createBraidApplication({ fixture: 'deterministic', execution: lowercaseToolExecution })
+  app.initialize('/workspace')
+  let operation = 0
+  const view = new BraidTerminalApp({
+    controller: createApplicationUiController(app),
+    tui: new TuiMainScreen(terminal),
+    theme: createBraidTheme({ color: 'truecolor' }),
+    workspace: '/workspace',
+    nextOperationId: () => `op-tool-case-${++operation}`,
+  })
+  const done = view.start()
+  const screen = () => terminal.getViewport().join('\n')
+  try {
+    terminal.sendInput('Add the missing tests.')
+    terminal.sendInput('\r')
+    await waitUntil(() => app.state().runs.length === 1, 'the coding run')
+    await app.waitForIdle()
+    await waitUntil(() => /All 9 tests pass/u.test(screen()), 'the answer')
+    const chat = screen()
+    console.log(`lower-case tools at 90x24:\n${chat}`)
+    assert.match(chat, /✓ 3 earlier tools/u)
+    assert.match(chat, /✓ Edit src\/slugify\.js/u)
+    assert.match(chat, /✓ Bash npm test/u)
+    assert.doesNotMatch(chat, /✓ (?:read|grep|edit|bash)\b/u)
+    // The stored part keeps the runner's own name.
+    const parts = app.state().messages.flatMap((message) => message.parts)
+    assert.ok(parts.some((part) => part.toolName === 'bash'))
+  } finally {
+    view.stop()
+    await done
+  }
+})
