@@ -22,6 +22,7 @@ import {
   canonicalCandidateJson,
   defineAgentProfile,
 } from '@tangle-network/agent-interface'
+import { cliBridgeModelValidationRequest } from '../src/adapters/connections/cli-bridge-model-validation.js'
 import { bindCredentialToOrigin } from '../src/adapters/connections/production-connection-credentials.js'
 import { HeadlessCredentialStore } from '../src/adapters/credentials/headless-store.js'
 import { MemoryCredentialStore } from '../src/adapters/credentials/memory.js'
@@ -2285,6 +2286,94 @@ test('first-run Pi model validation uses the supported total completion cap', as
   assert.equal(validationProfile.model?.maxTotalOutputTokens, 256)
   assert.equal(validationProfile.model?.metadata, undefined)
   assert.equal('effort' in (body ?? {}), false)
+})
+
+test('first-run OpenCode model validation uses the supported total completion cap', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-production-validation-opencode-'))
+  const setup = await loadProductionSetup({
+    workspace: root,
+    effort: 'high',
+    fetch: async (input) => {
+      const url = String(input)
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({ status: 'ok', backends: [{ name: 'opencode', state: 'ready' }] }),
+          { status: 200 },
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          data: [{ id: 'opencode/zai-coding-plan/glm-5.4', backend: 'opencode' }],
+        }),
+        { status: 200 },
+      )
+    },
+  })
+  const selectedProfile = setup.profiles[0]
+  const selectedConnection = setup.connections[0]
+  assert.ok(selectedProfile)
+  assert.ok(selectedConnection)
+  if (!selectedProfile || !selectedConnection) return
+  let body: Record<string, unknown> | undefined
+  const result = await validateProductionSelection(
+    {
+      workspace: root,
+      fetch: async (_input, init) => {
+        body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), {
+          status: 200,
+        })
+      },
+    },
+    {
+      profile: selectedProfile,
+      connection: selectedConnection,
+      profileDigest: selectedProfile.digest,
+      connectionDigest: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+    },
+  )
+
+  assert.equal(result.status, 'verified')
+  assert.equal(body?.model, 'opencode/zai-coding-plan/glm-5.4')
+  assert.equal(body?.max_tokens, 256)
+  const validationProfile = body?.agent_profile as {
+    readonly harness?: unknown
+    readonly model?: {
+      readonly default?: unknown
+      readonly provider?: unknown
+      readonly reasoningEffort?: unknown
+      readonly maxVisibleOutputTokens?: unknown
+      readonly maxReasoningTokens?: unknown
+      readonly maxTotalOutputTokens?: unknown
+      readonly metadata?: Record<string, unknown>
+    }
+  }
+  assert.equal(validationProfile.harness, 'opencode')
+  assert.equal(validationProfile.model?.default, 'zai-coding-plan/glm-5.4')
+  assert.equal(validationProfile.model?.provider, 'zai-coding-plan')
+  assert.equal(validationProfile.model?.reasoningEffort, 'high')
+  assert.equal(validationProfile.model?.maxVisibleOutputTokens, undefined)
+  assert.equal(validationProfile.model?.maxReasoningTokens, undefined)
+  assert.equal(validationProfile.model?.maxTotalOutputTokens, 256)
+  assert.equal(validationProfile.model?.metadata, undefined)
+  assert.equal('effort' in (body ?? {}), false)
+})
+
+test('OpenCode validation still sends a visible ceiling the profile declared', () => {
+  const request = cliBridgeModelValidationRequest(
+    defineAgentProfile({
+      name: 'declared ceiling',
+      harness: 'opencode',
+      model: {
+        default: 'zai-coding-plan/glm-5.4',
+        provider: 'zai-coding-plan',
+        maxVisibleOutputTokens: 256,
+      },
+    }),
+  )
+  assert.equal(request.max_tokens, 256)
+  assert.equal(request.agent_profile.model?.maxVisibleOutputTokens, 256)
+  assert.equal(request.agent_profile.model?.maxTotalOutputTokens, 256)
 })
 
 test('failed controller activation rolls back persisted config and keeps controller and active app aligned', async () => {
