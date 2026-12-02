@@ -7,36 +7,32 @@ Choose local execution to use a coding tool on your machine, or Tangle Sandbox f
 
 ### Start CLI Bridge
 
-Install and sign in to the coding tool you want to use.
-The [CLI Bridge installation guide](https://github.com/drewstone/cli-bridge#install) lists supported systems, tool requirements, and authentication flows.
-You also need [pnpm](https://pnpm.io/installation) to install and run CLI Bridge.
-
-For example, if Codex is already installed and signed in, run this in a separate terminal:
+Install and sign in to the coding tool you want to use, then install Braid and CLI Bridge:
 
 ```bash
-git clone https://github.com/drewstone/cli-bridge.git
-cd cli-bridge
-pnpm install
-BRIDGE_BACKENDS=codex pnpm start
+npm install --global @tangle-network/braid @tangle-network/cli-bridge
 ```
 
-Keep that process running.
-Its default address is `http://127.0.0.1:3344`.
-Choose only backends you have installed and configured; a listed model does not establish available account quota.
+The [CLI Bridge package](https://www.npmjs.com/package/@tangle-network/cli-bridge) lists supported systems, tool requirements, and authentication flows.
 
-If a `cli-bridge` command is on your `PATH` and nothing answers at that address, Braid starts it for you.
-It runs in the background on the loopback address, logs to `cli-bridge/cli-bridge.log` in Braid's data directory, serves Claude Code, Codex, OpenCode and Pi unless `BRIDGE_BACKENDS` is set, and keeps running after Braid exits.
+When nothing answers at the bridge's default address, `http://127.0.0.1:3344`, Braid starts `cli-bridge` for you.
+It runs in the background on the loopback address, logs to `cli-bridge/cli-bridge.log` in Braid's data directory, serves Claude Code, Codex, OpenCode and Pi, and keeps running after Braid exits.
 Braid never starts a second bridge when one answers, and never stops one.
 
+To serve only some agents, or to run the bridge yourself, start it in a separate terminal before Braid:
+
+```bash
+BRIDGE_BACKENDS=codex cli-bridge
+```
+
+Choose only backends you have installed and configured; a listed model does not establish available account quota.
+
 For Pi on Linux, CLI Bridge also requires bubblewrap and its documented `fs-jail` setup.
-Use the bridge's installation guide for those requirements.
+The CLI Bridge package's guide lists those requirements.
 
 ### Open your project
 
-In another terminal:
-
 ```bash
-npm install --global @tangle-network/braid
 cd your-project
 braid
 ```

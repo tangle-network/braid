@@ -17,26 +17,12 @@
 ## Install Braid
 
 ```bash
-npm install --global @tangle-network/braid
+npm install --global @tangle-network/braid @tangle-network/cli-bridge
+cd your-project && braid
 ```
 
 Braid works with the coding agents you have already installed and signed in to: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [Pi](https://github.com/earendil-works/pi) and [OpenCode](https://github.com/anomalyco/opencode).
-[CLI Bridge](https://github.com/drewstone/cli-bridge#install) connects them to Braid.
-Start it in a second terminal and leave it running. It needs [pnpm](https://pnpm.io/installation).
-
-```bash
-git clone https://github.com/drewstone/cli-bridge.git && cd cli-bridge
-pnpm install
-# List only the agents you are signed in to: claude, codex, pi, opencode
-BRIDGE_BACKENDS=claude,codex pnpm start
-```
-
-Then open Braid in your project:
-
-```bash
-cd your-project
-braid
-```
+Braid starts [CLI Bridge](https://www.npmjs.com/package/@tangle-network/cli-bridge) in the background when none is running, and the bridge connects Braid to those agents.
 
 Pick an agent and model, choose **Local CLI Bridge**, apply it, and type a task.
 `/help` searches every command.
