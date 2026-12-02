@@ -73,16 +73,20 @@ test('the question analyst asks Codex for the findings schema', async () => {
       useRegistryChat: false,
     }
     await configured.registry
-      .runExact('run-codex-schema', {
-        traceStore: store,
-        custom: {
-          question: {
-            question: 'What did the assistant reply?',
-            recipe: 'ask',
-            sourceDigest: 'digest',
+      .runExact(
+        'run-codex-schema',
+        {
+          traceStore: store,
+          custom: {
+            question: {
+              question: 'What did the assistant reply?',
+              recipe: 'ask',
+              sourceDigest: 'digest',
+            },
           },
         },
-      }, options)
+        options,
+      )
       .catch(() => undefined)
     const schema = JSON.parse(await readFile(schemaPath, 'utf8')) as { name?: string } | null
     assert.equal(schema?.name, 'trace_analysis_report')
