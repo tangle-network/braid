@@ -5,8 +5,8 @@
  *
  * | Case | Expected |
  * |---|---|
- * | 12 tasks rise 0 to 12, one family goes 3/3 to 1/3 | promotable: the paired decision, no family-fall refusal |
- * | the same rise, one family goes 3/3 to 2/3 | promotable: the paired decision |
+ * | 12 tasks rise 0 to 12, one family goes 3/3 to 1/3 | promotable |
+ * | the same rise, one family goes 3/3 to 2/3 | promotable |
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
