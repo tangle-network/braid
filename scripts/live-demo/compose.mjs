@@ -199,7 +199,7 @@ async function renderWindow(cast, strip, work, palette, fonts) {
       '-i',
       mask,
       '-filter_complex',
-      `[1:v]fps=30,crop=iw:min(ih\\,${BAR}),pad=${ww}:${BAR}:${PAD}:(${BAR}-ih)/2:color=0x${palette.card},format=rgba[s];[2:v]fps=30,pad=${ww}:${th + 2 * PAD}:${PAD}:${PAD}:color=0x${palette.canvas},format=rgba[t];[s][t]vstack=inputs=2[w];[3:v]format=gray[m];[w][m]alphamerge[wr];[0:v]loop=loop=-1:size=1:start=0,format=rgba[f];[f][wr]overlay=${MARGIN}:${MARGIN}:shortest=1:format=auto,format=rgba`,
+      `[1:v]fps=30,crop=iw:min(ih\\,${BAR}),pad=${ww}:${BAR}:${PAD}:(${BAR}-ih)/2:color=0x${palette.card},format=rgba[s];[2:v]fps=30,pad=${ww}:${wh - BAR}:${PAD}:${PAD}:color=0x${palette.canvas},format=rgba[t];[s][t]vstack=inputs=2[w];[3:v]format=gray[m];[w][m]alphamerge[wr];[0:v]loop=loop=-1:size=1:start=0,format=rgba[f];[f][wr]overlay=${MARGIN}:${MARGIN}:shortest=1:format=auto,format=rgba`,
       '-c:v',
       'png',
       '-pix_fmt',
@@ -308,7 +308,9 @@ export async function compose(heroDirectory, { assets }) {
         webm,
       ])
       const still = join(assets, 'braid-review.png')
-      const stillAt = (entry.markers['still:review'] ?? entry.duration - 6) + 1.5
+      const reviewAt = entry.markers['still:review']
+      if (reviewAt === undefined) throw new Error('The hero has no still:review marker')
+      const stillAt = reviewAt + 1.5
       await ffmpeg([
         '-ss',
         String(stillAt),

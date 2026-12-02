@@ -232,6 +232,11 @@ export async function recordHero(options) {
     await writeFile(join(output, 'braid-hero.json'), `${JSON.stringify(result, null, 2)}\n`)
     return result
   } finally {
+    if (result === undefined && terminal !== undefined && rehearsal) {
+      // A failed rehearsal keeps what it recorded, for diagnosis; it is never media.
+      await mkdir(output, { recursive: true })
+      await writeFile(join(output, 'raw-partial.cast'), rawCast(terminal))
+    }
     await terminal?.dispose().catch(() => undefined)
     for (const [name, value] of Object.entries(previousEnvironment)) {
       if (value === undefined) delete process.env[name]
@@ -495,7 +500,7 @@ async function verifyWorkspace(workspace, testSha256, expectedTests) {
 async function npmTest(workspace) {
   let stdout = ''
   try {
-    stdout = (await run('npm', ['test', '--silent'], { cwd: workspace, timeout: 60_000 })).stdout
+    stdout = (await run('npm', ['test', '--silent', '--', '--test-reporter=tap'], { cwd: workspace, timeout: 60_000 })).stdout
   } catch (error) {
     stdout = `${error.stdout ?? ''}`
   }

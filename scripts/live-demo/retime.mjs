@@ -113,10 +113,13 @@ function castText(width, height, events) {
   ].join('\n')
 }
 
+// agg drops an empty event, so the end hold is an attribute reset that draws nothing.
+const HOLD_EVENT = '\u001b[0m'
+
 function mainCast(width, height, window) {
   return castText(width, height, [
     ...window.output.map(({ at, data }) => [at, 'o', data]),
-    [window.finalAt, 'o', ''],
+    [window.finalAt, 'o', HOLD_EVENT],
   ])
 }
 
@@ -131,7 +134,7 @@ function stripCast(width, window, palette) {
     shown = label
     events.push([at, 'o', line(label)])
   }
-  events.push([window.finalAt, 'o', ''])
+  events.push([window.finalAt, 'o', HOLD_EVENT])
   return castText(width, 1, events)
 }
 
