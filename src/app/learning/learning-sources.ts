@@ -7,6 +7,11 @@ import type {
   SkillSessionSource,
   SkillUsageReport,
 } from '@tangle-network/agent-eval/analyst'
+import {
+  type SessionChanges,
+  indexChangeOutcomes,
+  joinInvocationToChanges,
+} from '@tangle-network/agent-eval/procedure-registry/change-outcome'
 import type { BraidState } from '../../domain/state.js'
 import { AppError } from '../errors.js'
 import type {
@@ -159,33 +164,35 @@ export function sessionIndex(sessions: readonly SkillSessionRecord[]): SessionIn
   )
 }
 
+/** Parent key and change refs, in the shape the change join reads. */
+function recordedChanges(record: SkillSessionRecord): SessionChanges {
+  const parent =
+    record.parentSessionId === null ? null : sessionKey(record.harness, record.parentSessionId)
+  return {
+    parentSessionId: parent,
+    refs: record.changes?.map((change) => change.ref),
+  }
+}
+
 /**
- * What a session came to, as Eval's procedure registry joins an invocation to
- * changes: the changes of the session and of every session that spawned it,
- * since a subagent's work ships in its parent's change. `changes` is undefined
- * when the reader could not tell, so a chain where no session could tell is
- * unknown, never none.
+ * What a session came to. `joinInvocationToChanges` walks this session and every
+ * session that spawned it, since a subagent's work ships in its parent's change.
+ * No outcome is supplied: merged, a first-try gate, and a hotfix stay unknown.
+ * The join's hotfix window is seven days. A chain where no session recorded
+ * changes is unknown, never none.
  */
 export function changeState(
   session: SkillSessionRecord,
   index: SessionIndex,
 ): 'changed' | 'none' | 'unknown' {
-  let recorded = false
-  const visited = new Set<string>()
-  for (
-    let current: SkillSessionRecord | undefined = session;
-    current !== undefined && !visited.has(sessionKey(current.harness, current.sessionId));
-    current =
-      current.parentSessionId === null
-        ? undefined
-        : index.get(sessionKey(current.harness, current.parentSessionId))
-  ) {
-    visited.add(sessionKey(current.harness, current.sessionId))
-    if (current.changes === undefined) continue
-    if (current.changes.length > 0) return 'changed'
-    recorded = true
-  }
-  return recorded ? 'none' : 'unknown'
+  const sessions = new Map<string, SessionChanges>()
+  for (const [key, record] of index) sessions.set(key, recordedChanges(record))
+  const key = sessionKey(session.harness, session.sessionId)
+  sessions.set(key, recordedChanges(session))
+  const joined = joinInvocationToChanges(key, sessions, indexChangeOutcomes([]))
+  if (joined.status === 'joined') return 'changed'
+  if (joined.status === 'none') return 'none'
+  return 'unknown'
 }
 
 export function countChanges(
