@@ -96,7 +96,7 @@ test('large analysis source ranges retain valid event IDs through encrypted comm
       {
         id: 'unsupported-recorded-finding',
         text: 'The retained claim has no supported source.',
-        supported: false,
+        quoted: false,
         supportError: 'Citation references missing Runtime span source/missing',
         citations: [],
       },

@@ -447,7 +447,7 @@ export class TerminalSurfaceOverlays {
       return
     }
     const findings = (selected.analysisReview?.findings ?? []).filter(
-      (finding) => finding.supported,
+      (finding) => finding.quoted,
     )
     if (findings.length === 0) {
       this.openUnavailable(

@@ -48,7 +48,7 @@ function selectedFindings(
   return ids.map((id) => {
     const finding = findings.find((candidate) => candidate.id === id)
     if (finding === undefined) throw new Error(`Analysis finding ${id} is not present`)
-    if (!finding.supported) throw new Error(`Analysis finding ${id} has no supported citations`)
+    if (!finding.quoted) throw new Error(`Analysis finding ${id} is not quoted`)
     for (const citation of finding.citations) validateAnalysisCitation(evidence, citation)
     return { id: finding.id, text: finding.text, citations: finding.citations }
   })

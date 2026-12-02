@@ -56,7 +56,7 @@ function safeFinding(finding: AnalysisFinding): Readonly<Record<string, unknown>
       : { metadata: redactStructuredValue(finding.metadata) }),
     ...(finding.severity === undefined ? {} : { severity: finding.severity }),
     ...(finding.confidence === undefined ? {} : { confidence: finding.confidence }),
-    supported: finding.supported,
+    quoted: finding.quoted,
     ...(finding.supportError === undefined ? {} : { supportError: safe(finding.supportError) }),
     citations: finding.citations.map((citation) => ({
       id: citation.id,

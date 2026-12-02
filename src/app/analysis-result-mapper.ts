@@ -217,7 +217,7 @@ function unsupportedFinding(finding: AnalystFinding, error: unknown): AnalysisFi
     ...(finding.severity === undefined ? {} : { severity: finding.severity }),
     ...(finding.confidence === undefined ? {} : { confidence: finding.confidence }),
     citations: [],
-    supported: false,
+    quoted: false,
     supportError: error instanceof Error ? error.message : String(error),
   }
 }
@@ -225,23 +225,26 @@ function unsupportedFinding(finding: AnalystFinding, error: unknown): AnalysisFi
 async function mapFindings(
   evidence: FrozenAnalysisEvidence,
   findings: readonly AnalystFinding[],
-): Promise<{ readonly findings: readonly AnalysisFinding[]; readonly supported: boolean }> {
+): Promise<{ readonly findings: readonly AnalysisFinding[]; readonly quoted: boolean }> {
   const { buildAnalysisTraceStore } = await import('../adapters/analysis/trace-store.js')
   const trace = buildAnalysisTraceStore(evidence)
-  let supported = true
+  let quoted = true
   const mapped = findings.map((finding) => {
     try {
       const result = mapAnalystFinding(evidence, trace, finding)
-      if (!result.supported) supported = false
-      return result.supported
+      if (!result.quoted) quoted = false
+      return result.quoted
         ? result
-        : { ...result, supportError: 'Finding did not include a complete supported citation set.' }
+        : {
+            ...result,
+            supportError: 'Finding did not include a quote for every evidence reference.',
+          }
     } catch (error) {
-      supported = false
+      quoted = false
       return unsupportedFinding(finding, error)
     }
   })
-  return { findings: mapped, supported }
+  return { findings: mapped, quoted }
 }
 
 export async function completedAnalysisRecord(input: {
@@ -262,8 +265,8 @@ export async function completedAnalysisRecord(input: {
     ...initialAnalysisChecks(input.evidence),
     {
       id: 'citation-support',
-      status: mapped.supported ? 'passed' : 'failed',
-      ...(mapped.supported
+      status: mapped.quoted ? 'passed' : 'failed',
+      ...(mapped.quoted
         ? {}
         : { detail: 'One or more findings failed frozen-source citation checks.' }),
     },

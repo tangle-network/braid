@@ -573,7 +573,7 @@ test('conversation import retains event-only analysis citations as historical ev
         id: 'finding-message-citation',
         text: 'The imported message supports this finding',
         citations: [{ id: 'citation-message', messageId: sourceMessageId }],
-        supported: true,
+        quoted: true,
       },
     ],
     createdAt: document.exportedAt,
@@ -589,9 +589,9 @@ test('conversation import retains event-only analysis citations as historical ev
     .state()
     .analyses.find((candidate) => candidate.source.conversationId === result.conversationId)
 
-  assert.equal(analysis?.findings[0]?.supported, false)
+  assert.equal(analysis?.findings[0]?.quoted, false)
   assert.equal(analysis?.findings[0]?.citations[0]?.eventId !== undefined, true)
-  assert.equal(analysis?.findings[1]?.supported, true)
+  assert.equal(analysis?.findings[1]?.quoted, true)
   assert.equal(analysis?.findings[1]?.citations[0]?.messageId !== undefined, true)
 })
 

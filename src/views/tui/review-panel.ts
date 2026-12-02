@@ -171,7 +171,7 @@ export class ReviewPanel extends Container implements Focusable {
       return lines
     }
     const findings = review?.findings ?? []
-    const cited = findings.filter((finding) => finding.supported).length
+    const cited = findings.filter((finding) => finding.quoted).length
     const count =
       findings.length === 0
         ? 'no findings'
@@ -191,7 +191,7 @@ export class ReviewPanel extends Container implements Focusable {
     for (const [index, finding] of findings.entries()) {
       const marks = [
         ...(finding.severity === undefined ? [] : [finding.severity]),
-        ...(finding.supported ? [] : ['not quoted']),
+        ...(finding.quoted ? [] : ['not quoted']),
       ]
       const number = `${index + 1}. `
       const body = `${this.#theme.text(finding.title)}${
@@ -246,7 +246,7 @@ export class ReviewPanel extends Container implements Focusable {
       return item === undefined ? 'esc close' : 'x stop review · esc close'
     const keys = [
       ...(scrolls ? ['↑↓ scroll'] : []),
-      ...((review?.findings ?? []).some((finding) => finding.supported) && !this.#receipt
+      ...((review?.findings ?? []).some((finding) => finding.quoted) && !this.#receipt
         ? ['p send to chat']
         : []),
       this.#receipt ? 'i summary' : 'i receipt',

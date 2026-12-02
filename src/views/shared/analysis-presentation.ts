@@ -58,8 +58,8 @@ export function analysisViewForRecord(record: AnalysisRecord): AnalysisView {
     citations,
     citationSupport: {
       status: citationCheck?.status ?? 'unavailable',
-      supportedFindings: record.findings.filter(
-        (finding) => finding.supported && finding.citations.length > 0,
+      quotedFindings: record.findings.filter(
+        (finding) => finding.quoted && finding.citations.length > 0,
       ).length,
     },
     execution: analysisExecutionView(record),
