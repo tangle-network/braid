@@ -666,7 +666,8 @@ function graphTitleFor(state: BraidState, node: GraphQueryResult['nodes'][number
       return text ?? (generic ? 'turn' : node.title)
     }
     case 'run': {
-      if (!generic) return node.title
+      // An execution observation records a run node titled only "Run".
+      if (!generic && node.title.trim().toLocaleLowerCase() !== 'run') return node.title
       const run = state.runs.find((candidate) => String(candidate.id) === node.id)
       const runner = run?.receipt.requested.runner ?? run?.receipt.provider
       return runner === undefined ? 'run' : `${runnerDisplayName(sanitizeTerminalText(runner))} run`
