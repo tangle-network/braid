@@ -10,7 +10,7 @@ import type {
   ForkPlanInput,
 } from '../../app/conversation-types.js'
 import { AppError } from '../../app/errors.js'
-import { TOOL_TEXT_REASON } from '../../app/conversation-context.js'
+import { toolTextPartCount } from '../../app/conversation-context.js'
 import { MAX_TOOL_EXCERPT_BYTES } from '../../app/portable-tool-text.js'
 import type { BraidState } from '../../domain/state.js'
 import type { BraidIntent, UiDispatchResult } from '../../views/shared/intents.js'
@@ -518,15 +518,15 @@ function forkPreview(
 
 /** Summarize the exact canonical plan the destination profile receives. */
 function copiedContextSummary(plan: ForkPlan): string {
-  const messages = plan.portableContextPlan?.messages
-  if (messages === undefined) return 'unavailable'
+  const portable = plan.portableContextPlan
+  if (portable === undefined) return 'unavailable'
+  const messages = portable.messages
   const included = messages.filter((message) => message.action === 'include')
   const parts = included.flatMap((message) => message.parts)
   const omitted =
     messages.length - included.length + parts.filter((part) => part.action === 'omit').length
-  const transforms = parts.filter((part) => part.action === 'transform')
-  const tools = transforms.filter((part) => part.reason === TOOL_TEXT_REASON).length
-  const transformed = transforms.length - tools
+  const tools = toolTextPartCount(portable)
+  const transformed = parts.filter((part) => part.action === 'transform').length - tools
   return [
     `${included.length} ${included.length === 1 ? 'message' : 'messages'}`,
     ...(tools === 0

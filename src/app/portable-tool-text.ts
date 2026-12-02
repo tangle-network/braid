@@ -56,9 +56,7 @@ function resultLine(part: RuntimeMessagePart): string {
   const output = [part.error, resultText(part.result)]
     .filter((value): value is string => value !== undefined && value.trim() !== '')
     .join('\n')
-  return output === ''
-    ? `Tool result (${outcome})`
-    : `Tool result (${outcome}): ${excerpt(output)}`
+  return output === '' ? `Tool result (${outcome})` : `Tool result (${outcome}): ${excerpt(output)}`
 }
 
 function changeLines(input: unknown): string[] {
@@ -88,7 +86,10 @@ function resultText(result: unknown): string | undefined {
     const output = stringField(fields, 'stdout', 'output', 'content', 'text', 'result', 'message')
     const stderr = stringField(fields, 'stderr')
     if (output !== undefined || stderr !== undefined)
-      return [output, stderr === undefined || stderr.trim() === '' ? undefined : `stderr: ${stderr}`]
+      return [
+        output,
+        stderr === undefined || stderr.trim() === '' ? undefined : `stderr: ${stderr}`,
+      ]
         .filter((value): value is string => value !== undefined)
         .join('\n')
   }

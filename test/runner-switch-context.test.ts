@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
+import { dispatchConversationHeadlessCommand } from '../src/adapters/tui/ui-conversation-dispatch.js'
 import type { BraidApplication } from '../src/app/application.js'
 import { createBraidApplication } from '../src/app/composition.js'
 import { canonicalDigest } from '../src/domain/canonical.js'
@@ -8,6 +9,7 @@ import type { ConnectionRecord } from '../src/domain/entities.js'
 import { createConnectionId, createOperationId } from '../src/domain/ids.js'
 import type { BraidRuntimeEvent } from '../src/domain/runtime-events.js'
 import type { ExecuteTurnInput, ExecutionPort } from '../src/ports/execution.js'
+import type { BraidViewModel } from '../src/views/shared/models.js'
 import { contextTransferBridge } from './support/context-transfer-bridge.js'
 
 const AT = '2026-12-02T00:00:00.000Z'
@@ -231,15 +233,16 @@ test('a switch that would drop part of the conversation is refused with the plai
 
 /** A coding turn: tests pass, an edit, then a failing check with long output. */
 async function* codingTurn(input: ExecuteTurnInput) {
-  const call = (id: string, toolName: string, args: Record<string, unknown>, result: unknown) => [
-    { type: 'tool_call', toolName, toolCallId: `${input.runId}-${id}`, args },
-    {
-      type: 'tool_result',
-      toolName,
-      toolCallId: `${input.runId}-${id}`,
-      result,
-    },
-  ] as BraidRuntimeEvent[]
+  const call = (id: string, toolName: string, args: Record<string, unknown>, result: unknown) =>
+    [
+      { type: 'tool_call', toolName, toolCallId: `${input.runId}-${id}`, args },
+      {
+        type: 'tool_result',
+        toolName,
+        toolCallId: `${input.runId}-${id}`,
+        result,
+      },
+    ] as BraidRuntimeEvent[]
   yield* call('test', 'Bash', { command: 'npm test' }, { stdout: '6 passing', exitCode: 0 })
   yield* call(
     'edit',
@@ -284,20 +287,43 @@ test('a switched agent receives each tool call with its target, change and outco
     assert.equal(bridge.transfers.length, 1)
     const texts = (bridge.turns[1]?.imported ?? []).map((message) => message.text).join('\n')
     assert.match(texts, /Tool request: Bash npm test\nTool result \(exit 0\): 6 passing/u)
-    assert.match(texts, /Tool request: Edit src\/slugify\.js\nRemoved: return text\.toLowerCase\(\)/u)
+    assert.match(
+      texts,
+      /Tool request: Edit src\/slugify\.js\nRemoved: return text\.toLowerCase\(\)/u,
+    )
     assert.match(texts, /Added: return text\.normalize\('NFD'\)/u)
     assert.match(texts, /Tool result \(completed\): The file was updated\./u)
-    assert.match(texts, /Tool request: Bash npm run lint\nTool result \(failed, exit 1\): LINT_START x+… \[truncated; \d+ bytes in all\]/u)
+    assert.match(
+      texts,
+      /Tool request: Bash npm run lint\nTool result \(failed, exit 1\): LINT_START x+… \[truncated; \d+ bytes in all\]/u,
+    )
     // Each excerpt stays within its 2 KiB cap.
     const lint = texts.slice(texts.indexOf('Tool request: Bash npm run lint'))
     assert.ok(Buffer.byteLength(lint.split('\n').slice(0, 2).join('\n'), 'utf8') < 2_300, lint)
     assert.match(texts, /Accents are stripped; lint still fails\./u)
-    // The plan names why the tool parts changed, which /fork --runner's preview counts.
-    const reasons = (bridge.transfers[0]?.plan.messages ?? []).flatMap((message) =>
-      message.parts.filter((part) => part.action === 'transform').map((part) => part.reason),
+    // /fork --runner's preview says the tool calls travel as cut text.
+    let preview: BraidViewModel['forkPreview']
+    const planned = await dispatchConversationHeadlessCommand(
+      {
+        type: 'headless-command',
+        command: 'plan_fork',
+        operationId: 'operation-preview-fork',
+        params: { runner: 'codex' },
+      },
+      {
+        app,
+        view: () => ({}) as never,
+        setNotice: () => undefined,
+        setForkPreview: (value) => {
+          preview = value
+        },
+      },
     )
-    assert.equal(reasons.length, 3)
-    for (const reason of reasons) assert.match(reason ?? '', /^Tool call and result carried as text/u)
+    assert.equal(planned.kind, 'accepted', JSON.stringify(planned))
+    assert.match(
+      preview?.fields.find((field) => field.label === 'copied context')?.destination ?? '',
+      /3 tool calls as text \(output cut to 2 KiB\)/u,
+    )
   } finally {
     await app.close()
   }

@@ -610,6 +610,19 @@ export const TOOL_TEXT_REASON =
   `(output excerpts up to ${MAX_TOOL_EXCERPT_BYTES / 1024} KiB each, ` +
   `${MAX_TOOL_TEXT_TOTAL_BYTES / 1024} KiB in all)`
 
+/** How many tool calls a plan carries as text, judged from the source parts themselves. */
+export function toolTextPartCount(plan: CanonicalPortableContextPlan): number {
+  const sources = new Map(plan.source.messages.map((message) => [message.id, message.parts]))
+  return plan.messages
+    .flatMap((message) =>
+      message.parts.map((part) => ({ part, source: sources.get(message.messageId) })),
+    )
+    .filter(
+      ({ part, source }) =>
+        part.action === 'transform' && isToolSourcePart(source?.[part.partIndex]),
+    ).length
+}
+
 function isToolSourcePart(value: unknown): boolean {
   const type =
     typeof value === 'object' && value !== null
