@@ -197,11 +197,12 @@ export class ReviewPanel extends Container implements Focusable {
       const body = `${this.#theme.text(finding.title)}${
         marks.length === 0 ? '' : this.#theme.warning(` · ${marks.join(' · ')}`)
       }${finding.sent ? this.#theme.success(' · sent') : ''}`
-      lines.push(...this.#hanging(`${this.#theme.accent(number)}${body}`, width, number.length))
+      lines.push(...this.#hanging(this.#theme.accent(number), body, width, number.length))
       if (finding.citation !== undefined)
         lines.push(
           ...this.#hanging(
-            `${' '.repeat(number.length)}${this.#theme.muted(`↳ ${finding.citation}`)}`,
+            `${' '.repeat(number.length)}${this.#theme.muted('↳ ')}`,
+            this.#theme.muted(finding.citation),
             width,
             number.length + 2,
           ),
@@ -272,13 +273,13 @@ export class ReviewPanel extends Container implements Focusable {
   }
 
   /** Wraps a numbered line so continuation rows align under its text. */
-  #hanging(value: string, width: number, indent: number): string[] {
-    const lineWidth = Math.max(1, width - 1)
-    const [first = '', ...rest] = wrapTextWithAnsi(value, lineWidth)
-    const continuation = rest.flatMap((line) =>
-      wrapTextWithAnsi(`${' '.repeat(indent)}${line.trimStart()}`, lineWidth),
+  /** `prefix` is `indent` columns wide; the body wraps once beside it and every row keeps that indent. */
+  #hanging(prefix: string, body: string, width: number, indent: number): string[] {
+    const bodyWidth = Math.max(1, width - 1 - indent)
+    const hang = ' '.repeat(indent)
+    return wrapTextWithAnsi(body, bodyWidth).map((line, index) =>
+      this.#line(`${index === 0 ? prefix : hang}${line}`, width),
     )
-    return [first, ...continuation].map((line) => this.#line(line, width))
   }
 
   #line(value: string, width: number): string {

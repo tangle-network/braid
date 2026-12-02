@@ -99,21 +99,24 @@ export class BraidTerminalApp {
     const autocomplete = new GuardedAutocompleteProvider(
       new DynamicAutocompleteProvider({
         commands: () =>
-          commandItems({
-            ...this.#controller.view().capabilities,
-            ...(options.nativeInteractive === undefined
-              ? {}
-              : {
-                  'run.interactive': {
-                    ...options.nativeInteractive.availability('start'),
-                    source: 'runtime' as const,
-                  },
-                  'run.attach': {
-                    ...options.nativeInteractive.availability('attach'),
-                    source: 'runtime' as const,
-                  },
-                }),
-          }).map((item) => ({
+          commandItems(
+            {
+              ...this.#controller.view().capabilities,
+              ...(options.nativeInteractive === undefined
+                ? {}
+                : {
+                    'run.interactive': {
+                      ...options.nativeInteractive.availability('start'),
+                      source: 'runtime' as const,
+                    },
+                    'run.attach': {
+                      ...options.nativeInteractive.availability('attach'),
+                      source: 'runtime' as const,
+                    },
+                  }),
+            },
+            { availableOnly: true },
+          ).map((item) => ({
             name: item.value,
             description: item.description ?? '',
           })),
