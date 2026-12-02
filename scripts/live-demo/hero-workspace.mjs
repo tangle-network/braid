@@ -29,7 +29,7 @@ export function heroProfile(runner, model, maxTotalOutputTokens) {
       instructions: Object.freeze([
         'Read the code before changing it.',
         'Make the smallest complete change.',
-        'Run the tests and report the result in one or two sentences.',
+        'Run the tests with npm test and report the result in one or two sentences.',
       ]),
     }),
   })
