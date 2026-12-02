@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -49,7 +49,10 @@ async function endorse(root, { checkout, key, commit: endorsed }) {
     '',
   ].join('\n')
   await writeFile(join(endorsement, 'statement.txt'), statement)
-  execFileSync('cp', [join(checkout, 'release/endorsement-public-key.pem'), endorsement])
+  await copyFile(
+    join(checkout, 'release/endorsement-public-key.pem'),
+    join(endorsement, 'public-key.pem'),
+  )
   execFileSync('openssl', [
     'pkeyutl',
     '-sign',
