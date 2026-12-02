@@ -53,7 +53,11 @@ async function dispatchSend(app: BraidApplication, operationId: string, text: st
     operationId,
     text,
   })
-  if (result.kind === 'accepted') await app.waitForIdle()
+  // The run's completion settles its durable effect, which a repeated send replays.
+  if (result.kind === 'accepted') {
+    await result.completion
+    await app.waitForIdle()
+  }
   return result
 }
 
