@@ -82,7 +82,11 @@ async function discoverLocalBridge(
       return discoverBridge(options, endpoint)
     case 'missing':
       return {
-        health: { ...first.health, message: 'No CLI Bridge is installed or running' },
+        health: {
+          status: 'unreachable',
+          checkedAt: new Date().toISOString(),
+          message: 'No CLI Bridge is installed or running',
+        },
         models: [],
         diagnostics: [launch.notice],
       }
