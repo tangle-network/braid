@@ -859,12 +859,12 @@ test('/learn opens right after first-run setup applies, without a restart', {
     await waitFor(() => screen().includes('/learn'))
     child.write('\r')
     await waitFor(
-      () => screen().includes('Learning ›') || screen().includes('LEARNING_UNAVAILABLE'),
+      () => screen().includes('held-out tasks') || screen().includes('LEARNING_UNAVAILABLE'),
     )
     assert.ok(!screen().includes('LEARNING_UNAVAILABLE'), screen())
     assert.match(screen(), /0 held-out tasks · 0 candidates/)
     child.write('\u001b')
-    await waitFor(() => !screen().includes('Learning ›'))
+    await waitFor(() => !screen().includes('held-out tasks'))
     child.write('\u0003')
     await waitFor(() => screen().toLowerCase().includes('ctrl+c again to quit'))
     child.write('\u0003')
