@@ -242,6 +242,10 @@ The destination profile is the selected `AgentProfile`, or the profile named by 
 
 The graph links source and destination runs with `handed_off` and displays both runner and profile digests.
 
+Each tool call travels as text the destination agent can use: `Tool request: Bash npm test` or `Tool request: Edit src/slugify.js` (the target from the same label the transcript shows), the edit's removed and added text or written content, then `Tool result (exit 0): …`, `Tool result (failed, exit 1): …`, or `Tool result: none recorded`.
+Every excerpt is redacted and cut to 2 KiB with a `[truncated; N bytes in all]` mark; one plan carries at most 256 KiB of tool text, newest turns first, and an older tool past that limit keeps only its request line.
+The `/fork --runner` preview counts these as `N tool calls as text (output cut to 2 KiB)` under `copied context`.
+
 Native hidden state, process memory, cached tool state, runner-specific todos, and opaque tool identifiers do not transfer unless represented by a canonical portable artifact.
 
 The interface says `new session with copied context`, never `resumed`, for this operation.

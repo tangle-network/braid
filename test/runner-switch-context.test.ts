@@ -148,6 +148,11 @@ test('a runner and model switch carries the conversation into the new agent befo
     )
     assert.deepEqual([...changed].sort(), ['omit', 'transform'])
     assert.doesNotMatch(JSON.stringify(imported), /PRIVATE_THINKING/u)
+    // The tool call travels as text the new agent can use: what ran and what it returned.
+    assert.match(
+      JSON.stringify(imported),
+      /Tool request: Bash echo heron\\nTool result \(completed\): heron/u,
+    )
 
     // The run, the operation and the graph record the transfer.
     const run = app.state().runs.at(-1)
@@ -219,6 +224,80 @@ test('a switch that would drop part of the conversation is refused with the plai
     assert.equal(bridge.transfers.length, 0)
     assert.equal(app.state().runs.length, runs)
     assert.equal(bridge.turns.length, 1)
+  } finally {
+    await app.close()
+  }
+})
+
+/** A coding turn: tests pass, an edit, then a failing check with long output. */
+async function* codingTurn(input: ExecuteTurnInput) {
+  const call = (id: string, toolName: string, args: Record<string, unknown>, result: unknown) => [
+    { type: 'tool_call', toolName, toolCallId: `${input.runId}-${id}`, args },
+    {
+      type: 'tool_result',
+      toolName,
+      toolCallId: `${input.runId}-${id}`,
+      result,
+    },
+  ] as BraidRuntimeEvent[]
+  yield* call('test', 'Bash', { command: 'npm test' }, { stdout: '6 passing', exitCode: 0 })
+  yield* call(
+    'edit',
+    'Edit',
+    {
+      file_path: '/workspace/src/slugify.js',
+      old_string: 'return text.toLowerCase()',
+      new_string: "return text.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase()",
+    },
+    'The file was updated.',
+  )
+  yield* call(
+    'lint',
+    'Bash',
+    { command: 'npm run lint' },
+    { stdout: `LINT_START ${'x'.repeat(5_000)}`, exitCode: 1 },
+  )
+  yield { type: 'text_delta', text: 'Accents are stripped; lint still fails.' } as BraidRuntimeEvent
+  yield {
+    type: 'final',
+    task: { id: input.runId, intent: input.text },
+    status: 'completed',
+    reason: 'completed',
+    text: 'Accents are stripped; lint still fails.',
+    timestamp: AT,
+  } as BraidRuntimeEvent
+}
+
+test('a switched agent receives each tool call with its target, change and outcome', async () => {
+  const bridge = contextTransferBridge((input) =>
+    input.profile.harness === 'claude-code' ? codingTurn(input) : undefined,
+  )
+  const app = await bridgeApp(bridge.execution)
+  try {
+    await dispatchSend(app, 'operation-fix', 'strip accents in slugify')
+    await app.conversations.branches.setRunOverrides({
+      operationId: 'operation-runner-opencode',
+      ...OPENCODE,
+    })
+    const switched = await dispatchSend(app, 'operation-continue', 'now fix the lint error')
+    assert.equal(switched.kind, 'accepted', JSON.stringify(switched))
+    assert.equal(bridge.transfers.length, 1)
+    const texts = (bridge.turns[1]?.imported ?? []).map((message) => message.text).join('\n')
+    assert.match(texts, /Tool request: Bash npm test\nTool result \(exit 0\): 6 passing/u)
+    assert.match(texts, /Tool request: Edit src\/slugify\.js\nRemoved: return text\.toLowerCase\(\)/u)
+    assert.match(texts, /Added: return text\.normalize\('NFD'\)/u)
+    assert.match(texts, /Tool result \(completed\): The file was updated\./u)
+    assert.match(texts, /Tool request: Bash npm run lint\nTool result \(failed, exit 1\): LINT_START x+… \[truncated; \d+ bytes in all\]/u)
+    // Each excerpt stays within its 2 KiB cap.
+    const lint = texts.slice(texts.indexOf('Tool request: Bash npm run lint'))
+    assert.ok(Buffer.byteLength(lint.split('\n').slice(0, 2).join('\n'), 'utf8') < 2_300, lint)
+    assert.match(texts, /Accents are stripped; lint still fails\./u)
+    // The plan names why the tool parts changed, which /fork --runner's preview counts.
+    const reasons = (bridge.transfers[0]?.plan.messages ?? []).flatMap((message) =>
+      message.parts.filter((part) => part.action === 'transform').map((part) => part.reason),
+    )
+    assert.equal(reasons.length, 3)
+    for (const reason of reasons) assert.match(reason ?? '', /^Tool call and result carried as text/u)
   } finally {
     await app.close()
   }
