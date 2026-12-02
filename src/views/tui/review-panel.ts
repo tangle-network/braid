@@ -174,7 +174,7 @@ export class ReviewPanel extends Container implements Focusable {
       findings.length === 0
         ? 'no findings'
         : `${findings.length} finding${findings.length === 1 ? '' : 's'}, ${
-            cited === findings.length ? 'all cited' : `${cited} cited`
+            cited === findings.length ? 'all quoted' : `${cited} quoted`
           }`
     lines.push(...this.#wrap(this.#theme.muted(`${route} · ${count}`), width))
     if (review?.sourceIncomplete !== undefined)
@@ -189,7 +189,7 @@ export class ReviewPanel extends Container implements Focusable {
     for (const [index, finding] of findings.entries()) {
       const marks = [
         ...(finding.severity === undefined ? [] : [finding.severity]),
-        ...(finding.supported ? [] : ['unsupported']),
+        ...(finding.supported ? [] : ['not quoted']),
       ]
       const number = `${index + 1}. `
       const body = `${this.#theme.text(finding.title)}${

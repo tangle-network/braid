@@ -18,7 +18,7 @@ function analysisDefinition(columns, normalized) {
       terminal.input('/ask What did this run prove, and what is still untested?')
       terminal.input('\r')
       await terminal.waitFor(
-        () => normalized(terminal.screen()).includes('findings, all cited'),
+        () => normalized(terminal.screen()).includes('findings, all quoted'),
         'review summary',
       )
       assertPresentableFrame(terminal.screen())
@@ -33,7 +33,7 @@ function analysisDefinition(columns, normalized) {
       )
       terminal.input('i')
       await terminal.waitFor(
-        () => normalized(terminal.screen()).includes('findings, all cited'),
+        () => normalized(terminal.screen()).includes('findings, all quoted'),
         'review summary again',
       )
       assertPresentableFrame(terminal.screen())

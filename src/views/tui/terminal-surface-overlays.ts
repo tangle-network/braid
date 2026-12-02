@@ -452,7 +452,7 @@ export class TerminalSurfaceOverlays {
     if (findings.length === 0) {
       this.openUnavailable(
         'send unavailable',
-        'This review has no cited finding that can be sent to the conversation',
+        'This review has no quoted finding that can be sent to the conversation',
       )
       return
     }
@@ -461,7 +461,7 @@ export class TerminalSurfaceOverlays {
       items: findings.map((finding) => ({
         value: finding.id,
         label: finding.title,
-        description: finding.sent ? 'sent' : (finding.citation ?? 'cited'),
+        description: finding.sent ? 'sent' : (finding.citation ?? 'quoted'),
       })),
       theme: this.#options.theme,
       footer: 'enter send · esc cancel',

@@ -163,7 +163,7 @@ test('the review screen leads with cited findings, sends one, and shows it in th
     terminal.sendInput('\r')
     await waitUntil(() => app.state().analyses.some((a) => a.status === 'completed'), 'the review')
     await terminal.waitForRender()
-    await waitUntil(() => /2 findings, all cited/u.test(screen()), 'the review summary')
+    await waitUntil(() => /2 findings, all quoted/u.test(screen()), 'the review summary')
 
     const review = screen()
     assert.match(review, /Review · What did this run prove\?/u)
