@@ -33,6 +33,8 @@ const run = promisify(execFile)
 const TYPE_DELAY_MS = 40
 const TURN_LIMIT_MS = 240_000
 const HERO_TOOL_CALL_LIMIT = 6
+// A switching send transfers the conversation before its run exists.
+const SWITCH_START_TIMEOUT_MS = 90_000
 const UNTESTED =
   /\buntested\b|\bnot (?:yet )?(?:tested|covered)\b|\bno tests?\b|\bnothing tests\b/iu
 export const CLIP_NAMES = Object.freeze(['switch', 'fork'])
@@ -66,6 +68,11 @@ export async function recordHero(options) {
   // The switch clip hands the conversation to the other headline agent.
   const switchTo = options.switchTo ?? SWITCH_TARGETS[runner === 'codex' ? 'claude-code' : 'codex']
   const switchRoute = routeModule.materializeBridgeModelRoute(switchTo.runner, switchTo.model)
+  // The switched turn names its agent the way the installed Braid does.
+  const { runnerDisplayName } = await import(
+    pathToFileURL(join(dirname(binary), '..', 'views', 'shared', 'runner-display-name.js')).href
+  )
+  const switchAgent = runnerDisplayName(switchTo.runner)
   const host = await hostChecks(binary, endpoint, runner, route, clips, switchTo, switchRoute)
 
   const temporaryRoot = await mkdtemp(join(tmpdir(), 'braid-hero-'))
@@ -208,7 +215,7 @@ export async function recordHero(options) {
     const clipResults = {}
     for (const clip of clips) {
       terminal.mark(`clip:start:${clip}`)
-      clipResults[clip] = await CLIPS[clip](terminal, { hero, expect, switchTo })
+      clipResults[clip] = await CLIPS[clip](terminal, { hero, expect, switchTo, switchAgent })
       terminal.mark(`clip:end:${clip}`)
     }
 
@@ -552,7 +559,7 @@ async function slugifySample(workspace, input) {
 }
 
 const CLIPS = {
-  async switch(terminal, { hero, expect, switchTo }) {
+  async switch(terminal, { hero, expect, switchTo, switchAgent }) {
     await pause(800)
     await submit(terminal, `/runner ${switchTo.runner}`)
     await pause(400)
@@ -562,19 +569,10 @@ const CLIPS = {
     await pause(600)
     const before = await terminal.captureState(30_000, { stable: false })
     const knownRuns = new Set((before.state?.runs ?? []).map((candidate) => candidate.id))
+    // The send itself carries the conversation into the new agent's session (no preview to
+    // confirm), so the run starts only after that transfer; allow for it.
     await submit(terminal, HERO_SWITCH_PROMPT)
-    // A hand-off preview asks before Braid copies the conversation to a new agent.
-    await pause(1_500)
-    const afterSubmit = await terminal.captureState(30_000, { stable: false })
-    const started = (afterSubmit.state?.runs ?? []).some(
-      (candidate) => !knownRuns.has(candidate.id),
-    )
-    if (!started) {
-      await pause(1_200)
-      terminal.input('\r')
-    }
-    await pause(800)
-    if (!(await runStarted(terminal, knownRuns))) {
+    if (!(await runStarted(terminal, knownRuns, SWITCH_START_TIMEOUT_MS))) {
       expect(false, `The switched turn did not start; Braid shows:\n${terminal.screen()}`)
       for (let layer = 0; layer < 3; layer += 1) {
         terminal.input('\u001b')
@@ -585,9 +583,12 @@ const CLIPS = {
     terminal.mark('cut:start:switch-agent')
     const turn = await waitForTurn(terminal, knownRuns)
     terminal.mark('cut:end:switch-agent')
+    const continuedLine = `Continued on ${switchAgent} with this conversation`
+    const continued = normalizeTerminal(terminal.screen()).includes(continuedLine)
+    expect(continued, `The switched turn does not say "${continuedLine}"`)
     const proof = await switchProof(hero.workspace)
     await pause(2_000)
-    return { durationMs: turn.durationMs, ...proof }
+    return { durationMs: turn.durationMs, continued, ...proof }
   },
 
   async fork(terminal, { expect }) {
