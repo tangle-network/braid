@@ -161,7 +161,7 @@ export async function recordHero(options) {
     await pause(2_500)
 
     // Shots 6-9: the review.
-    const review = await recordReview(terminal, HERO_QUESTION, 'review')
+    const review = await recordReview(terminal, HERO_QUESTION, 'review', expect)
     const findings = reviewFindings(review.record)
     expect(findings.total >= 2, `The review returned ${findings.total} findings; the take needs 2`)
     expect(
@@ -172,24 +172,29 @@ export async function recordHero(options) {
     terminal.mark('still:review')
     await pause(6_500)
 
-    // Shots 10-12: send the untested finding into the conversation.
-    terminal.input('p')
-    await pause(1_000)
-    const selector = normalizeTerminal(terminal.screen())
-    expect(
-      selector.includes('Send a finding to this conversation'),
-      'The send selector is not titled "Send a finding to this conversation"',
-    )
-    for (let step = 0; step < Math.max(0, findings.untestedIndex); step += 1) {
-      terminal.input('\u001b[B')
+    // Shots 10-12: send the untested finding into the conversation. A rehearsal whose
+    // review failed has nothing to send and goes on to the clips.
+    if (findings.supported > 0) {
+      terminal.input('p')
+      await pause(1_000)
+      const selector = normalizeTerminal(terminal.screen())
+      expect(
+        selector.includes('Send a finding to this conversation'),
+        'The send selector is not titled "Send a finding to this conversation"',
+      )
+      for (let step = 0; step < Math.max(0, findings.untestedIndex); step += 1) {
+        terminal.input('\u001b[B')
+        await pause(400)
+      }
       await pause(400)
+      terminal.input('\r')
+      await pause(1_400)
+      const sent = normalizeTerminal(terminal.screen())
+      expect(sent.includes('Sent to this conversation'), 'The review does not say it was sent')
     }
-    await pause(400)
-    terminal.input('\r')
-    await pause(1_400)
-    const sent = normalizeTerminal(terminal.screen())
-    expect(sent.includes('Sent to this conversation'), 'The review does not say it was sent')
     terminal.mark('hero:end')
+    terminal.input('\u001b')
+    await pause(300)
 
     const clipResults = {}
     for (const clip of clips) {
@@ -386,7 +391,7 @@ function latestAnalysis(record) {
   return record.view?.activity?.filter((item) => item.kind === 'analysis').at(-1)
 }
 
-async function recordReview(terminal, question, cut) {
+async function recordReview(terminal, question, cut, expect) {
   const before = latestAnalysis(await terminal.captureState(30_000, { stable: false }))
   await submit(terminal, `/ask ${question}`)
   const started = Date.now()
@@ -402,14 +407,14 @@ async function recordReview(terminal, question, cut) {
       await pause(700)
       terminal.mark(`cut:start:${cut}`)
     }
-    if (fresh && analysis.status === 'complete') {
+    const finished = fresh && ['complete', 'failed', 'cancelled'].includes(analysis.status)
+    if (finished) {
       terminal.mark(`cut:end:${cut}`)
+      expect(analysis.status === 'complete', `The review ended ${analysis.status}`)
       await terminal.waitForStable('finished review')
       record = await terminal.captureState()
       return { record, durationMs: Date.now() - started }
     }
-    if (fresh && (analysis.status === 'failed' || analysis.status === 'cancelled'))
-      throw new Error(`The review ended ${analysis.status}`)
     await pause(500)
   }
   throw new Error(`The review took longer than ${TURN_LIMIT_MS / 1000} s; re-take`)
