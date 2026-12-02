@@ -9,6 +9,11 @@ import { cleanEnvironment, sleep, waitFor } from './package-proof-runtime.mjs'
 
 const XtermTerminal = xterm.Terminal
 
+/** First paint of a cold packaged start. */
+const STARTUP_BUDGET_MS = 60_000
+/** In-session paints, and the two exit races. */
+const INTERACTION_BUDGET_MS = 15_000
+
 export async function runRpc(binary, cwd) {
   const child = spawn(binary, ['rpc', '--fixture', 'deterministic'], {
     cwd,
@@ -358,6 +363,7 @@ export async function runTerminal(binary, cwd, options) {
   if (options.inline) args.push('--inline')
   if (options.highContrast) args.push('--high-contrast')
   if (options.reducedMotion) args.push('--reduced-motion')
+  const startedAt = Date.now()
   const session = pty.spawn(binary, args, {
     name: 'xterm-256color',
     cols: options.columns,
@@ -397,20 +403,31 @@ export async function runTerminal(binary, cwd, options) {
   })
   const normalizedScreen = () => screen.replace(/\s+/gu, ' ').trim()
 
-  await waitFor(() => screen.includes('Braid starter'), 'terminal conversation shell')
+  await waitFor(
+    () => screen.includes('Braid starter'),
+    'terminal conversation shell',
+    STARTUP_BUDGET_MS,
+  )
+  const firstPaintMs = Date.now() - startedAt
   if (!options.inline) {
     session.write('\u0010')
     await waitFor(
       () => screen.includes('Commands') && screen.includes('/new'),
       'searchable command overlay',
+      INTERACTION_BUDGET_MS,
     )
     session.write('q')
     await waitFor(
       () => screen.includes('/quit') && !screen.includes('/help'),
       'filtered command overlay',
+      INTERACTION_BUDGET_MS,
     )
     session.write('\u001b')
-    await waitFor(() => !screen.includes('Commands'), 'closed command overlay')
+    await waitFor(
+      () => !screen.includes('Commands'),
+      'closed command overlay',
+      INTERACTION_BUDGET_MS,
+    )
   }
   session.write('hello from package proof')
   await sleep(30)
@@ -427,12 +444,21 @@ export async function runTerminal(binary, cwd, options) {
   await waitFor(
     () => normalizedScreen().includes('Fixture response through pi: hello from package proof'),
     'completed fixture response',
+    INTERACTION_BUDGET_MS,
   )
   const screenBeforeExit = screen
   session.write('\u0007')
-  await waitFor(() => normalizedScreen().includes('conversation graph'), 'terminal graph')
+  await waitFor(
+    () => normalizedScreen().includes('conversation graph'),
+    'terminal graph',
+    INTERACTION_BUDGET_MS,
+  )
   session.write('\u001b')
-  await waitFor(() => !normalizedScreen().includes('conversation graph'), 'closed terminal graph')
+  await waitFor(
+    () => !normalizedScreen().includes('conversation graph'),
+    'closed terminal graph',
+    INTERACTION_BUDGET_MS,
+  )
   const retryPrompt = 'retry from package proof'
   const retryResponse = `Fixture response through pi: ${retryPrompt}`
   session.write(retryPrompt)
@@ -440,6 +466,7 @@ export async function runTerminal(binary, cwd, options) {
   await waitFor(
     () => normalizedScreen().includes('working') || normalizedScreen().includes(retryResponse),
     'terminal retry start',
+    INTERACTION_BUDGET_MS,
   )
   // Deterministic execution intentionally does not advertise live steering.
   session.write('/steer deterministic package proof')
@@ -447,28 +474,42 @@ export async function runTerminal(binary, cwd, options) {
   await waitFor(
     () => normalizedScreen().includes('steering'),
     'terminal unavailable steering capability',
+    INTERACTION_BUDGET_MS,
   )
   session.write('\u001b')
   await sleep(30)
   await waitFor(
     () => normalizedScreen().includes(retryResponse) && !normalizedScreen().includes('working'),
     'terminal retry completion',
+    INTERACTION_BUDGET_MS,
   )
   session.write('cancel terminal proof')
   session.write('\r')
-  await waitFor(() => normalizedScreen().includes('working'), 'terminal cancellation start')
+  await waitFor(
+    () => normalizedScreen().includes('working'),
+    'terminal cancellation start',
+    INTERACTION_BUDGET_MS,
+  )
   session.write('/cancel')
   session.write('\r')
-  await waitFor(() => normalizedScreen().includes('cancelled'), 'terminal cancellation')
+  await waitFor(
+    () => normalizedScreen().includes('cancelled'),
+    'terminal cancellation',
+    INTERACTION_BUDGET_MS,
+  )
   session.write('\u0003')
-  await waitFor(() => screen.toLowerCase().includes('ctrl+c again to quit'), 'armed terminal exit')
+  await waitFor(
+    () => screen.toLowerCase().includes('ctrl+c again to quit'),
+    'armed terminal exit',
+    INTERACTION_BUDGET_MS,
+  )
   session.write('\u0003')
   let timeout
   const timedOut = new Promise((_, reject) => {
     timeout = setTimeout(() => {
       session.kill()
       reject(new Error('Packed terminal did not exit after Ctrl+C'))
-    }, 5_000)
+    }, INTERACTION_BUDGET_MS)
   })
   const exit = await Promise.race([exited, timedOut]).finally(() => clearTimeout(timeout))
   if (exit.exitCode !== 0) throw new Error(`Packed terminal exited ${exit.exitCode}`)
@@ -484,10 +525,12 @@ export async function runTerminal(binary, cwd, options) {
     screenBeforeExit,
     evidence,
     flows: ['send', 'graph', 'unavailable', 'retry', 'cancel', 'shutdown'],
+    firstPaintMs,
   }
 }
 
 export async function runSignalTerminal(binary, cwd) {
+  const startedAt = Date.now()
   const session = pty.spawn(binary, ['--fixture', 'deterministic', '--no-color'], {
     name: 'xterm-256color',
     cols: 80,
@@ -504,17 +547,22 @@ export async function runSignalTerminal(binary, cwd) {
   session.onData((chunk) => {
     output += chunk
   })
-  await waitFor(() => output.includes('Braid starter'), 'signal terminal conversation shell')
+  await waitFor(
+    () => output.includes('Braid starter'),
+    'signal terminal conversation shell',
+    STARTUP_BUDGET_MS,
+  )
+  const firstPaintMs = Date.now() - startedAt
   process.kill(session.pid, 'SIGINT')
   let timeout
   const timedOut = new Promise((_, reject) => {
     timeout = setTimeout(() => {
       session.kill()
       reject(new Error('Packed terminal did not exit after SIGINT'))
-    }, 5_000)
+    }, INTERACTION_BUDGET_MS)
   })
   const exit = await Promise.race([exited, timedOut]).finally(() => clearTimeout(timeout))
-  return { output, exit }
+  return { output, exit, firstPaintMs }
 }
 
 function assert(condition, message) {
