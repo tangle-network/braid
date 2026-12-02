@@ -20,9 +20,10 @@ Do not mutate the source run or ask the analyzed run to grade itself.
 
 | Component | Responsibility |
 | --- | --- |
-| `AnalysisViewPanel` | Navigate analysis summary, findings, citations, model calls, usage, and terminal state. |
+| `ReviewPanel` | Show the question, each finding with what its first citation points to ("Edit src/slugify.js"), send a cited finding with `p`, stop a running review with `x`, and swap in the receipt with `i`. |
 
-Shared presentation functions build the same document for terminal, plain, and headless output.
+The terminal shows the summary first: the question, the agent and model, and the findings with their citations.
+Plain, headless and export output, and the terminal's receipt view (`i`), print the full document from the shared presentation functions: source, analyst, model use, tokens, cost, wall time, checks and every finding field.
 
 ## Inputs and outputs
 

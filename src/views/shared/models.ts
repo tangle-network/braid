@@ -76,6 +76,8 @@ export interface MessageView {
   readonly partsTruncated?: boolean
   /** Why the run failed or ended unverified, or that the provider gave no cause. */
   readonly outcome?: string
+  /** Review findings sent into this conversation about this turn's run. */
+  readonly reviewFindings?: readonly string[]
 }
 
 export interface UsageView {
@@ -385,11 +387,31 @@ export interface ActivityItemView {
   readonly parentId?: string
   readonly depth?: number
   readonly supervisorId?: string
-  readonly analysisFindings?: readonly {
-    readonly id: string
-    readonly title: string
-    readonly supported: boolean
-  }[]
+  readonly analysisReview?: AnalysisReviewView
+}
+
+/** What the review screen shows of one analysis; ids, digests and timings stay in its receipt. */
+export interface AnalysisReviewView {
+  readonly question?: string
+  readonly recipe?: string
+  readonly runner?: string
+  readonly model?: string
+  /** The missing range when the reviewed run's history was incomplete. */
+  readonly sourceIncomplete?: string
+  readonly citationCheckFailed: boolean
+  readonly error?: string
+  readonly findings: readonly AnalysisReviewFindingView[]
+}
+
+export interface AnalysisReviewFindingView {
+  readonly id: string
+  readonly title: string
+  readonly supported: boolean
+  /** Set only when it is not "info". */
+  readonly severity?: string
+  /** What the first citation points to, such as "Edit src/slugify.js", or its quote. */
+  readonly citation?: string
+  readonly sent: boolean
 }
 
 export type GraphNodeType =

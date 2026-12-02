@@ -245,6 +245,7 @@ export class TerminalCommandController {
             command === 'runner'
               ? 'Runner advice from recorded task feedback'
               : intelligenceSourceContext(analysisCommand, args, this.#controller.view()),
+            command === 'ask' ? askQuestion(args) : undefined,
           )
         : undefined
     const settled = this.#dispatch(intent).then((result) => {
@@ -315,6 +316,13 @@ function steerIntent(
   runId: string | undefined,
 ): Extract<BraidIntent, { type: 'steer' }> {
   return { type: 'steer', operationId, text, ...(runId === undefined ? {} : { runId }) }
+}
+
+/** The question as typed, without a leading explicit source reference. */
+function askQuestion(args: readonly string[]): string | undefined {
+  const words = isExplicitAnalysisSource(args[0]) ? args.slice(1) : args
+  const question = words.join(' ').trim()
+  return question.length === 0 ? undefined : question
 }
 
 function isExplicitAnalysisSource(value: string | undefined): boolean {

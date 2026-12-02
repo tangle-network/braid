@@ -180,7 +180,7 @@ function activityFooter(
       workerAttachAvailable ?? view.capabilities['supervisor.worker.attach']?.available === true
     return steer || attach ? 's steer · x cancel · a/r' : 's/a off · x cancel · r'
   }
-  if (scope === 'analyses') return 'p promote · x cancel · r'
+  if (scope === 'analyses') return 'p send to chat · x stop'
   if (scope === 'all') return 'tab filter: selected actions s/x/a/p · r refresh'
   return 'tab filter · r refresh'
 }

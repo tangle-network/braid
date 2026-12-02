@@ -40,12 +40,17 @@ import {
   type PythonRunnerSpec,
   resolvePythonRunner,
 } from './python-runner.js'
-import { registerBraidQuestionAnalyst } from './question-analyst.js'
+import {
+  BRAID_QUESTION_ANALYST_DEFINITION,
+  registerBraidQuestionAnalyst,
+} from './question-analyst.js'
 import { createRuntimeTraceModelOwner, type RuntimeTraceModelOwner } from './runtime-model-owner.js'
 
-const DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS = 16_384
+const DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS = 4_096
 const DEFAULT_ANALYSIS_REASONING_MULTIPLIER = 4
 const MINIMUM_ANALYSIS_INPUT_HEADROOM_USD = 1
+// The question analyst batches its sub-queries; each holds a full reservation while in flight.
+const ANALYSIS_PARALLEL_MODEL_CALLS = BRAID_QUESTION_ANALYST_DEFINITION.limits.maxLlmCalls
 
 export type TraceAnalysisDiagnosticKind =
   | 'missing-python'
@@ -188,11 +193,11 @@ function defaultModelCostCeiling(
 ): number {
   const maximumOutputCost =
     ((maxOutputTokens + maxReasoningTokens) * pricing.outputUsdPerMillion) / 1_000_000
-  // The proxy reserves the complete output and reasoning limits before dispatch.
-  // Keep additional room for the actual control prompt without weakening token limits.
+  // The proxy reserves the complete output and reasoning limits of every call in flight, so the
+  // ceiling admits one batch of sub-queries plus room for the control prompts already charged.
   return (
     Math.ceil(
-      (maximumOutputCost +
+      (maximumOutputCost * ANALYSIS_PARALLEL_MODEL_CALLS +
         Math.max(MINIMUM_ANALYSIS_INPUT_HEADROOM_USD, maximumOutputCost * 0.25)) *
         1_000_000,
     ) / 1_000_000

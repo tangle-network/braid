@@ -494,8 +494,9 @@ export class TerminalOverlayController {
   openIntelligenceProgress(
     command: 'ask' | 'analyze' | 'compare',
     sourceContext?: string,
+    question?: string,
   ): IntelligenceProgressHandle {
-    return this.#surfaces.openIntelligenceProgress(command, sourceContext)
+    return this.#surfaces.openIntelligenceProgress(command, sourceContext, question)
   }
 
   openSurface(surface: 'activity' | 'graph' | 'details' | 'fork' | 'help' | 'settings'): void {

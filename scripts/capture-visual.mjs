@@ -553,8 +553,8 @@ try {
       )
         throw new Error('fork capture serialized confidential request details')
       if (
-        definition.name === 'analysis' &&
-        !normalized(result.point.screen).includes('/ask · frozen question')
+        definition.name.startsWith('analysis') &&
+        !normalized(result.point.screen).includes('Review ·')
       )
         throw new Error('analysis capture did not contain a saved analysis result')
       if (
