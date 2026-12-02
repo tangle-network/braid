@@ -612,8 +612,14 @@ class Driver {
         ok = false
       }
       if (!pr) {
-        if (await this.mainContains(sha)) {
-          this.log(`main contains ${sha}; the release workflows accept it`)
+        const head = await this.gh(['api', `repos/${REPO}/commits/main`, '--jq', '.sha'])
+        if (head === sha) {
+          this.log(`main's head is ${sha}; candidate, evidence and publish accept it`)
+        } else if (await this.mainContains(sha)) {
+          this.log(
+            `main contains ${sha} but its head is ${head}: candidate and evidence accept it; publish needs main's head to be ${sha}`,
+          )
+          ok = false
         } else {
           this.log(`main does not contain ${sha}; the release workflows refuse it`)
           ok = false
@@ -803,6 +809,14 @@ class Driver {
     return status === 'identical' || status === 'ahead'
   }
 
+  async requireMainHead(commit, step) {
+    const head = await this.gh(['api', `repos/${REPO}/commits/main`, '--jq', '.sha'])
+    if (head !== commit)
+      this.finish(
+        `main moved to ${head} before ${step}; npm provenance names the dispatch head, so ${commit} cannot publish: hold merges and rerun with --commit ${head}; not published`,
+      )
+  }
+
   async requireOnMain(commit, step) {
     if (!(await this.mainContains(commit)))
       this.finish(`main does not contain ${commit} before ${step}; not published`)
@@ -830,6 +844,9 @@ class Driver {
     }
     if (evidence.conclusion !== 'success')
       this.finish(`live evidence ${evidence.id} ended ${evidence.conclusion} twice; not published`)
+    // npm provenance names the publish run's dispatch commit (main's head), so publish only
+    // while that head is the commit. A moved head needs its own candidate and evidence.
+    await this.requireMainHead(commit, 'publish')
     const publish = await this.dispatch('release.yml', {
       commit,
       publish: 'true',

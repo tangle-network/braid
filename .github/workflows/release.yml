@@ -39,12 +39,20 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.commit }}
 
-      # Any commit main contains can be released; the workflow code itself runs from main.
+      # Any commit main contains can be a candidate; the workflow code itself runs from main.
+      # A publish run must be dispatched while main's head is the commit: npm provenance names
+      # the dispatch commit (github.sha), so any other head would publish under another commit.
       - name: Confirm an exact main commit
         env:
           REQUESTED_COMMIT: ${{ inputs.commit }}
+          DISPATCH_COMMIT: ${{ github.sha }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           test "$(git rev-parse HEAD)" = "$REQUESTED_COMMIT"
+          if [ "$PUBLISH" = true ] && [ "$DISPATCH_COMMIT" != "$REQUESTED_COMMIT" ]; then
+            echo "publish refused: dispatched at $DISPATCH_COMMIT, not $REQUESTED_COMMIT; npm provenance would name $DISPATCH_COMMIT" >&2
+            exit 1
+          fi
           test "$(printf '%s' "$REQUESTED_COMMIT" | wc -c)" = 40
           git fetch origin main
           git merge-base --is-ancestor "$REQUESTED_COMMIT" origin/main
