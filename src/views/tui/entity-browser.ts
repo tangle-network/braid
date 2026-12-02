@@ -18,6 +18,8 @@ export interface EntityBrowserRow {
   readonly runId?: string
   readonly title: string
   readonly status: string
+  /** The marker alone carries the status; the row does not repeat it in words. */
+  readonly quietStatus?: boolean
   readonly meta?: string
   readonly depth?: number
   readonly current?: boolean
@@ -250,9 +252,11 @@ export class EntityBrowser extends Container implements Focusable, ModalBackTarg
       const meta = row.meta === undefined ? '' : ` · ${sanitizeTerminalText(row.meta)}`
       const current = row.current === true ? ' · current' : ''
       const compact = width < 56
-      const suffix = compact
-        ? `${this.#theme.muted(` · ${kind}${current}${meta}`)}`
-        : `${this.#theme.muted(` · ${kind} · ${status}${current}${meta}`)}`
+      const words = [kind, compact || row.quietStatus === true ? '' : status]
+        .filter((value) => value.length > 0)
+        .map((value) => ` · ${value}`)
+        .join('')
+      const suffix = this.#theme.muted(`${words}${current}${meta}`)
       return this.#line(`${prefix} ${branch}${marker} ${title}${suffix}`, width)
     })
   }

@@ -27,9 +27,10 @@ export function heroProfile(runner, model, maxTotalOutputTokens) {
     }),
     prompt: Object.freeze({
       instructions: Object.freeze([
-        'Read the code before changing it.',
+        'The code is in src/slugify.js and the tests are in test/slugify.test.js; read those two files with the Read tool before changing anything.',
         'Make the smallest complete change.',
-        'Run the tests with npm test and report the result in one or two sentences.',
+        'Run the tests with plain `npm test`, one command with nothing chained or piped.',
+        'Write no text until the tests pass; then reply in one sentence of at most 30 words.',
       ]),
     }),
   })
