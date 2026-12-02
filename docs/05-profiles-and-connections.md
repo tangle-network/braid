@@ -250,7 +250,7 @@ The Sources row gives each harness's sessions, skill invocations and unreadable 
 Everything stays in a private local store: `learn/` beside Braid's state, or `BRAID_LEARN_DIRECTORY`.
 It holds the tasks, the proposal, every measurement, each version's profile, and a search ledger per measurement at `searches/<id>/ledger.jsonl`.
 The ledger is Eval's search ledger: each candidate is a node keyed by the SHA-256 of the unit it adds, and each replay is a scored cell, so `agent-eval procedure-registry --ledger <path>` reads it.
-Each ledger names the learner that wrote it by the SHA-256 of the learner's settings, so a change to how Braid learns shows up as a new procedure revision.
+Each ledger names the learner that wrote it by agent-eval `hashCanonical` of the learner's settings, so a change to how Braid learns shows up as a new procedure revision.
 `BRAID_LEARN_CLAUDE_CODE_PROJECTS`, `BRAID_LEARN_CODEX_SESSIONS` and `BRAID_LEARN_CHANGE_LEDGER` point the readers at another Claude Code projects directory, Codex sessions directory or ledger file.
 `agent-eval procedure-registry <sessions> [--harness codex] --change-ledger <ledger> --ledger <path>` reads the same sessions, ledger and search ledger.
 
@@ -311,7 +311,7 @@ A procedure contract supplies the procedures: agent-eval trace-contract rules ov
    For each assignment, observe finds the sessions whose user turns carry its line, typed or injected (a brief a coordinator sends through a CLI Bridge arrives as an injected turn), and reports their procedure mistakes per rule, input and output tokens, and the time from first to last event.
    A value with no evidence behind it stays null and is never counted as zero.
 
-The ledger is a hash-chained JSONL file: each entry names the digest of the one before it.
+The ledger is a hash-chained JSONL file: each entry names the digest of the one before it, and that digest is agent-eval `hashCanonical`.
 When the ledger sits in a git checkout with an `origin`, every append is a commit pushed to `origin`'s `main`, so the remote's order is the ledger's order across hosts.
 The configuration (`--config`, else `BRAID_CANARY_CONFIG`, else `canary/config.json` in Braid's data directory) names the ledger file, the seed file (32 or more bytes, readable only by its owner) and the pack directory.
 5. **Read out.** `braid canary readout --outcomes <file>` joins the checker's outcomes to the assignments made at or before the cutoff and calls agent-eval `decideRandomizedCanary`.
