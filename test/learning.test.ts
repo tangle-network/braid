@@ -584,6 +584,7 @@ test('learning reads Claude Code and Codex sessions with their change ledger, me
     }
     const tidyResult = result(tidy.id)
     assert.equal(tidyResult.decision, 'keep', tidyResult.reason)
+    assert.doesNotMatch(tidyResult.reason, /blind judge/iu)
     assert.equal(tidyResult.wins, 6)
     assert.equal(tidyResult.losses, 0)
     assert.equal(tidyResult.base.worstFamily?.family, 'cleanup')

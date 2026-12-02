@@ -229,9 +229,9 @@ Every promotion is a new profile version you can roll back.
 3. **Measure.** `/learn measure [--kind kind]...` replays every task under the active profile once, then runs Eval's skill eval for each candidate against it on the same tasks.
    `--kind` measures only the proposal's candidates of that kind, such as `--kind instruction-block`.
    The measurement keeps the active profile's result and check output on each task, which the next proposal ranks instruction blocks against.
-   The blind judge sees each pair of answers with its check verdict and prefers a pass to a fail; anything else is a tie.
+   The comparison is the check: a pass is preferred to a fail, and anything else is a tie. It is not a separate judge.
    A removal is measured as the unit it removes, so `keep` means removing it loses answers.
-   The panel shows the decision (`keep`, `cut` or `inconclusive`) and why, wins, losses and ties, pass rates, the worst family on each side, and each side's loaded tokens.
+   The panel shows the decision (`keep`, `cut` or `inconclusive`) and why, pass rates, the worst family on each side, and each side's loaded tokens.
    Loaded tokens are an estimate (characters / 4) of the text the profile always loads: prompts, instructions, inline skills, tools, agents and commands.
 4. **Promote.** A candidate is promotable under one of two rules, and the panel names the rule it was judged by:
    - addition (more loaded tokens): the skill eval keeps it, and the paired decision clears 0;
