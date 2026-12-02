@@ -278,29 +278,6 @@ test('a switched agent receives each tool call with its target, change and outco
   const app = await bridgeApp(bridge.execution)
   try {
     await dispatchSend(app, 'operation-fix', 'strip accents in slugify')
-    await app.conversations.branches.setRunOverrides({
-      operationId: 'operation-runner-opencode',
-      ...OPENCODE,
-    })
-    const switched = await dispatchSend(app, 'operation-continue', 'now fix the lint error')
-    assert.equal(switched.kind, 'accepted', JSON.stringify(switched))
-    assert.equal(bridge.transfers.length, 1)
-    const texts = (bridge.turns[1]?.imported ?? []).map((message) => message.text).join('\n')
-    assert.match(texts, /Tool request: Bash npm test\nTool result \(exit 0\): 6 passing/u)
-    assert.match(
-      texts,
-      /Tool request: Edit src\/slugify\.js\nRemoved: return text\.toLowerCase\(\)/u,
-    )
-    assert.match(texts, /Added: return text\.normalize\('NFD'\)/u)
-    assert.match(texts, /Tool result \(completed\): The file was updated\./u)
-    assert.match(
-      texts,
-      /Tool request: Bash npm run lint\nTool result \(failed, exit 1\): LINT_START x+… \[truncated; \d+ bytes in all\]/u,
-    )
-    // Each excerpt stays within its 2 KiB cap.
-    const lint = texts.slice(texts.indexOf('Tool request: Bash npm run lint'))
-    assert.ok(Buffer.byteLength(lint.split('\n').slice(0, 2).join('\n'), 'utf8') < 2_300, lint)
-    assert.match(texts, /Accents are stripped; lint still fails\./u)
     // /fork --runner's preview says the tool calls travel as cut text.
     let preview: BraidViewModel['forkPreview']
     const planned = await dispatchConversationHeadlessCommand(
@@ -324,6 +301,29 @@ test('a switched agent receives each tool call with its target, change and outco
       preview?.fields.find((field) => field.label === 'copied context')?.destination ?? '',
       /3 tool calls as text \(output cut to 2 KiB\)/u,
     )
+    await app.conversations.branches.setRunOverrides({
+      operationId: 'operation-runner-opencode',
+      ...OPENCODE,
+    })
+    const switched = await dispatchSend(app, 'operation-continue', 'now fix the lint error')
+    assert.equal(switched.kind, 'accepted', JSON.stringify(switched))
+    assert.equal(bridge.transfers.length, 1)
+    const texts = (bridge.turns[1]?.imported ?? []).map((message) => message.text).join('\n')
+    assert.match(texts, /Tool request: Bash npm test\nTool result \(exit 0\): 6 passing/u)
+    assert.match(
+      texts,
+      /Tool request: Edit src\/slugify\.js\nRemoved: return text\.toLowerCase\(\)/u,
+    )
+    assert.match(texts, /Added: return text\.normalize\('NFD'\)/u)
+    assert.match(texts, /Tool result \(completed\): The file was updated\./u)
+    assert.match(
+      texts,
+      /Tool request: Bash npm run lint\nTool result \(failed, exit 1\): LINT_START x+… \[truncated; \d+ bytes in all\]/u,
+    )
+    // Each excerpt stays within its 2 KiB cap.
+    const lint = texts.slice(texts.indexOf('Tool request: Bash npm run lint'))
+    assert.ok(Buffer.byteLength(lint.split('\n').slice(0, 2).join('\n'), 'utf8') < 2_300, lint)
+    assert.match(texts, /Accents are stripped; lint still fails\./u)
   } finally {
     await app.close()
   }
