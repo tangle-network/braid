@@ -36,7 +36,7 @@ const HERO_TOOL_CALL_LIMIT = 6
 // A switching send transfers the conversation before its run exists.
 const SWITCH_START_TIMEOUT_MS = 90_000
 const UNTESTED =
-  /\buntested\b|\bnot (?:yet )?(?:tested|covered)\b|\bno tests?\b|\bnothing tests\b/iu
+  /\buntested\b|\bnot (?:yet )?(?:tested|covered|exercised)\b|\bno tests?\b|\bnothing tests\b|\bnothing\b[^.]{0,40}\b(?:was|is|were) tested\b/iu
 export const CLIP_NAMES = Object.freeze(['switch', 'fork'])
 const SWITCH_TARGETS = Object.freeze({
   'claude-code': Object.freeze({ runner: 'claude-code', model: 'sonnet' }),

@@ -216,6 +216,38 @@ async function renderWindow(cast, strip, duration, work, palette, fonts) {
   return { masters, canvas: { width: cw, height: ch }, terminal: { width: tw, height: th } }
 }
 
+// A paused, reduced-motion or still preview of an animated image shows its first frame
+// (GitHub's paused view and Chrome's and Safari's canvas previews draw frame 0; a separate
+// APNG default image reaches only decoders that ignore the animation). So frame 0 is the
+// clip's strongest frame, held briefly, and the animation follows from the start.
+const POSTER_HOLD_SECONDS = 1.5
+
+/** The moment each clip is shown at its strongest, in retimed seconds. */
+export function posterTime(name, entry) {
+  if (name === 'hero') {
+    // The review with its findings and the sent one marked, just before it closes.
+    const end = entry.markers['hero:end']
+    if (end === undefined) throw new Error('The hero has no hero:end marker for its poster')
+    return Math.max(0, end - 0.3)
+  }
+  // The fork ends on /graph and the switch on the new agent's reply: the last frame.
+  return Math.max(0, entry.duration - 0.2)
+}
+
+async function withPoster(master, posterAt, path) {
+  await ffmpeg([
+    '-i',
+    master,
+    '-filter_complex',
+    `[0:v]split[a][b];[a]trim=start=${posterAt}:duration=0.034,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${POSTER_HOLD_SECONDS}[p];[b]setpts=PTS-STARTPTS[m];[p][m]concat=n=2:v=1,format=rgba`,
+    '-c:v',
+    'png',
+    '-pix_fmt',
+    'rgba',
+    path,
+  ])
+}
+
 async function animatedPng(master, path) {
   await ffmpeg([
     '-i',
@@ -264,9 +296,16 @@ export async function compose(heroDirectory, { assets }) {
         fonts,
       )
       const stem = name === 'hero' ? 'braid-hero' : `braid-${name}`
+      const posterAt = posterTime(name, entry)
+      const postered = {}
+      for (const variant of ['dark', 'light']) {
+        postered[variant] = join(work, name, `postered-${variant}.mov`)
+        await withPoster(rendered.masters[variant], posterAt, postered[variant])
+      }
+      outputs[`${stem}-poster`] = { at: posterAt, holdSeconds: POSTER_HOLD_SECONDS }
       for (const variant of ['dark', 'light']) {
         const path = join(assets, `${stem}-${variant}.png`)
-        await animatedPng(rendered.masters[variant], path)
+        await animatedPng(postered[variant], path)
         const size = await sizeOf(path)
         check(path, name === 'hero' ? BUDGET.heroPng : BUDGET.clipPng, size)
         outputs[`${stem}-${variant}.png`] = { path, size }
@@ -276,7 +315,7 @@ export async function compose(heroDirectory, { assets }) {
       const gif = join(assets, 'braid-hero.gif')
       await ffmpeg([
         '-i',
-        rendered.masters.light,
+        postered.light,
         '-filter_complex',
         `color=${GITHUB_LIGHT_PAGE}:s=${cw}x${ch}[bg];[bg][0:v]overlay=shortest=1:format=auto,fps=15,mpdecimate=hi=1:lo=1:frac=0:max=8,split[a][b];[a]palettegen=stats_mode=diff:max_colors=128[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`,
         '-fps_mode',
