@@ -106,7 +106,7 @@ test('a runner and model switch carries the conversation into the new agent befo
       available: true,
       source: 'provider',
     })
-    const switched = await dispatchSend(app, 'operation-ask', 'what word did I ask you to keep?')
+    const switched = await dispatchSend(app, 'operation-recall', 'what word did I ask you to keep?')
     assert.equal(switched.kind, 'accepted', JSON.stringify(switched))
 
     // One transfer, accepted by Braid's policy, carrying the first turn's user and assistant text.
@@ -166,7 +166,7 @@ test('a runner and model switch carries the conversation into the new agent befo
 
     // Repeating the send operation replays it; nothing transfers twice.
     const repeated = app.send({
-      operationId: 'operation-ask',
+      operationId: 'operation-recall',
       text: 'what word did I ask you to keep?',
     })
     assert.equal(repeated.runId, run?.id)
@@ -206,7 +206,7 @@ test('a switch that would drop part of the conversation is refused with the plai
       reason,
     })
     const runs = app.state().runs.length
-    const result = await dispatchSend(app, 'operation-ask', 'what word did I ask you to keep?')
+    const result = await dispatchSend(app, 'operation-recall', 'what word did I ask you to keep?')
     assert.deepEqual(result, { kind: 'unavailable', code: 'CONTEXT_TRANSFER_UNAVAILABLE', reason })
     assert.equal(bridge.transfers.length, 0)
     assert.equal(app.state().runs.length, runs)
