@@ -18,7 +18,7 @@ import type { SkillSessionRecord } from '@tangle-network/agent-eval/analyst'
 import { hashCanonical } from '@tangle-network/agent-eval/ledger-core'
 import { AppError } from '../errors.js'
 import { type HarnessSessionPaths, readHarnessSessions } from '../learning/learning-sources.js'
-import { type AssignmentEntry, canaryDigest, readLedger, syncLedger } from './canary-ledger.js'
+import { type AssignmentEntry, readLedger, syncLedger } from './canary-ledger.js'
 import { ASSIGNMENT_LINE_PREFIX, type CanaryConfig } from './canary-protocol.js'
 
 export interface ObservedSession {
