@@ -124,7 +124,11 @@ export class ComposerView extends Container {
     }
     const autocomplete = lines.slice(bottomBorder + 1)
     const topRule = composerTopRule(width, this.#editor.borderColor)
-    const bottomRule = composerBorderLine(width, this.#projection.hint, this.#theme)
+    // The hint teaches an empty composer; once there is a draft the rule stays plain.
+    const bottomRule =
+      this.#editor.getText().length === 0
+        ? composerBorderLine(width, this.#projection.hint, this.#theme)
+        : composerTopRule(width, this.#editor.borderColor)
     if (autocomplete.length === 0) return [topRule, ...body, bottomRule]
     return [topRule, ...body, bottomRule, ...autocomplete]
   }
@@ -195,6 +199,8 @@ function promptActionLabel(projection: ComposerProjection): string | undefined {
     return projection.queuePosition === undefined ? 'queue' : `queue #${projection.queuePosition}`
   }
   if (projection.action === 'steer') return 'steer'
+  // A running turn that takes no input says so once, in the status row.
+  if (projection.actionLabel === 'input unavailable') return undefined
   return projection.actionLabel
 }
 
