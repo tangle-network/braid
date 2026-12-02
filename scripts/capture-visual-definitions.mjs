@@ -1,3 +1,5 @@
+import { assertPresentableFrame } from './live-demo/public-safety.mjs'
+
 export function isRunningWorkStripRow(line) {
   return /^(?:focus|work) .+ · running(?: ·|\s|$)/u.test(line.trimStart())
 }
@@ -9,6 +11,10 @@ export function createStateDefinitions(normalized) {
     ...[40, 80, 120, 200].map((columns) => forkPreviewDefinition(columns, normalized)),
     ...[40, 80, 120, 200].map((columns) => conversationForkPreviewDefinition(columns, normalized)),
     ...[40, 80, 120, 200].map((columns) => connectionForkPreviewDefinition(columns, normalized)),
+    ...[
+      [90, 24],
+      [120, 40],
+    ].flatMap(([columns, rows]) => presentableStatusDefinitions(columns, rows, normalized)),
     {
       name: 'empty',
       columns: 80,
@@ -427,4 +433,59 @@ function commandPaletteDefinition(columns, normalized) {
       return { point, record }
     },
   }
+}
+
+// The README records at 90x24; 120x40 is the first wide layout. Both frames must pass
+// the public frame guard: no ids, hosts, limits, usage or connection names. The
+// deterministic backend's reply names itself as a fixture, so that transcript line is
+// left out of the guarded text; the chrome around it is what these frames prove.
+function presentableScreen(screen) {
+  return screen
+    .split('\n')
+    .filter((line) => !line.includes('Fixture response through'))
+    .join('\n')
+}
+
+function presentableStatusDefinitions(columns, rows, normalized) {
+  const size = `${columns}x${rows}`
+  return [
+    {
+      name: `empty-${size}`,
+      columns,
+      rows,
+      run: async (terminal) => {
+        const { point, record } = await terminal.captureState()
+        assertPresentableFrame(presentableScreen(point.screen))
+        await terminal.closeNormally()
+        return { point, record }
+      },
+    },
+    {
+      name: `active-streaming-${size}`,
+      columns,
+      rows,
+      environment: { BRAID_FIXTURE_CHUNK_DELAY_MS: '1000' },
+      run: async (terminal) => {
+        terminal.input('W6 active streaming')
+        terminal.input('\r')
+        await terminal.waitFor(
+          () => normalized(terminal.screen()).includes('working · Ctrl+C stop'),
+          'active work status',
+        )
+        const { point, record } = await terminal.captureState()
+        assertPresentableFrame(presentableScreen(point.screen))
+        terminal.input('/cancel')
+        terminal.input('\r')
+        await terminal.waitFor(
+          () =>
+            normalized(terminal.screen()).includes('cancelled') ||
+            normalized(terminal.screen()).includes('completed') ||
+            normalized(terminal.screen()).includes('failed'),
+          'cancellation',
+        )
+        await terminal.closeNormally()
+        return { point, record }
+      },
+    },
+  ]
 }
