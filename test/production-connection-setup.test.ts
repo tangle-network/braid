@@ -874,6 +874,20 @@ test('/learn opens right after first-run setup applies, without a restart', {
     if (!exited) child.kill()
     emulator.dispose()
     await bridge.close()
-    await rm(root, { recursive: true, force: true })
+    await removeSetupRoot(root)
   }
 })
+
+/** The setup process can still be releasing the workspace when the test deletes it. */
+async function removeSetupRoot(root: string): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await rm(root, { recursive: true, force: true })
+      return
+    } catch (error) {
+      const busy = error instanceof Error && 'code' in error && error.code === 'ENOTEMPTY'
+      if (!busy || attempt === 4) throw error
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
+}
