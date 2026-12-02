@@ -1,7 +1,15 @@
-import { type Component, Container, matchesKey, Spacer, Text } from '@earendil-works/pi-tui'
+import {
+  type Component,
+  Container,
+  matchesKey,
+  Spacer,
+  Text,
+  visibleWidth,
+  wrapTextWithAnsi,
+} from '@earendil-works/pi-tui'
 import type { BraidViewModel, MessageView, TranscriptPartView } from '../shared/models.js'
 import { sanitizeDiff, sanitizeMarkdown, sanitizeTerminalText } from '../shared/sanitize.js'
-import { toolCallLabel } from '../shared/tool-call-target.js'
+import { toolCallDisplayLabel } from '../shared/tool-call-target.js'
 import { SafeMarkdown } from './safe-markdown.js'
 import type { BraidTheme } from './theme.js'
 
@@ -195,6 +203,25 @@ export class TranscriptView extends Container {
     const container = new Container()
     if (this.#theme.highContrast)
       container.addChild(new Text(this.#theme.accent(`${message.role}:`), 1, 0))
+    if (message.role === 'user' && message.sentFindings !== undefined) {
+      // The agent read a heading and quoted findings; the person sees what they did:
+      // the finding they sent, as one indented quote, then what they typed.
+      const marker = this.#theme.highContrast ? '' : this.#theme.accent('› ')
+      const { findings, typed } = message.sentFindings
+      container.addChild(
+        new Text(
+          `${marker}${this.#theme.muted(findings.length === 1 ? 'Review finding' : 'Review findings')}`,
+          1,
+          0,
+        ),
+      )
+      for (const finding of findings)
+        container.addChild(
+          new HangingText(this.#theme.muted('│ '), sanitizeTerminalText(finding), 3, true),
+        )
+      container.addChild(new HangingText(marker, sanitizeTerminalText(typed), 1))
+      return container
+    }
     if (message.role === 'user') {
       container.addChild(
         new Text(
@@ -367,6 +394,34 @@ export class TranscriptView extends Container {
   }
 }
 
+/** Text after a prefix whose wrapped lines align under the text, not under the prefix. */
+class HangingText implements Component {
+  readonly #prefix: string
+  readonly #text: string
+  readonly #paddingX: number
+  readonly #repeatPrefix: boolean
+
+  /** `repeatPrefix` draws the prefix on every line, as a quote bar. */
+  constructor(prefix: string, text: string, paddingX: number, repeatPrefix = false) {
+    this.#prefix = prefix
+    this.#text = text
+    this.#paddingX = paddingX
+    this.#repeatPrefix = repeatPrefix
+  }
+
+  invalidate(): void {}
+
+  render(width: number): string[] {
+    const indent = this.#paddingX + visibleWidth(this.#prefix)
+    const pad = ' '.repeat(this.#paddingX)
+    const hang = this.#repeatPrefix ? `${pad}${this.#prefix}` : ' '.repeat(indent)
+    return this.#text
+      .split('\n')
+      .flatMap((paragraph) => wrapTextWithAnsi(paragraph, Math.max(1, width - indent - 1)))
+      .map((line, index) => (index === 0 ? `${pad}${this.#prefix}${line}` : `${hang}${line}`))
+  }
+}
+
 /** Finished tool cards beyond this many in a row fold into one line above the last three. */
 const MAX_UNFOLDED_TOOL_RUN = 4
 const TOOL_RUN_TAIL = 3
@@ -393,7 +448,7 @@ function foldedToolParts(
 
 function cardLabel(part: TranscriptPartView, workspace: string | null | undefined): string {
   if (part.kind === 'reasoning') return 'thought'
-  if (part.toolName !== undefined) return toolCallLabel(part.toolName, part.input, workspace)
+  if (part.toolName !== undefined) return toolCallDisplayLabel(part.toolName, part.input, workspace)
   const subject = part.subject?.title
   if (subject && /(?:agent[-_ ]?)?turn[-_ ]result/iu.test(subject)) return 'run result'
   return subject ?? part.kind
