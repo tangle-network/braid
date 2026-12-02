@@ -1,17 +1,16 @@
 import { type Component, sliceByColumn, visibleWidth } from '@earendil-works/pi-tui'
-import type { BraidViewModel, EnvironmentView, WorkStripItemView } from '../shared/models.js'
+import type { BraidViewModel, WorkStripItemView } from '../shared/models.js'
+import { runnerDisplayName } from '../shared/runner-display-name.js'
 import { sanitizeNotification } from '../shared/sanitize.js'
 import type { ComposerMode } from './composer-view.js'
-import { type ExecutionTargetView, executionTargetFor } from './execution-target.js'
+import { executionTargetFor } from './execution-target.js'
 import {
   fitTerminalAtomic,
   fitTerminalColumns,
-  isSyntheticFixture,
   renderTerminalContext,
   terminalContextModeForColumns,
   terminalValuePart,
 } from './terminal-identity.js'
-import { footerMetricsFor } from './terminal-usage.js'
 import type { BraidTheme } from './theme.js'
 
 export interface TerminalChromeState {
@@ -64,18 +63,13 @@ export class TerminalChrome implements Component {
     if (mode === 'narrow' && transientNotice !== undefined) {
       return boundedTerminalRows([noticeText(transientNotice), ...workStrip], safeWidth)
     }
-    const statusValue = transientNotice ?? conciseStatus(view, state.quitArmed, mode)
+    const statusValue = transientNotice ?? conciseStatus(view, state.quitArmed)
     const status = noticeText(statusValue)
     const navigation =
       mode === 'narrow' || transientNotice !== undefined
         ? ''
         : navigationHint(view, state.navigationHint, state.composerMode, mode)
     const hint = terminalValuePart(this.#theme, navigation)
-    const executionFacts = executionFactsFor(target)
-    const measured =
-      mode === 'wide' && !isSyntheticFixture(target.model)
-        ? footerMetricsFor(view).map((metric) => terminalValuePart(this.#theme, metric))
-        : []
     const identity = {
       workspace: view.workspace,
       conversationTitle: view.conversationTitle,
@@ -86,15 +80,6 @@ export class TerminalChrome implements Component {
       ...(target.backend === undefined ? {} : { backend: target.backend }),
       connection: target.connection,
       ...(target.effort === undefined ? {} : { effort: target.effort }),
-      ...(target.maxVisibleOutputTokens === undefined
-        ? {}
-        : { maxVisibleOutputTokens: target.maxVisibleOutputTokens }),
-      ...(target.maxReasoningTokens === undefined
-        ? {}
-        : { maxReasoningTokens: target.maxReasoningTokens }),
-      ...(target.maxTotalOutputTokens === undefined
-        ? {}
-        : { maxTotalOutputTokens: target.maxTotalOutputTokens }),
     } as const
     const noticeRow =
       transientNotice === undefined ? undefined : fitTerminalAtomic(status, safeWidth)
@@ -102,7 +87,9 @@ export class TerminalChrome implements Component {
     const right = state.quitArmed
       ? [status]
       : mode === 'standard' && view.activeRunId !== undefined
-        ? [status]
+        ? navigation === 'input unavailable'
+          ? [status, hint]
+          : [status]
         : view.activeRunId !== undefined || status.length > 0
           ? [status, hint]
           : idleHint
@@ -114,16 +101,7 @@ export class TerminalChrome implements Component {
       mode === 'narrow' || state.quitArmed ? 'right' : 'left',
     )
     const identityRows = noticeRow === undefined ? [identityRow] : [identityRow, noticeRow]
-    if (mode !== 'wide') return boundedTerminalRows([...identityRows, ...workStrip], safeWidth)
-    const detailFacts = executionFacts.map((fact) => terminalValuePart(this.#theme, fact))
-    if (detailFacts.length === 0 && measured.length === 0) {
-      return boundedTerminalRows([...identityRows, ...workStrip], safeWidth)
-    }
-    const detailRow = fitTerminalColumns(detailFacts, measured, safeWidth, 'right')
-    return boundedTerminalRows(
-      [...identityRows, ...workStrip, ...(detailRow ? [detailRow] : [])],
-      safeWidth,
-    )
+    return boundedTerminalRows([...identityRows, ...workStrip], safeWidth)
   }
 }
 
@@ -154,8 +132,8 @@ function workStripItem(
 ): string {
   const marker = item.focused ? theme.accent('focus') : theme.muted('work')
   const state = sanitizeNotification(item.state)
-  const runner = sanitizeNotification(item.runner ?? '?')
-  const model = sanitizeNotification(item.model ?? '?')
+  const runner = runnerDisplayName(sanitizeNotification(item.runner ?? '?'))
+  const model = sanitizeNotification(item.model ?? '?').split('/').at(-1) ?? '?'
   const branchWidth = Math.max(12, Math.min(mode === 'wide' ? 44 : 28, Math.floor(width / 3)))
   const branch = compactWorkIdentity(item.label, branchWidth)
   const actionEntries = Object.entries(item.actions)
@@ -171,7 +149,7 @@ function workStripItem(
           `${item.interactionCount} waiting interaction${item.interactionCount === 1 ? '' : 's'}`,
         )
   const actionText = actions.length === 0 ? '' : theme.muted(`actions ${actions}`)
-  const left = [`${marker} ${branch}`, theme.muted(state), theme.muted(`${runner}/${model}`)]
+  const left = [`${marker} ${branch}`, theme.muted(state), theme.muted(`${runner} · ${model}`)]
   const full = fitTerminalColumns(left, [waiting, actionText], width, 'left')
   if (item.focused && actionText.length > 0 && !full.includes('actions ')) {
     return fitTerminalColumns(left, [actionText], width, 'left')
@@ -195,68 +173,6 @@ function boundedTerminalRows(rows: readonly string[], width: number): string[] {
   return rows.map((row) => fitTerminalAtomic(row, width))
 }
 
-function executionFactsFor(target: ExecutionTargetView): readonly string[] {
-  const environment = target.environment
-  if (environment?.kind !== 'sandbox') return []
-  const facts: string[] = []
-  if (environment.runtimeEndpointHost !== undefined)
-    facts.push(`host ${environment.runtimeEndpointHost}`)
-  if (environment.machineId !== undefined) facts.push(`machine ${environment.machineId}`)
-  if (environment.verifiedRegion !== undefined) facts.push(`region ${environment.verifiedRegion}`)
-  const sample = environment.resourceSample
-  if (sample !== undefined) {
-    const currentMemory = finiteNonNegative(sample.memoryCurrentMb)
-    if (currentMemory !== undefined) facts.push(`mem ${currentMemory}MB`)
-    const peakMemory = finiteNonNegative(sample.memoryPeakMb)
-    if (peakMemory !== undefined) facts.push(`peak ${peakMemory}MB`)
-    const memoryLimit = finiteNonNegative(sample.memoryLimitMb)
-    if (memoryLimit !== undefined) facts.push(`limit ${memoryLimit}MB`)
-    const cpuUsec = finiteNonNegative(sample.cpuUsageUsec)
-    if (cpuUsec !== undefined) facts.push(`cpu ${Math.round(cpuUsec / 1_000)}ms`)
-  }
-  const requested = requestedResourceLabel(environment)
-  if (requested !== undefined) facts.push(requested)
-  const gpu = environment.gpu
-  if (gpu !== undefined) {
-    let gpuFact = `gpu ${gpu.count}× ${gpu.accelerator}`
-    const measuredCost = finiteNonNegative(gpu.billedCustomerCostUsd)
-    if (measuredCost !== undefined) {
-      gpuFact += ` $${measuredCost.toFixed(4)}`
-    }
-    facts.push(gpuFact)
-  }
-  return facts
-}
-
-function requestedResourceLabel(environment: EnvironmentView): string | undefined {
-  const resources = environment.requestedResources
-  if (resources === undefined) return undefined
-  const parts = [
-    finitePositive(resources.cpuCores) === undefined ? undefined : `${resources.cpuCores}cpu`,
-    memoryLabel(resources.memoryMB),
-    finitePositive(resources.diskGB) === undefined ? undefined : `${resources.diskGB}GB`,
-    resources.accelerator === undefined
-      ? undefined
-      : `${resources.accelerator.count}×${resources.accelerator.kind}`,
-  ].filter((value): value is string => value !== undefined)
-  return parts.length === 0 ? undefined : `size ${parts.join(' · ')}`
-}
-
-function memoryLabel(value: number | undefined): string | undefined {
-  if (finitePositive(value) === undefined) return undefined
-  return value !== undefined && value >= 1024 && value % 1024 === 0
-    ? `${value / 1024}GB`
-    : `${value}MB`
-}
-
-function finitePositive(value: number | undefined): number | undefined {
-  return value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined
-}
-
-function finiteNonNegative(value: number | undefined): number | undefined {
-  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined
-}
-
 function statusText(theme: BraidTheme, view: BraidViewModel, value: string): string {
   const safe = sanitizeNotification(value)
   if (value === 'outcome unverified') return theme.warning(safe)
@@ -267,18 +183,12 @@ function statusText(theme: BraidTheme, view: BraidViewModel, value: string): str
   return theme.success(safe)
 }
 
-function conciseStatus(
-  view: BraidViewModel,
-  quitArmed: boolean,
-  mode: ReturnType<typeof terminalContextModeForColumns>,
-): string {
+function conciseStatus(view: BraidViewModel, quitArmed: boolean): string {
   if (quitArmed) return 'Ctrl+C again to quit'
   if (terminalOutcomeIsUnknown(view)) return 'outcome unverified'
   const status = view.status
-  if (status === 'starting')
-    return mode === 'narrow' ? 'starting · Ctrl+C stop' : 'starting · Ctrl+C cancel'
-  if (status === 'streaming' || status === 'running')
-    return mode === 'narrow' ? 'working · Ctrl+C stop' : 'Ctrl+C cancel'
+  if (status === 'starting') return 'starting · Ctrl+C stop'
+  if (status === 'streaming' || status === 'running') return 'working · Ctrl+C stop'
   if (status === 'waiting') return 'waiting for input'
   if (status === 'detached') return 'running remotely'
   if (status === 'reconnecting') return 'reconnecting'

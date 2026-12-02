@@ -80,7 +80,6 @@ export function profileCompactDetail(profile: ProfileSummary | undefined): strin
     ...(source === undefined ? [] : [source]),
     profile.source.trusted ? 'trusted' : 'untrusted source',
     profile.source.writable ? 'writable' : 'read-only',
-    `digest ${shortDigest(profile.digest)}`,
   ].join(' · ')
 }
 
