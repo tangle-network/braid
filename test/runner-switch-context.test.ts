@@ -138,7 +138,11 @@ test('a runner and model switch carries the conversation into the new agent befo
       ),
       JSON.stringify(imported),
     )
-    assert.ok(imported.some((message) => /Tool request: Bash/u.test(message.text)))
+    // The policy accepted exactly the standard conversions: tool parts as text, reasoning omitted.
+    const changed = transfer.plan.messages.flatMap((message) =>
+      message.parts.filter((part) => part.action !== 'include').map((part) => part.action),
+    )
+    assert.deepEqual([...changed].sort(), ['omit', 'transform', 'transform'])
     assert.doesNotMatch(JSON.stringify(imported), /PRIVATE_THINKING/u)
 
     // The run, the operation and the graph record the transfer.
