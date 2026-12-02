@@ -1,5 +1,3 @@
-import { assertPresentableFrame } from './live-demo/public-safety.mjs'
-
 export function isRunningWorkStripRow(line) {
   return /^(?:focus|work) .+ · running(?: ·|\s|$)/u.test(line.trimStart())
 }
@@ -435,17 +433,10 @@ function commandPaletteDefinition(columns, normalized) {
   }
 }
 
-// The README records at 90x24; 120x40 is the first wide layout. Both frames must pass
-// the public frame guard: no ids, hosts, limits, usage or connection names. The
-// deterministic backend's reply names itself as a fixture, so that transcript line is
-// left out of the guarded text; the chrome around it is what these frames prove.
-function presentableScreen(screen) {
-  return screen
-    .split('\n')
-    .filter((line) => !line.includes('Fixture response through'))
-    .join('\n')
-}
-
+// The README records at 90x24; 120x40 is the first wide layout. A definition marked
+// `presentable` must pass the public frame guard (scripts/live-demo/public-safety.mjs):
+// no ids, hosts, limits, usage or connection names. `presentable: { allowConnectionName:
+// true }` admits the connection name on setup screens. capture:frames runs the guard.
 function presentableStatusDefinitions(columns, rows, normalized) {
   const size = `${columns}x${rows}`
   return [
@@ -453,9 +444,9 @@ function presentableStatusDefinitions(columns, rows, normalized) {
       name: `empty-${size}`,
       columns,
       rows,
+      presentable: true,
       run: async (terminal) => {
         const { point, record } = await terminal.captureState()
-        assertPresentableFrame(presentableScreen(point.screen))
         await terminal.closeNormally()
         return { point, record }
       },
@@ -465,6 +456,7 @@ function presentableStatusDefinitions(columns, rows, normalized) {
       columns,
       rows,
       environment: { BRAID_FIXTURE_CHUNK_DELAY_MS: '1000' },
+      presentable: true,
       run: async (terminal) => {
         terminal.input('W6 active streaming')
         terminal.input('\r')
@@ -473,7 +465,6 @@ function presentableStatusDefinitions(columns, rows, normalized) {
           'active work status',
         )
         const { point, record } = await terminal.captureState()
-        assertPresentableFrame(presentableScreen(point.screen))
         terminal.input('/cancel')
         terminal.input('\r')
         await terminal.waitFor(

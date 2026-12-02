@@ -16,6 +16,7 @@ import {
   writeRaster,
 } from './capture-visual-support.mjs'
 import { readFreshStateFrame, stateFrameVersion } from './interface-state-frame.mjs'
+import { assertPresentableFrame } from './live-demo/public-safety.mjs'
 import { installPackedBraid } from './packed-binary.mjs'
 
 if (process.argv.includes('--remote-env')) {
@@ -26,6 +27,13 @@ if (process.argv.includes('--remote-env')) {
 }
 
 const run = promisify(execFile)
+// `--frames` (pnpm capture:frames) drives every definition, records its casts and text
+// frames, and runs the public frame guard on each presentable definition. It needs no
+// raster tools, so the merge gate runs it. The default (pnpm capture:visual) also
+// rasterizes with agg and ImageMagick and refuses to start without them: it never
+// skips a raster.
+const framesOnly = process.argv.includes('--frames')
+if (!framesOnly) await assertRasterTools()
 const repository = new URL('../', import.meta.url).pathname
 const verificationRoot = process.env.BRAID_RELEASE_ARTIFACT_ROOT
   ? process.env.BRAID_RELEASE_ARTIFACT_ROOT
@@ -34,7 +42,7 @@ const packed = await installPackedBraid(repository, {
   tarballPath: process.env.BRAID_RELEASE_TARBALL,
 })
 const binary = packed.binary
-const outputRoot = join(verificationRoot, 'w6')
+const outputRoot = join(verificationRoot, framesOnly ? 'w6-frames' : 'w6')
 const rawRoot = join(outputRoot, 'raw')
 const stateRoot = join(outputRoot, 'states')
 const XtermTerminal = xterm.Terminal
@@ -452,13 +460,16 @@ try {
     await writeFile(frameCastPath, result.frameCast)
     await writeFile(textPath, result.finalScreen)
     await writeFile(plainPath, plain)
-    await writeRaster(frameCastPath, pngPath, gifPath)
     artifacts.push(await artifactFor(textPath, 'terminal-frame', columns, rows))
     artifacts.push(await artifactFor(plainPath, 'plain-frame', columns, rows))
-    artifacts.push(await artifactFor(pngPath, 'png', columns, rows))
+    if (!framesOnly) {
+      await writeRaster(frameCastPath, pngPath, gifPath)
+      artifacts.push(await artifactFor(pngPath, 'png', columns, rows))
+    }
   }
 
   const stateManifests = []
+  const guardedStates = []
   for (const definition of STATE_DEFINITIONS) {
     const terminal = await spawnTerminal(
       `state-${definition.name}`,
@@ -470,6 +481,13 @@ try {
     try {
       await terminal.waitForInterface()
       const result = await definition.run(terminal)
+      if (definition.presentable !== undefined) {
+        assertPresentableFrame(
+          presentableText(result.point.screen),
+          definition.presentable === true ? {} : definition.presentable,
+        )
+        guardedStates.push(definition.name)
+      }
       const provenance = await captureProvenance()
       if (definition.name === 'active-streaming') {
         if (result.record.view?.status !== 'running')
@@ -609,7 +627,7 @@ try {
       await writeFile(ansiPath, result.point.output)
       await writeFile(castPath, cast)
       await writeFile(frameCastPath, frameCast)
-      await writeRaster(frameCastPath, pngPath, gifPath)
+      if (!framesOnly) await writeRaster(frameCastPath, pngPath, gifPath)
       const stateArtifacts = [
         await artifactFor(
           semanticPath,
@@ -633,7 +651,17 @@ try {
           definition.name,
         ),
         await artifactFor(ansiPath, 'ansi', definition.columns, definition.rows, definition.name),
-        await artifactFor(pngPath, 'png', definition.columns, definition.rows, definition.name),
+        ...(framesOnly
+          ? []
+          : [
+              await artifactFor(
+                pngPath,
+                'png',
+                definition.columns,
+                definition.rows,
+                definition.name,
+              ),
+            ]),
       ]
       artifacts.push(...stateArtifacts)
       stateManifests.push({
@@ -669,6 +697,74 @@ try {
     }
   }
 
+  if (guardedStates.length === 0) throw new Error('No capture definition is marked presentable')
+  if (framesOnly) await writeFramesManifest(artifacts, stateManifests, guardedStates)
+  else await writeVisualManifest(artifacts, stateManifests)
+} finally {
+  await packed.cleanup()
+}
+
+/** Fails before any capture when a raster tool is missing, so a raster is never skipped. */
+async function assertRasterTools() {
+  const tools = [
+    ['agg', ['--version']],
+    ['convert', ['-version']],
+  ]
+  for (const [tool, args] of tools) {
+    try {
+      await run(tool, args)
+    } catch (error) {
+      throw new Error(
+        `pnpm capture:visual needs ${tool} to rasterize frames and found none (${error instanceof Error ? error.message : String(error)}). Install it on the recording host, or run pnpm capture:frames, which checks every frame without rasterizing.`,
+      )
+    }
+  }
+}
+
+/**
+ * The deterministic backend's reply names itself as a fixture, which the public capture check
+ * refuses. That transcript line is the fixture's own text, so it is left out of the guarded
+ * frame; everything Braid draws around it is guarded.
+ */
+function presentableText(screen) {
+  return screen
+    .split('\n')
+    .filter((line) => !line.includes('Fixture response through'))
+    .join('\n')
+}
+
+async function writeFramesManifest(artifacts, stateManifests, guardedStates) {
+  const manifestPath = join(outputRoot, 'frames-manifest.json')
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify(
+      {
+        schemaVersion: 1,
+        generatedAt: new Date().toISOString(),
+        command: 'pnpm capture:frames',
+        binary: 'clean npm install from generated tarball',
+        binarySha256: await sha256(binary),
+        tarball: packed.tarballName,
+        tarballSha256: packed.tarballSha256,
+        stateFixture: 'deterministic',
+        terminal: 'node-pty/xterm-256color',
+        node: process.version,
+        provenance: await captureProvenance(),
+        presentableStates: guardedStates,
+        states: stateManifests,
+        artifacts,
+      },
+      null,
+      2,
+    )}\n`,
+  )
+  process.stdout.write(
+    `Captured ${stateManifests.length} states; ${guardedStates.length} passed the public frame guard: ${guardedStates.join(', ')}\n`,
+  )
+}
+
+/** Rasterized flows, historical references and the full W6 manifest (pnpm capture:visual). */
+async function writeVisualManifest(artifacts, stateManifests) {
   const flowGif = join(outputRoot, '80x24-flow.gif')
   await writeFlowGif(join(stateRoot, 'empty.png'), join(outputRoot, '80x24.png'), flowGif)
   artifacts.push(await artifactFor(flowGif, 'flow', 80, 24))
@@ -806,6 +902,4 @@ try {
   process.stdout.write(
     `Wrote ${artifacts.length} W6 visual artifacts and ${stateManifests.length} required states to ${outputRoot}\n`,
   )
-} finally {
-  await packed.cleanup()
 }

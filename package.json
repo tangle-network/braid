@@ -40,6 +40,7 @@
     "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json && node scripts/build-startup.mjs",
     "capture:w0": "pnpm run build && node scripts/capture-w0.mjs",
     "capture:visual": "pnpm run build && node scripts/capture-visual.mjs",
+    "capture:frames": "pnpm run build && node scripts/capture-visual.mjs --frames",
     "capture:connections": "pnpm run build && node scripts/capture-connections.mjs",
     "capture:profile-fork": "pnpm run build && node scripts/capture-profile-fork.mjs",
     "capture:interaction-close": "node scripts/capture-terminal-flows.mjs interaction-close",

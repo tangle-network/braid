@@ -5,8 +5,10 @@
 Automatic PR/main-push verification is retired. Merge the current default branch and qualify source changes through the maintained admitted gate (frozen installation is owned by the gate):
 
 ```bash
-beelink-gate auto https://github.com/tangle-network/braid.git <full-sha> -- bash -lc 'export BRAID_RELEASE_ARTIFACT_ROOT="$(mktemp -d -t braid-local-release.XXXXXX)"; pnpm check && pnpm release:prepare && pnpm build && node scripts/proof-cloud-setup-cli.mjs dist/bin/braid.js && node scripts/proof-cloud-setup-cli.mjs dist/bin/braid.js --compact'
+beelink-gate auto https://github.com/tangle-network/braid.git <full-sha> -- bash -lc 'export BRAID_RELEASE_ARTIFACT_ROOT="$(mktemp -d -t braid-local-release.XXXXXX)"; pnpm check && pnpm release:prepare && pnpm build && node scripts/proof-cloud-setup-cli.mjs dist/bin/braid.js && node scripts/proof-cloud-setup-cli.mjs dist/bin/braid.js --compact && pnpm capture:frames'
 ```
+
+`pnpm capture:frames` drives every capture definition through the packed binary, records its casts and text frames, and runs the public frame guard (`assertPresentableFrame` in `scripts/live-demo/public-safety.mjs`) on each definition marked `presentable`. It needs no raster tools, so it runs on the gate hosts. `pnpm capture:visual` does the same and also rasterizes PNGs and GIFs with agg and ImageMagick; it stops before capturing anything when either tool is missing, so run it on the recording host.
 
 Workflow/docs-only changes use YAML, actionlint, content and exact-source checks. The retired platform checks remain useful separately: on admitted macOS and Windows hosts, use the frozen repository install then `node scripts/live-bridge/matrix.mjs`. On admitted macOS, build before `node scripts/release/storage-smoke-child.mjs "$PWD" "$(mktemp -d -t braid-storage-smoke.XXXXXX)"` and `pnpm run test -- --scope security`. Linux does not establish those platform properties.
 
