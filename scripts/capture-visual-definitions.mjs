@@ -205,6 +205,7 @@ export function createStateDefinitions(normalized) {
       columns: 80,
       rows: 24,
       uiFixture: 'analysis',
+      presentable: true,
       run: async (terminal) => {
         terminal.input('/ask Where did this run waste time?')
         terminal.input('\r')
