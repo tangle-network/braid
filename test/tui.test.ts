@@ -1259,7 +1259,8 @@ test('Claude Code tool cards through a CLI Bridge name their target and outcome'
           JSON.stringify({
             status: run?.status,
             complete: run?.complete,
-            run: JSON.stringify(run).slice(0, 4000),
+            run: String(JSON.stringify(run)).slice(0, 4000),
+            state: String(JSON.stringify(app.state().messages)).slice(0, 2000),
             requests: bridge.requests.map((request) => request.body.model),
             screen: terminal.getViewport().map((line) => line.trimEnd()),
           }),

@@ -167,11 +167,11 @@ const DEFINITIONS: readonly CommandDefinition[] = [
     'explicit',
   ],
   ['graph', [], 'Open the conversation and run graph', '/graph [query]', 'graph.read', 'none'],
-  ['ask', [], 'Analyze a frozen run with citations', '/ask <question>', 'analysis.ask', 'explicit'],
+  ['ask', [], 'Ask what a finished run proved', '/ask <question>', 'analysis.ask', 'explicit'],
   [
     'analyze',
     [],
-    'Run one or all trace-analysis recipes',
+    'Review a finished run',
     '/analyze <failure|cost|tools|improvement|all>',
     'analysis.recipe',
     'explicit',
@@ -179,7 +179,7 @@ const DEFINITIONS: readonly CommandDefinition[] = [
   [
     'compare',
     [],
-    'Compare two frozen sources',
+    'Compare two finished runs',
     '/compare <left> <right>',
     'analysis.compare',
     'explicit',
@@ -368,9 +368,17 @@ export function commandAvailability(
   }
 }
 
-export function commandItems(capabilities: CapabilityMap): SelectItem[] {
-  return COMMAND_DEFINITIONS.map((definition) => {
+/**
+ * The command menu rows. The palette keeps unavailable commands with their reason;
+ * completion passes `availableOnly` and lists only what this connection can run.
+ */
+export function commandItems(
+  capabilities: CapabilityMap,
+  options: { readonly availableOnly?: boolean } = {},
+): SelectItem[] {
+  return COMMAND_DEFINITIONS.flatMap((definition) => {
     const availability = commandAvailability(definition.name, capabilities)
+    if (options.availableOnly === true && !availability.available) return []
     return {
       value: definition.name,
       label: `/${definition.name}`,

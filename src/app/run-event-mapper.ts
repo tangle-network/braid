@@ -275,17 +275,18 @@ function canonicalPart(part: Part, source: ProviderEventMeta): BraidMessagePart 
       }
     case 'tool': {
       const state = part.state
+      const failed = state.status === 'error' || state.status === 'failed'
+      const settled = failed || state.status === 'completed'
       return {
         id: safePublicIdentifier(part.id) ?? 'part-tool',
-        kind:
-          state.status === 'completed' || state.status === 'error' || state.status === 'failed'
-            ? 'tool-result'
-            : 'tool-call',
+        kind: settled ? 'tool-result' : 'tool-call',
         toolName: safePublicIdentifier(part.tool) ?? 'tool',
         ...(part.callID === undefined
           ? {}
           : { callId: safePublicIdentifier(part.callID) ?? 'call' }),
-        status: state.status,
+        // Braid's part vocabulary, the one run.tool.call and run.tool.result already write:
+        // an open call is running until the run ends, a settled one is complete or failed.
+        status: failed ? 'failed' : settled ? 'complete' : 'running',
         input: safeValue(state.input),
         ...('output' in state && state.output !== undefined
           ? { result: safeValue(state.output) }

@@ -113,7 +113,7 @@ export class BraidTerminalApp {
                     source: 'runtime' as const,
                   },
                 }),
-          }).map((item) => ({
+          }, { availableOnly: true }).map((item) => ({
             name: item.value,
             description: item.description ?? '',
           })),
