@@ -12,6 +12,11 @@ Render that view in `ForkPreviewPanel` without re-deriving capability or identit
 
 Execute only the plan digest the user reviewed.
 
+The preview names branches the way people do, never by id: `from main · 4 messages` and `to branch 2`.
+Branch records carry no name, so `branchLabel` in `src/adapters/tui/ui-projection.ts` derives one: a conversation's first branch is `main` and later ones are `branch 2`, `branch 3` and so on, in creation order.
+The work strip, branch picker and `/graph` use the same labels, the view model carries the selected branch's as `branchLabel`, and `/graph` titles turns by the message that started them and analyses by their question.
+The plan, the RPC `plan_fork` result and the execution parameters keep the exact conversation and branch identifiers.
+
 `/fork --connection <id>` selects an exact destination connection, including when the runner stays the same.
 The preview names that connection and execution refuses a plan whose destination configuration changed.
 RPC `plan_fork` and `execute_fork` accept the same `connectionId` field.

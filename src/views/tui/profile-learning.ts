@@ -49,7 +49,7 @@ export class ProfileLearningPanel extends EntityBrowser {
               '',
               lesson.rationale,
               '',
-              `Source: ${lesson.sourceTrajectoryId}`,
+              feedbackSourceLine(draft.feedbackTasks?.[lesson.sourceTrajectoryId]),
             ],
           })),
           {
@@ -97,4 +97,15 @@ export class ProfileLearningPanel extends EntityBrowser {
     }
     super.handleInput(data)
   }
+}
+
+const FEEDBACK_TASK_COLUMNS = 40
+
+/** Names the run a lesson came from by the task the person typed, never by its id. */
+function feedbackSourceLine(task: string | undefined): string {
+  if (task === undefined) return 'From your feedback'
+  const line = sanitizeTerminalText(task).replace(/\s+/gu, ' ').trim()
+  const shown =
+    line.length <= FEEDBACK_TASK_COLUMNS ? line : `${line.slice(0, FEEDBACK_TASK_COLUMNS - 1)}…`
+  return `From your feedback on "${shown}"`
 }

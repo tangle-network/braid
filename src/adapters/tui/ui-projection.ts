@@ -273,10 +273,11 @@ export function workStripFor(state: BraidState): readonly WorkStripItemView[] | 
   }
   const labelFor = (run: BraidState['runs'][number]): string => {
     const title = state.conversations.find((item) => item.id === run.conversationId)?.title
-    if (title === undefined) return sanitizeTerminalText(run.branchId)
+    const label = branchLabel(state, String(run.branchId))
+    if (title === undefined) return label
     const safeTitle = sanitizeTerminalText(title)
     return (branchesByConversation.get(run.conversationId)?.size ?? 0) > 1
-      ? `${safeTitle} / ${sanitizeTerminalText(run.branchId)}`
+      ? `${safeTitle} / ${label}`
       : safeTitle
   }
   const items: WorkStripItemView[] = runs.map((run) => ({
@@ -590,6 +591,86 @@ function depthForWorker(
   return memo.get(workerId) ?? 1
 }
 
+/**
+ * Names a branch for people. Branch records carry no name, so the label is derived:
+ * a conversation's first branch is "main" and later ones are "branch 2", "branch 3"
+ * and so on, in creation order.
+ */
+export function branchLabel(state: Pick<BraidState, 'branches'>, branchId: string): string {
+  const branch = state.branches.find((candidate) => String(candidate.id) === branchId)
+  if (branch === undefined) return 'branch'
+  const index = conversationBranches(state, String(branch.conversationId)).findIndex(
+    (candidate) => String(candidate.id) === branchId,
+  )
+  return index <= 0 ? 'main' : `branch ${index + 1}`
+}
+
+/** The label the next branch created in a conversation receives. */
+export function nextBranchLabel(
+  state: Pick<BraidState, 'branches'>,
+  conversationId: string,
+): string {
+  return `branch ${conversationBranches(state, conversationId).length + 1}`
+}
+
+function conversationBranches(
+  state: Pick<BraidState, 'branches'>,
+  conversationId: string,
+): BraidState['branches'] {
+  return state.branches
+    .filter((branch) => String(branch.conversationId) === conversationId)
+    .toSorted((left, right) =>
+      left.createdAt === right.createdAt
+        ? String(left.id).localeCompare(String(right.id))
+        : left.createdAt.localeCompare(right.createdAt),
+    )
+}
+
+const GRAPH_TITLE_COLUMNS = 60
+
+/**
+ * The semantic query titles nodes by id ("run run-…") for headless readers. The
+ * terminal names them by what a person recognizes: the branch label, the message
+ * that started a turn, the runner of a run, or the question an analysis asked.
+ */
+function graphTitleFor(state: BraidState, node: GraphQueryResult['nodes'][number]): string {
+  const generic = node.title.toLocaleLowerCase() === `${node.type} ${node.id}`.toLocaleLowerCase()
+  switch (node.type) {
+    case 'branch':
+      return branchLabel(state, node.id)
+    case 'turn': {
+      const turn = state.turns.find((candidate) => String(candidate.id) === node.id)
+      const text = turn === undefined ? undefined : messageTextFor(state, turn.userMessageId)
+      return text ?? (generic ? 'turn' : node.title)
+    }
+    case 'run': {
+      if (!generic) return node.title
+      const run = state.runs.find((candidate) => String(candidate.id) === node.id)
+      const runner = run?.receipt.requested.runner ?? run?.receipt.provider
+      return runner === undefined ? 'run' : `${sanitizeTerminalText(runner)} run`
+    }
+    case 'analysis': {
+      const analysis = state.analyses.find((candidate) => String(candidate.id) === node.id)
+      const question = analysis?.question?.trim()
+      if (question) return oneLine(question)
+      return generic ? 'analysis' : node.title
+    }
+    default:
+      return generic ? node.type : node.title
+  }
+}
+
+function messageTextFor(state: BraidState, messageId: string): string | undefined {
+  const message = state.messages.find((candidate) => String(candidate.id) === messageId)
+  const text = message?.text.trim()
+  return text ? oneLine(text) : undefined
+}
+
+function oneLine(value: string): string {
+  const line = sanitizeTerminalText(value).replace(/\s+/gu, ' ').trim()
+  return line.length <= GRAPH_TITLE_COLUMNS ? line : `${line.slice(0, GRAPH_TITLE_COLUMNS - 1)}…`
+}
+
 export function graphFor(
   state: BraidState,
   result: GraphQueryResult = queryGraph(state),
@@ -635,7 +716,7 @@ export function graphFor(
     return {
       id: node.id,
       type: node.type,
-      title: node.title,
+      title: graphTitleFor(state, node),
       status: run ? statusForRun(state, run) : viewStatusForSemanticStatus(node.status),
       depth: node.depth,
       ...(edgeLabel === undefined ? {} : { edgeLabel }),

@@ -141,7 +141,7 @@ export function graphDocument(
   const hidden =
     view.hiddenGraphNodeCount === undefined
       ? undefined
-      : `${view.hiddenGraphNodeCount} older graph nodes omitted; use get_graph for complete history`
+      : `${view.hiddenGraphNodeCount} older nodes hidden`
   const combinedNotice = [notice, hidden].filter((value): value is string => value !== undefined)
   const selectedNode = view.graph.find((node) => `${node.type}:${node.id}` === selectedId)
   const selectedDetail = selectedId === undefined ? undefined : details.get(selectedId)
@@ -222,11 +222,8 @@ function rowFor(
     detailLines: [
       ...(elapsed === undefined ? [] : [`elapsed: ${formatDuration(elapsed)}`]),
       ...(detail?.lines ?? [
-        `id: ${sanitizeTerminalText(node.id)}`,
-        `type: ${sanitizeTerminalText(node.type)}`,
         `status: ${sanitizeTerminalText(node.status)}`,
         ...(node.runner === undefined ? [] : [`runner: ${sanitizeTerminalText(node.runner)}`]),
-        ...(node.costUsd === undefined ? [] : [`cost: $${node.costUsd.toFixed(4)}`]),
         ...(edge === undefined ? [] : [`relation: ${sanitizeTerminalText(edge)}`]),
       ]),
     ],
@@ -236,9 +233,8 @@ function rowFor(
 function displayTitle(node: GraphNodeView): string {
   const title = sanitizeTerminalText(node.title)
   const repeated = `${node.type} ${node.id}`
-  return title.toLocaleLowerCase() === repeated.toLocaleLowerCase()
-    ? sanitizeTerminalText(node.id)
-    : title
+  // The terminal projection names every node; an id is never a title.
+  return title.toLocaleLowerCase() === repeated.toLocaleLowerCase() ? node.type : title
 }
 
 function displayEdge(node: GraphNodeView): string | undefined {

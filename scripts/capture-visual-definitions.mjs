@@ -1,9 +1,23 @@
+import { presentableFrameProblems } from './live-demo/public-safety.mjs'
+
 export function isRunningWorkStripRow(line) {
   return /^(?:focus|work) .+ · running(?: ·|\s|$)/u.test(line.trimStart())
 }
 
+/**
+ * The README and recordings show these screens. Fixture captures name their
+ * deterministic provider, so they run the presentable-frame patterns without the
+ * fixture-word check that live public captures also apply.
+ */
+export function assertPresentableFixtureFrame(screen, options = {}) {
+  const problems = presentableFrameProblems(screen, options)
+  if (problems.length > 0)
+    throw new Error(`Frame is not presentable:\n${problems.join('\n')}\n${screen}`)
+}
+
 export function createStateDefinitions(normalized) {
   return [
+    profileLearnPreviewDefinition(normalized),
     ...[40, 80, 120].map((columns) => commandPaletteDefinition(columns, normalized)),
     ...[40, 80, 120, 200].map((columns) => cancellationUnavailableDefinition(columns, normalized)),
     ...[40, 80, 120, 200].map((columns) => forkPreviewDefinition(columns, normalized)),
@@ -185,6 +199,7 @@ export function createStateDefinitions(normalized) {
       name: 'graph-or-analysis',
       columns: 80,
       rows: 24,
+      presentableFrame: {},
       run: async (terminal) => {
         terminal.input('\u0007')
         await terminal.waitFor(
@@ -281,6 +296,7 @@ function forkPreviewDefinition(columns, normalized) {
     columns,
     rows: columns === 40 ? 12 : columns === 80 ? 24 : columns === 120 ? 40 : 60,
     uiFixture: 'fork',
+    presentableFrame: {},
     run: async (terminal) => {
       terminal.input('/fork')
       await terminal.waitFor(
@@ -308,6 +324,7 @@ function conversationForkPreviewDefinition(columns, normalized) {
     name: `conversation-fork-preview-${columns}`,
     columns,
     rows,
+    presentableFrame: {},
     run: async (terminal) => {
       terminal.input('/fork')
       await terminal.waitFor(
@@ -318,6 +335,8 @@ function conversationForkPreviewDefinition(columns, normalized) {
       await terminal.waitFor(
         () =>
           normalized(terminal.screen()).includes('same conversation · new branch') &&
+          normalized(terminal.screen()).includes('from main · ') &&
+          normalized(terminal.screen()).includes('to branch 2') &&
           normalized(terminal.screen()).includes('enter/y create fork'),
         'conversation fork preview',
       )
@@ -334,6 +353,8 @@ function connectionForkPreviewDefinition(columns, normalized) {
     columns,
     rows: columns === 40 ? 12 : columns === 80 ? 24 : columns === 120 ? 40 : 60,
     uiFixture: 'product-demo',
+    // This preview is about choosing a connection, so it may name one.
+    presentableFrame: { allowConnectionName: true },
     run: async (terminal) => {
       terminal.input('/connection select connection-local-cli-bridge')
       await terminal.waitForStable('connection selection draft')
@@ -405,6 +426,55 @@ function cancellationUnavailableDefinition(columns, normalized) {
       await terminal.closeWithSignal()
       return { point, record }
     },
+  }
+}
+
+// The README's learn clip: feedback with a reason on a finished run, then the
+// learned-profile preview names that run by the task the person typed.
+function profileLearnPreviewDefinition(normalized) {
+  const task = 'Make the failing test pass without changing the tests.'
+  return {
+    name: 'profile-learn-preview',
+    columns: 90,
+    rows: 24,
+    run: async (terminal) => {
+      terminal.input(task)
+      terminal.input('\r')
+      const deadline = Date.now() + 15_000
+      while (true) {
+        const { record } = await terminal.captureState()
+        if (record.state?.runs?.at(-1)?.status === 'completed') break
+        if (Date.now() >= deadline) throw new Error('profile-learn-preview run did not complete')
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      terminal.input('/feedback accept Fixed the code and proved it with a passing test.')
+      terminal.input('\r')
+      await terminal.waitForStable('feedback recorded')
+      terminal.input('/profile learn careful-agent.json')
+      terminal.input('\r')
+      await terminal.waitFor(
+        () =>
+          normalized(terminal.screen()).includes('learned profile') &&
+          normalized(terminal.screen()).includes('careful-agent.json'),
+        `learned profile preview screen=${normalized(terminal.screen())}`,
+      )
+      assertPresentableFixtureFrame(terminal.screen())
+      terminal.input('\r')
+      await terminal.waitFor(
+        () => normalized(terminal.screen()).includes('From your feedback on "Make the failing'),
+        `learned lesson source screen=${normalized(terminal.screen())}`,
+      )
+      const { point, record } = await terminal.captureState()
+      terminal.input('\u001b')
+      terminal.input('\u001b')
+      await terminal.waitFor(
+        () => !normalized(terminal.screen()).includes('learned profile'),
+        'learned profile preview closed unsaved',
+      )
+      await terminal.closeNormally()
+      return { point, record }
+    },
+    presentableFrame: {},
   }
 }
 

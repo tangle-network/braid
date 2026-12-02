@@ -80,8 +80,10 @@ const FIXTURE_FORK_PLAN: ForkPlan = Object.freeze({
 
 const fixtureFork: ForkPreviewView = {
   kind: 'workspace',
-  source: 'workspace:/workspace',
-  destination: 'workspace:/workspace-fork',
+  source: 'conv-1 / branch-1',
+  destination: 'conv-1 / branch-fork-1',
+  sourceLabel: 'main',
+  destinationLabel: 'branch 2',
   execution: Object.freeze({
     operationId: 'operation-fixture-fork',
     planDigest: 'digest:fixture-fork-plan',
@@ -90,18 +92,10 @@ const fixtureFork: ForkPreviewView = {
     {
       label: 'conversation context',
       source: 'conv-1 / branch-1',
-      destination: 'conv-1 / branch-fork-1',
+      destination: '4 messages',
     },
-    {
-      label: 'profile snapshot',
-      source: 'digest:fixture-source',
-      destination: 'digest:fixture-copy',
-    },
-    {
-      label: 'workspace state',
-      source: 'checkpoint:fixture-1',
-      destination: 'checkpoint:fixture-1',
-    },
+    { label: 'provider session', source: 'current', destination: 'new' },
+    { label: 'workspace', source: 'current', destination: 'new' },
   ]),
   allowed: true,
 }

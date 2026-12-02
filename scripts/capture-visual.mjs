@@ -7,7 +7,11 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import xterm from '@xterm/headless'
 import * as pty from 'node-pty'
-import { createStateDefinitions, isRunningWorkStripRow } from './capture-visual-definitions.mjs'
+import {
+  assertPresentableFixtureFrame,
+  createStateDefinitions,
+  isRunningWorkStripRow,
+} from './capture-visual-definitions.mjs'
 import {
   captureProvenance,
   createArtifactFor,
@@ -470,6 +474,8 @@ try {
     try {
       await terminal.waitForInterface()
       const result = await definition.run(terminal)
+      if (definition.presentableFrame !== undefined)
+        assertPresentableFixtureFrame(result.point.screen, definition.presentableFrame)
       const provenance = await captureProvenance()
       if (definition.name === 'active-streaming') {
         if (result.record.view?.status !== 'running')

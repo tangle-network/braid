@@ -39,13 +39,13 @@ export function branchItems(view: BraidViewModel): readonly OverlaySelectItem[] 
     .map((node) => ({
       value: node.id,
       label: node.title,
-      description: `${node.id === view.branch ? 'current · ' : ''}${node.status} · ${node.id}`,
+      description: `${node.id === view.branch ? 'current · ' : ''}${node.status}`,
     }))
   if (!seen.has(view.branch))
     items.unshift({
       value: view.branch,
-      label: 'current branch',
-      description: `current · ${view.branch}`,
+      label: view.branchLabel ?? 'current branch',
+      description: 'current',
     })
   return items
 }

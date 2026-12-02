@@ -12,6 +12,7 @@ import { capabilityMap } from './ui-capabilities.js'
 import { entityDetailsFor } from './ui-entity-details.js'
 import {
   activityFor,
+  branchLabel,
   graphFor,
   interactionViews,
   MAX_VISIBLE_MESSAGES,
@@ -196,6 +197,7 @@ export function buildBraidViewModel(
         })),
     ),
     branch: sanitizeTerminalText(state.branchId),
+    branchLabel: branchLabel(state, String(state.branchId)),
     status,
     statusText,
     queueCount: state.queuedInputs.length,

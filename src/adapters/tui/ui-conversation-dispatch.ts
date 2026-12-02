@@ -10,8 +10,10 @@ import type {
   ForkPlanInput,
 } from '../../app/conversation-types.js'
 import { AppError } from '../../app/errors.js'
+import type { BraidState } from '../../domain/state.js'
 import type { BraidIntent, UiDispatchResult } from '../../views/shared/intents.js'
 import { freezeView, type BraidViewModel, type ForkPreviewView } from '../../views/shared/models.js'
+import { branchLabel, nextBranchLabel } from './ui-projection.js'
 
 type RunCommandIntent = Extract<BraidIntent, { readonly type: 'run-command' }>
 type HeadlessCommandIntent = Extract<BraidIntent, { readonly type: 'headless-command' }>
@@ -112,7 +114,7 @@ export async function dispatchConversationRunCommand(
         ...(destinationProfile === undefined ? {} : { destinationProfile }),
       } satisfies ForkPlanInput
       const plan = await context.app.conversations.branches.plan(input)
-      context.setForkPreview(forkPreview(plan, input))
+      context.setForkPreview(forkPreview(plan, input, context.app.state()))
       return accepted(
         context,
         operationId,
@@ -286,7 +288,7 @@ export async function dispatchConversationHeadlessCommand(
       const operationId = requiredOperationId(intent.operationId, intent.command)
       const input = await forkInput(params, operationId, context)
       const plan = await context.app.conversations.branches.plan(input)
-      context.setForkPreview(forkPreview(plan, input))
+      context.setForkPreview(forkPreview(plan, input, context.app.state()))
       return accepted(context, operationId, plan, plan.reason)
     }
     case 'execute_fork': {
@@ -431,7 +433,11 @@ function forkText(args: readonly string[], boundary: string | undefined): string
   return text === '' ? undefined : text
 }
 
-function forkPreview(plan: ForkPlan, input: ForkPlanInput): ForkPreviewView {
+function forkPreview(
+  plan: ForkPlan,
+  input: ForkPlanInput,
+  state: Pick<BraidState, 'branches'>,
+): ForkPreviewView {
   const {
     operationId: _operationId,
     kind: _kind,
@@ -462,6 +468,8 @@ function forkPreview(plan: ForkPlan, input: ForkPlanInput): ForkPreviewView {
   const preview: ForkPreviewView = {
     source: `${plan.sourceConversationId} / ${plan.sourceBranchId}`,
     destination: `${plan.sourceConversationId} / ${plan.destinationBranchId}`,
+    sourceLabel: branchLabel(state, plan.sourceBranchId),
+    destinationLabel: nextBranchLabel(state, plan.sourceConversationId),
     kind: plan.kind,
     execution,
     fields: [
