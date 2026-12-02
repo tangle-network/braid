@@ -607,7 +607,10 @@ const CLIPS = {
     await submit(terminal, '/fork')
     await pause(1_000)
     const preview = normalizeTerminal(terminal.screen())
-    expect(preview.includes('to branch 2'), 'The fork preview does not say "to branch 2"')
+    expect(
+      preview.includes('New branch: branch 2'),
+      'The fork preview does not say "New branch: branch 2"',
+    )
     await pause(2_500)
     terminal.input('\r')
     const after = await waitForBranchChange(terminal, before.view?.branch)

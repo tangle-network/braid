@@ -495,9 +495,13 @@ Pending interactions never copy into a fork as answerable requests.
 
 The graph is a terminal tree whose nodes are conversations, branches, turns, runs, analyses, environments, checkpoints, supervisors, and workers.
 
+By default it shows the conversation's shape: each branch, the turns on it titled by the message that started them, reviews, supervisors and workers, and where each branch starts ("from main after …").
+A turn row names the agents that answered it by product name and how long they took; its runs and their execution environments are its details.
+`d` shows every record and relation, as the headless graph holds them.
+
 Edges name their meaning: continued, branched at, cloned, handed off, analyzed, compared, checkpointed, forked environment, spawned, or supervised.
 
-Node rows show type, concise title, status, runner, elapsed time, and cost when known.
+In the details view, node rows show type, concise title, status, runner, elapsed time, and cost when known.
 
 `/graph` opens a focused full-viewport browser, so the transcript never remains visually layered beneath it.
 

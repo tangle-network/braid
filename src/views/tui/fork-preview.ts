@@ -26,6 +26,8 @@ export class ForkPreviewPanel extends Container implements Focusable {
   #scrollOffset = 0
   #lastBodyRows = 1
   #lastBodyLength = 0
+  #view: BraidViewModel | undefined
+  #details = false
 
   constructor(theme: BraidTheme, options: ForkPreviewPanelOptions = {}) {
     super()
@@ -44,12 +46,18 @@ export class ForkPreviewPanel extends Container implements Focusable {
   }
 
   setView(view: BraidViewModel): void {
-    this.clear()
+    this.#view = view
+    this.#details = false
     this.#submitted = false
+    this.#error.setText('')
+    this.#build()
+  }
+
+  #build(): void {
+    this.clear()
     this.#canConfirm = false
     this.#scrollOffset = 0
-    this.#error.setText('')
-    const preview = view.forkPreview
+    const preview = this.#view?.forkPreview
     if (!preview) {
       this.#title = 'fork preview · unavailable'
       this.#context = undefined
@@ -64,6 +72,47 @@ export class ForkPreviewPanel extends Container implements Focusable {
       this.#canConfirm = forkExecutionIdentity(preview) !== undefined
       this.#title = 'fork preview'
       this.#context = sanitizeTerminalText(preview.kind)
+      if (preview.summary !== undefined && !this.#details) {
+        // The decision in plain words; `i` shows the plan's fields and ids.
+        for (const line of preview.summary)
+          this.addChild(this.#line(this.#theme.text(sanitizeTerminalText(line))))
+      } else this.#addPlanFields(preview)
+      const confidential = preview.plan?.confidential
+      if (confidential?.requested === true) {
+        const requirements = [
+          confidential.tee === undefined
+            ? 'provider-selected TEE'
+            : sanitizeTerminalText(confidential.tee),
+          ...(confidential.sealed === true ? ['sealed'] : []),
+        ]
+        this.addChild(this.#line(`confidential request: ${requirements.join(' · ')}`))
+      }
+      this.addChild(this.#error)
+      const detailsKey =
+        preview.summary === undefined ? [] : [this.#details ? 'i summary' : 'i details']
+      if (!this.#canConfirm) {
+        this.addChild(
+          this.#line(
+            this.#theme.warning(
+              sanitizeTerminalText(
+                preview.allowed
+                  ? 'The fork plan is missing execution data; create a fresh preview'
+                  : (preview.unavailableReason ?? 'Fork is unavailable'),
+              ),
+            ),
+          ),
+        )
+        this.#footer = [...detailsKey, '←/esc cancel'].join(' · ')
+      } else {
+        this.#footer = ['enter/y create fork', ...detailsKey, '←/esc cancel'].join(' · ')
+      }
+    }
+    this.invalidate()
+  }
+
+  /** The plan as recorded: identities, boundary and each field with its source and destination. */
+  #addPlanFields(preview: NonNullable<BraidViewModel['forkPreview']>): void {
+    {
       this.addChild(this.#line(this.#theme.muted('same conversation · new branch')))
       const addedScope = forkAdditionalScope(preview)
       if (addedScope !== undefined) this.addChild(this.#line(this.#theme.muted(addedScope)))
@@ -93,35 +142,9 @@ export class ForkPreviewPanel extends Container implements Focusable {
           ),
         )
       }
-      const confidential = preview.plan?.confidential
-      if (confidential?.requested === true) {
-        const requirements = [
-          confidential.tee === undefined
-            ? 'provider-selected TEE'
-            : sanitizeTerminalText(confidential.tee),
-          ...(confidential.sealed === true ? ['sealed'] : []),
-        ]
-        this.addChild(this.#line(`confidential request: ${requirements.join(' · ')}`))
-      }
-      this.addChild(this.#error)
-      if (!this.#canConfirm) {
-        this.addChild(
-          this.#line(
-            this.#theme.warning(
-              sanitizeTerminalText(
-                preview.allowed
-                  ? 'The fork plan is missing execution data; create a fresh preview'
-                  : (preview.unavailableReason ?? 'Fork is unavailable'),
-              ),
-            ),
-          ),
-        )
-        this.#footer = '←/esc cancel'
-      } else {
-        this.#footer = 'enter/y create fork · ←/esc cancel'
-      }
+      if (this.#details && preview.sourceLabel !== undefined)
+        this.#addForkIdentities(preview.source, preview.destination)
     }
-    this.invalidate()
   }
 
   setError(message: string): void {
@@ -136,6 +159,14 @@ export class ForkPreviewPanel extends Container implements Focusable {
       return
     }
     if (this.#handleNavigation(data)) return
+    if (
+      (matchesKey(data, 'i') || matchesKey(data, 'ctrl+e')) &&
+      this.#view?.forkPreview?.summary !== undefined
+    ) {
+      this.#details = !this.#details
+      this.#build()
+      return
+    }
     if (this.#submitted || !this.#canConfirm || this.#onConfirm === undefined) return
     if (matchesKey(data, 'enter') || matchesKey(data, 'y')) {
       this.#submitted = true
@@ -161,7 +192,9 @@ export class ForkPreviewPanel extends Container implements Focusable {
         ? this.#canConfirm
           ? '↑/↓ inspect · enter/y create · ←/esc'
           : '↑/↓ inspect · ←/esc cancel'
-        : [this.#footer, position].filter(Boolean).join(' · ')
+        : width < 60
+          ? this.#footer.replace(/^i (?:details|summary) · | · i (?:details|summary)/u, '')
+          : [this.#footer, position].filter(Boolean).join(' · ')
     return focusedSurfaceLines({
       theme: this.#theme,
       title: this.#title,

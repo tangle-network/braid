@@ -2,7 +2,7 @@ import type { AnalysisCitation, AnalysisRecord } from '../../domain/entities.js'
 import type { BraidState } from '../../domain/state.js'
 import type { AnalysisReviewView } from '../../views/shared/models.js'
 import { sanitizeTerminalText } from '../../views/shared/sanitize.js'
-import { toolCallLabel } from '../../views/shared/tool-call-target.js'
+import { toolCallDisplayLabel } from '../../views/shared/tool-call-target.js'
 
 const MAX_QUOTE_COLUMNS = 60
 
@@ -80,7 +80,7 @@ function citationLabel(
         : (parts.find(
             (candidate) => candidate.callId === part.callId && candidate.input !== undefined,
           ) ?? part)
-    return toolCallLabel(part.toolName, call.input, workspace)
+    return toolCallDisplayLabel(part.toolName, call.input, workspace)
   }
   if (citation.quote === undefined) return undefined
   const line = sanitizeTerminalText(citation.quote).replace(/\s+/gu, ' ').trim()

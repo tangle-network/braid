@@ -17,6 +17,35 @@ export function toolCallLabel(
   return target === undefined ? name : `${name} ${target}`
 }
 
+/**
+ * The label a person reads: one display form for a tool across runners, so OpenCode's `bash`
+ * and Claude Code's `Bash` both read "Bash npm test". Stored parts and carried context keep the
+ * runner's own name.
+ */
+export function toolCallDisplayLabel(
+  toolName: string,
+  input: unknown,
+  workspace: string | null | undefined,
+): string {
+  return toolCallLabel(toolDisplayName(toolName), input, workspace)
+}
+
+/** Runner tool names that differ from the capitalized form only in word case. */
+const TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  multiedit: 'MultiEdit',
+  todoread: 'TodoRead',
+  todowrite: 'TodoWrite',
+  webfetch: 'WebFetch',
+  websearch: 'WebSearch',
+  notebookedit: 'NotebookEdit',
+}
+
+/** "bash" reads "Bash"; a name with its own casing or separators, such as an MCP tool, is kept. */
+export function toolDisplayName(toolName: string): string {
+  if (!/^[a-z]+$/u.test(toolName)) return toolName
+  return TOOL_DISPLAY_NAMES[toolName] ?? `${toolName[0]?.toUpperCase() ?? ''}${toolName.slice(1)}`
+}
+
 export function toolCallTarget(
   input: unknown,
   workspace: string | null | undefined,
