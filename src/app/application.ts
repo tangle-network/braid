@@ -78,6 +78,7 @@ import {
 import { resolveNativeContinuationRun } from './run-continuation.js'
 import { cancelRun, detachRun, queueRunInput, steerRun } from './run-controls.js'
 import {
+  type RunExecutionSnapshot,
   snapshotRunExecution,
   snapshotRunRetry,
   snapshotSendRefusal,
@@ -86,6 +87,7 @@ import { recoverPendingFinalResults } from './run-final-recovery.js'
 import { createRunLedger } from './run-ledger.js'
 import { reconcileRun, reconnectRun } from './run-replay.js'
 import { isStoppableRun, isTerminal, waitForIdle } from './run-status.js'
+import { routeSwitchFor, transferForRouteSwitch } from './run-route-switch.js'
 import { resolveConversationTarget } from './run-targets.js'
 import { shutdownApplication } from './shutdown-controller.js'
 import { createTaskFeedbackActions, type TaskFeedbackActions } from './task-feedback.js'
@@ -431,9 +433,40 @@ export class BraidApplication {
       requestDigest: (_state, value) =>
         fingerprint({ effectKind: 'run.execute', request: runEffectRequest(value) }),
       registerAdmission: (runId) => this.#lifecycle.registerAdmission(runId),
-      sendAsync: (value, ids, signal) =>
-        sendRunAsync(this.#portViews.asyncAdmission, value, ids, signal),
+      sendAsync: async (value, ids, signal) =>
+        sendRunAsync(
+          this.#portViews.asyncAdmission,
+          await this.#carryAcrossRouteSwitch(value),
+          ids,
+          signal,
+        ),
     })
+  }
+
+  /** The turn's snapshot after any runner or model switch carried this conversation across. */
+  async #carryAcrossRouteSwitch(snapshot: RunExecutionSnapshot): Promise<RunExecutionSnapshot> {
+    const routeSwitch = routeSwitchFor(
+      this.#state,
+      snapshot,
+      this.#execution,
+      this.#workspaceRequest,
+    )
+    if (routeSwitch === undefined) return snapshot
+    if (routeSwitch.kind === 'refused')
+      throw new AppError('CONTEXT_TRANSFER_UNAVAILABLE', routeSwitch.reason)
+    return transferForRouteSwitch(
+      {
+        state: () => this.#state,
+        now: () => this.#clock.now(),
+        commit: async (event) => {
+          if (this.#asynchronousJournal) await this.#commitAndWait(event)
+          else this.#commit(event)
+        },
+        execution: this.#execution,
+      },
+      snapshot,
+      routeSwitch,
+    )
   }
 
   state(): BraidState {
@@ -593,8 +626,22 @@ export class BraidApplication {
       if (receipt !== undefined) return receipt
       throw new AppError('OPERATION_CONFLICT', 'The original send receipt is unavailable')
     }
+    // A runner or model switch carries the conversation into the new agent before its turn,
+    // which is provider I/O, so it always takes the asynchronous admission path.
+    const routeSwitch = routeSwitchFor(
+      this.#state,
+      snapshot,
+      this.#execution,
+      this.#workspaceRequest,
+    )
+    if (routeSwitch?.kind === 'refused')
+      throw new AppError('CONTEXT_TRANSFER_UNAVAILABLE', routeSwitch.reason)
     validateNativeProof(this.#portViews.admission, snapshot)
-    if (this.#asynchronousJournal || admissionIsAsync(this.#execution)) {
+    if (
+      routeSwitch !== undefined ||
+      this.#asynchronousJournal ||
+      admissionIsAsync(this.#execution)
+    ) {
       assertWritable(this.#storageFailure)
       const receipt = this.#durableSender(snapshot)
       this.#trackOperation(receipt)
@@ -657,6 +704,9 @@ export class BraidApplication {
         configuration.mode,
         this.#workspaceRequest,
       )
+      const routeSwitch = routeSwitchFor(state, snapshot, this.#execution, this.#workspaceRequest)
+      if (routeSwitch !== undefined)
+        return routeSwitch.kind === 'refused' ? routeSwitch.reason : undefined
       return snapshotSendRefusal(state, snapshot)
     } catch {
       // A branch this probe cannot resolve gets admission's own, more specific refusal.

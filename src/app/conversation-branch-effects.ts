@@ -653,7 +653,7 @@ async function executeWorkspace(
   return branch
 }
 
-async function lookupOrTransfer(
+export async function lookupOrTransfer(
   port: NonNullable<ReturnType<typeof contextTransferPort>>,
   request: ContextTransferRequest,
   connectionId?: string,
@@ -883,7 +883,7 @@ function assertReadyPlan(
   if (result.status !== 'ready') throw new AppError('CONTEXT_PLAN_UNAVAILABLE', result.message)
 }
 
-function assertAcceptedTransfer(
+export function assertAcceptedTransfer(
   result: ContextTransferResult,
 ): Extract<ContextTransferResult, { status: 'accepted' | 'replayed' }> {
   if (result.status === 'accepted' || result.status === 'replayed') return result
@@ -955,9 +955,9 @@ function toCheckpointRecord(
   }
 }
 
-async function recordDestinationEnvironment(
+export async function recordDestinationEnvironment(
   host: ConversationHost,
-  plan: ForkPlan,
+  plan: Pick<ForkPlan, 'sourceEnvironmentId' | 'destinationConnectionId'>,
   receipt: Extract<ContextTransferResult, { status: 'accepted' | 'replayed' }>,
 ): Promise<EnvironmentRecord | undefined> {
   const source = host

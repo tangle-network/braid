@@ -76,6 +76,8 @@ export interface MessageView {
   readonly partsTruncated?: boolean
   /** Why the run failed or ended unverified, or that the provider gave no cause. */
   readonly outcome?: string
+  /** Names the agent this turn's run continued on after a runner or model switch. */
+  readonly continuedOn?: string
   /** Review findings sent into this conversation about this turn's run. */
   readonly reviewFindings?: readonly string[]
 }
