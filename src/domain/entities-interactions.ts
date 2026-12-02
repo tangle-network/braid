@@ -119,6 +119,8 @@ export interface AnalysisCitation {
   readonly span?: { readonly traceId: string; readonly spanId: string }
   readonly messageId?: MessageId
   readonly partId?: MessagePartId
+  /** The cited run's transcript part, such as the tool call a span names. */
+  readonly runPartId?: string
   readonly start?: number
   readonly end?: number
   readonly quote?: string

@@ -115,7 +115,7 @@ export const FIXTURE_FORK: ForkPreviewView = Object.freeze(fixtureFork)
 
 const FIXTURE_ANALYSIS_RECORD: AnalysisRecord = Object.freeze({
   id: createAnalysisId('analysis-fixture-1'),
-  question: 'Where did this run waste time, and what should change?',
+  question: 'What did this run prove, and what is still untested?',
   recipe: 'ask',
   analystProfileId: createProfileId('profile-trace-reviewer'),
   status: 'completed',
@@ -128,30 +128,30 @@ const FIXTURE_ANALYSIS_RECORD: AnalysisRecord = Object.freeze({
   }),
   findings: Object.freeze([
     Object.freeze({
-      id: 'finding-route-order',
-      text: 'Profile inspection and route resolution ran serially although their inputs were independent.',
-      severity: 'medium' as const,
+      id: 'finding-accents',
+      text: 'The fix strips accents before the other replacements, and the accent test now passes.',
+      severity: 'info' as const,
       confidence: 0.94,
       supported: true,
       citations: Object.freeze([
         Object.freeze({
-          id: createCitationId('citation-profile-route-order'),
-          eventId: createEventId('event-runtime-route-start'),
-          quote: 'profile.inspect completed before runtime.route started',
+          id: createCitationId('citation-accents'),
+          eventId: createEventId('event-accent-test-pass'),
+          quote: 'removes accents: ok',
         }),
       ]),
     }),
     Object.freeze({
-      id: 'finding-package-proof',
-      text: 'The answer claimed success before the packaged terminal check completed.',
-      severity: 'high' as const,
+      id: 'finding-untested-letters',
+      text: 'Letters with no accent to strip, such as ß, ø and æ, have no test.',
+      severity: 'medium' as const,
       confidence: 0.88,
       supported: true,
       citations: Object.freeze([
         Object.freeze({
-          id: createCitationId('citation-package-proof'),
-          eventId: createEventId('event-package-check-start'),
-          quote: 'package check started; no terminal result was recorded',
+          id: createCitationId('citation-untested-letters'),
+          eventId: createEventId('event-test-file-read'),
+          quote: 'removes accents: Crème brûlée',
         }),
       ]),
     }),

@@ -465,6 +465,8 @@ function assertAnalysisCitation(
     assertEntityId('message', citation.messageId, 'analysis.citation.messageId')
   if (citation.partId !== undefined)
     assertEntityId('messagePart', citation.partId, 'analysis.citation.partId')
+  if (citation.runPartId !== undefined)
+    assertPublicIdentifier(citation.runPartId, 'analysis.citation.runPartId')
   if (citation.start !== undefined) finiteNonNegative(citation.start, 'analysis.citation.start')
   if (citation.end !== undefined) finiteNonNegative(citation.end, 'analysis.citation.end')
   if (citation.start !== undefined && citation.end !== undefined && citation.end < citation.start) {

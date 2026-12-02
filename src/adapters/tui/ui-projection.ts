@@ -42,6 +42,7 @@ import {
   viewStatusForSemanticStatus,
 } from '../../views/shared/semantic-query-types.js'
 import { sessionUsageFor, usageForRun } from '../../views/shared/usage-projection.js'
+import { analysisReviewFor } from './analysis-review-projection.js'
 
 export const MAX_VISIBLE_MESSAGES = 200
 export const MAX_VISIBLE_RUNS = 500
@@ -158,6 +159,16 @@ function messagesFor(
   const branchExists = state.branches.some((branch) => branch.id === state.branchId)
   const visible = branchExists ? messagesVisibleOnBranch(state, state.branchId) : state.messages
   const runs = new Map(state.runs.map((run) => [run.id, run]))
+  const sentFindings = new Map<string, string[]>()
+  for (const attachment of state.analysisAttachments) {
+    if (attachment.destinationBranchId !== state.branchId || attachment.sourceRunId === undefined)
+      continue
+    const runId = String(attachment.sourceRunId)
+    sentFindings.set(runId, [
+      ...(sentFindings.get(runId) ?? []),
+      ...attachment.selectedFindings.map((finding) => sanitizeTerminalText(finding.text)),
+    ])
+  }
   return visible.slice(-MAX_VISIBLE_MESSAGES).map((message) => {
     // Canonical message text is sanitized and byte-bounded before it enters state.
     // The terminal keeps that complete value so history navigation can restore it;
@@ -179,6 +190,9 @@ function messagesFor(
       parts: Object.freeze(partFor(message, text)),
       ...(message.partsTruncated ? { partsTruncated: true } : {}),
       ...(outcome === undefined ? {} : { outcome: sanitizeTerminalText(outcome) }),
+      ...(message.role === 'assistant' && message.runId && sentFindings.has(message.runId)
+        ? { reviewFindings: Object.freeze(sentFindings.get(message.runId) ?? []) }
+        : {}),
     })
   })
 }
@@ -550,11 +564,7 @@ export function activityFor(state: BraidState): ActivityItemView[] {
       ...(analysis === undefined
         ? {}
         : {
-            analysisFindings: analysis.findings.map((finding) => ({
-              id: finding.id,
-              title: sanitizeTerminalText(finding.text),
-              supported: finding.supported && finding.citations.length > 0,
-            })),
+            analysisReview: analysisReviewFor(state, analysis),
           }),
     }
   })
