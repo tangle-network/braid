@@ -80,6 +80,11 @@ export interface MessageView {
   readonly continuedOn?: string
   /** Review findings sent into this conversation about this turn's run. */
   readonly reviewFindings?: readonly string[]
+  /**
+   * A user turn that carried sent review findings: the findings and what the person typed.
+   * `text` stays the exact message the agent received.
+   */
+  readonly sentFindings?: { readonly findings: readonly string[]; readonly typed: string }
 }
 
 export interface UsageView {
@@ -592,6 +597,11 @@ export interface ForkPreviewView {
   readonly sourceLabel?: string
   /** What the preview shows for the new branch, such as "branch 2". */
   readonly destinationLabel?: string
+  /**
+   * The decision in plain lines, such as "Keeps the 2 messages so far"; never an id.
+   * `fields` keep the full plan, which the preview shows as its details.
+   */
+  readonly summary?: readonly string[]
   readonly kind: 'conversation' | 'workspace' | 'cross-runner'
   /** Exact retry-safe identity consumed by the controller, never rendered as decision copy. */
   readonly execution?: {

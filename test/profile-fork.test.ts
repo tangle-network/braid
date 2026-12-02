@@ -1025,10 +1025,15 @@ test('keyboard review accepts, declines, cancels, and the bound branch survives 
     assert.ok(lines.length <= rows)
     if (columns >= 80) {
       const screen = lines.join('\n')
-      assert.match(screen, /Discovery operator: new session with copied context/u)
-      assert.match(screen, /profile: Source operator → Discovery operator/u)
-      assert.match(screen, /copied context: history → \d+ messages?/u)
-      assert.match(screen, /enter\/y create fork/u)
+      assert.match(screen, /Profile: Source operator → Discovery operator/u)
+      assert.match(screen, /Copies to the new agent: \d+ messages?/u)
+      assert.match(screen, /enter\/y create fork · i details/u)
+      assert.doesNotMatch(screen, /provider session|connection-|operation-|branch-/u)
+      panel.handleInput('i')
+      const details = panel.render(columns).join('\n')
+      assert.match(details, /Discovery operator: new session with copied context/u)
+      assert.match(details, /copied context: history → \d+ messages?/u)
+      panel.handleInput('i')
     }
   }
 

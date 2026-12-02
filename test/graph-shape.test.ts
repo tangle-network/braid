@@ -137,7 +137,7 @@ test('a Claude Code turn, a failed Read and a fork read as the conversation at 9
 
     terminal.sendInput('/fork')
     terminal.sendInput('\r')
-    await waitForScreen('to branch 2')
+    await waitForScreen('New branch: branch 2')
     terminal.sendInput('\r')
     const deadline = performance.now() + 5_000
     while (app.state().branches.length < 2) {

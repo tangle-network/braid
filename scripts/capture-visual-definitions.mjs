@@ -361,9 +361,8 @@ function conversationForkPreviewDefinition(columns, normalized) {
       terminal.input('\r')
       await terminal.waitFor(
         () =>
-          normalized(terminal.screen()).includes('same conversation · new branch') &&
-          normalized(terminal.screen()).includes('from main · ') &&
-          normalized(terminal.screen()).includes('to branch 2') &&
+          normalized(terminal.screen()).includes('New branch: branch 2') &&
+          normalized(terminal.screen()).includes('Shares the project files') &&
           normalized(terminal.screen()).includes('enter/y create fork'),
         'conversation fork preview',
       )

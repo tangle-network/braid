@@ -67,14 +67,25 @@ test('the fork preview and /graph name branches and turns, never ids, at 90x24',
 
     terminal.sendInput('/fork')
     terminal.sendInput('\r')
-    const preview = await waitForScreen('to branch 2')
-    assert.match(preview, /from main · \d+ messages?/u)
-    assert.doesNotMatch(preview, /source branch|destination branch|boundary:/u)
+    const preview = await waitForScreen('New branch: branch 2')
+    assert.match(preview, /New branch: branch 2 · from main/u)
+    assert.match(preview, /Keeps the 2 messages so far/u)
+    assert.match(preview, /Shares the project files/u)
+    assert.doesNotMatch(
+      preview,
+      /source branch|destination branch|boundary:|provider session|connection-|conversation-|branch-|operation-/u,
+    )
     assertPresentable(preview)
     terminal.sendInput('\r')
     await waitUntil(() => app.state().branches.length === 2, 'the fork to create branch 2')
     await app.waitForIdle()
     assert.equal(controller.view().branchLabel, 'branch 2')
+    // The status line says the next message goes to the new branch.
+    const forked = await waitForScreen('· branch 2')
+    const statusLine = forked.split('\n').findLast((line) => / · branch 2\b/u.test(line)) ?? ''
+    assert.match(statusLine, /^\S.* · branch 2\b/u, forked)
+    console.log(`status line at 90x24: ${statusLine.trimEnd()}`)
+    console.log(`fork preview at 90x24:\n${preview}`)
 
     terminal.sendInput('/graph')
     terminal.sendInput('\r')
@@ -84,6 +95,50 @@ test('the fork preview and /graph name branches and turns, never ids, at 90x24',
     assert.match(graph, /Make the failing test pass/u)
     assert.doesNotMatch(graph, /get_graph|\bid: |\btype: /u)
     assertPresentable(graph)
+  } finally {
+    view.stop()
+    await done
+  }
+})
+
+test('a phone-width status line still names the forked branch', async () => {
+  const columns = 40
+  const terminal = new VirtualTerminal(columns, 16)
+  const app = createBraidApplication({ fixture: 'deterministic', chunkDelayMs: 0 })
+  app.initialize('/workspace')
+  const controller = createApplicationUiController(app)
+  let operation = 0
+  const view = new BraidTerminalApp({
+    controller,
+    tui: new TuiMainScreen(terminal),
+    theme: createBraidTheme(false),
+    workspace: '/workspace',
+    nextOperationId: () => `op-tui-narrow-${++operation}`,
+  })
+  const done = view.start()
+  try {
+    await app.send({ operationId: 'op-tui-narrow-run', text: TASK }).completion
+    await app.waitForIdle()
+    terminal.sendInput('/fork')
+    terminal.sendInput('\r')
+    await waitUntil(() => controller.view().forkPreview !== undefined, 'the fork preview')
+    await terminal.waitForRender()
+    terminal.sendInput('\r')
+    await waitUntil(() => app.state().branches.length === 2, 'the fork to create branch 2')
+    await app.waitForIdle()
+    // The fork's notice clears from a narrow status line; then the branch shows.
+    let statusLine = ''
+    const deadline = performance.now() + 8_000
+    while (performance.now() < deadline) {
+      await terminal.waitForRender()
+      const lines = terminal.getViewport()
+      for (const line of lines) assert.ok(visibleWidth(line) <= columns, line)
+      statusLine = lines.findLast((line) => / · branch 2\b/u.test(line)) ?? ''
+      if (statusLine !== '') break
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.match(statusLine, /^\S.* · branch 2\b/u, terminal.getViewport().join('\n'))
+    console.log(`status line at 40 columns: ${statusLine.trimEnd()}`)
   } finally {
     view.stop()
     await done

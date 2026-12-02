@@ -556,7 +556,7 @@ try {
           !sourceBranch ||
           !destinationBranch ||
           sourceBranch === destinationBranch ||
-          !normalized(result.point.screen).includes('same conversation · new branch')
+          !normalized(result.point.screen).includes('New branch: branch 2')
         ) {
           throw new Error(
             'conversation fork capture did not show the same conversation and a new branch',

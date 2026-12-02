@@ -15,6 +15,10 @@ import { MAX_TOOL_EXCERPT_BYTES } from '../../app/portable-tool-text.js'
 import type { BraidState } from '../../domain/state.js'
 import type { BraidIntent, UiDispatchResult } from '../../views/shared/intents.js'
 import { freezeView, type BraidViewModel, type ForkPreviewView } from '../../views/shared/models.js'
+import { runnerDisplayName } from '../../views/shared/runner-display-name.js'
+import { sanitizeTerminalText } from '../../views/shared/sanitize.js'
+import { selectedRunConfiguration } from '../../app/effective-run-configuration.js'
+import { messagesVisibleOnBranch } from '../../app/conversation-visibility.js'
 import { branchLabel, nextBranchLabel } from './ui-projection.js'
 
 type RunCommandIntent = Extract<BraidIntent, { readonly type: 'run-command' }>
@@ -435,11 +439,7 @@ function forkText(args: readonly string[], boundary: string | undefined): string
   return text === '' ? undefined : text
 }
 
-function forkPreview(
-  plan: ForkPlan,
-  input: ForkPlanInput,
-  state: Pick<BraidState, 'branches'>,
-): ForkPreviewView {
+function forkPreview(plan: ForkPlan, input: ForkPlanInput, state: BraidState): ForkPreviewView {
   const {
     operationId: _operationId,
     kind: _kind,
@@ -467,11 +467,14 @@ function forkPreview(
       },
     ),
   )
+  const sourceLabel = branchLabel(state, plan.sourceBranchId)
+  const destinationLabel = nextBranchLabel(state, plan.sourceConversationId)
   const preview: ForkPreviewView = {
     source: `${plan.sourceConversationId} / ${plan.sourceBranchId}`,
     destination: `${plan.sourceConversationId} / ${plan.destinationBranchId}`,
-    sourceLabel: branchLabel(state, plan.sourceBranchId),
-    destinationLabel: nextBranchLabel(state, plan.sourceConversationId),
+    sourceLabel,
+    destinationLabel,
+    summary: forkSummary(plan, state, sourceLabel, destinationLabel),
     kind: plan.kind,
     execution,
     fields: [
@@ -514,6 +517,75 @@ function forkPreview(
     configurable: false,
   })
   return Object.freeze(preview)
+}
+
+/**
+ * What a person needs to decide on a fork, in their words: where the new branch starts, what it
+ * keeps, which agent answers and which files it works in. A connection or agent line appears only
+ * when the fork changes it, named by product and connection name. Ids, sessions and digests stay
+ * in the plan's fields, which the preview's details show.
+ */
+function forkSummary(
+  plan: ForkPlan,
+  state: BraidState,
+  sourceLabel: string,
+  destinationLabel: string,
+): readonly string[] {
+  const source = selectedRunConfiguration(state, state.profile)
+  const messages = plan.context.messages.length
+  const noun = messages === 1 ? 'message' : 'messages'
+  const lines = [
+    `New branch: ${destinationLabel} · from ${sourceLabel}`,
+    messages === 0
+      ? 'Starts with no messages'
+      : messages >= messagesVisibleOnBranch(state, plan.sourceBranchId).length
+        ? `Keeps the ${messages} ${noun} so far`
+        : `Keeps the first ${messages} ${noun}`,
+  ]
+  const sourceAgent = agentName(source.profile.harness, source.profile.model?.default)
+  const destinationProfile = plan.destinationProfile
+  const destinationAgent =
+    destinationProfile === undefined
+      ? sourceAgent
+      : agentName(destinationProfile.harness, destinationProfile.model?.default)
+  if (plan.profileSelection !== undefined)
+    lines.push(`Profile: ${plan.profileSelection.sourceName} → ${plan.profileSelection.name}`)
+  if (destinationAgent === sourceAgent) {
+    if (sourceAgent !== undefined) lines.push(`Same agent: ${sourceAgent}`)
+  } else {
+    lines.push(`Agent: ${sourceAgent ?? 'current agent'} → ${destinationAgent ?? 'its default'}`)
+  }
+  if (
+    plan.destinationConnectionId !== undefined &&
+    plan.destinationConnectionId !== source.connectionId
+  ) {
+    const name = (id: string | undefined) =>
+      state.connections.find((connection) => String(connection.id) === id)?.name
+    lines.push(
+      `Connection: ${name(source.connectionId) ?? 'current'} → ${name(plan.destinationConnectionId) ?? 'another connection'}`,
+    )
+  }
+  if (plan.portableContextPlan !== undefined)
+    lines.push(`Copies to the new agent: ${copiedContextSummary(plan)}`)
+  lines.push(forkFilesLine(plan))
+  return Object.freeze(lines.map((line) => sanitizeTerminalText(line)))
+}
+
+/** "Claude Code · sonnet"; the deterministic fixture names no model. */
+function agentName(runner: string | undefined, model: string | undefined): string | undefined {
+  if (runner === undefined) return undefined
+  const agent = runnerDisplayName(runner)
+  if (model === undefined || model === 'fixture/deterministic') return agent
+  return `${agent} · ${model.split('/').at(-1) ?? model}`
+}
+
+function forkFilesLine(plan: ForkPlan): string {
+  if (plan.environment === 'shared') return 'Shares the project files'
+  if (plan.environment === 'unavailable') return 'Cannot copy the project files for this fork'
+  if (plan.kind === 'workspace') return 'Copies the project files into a new workspace'
+  return plan.destinationWorkspaceRequest?.cwd?.base === 'host'
+    ? 'Works in the same project files'
+    : 'Starts in a new workspace'
 }
 
 /** Summarize the exact canonical plan the destination profile receives. */

@@ -84,6 +84,11 @@ const fixtureFork: ForkPreviewView = {
   destination: 'conv-1 / branch-fork-1',
   sourceLabel: 'main',
   destinationLabel: 'branch 2',
+  summary: Object.freeze([
+    'New branch: branch 2 · from main',
+    'Keeps the 4 messages so far',
+    'Copies the project files into a new workspace',
+  ]),
   execution: Object.freeze({
     operationId: 'operation-fixture-fork',
     planDigest: 'digest:fixture-fork-plan',
