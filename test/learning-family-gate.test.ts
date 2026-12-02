@@ -1,25 +1,17 @@
 /**
- * The promotion gate judges every family a candidate shares with the active
- * profile, task by task. It used to compare each profile's own worst family, so
- * a family that fell from 3 of 3 to 1 of 3 passed whenever the active profile's
- * worst family was already at 0, as it was when learn.1 was promoted.
- *
- * These cases run Braid's measure: agent-eval's skill eval with Braid's blind
- * judge, then the promotion gate. Only the replays are scripted.
+ * A family losing two tasks is not a promotion statistic. The paired decision
+ * is agent-eval's decidePairedPromotion. These cases run Braid's measure.
+ * Only the replays are scripted.
  *
  * | Case | Expected |
  * |---|---|
- * | 12 tasks rise 0 to 12, one family falls 3/3 to 1/3 | refused: the family, both counts and the rule |
- * | the same rise, one family loses one task (3/3 to 2/3) | promotable: one flip is within run noise |
+ * | 12 tasks rise 0 to 12, one family goes 3/3 to 1/3 | promotable |
+ * | the same rise, one family goes 3/3 to 2/3 | promotable |
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { AgentProfile } from '@tangle-network/agent-interface'
-import {
-  ADDITION_RULE,
-  measureCandidates,
-  type Replayer,
-} from '../src/app/learning/learning-measure.js'
+import { measureCandidates, type Replayer } from '../src/app/learning/learning-measure.js'
 import type { TaskReplay } from '../src/app/learning/learning-replay.js'
 import type { LearningCandidate, LearningTask } from '../src/app/learning/learning-types.js'
 
@@ -105,24 +97,20 @@ async function measure(fallsTo: number) {
   return { result, selected: output.selected }
 }
 
-test('a family that falls from 3 of 3 to 1 of 3 refuses the candidate, naming the family and both counts', async () => {
+test('a family going from 3 of 3 to 1 of 3 does not refuse the candidate', async () => {
   const { result, selected } = await measure(1)
-  // The skill eval keeps the unit: 12 tasks rose, 2 fell.
   assert.equal(result.decision, 'keep', result.reason)
-  assert.deepEqual(result.gate, {
-    promotable: false,
-    rule: ADDITION_RULE,
-    reason: 'a family falls: falling 3/3 to 1/3 (2 lost, 0 gained)',
-  })
-  assert.equal(selected, null)
+  assert.equal(result.gate.promotable, true, result.gate.reason)
+  assert.doesNotMatch(result.gate.reason, /family falls/u)
+  assert.match(result.gate.reason, /kept by the skill eval/u)
+  assert.equal(selected, 'instruction-block-invented')
 })
 
-test('one task flipping in a family is within run noise: the candidate stays promotable', async () => {
+test('one task flipping in a family stays promotable under the paired decision', async () => {
   const { result, selected } = await measure(2)
   assert.equal(result.decision, 'keep', result.reason)
   assert.equal(result.gate.promotable, true, result.gate.reason)
-  assert.match(result.gate.reason, /^kept by the skill eval; no family falls \(/u)
-  assert.match(result.gate.reason, /falling 3\/3 to 2\/3 \(1 lost, 0 gained\)/u)
-  assert.match(result.gate.reason, /rising 0\/12 to 12\/12 \(0 lost, 12 gained\)/u)
+  assert.doesNotMatch(result.gate.reason, /family falls/u)
+  assert.match(result.gate.reason, /kept by the skill eval/u)
   assert.equal(selected, 'instruction-block-invented')
 })
