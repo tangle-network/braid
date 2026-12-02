@@ -39,7 +39,7 @@ test('the fork preview and /graph name branches and turns, never ids, at 90x24',
     tui,
     theme: createBraidTheme(false),
     workspace: '/workspace',
-    nextOperationId: () => `op-branch-labels-${++operation}`,
+    nextOperationId: () => `op-tui-labels-${++operation}`,
   })
   const done = view.start()
   const screen = async (): Promise<string> => {
@@ -61,7 +61,7 @@ test('the fork preview and /graph name branches and turns, never ids, at 90x24',
   const assertPresentable = (frame: string): void =>
     assert.deepEqual(presentableFrameProblems(frame), [], frame)
   try {
-    const sent = app.send({ operationId: 'op-branch-labels-task', text: TASK })
+    const sent = app.send({ operationId: 'op-tui-labels-run', text: TASK })
     await sent.completion
     await app.waitForIdle()
 
