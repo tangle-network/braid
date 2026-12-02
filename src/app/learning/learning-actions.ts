@@ -8,17 +8,14 @@ import type { BraidApplication } from '../application.js'
 import { AppError } from '../errors.js'
 import { ProfileActionService } from '../profile-actions.js'
 import { createProfileRecord } from '../profile-sources.js'
-import { measureLearners, splitLearnerTasks } from './learner-measure.js'
 import {
   DEFAULT_LEARNER_SETTINGS,
-  LEARNER_VERSION_PREFIX,
   learnerDigest,
   learnerProfile,
   learnerSettings,
-  learnerVariants,
 } from './learner-profile.js'
 import { proposeCandidates } from './learning-candidates.js'
-import { recordLearnerLedger, recordLearningLedger } from './learning-ledger.js'
+import { recordLearningLedger } from './learning-ledger.js'
 import { measureCandidates } from './learning-measure.js'
 import type { TaskReplay } from './learning-replay.js'
 import { loadedTokens, profileDigest, sha256Hex } from './learning-profile.js'
@@ -77,16 +74,6 @@ export interface LearningActions {
     readonly version: string
     readonly reason: string
   }): Promise<LearningVersion>
-  /** The learner as a versioned profile: measured by what its picks do on held-out tasks. */
-  readonly learner: {
-    status(): LearnerStatus
-    measure(input?: { readonly onProgress?: (text: string) => void }): Promise<LearnerMeasurement>
-    promote(input?: {
-      readonly variant?: string
-      readonly override?: boolean
-    }): Promise<LearningVersion>
-    rollback(): Promise<LearningVersion>
-  }
 }
 
 function finishedRun(state: BraidState, runId: string | undefined) {
@@ -540,149 +527,6 @@ export function createLearningActions(
 
     async voidVersion(input) {
       return voidPromotedVersion(store, input.version, input.reason)
-    },
-
-    learner: {
-      status: learnerStatus,
-
-      async measure(input = {}) {
-        const tasks = store.tasks()
-        const learner = activeLearner()
-        const split = splitLearnerTasks(tasks, learner.settings.seed)
-        if (split.selection.length === 0)
-          throw new AppError(
-            'LEARNING_NO_TASKS',
-            'A learner round needs a family with at least two tasks: one to pick on and one held out. /learn task --family <name> -- <check command>',
-          )
-        const profile = base()
-        const { feedback, harness, agentDirectories } = await readSources(sinceDays)
-        const output = await measureLearners({
-          host: app,
-          base: profile,
-          baseDigest: profileDigest(profile),
-          baseLoadedTokens: await loadedTokens(profile),
-          active: learner.settings,
-          variants: learnerVariants(learner.settings),
-          tasks,
-          sources: { harness, feedback, agentDirectories },
-          replayRoot: store.ensure('replays'),
-          timeoutMs: configuration.replayTimeoutMs ?? DEFAULT_REPLAY_TIMEOUT_MS,
-          ...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
-        })
-        const id = `learner-${randomUUID()}`
-        learnerStore.ensure('searches', id)
-        const ledgerPath = learnerStore.path('searches', id, 'ledger.jsonl')
-        await recordLearnerLedger({
-          path: ledgerPath,
-          searchId: id,
-          seed: learner.settings.seed,
-          selection: output.selection,
-          heldOut: output.heldOut,
-          arms: output.arms,
-          learners: new Map(
-            output.arms.map((arm, index) => [
-              arm.name,
-              index === 0 ? learner.profile : learnerProfile(arm.settings),
-            ]),
-          ),
-          selected: output.selected,
-          replays: output.replays,
-          now: Date.now,
-        })
-        const measurement: LearnerMeasurement = {
-          id,
-          createdAt: new Date().toISOString(),
-          active: learner.ref,
-          seed: learner.settings.seed,
-          selectionTasks: output.selection.map((task) => task.id),
-          heldOutTasks: output.heldOut.map((task) => task.id),
-          families: [...new Set(tasks.map((task) => task.family))].sort(),
-          arms: output.arms,
-          selected: output.selected,
-          searchId: id,
-          ledgerPath,
-        }
-        learnerStore.saveMeasurement(measurement)
-        return measurement
-      },
-
-      async promote(input = {}) {
-        const measurement = learnerStore.measurement<LearnerMeasurement>()
-        if (measurement === null)
-          throw new AppError(
-            'LEARNING_NOT_MEASURED',
-            'Measure the learner first: /learn learner measure',
-          )
-        const learner = activeLearner()
-        if (!sameLearner(learner.ref, measurement.active))
-          throw new AppError(
-            'LEARNING_PROPOSAL_STALE',
-            'The learner changed since the round; measure again: /learn learner measure',
-          )
-        const name = input.variant ?? measurement.selected ?? undefined
-        if (name === undefined)
-          throw new AppError(
-            'LEARNING_NOTHING_PROMOTABLE',
-            'No learner variant beat the active learner on held-out tasks. Name one with --override to promote it anyway.',
-          )
-        const arm = measurement.arms.find((item, index) => index > 0 && item.name === name)
-        if (arm === undefined)
-          throw new AppError('LEARNING_UNKNOWN_CANDIDATE', `No measured learner variant ${name}`)
-        if (!arm.gate.promotable && input.override !== true)
-          throw new AppError(
-            'LEARNING_GATE_REFUSED',
-            `${arm.name} did not pass the gate: ${arm.gate.reason}. Use --override to promote it anyway.`,
-          )
-        const versions = learnerStore.versions()
-        const version = `${LEARNER_VERSION_PREFIX}${versions.filter((item) => item.action === 'promote').length + 1}`
-        const parentDigest = profileDigest(learner.profile)
-        const parentPath = learnerStore.saveProfile(
-          `parent-${parentDigest.slice(7, 23)}`,
-          learner.profile,
-        )
-        const promoted = learnerProfile(arm.settings, version)
-        const path = learnerStore.saveProfile(version, promoted)
-        const entry: LearningVersion = {
-          version,
-          action: 'promote',
-          at: new Date().toISOString(),
-          profileDigest: profileDigest(promoted),
-          parentDigest,
-          profilePath: path,
-          parentPath,
-          candidateId: arm.name,
-          measurementId: measurement.id,
-          override: !arm.gate.promotable,
-          reason: arm.gate.promotable ? arm.gate.reason : `override: ${arm.gate.reason}`,
-        }
-        learnerStore.appendVersion(entry)
-        return entry
-      },
-
-      async rollback() {
-        const latest = learnerStore.versions().at(-1)
-        if (latest === undefined || latest.action !== 'promote')
-          throw new AppError(
-            'LEARNING_NOTHING_TO_ROLL_BACK',
-            'The active learner is not a promoted learner version',
-          )
-        const restored = learnerStore.readProfile(latest.parentPath)
-        const entry: LearningVersion = {
-          version: restored.version ?? 'default',
-          action: 'rollback',
-          at: new Date().toISOString(),
-          profileDigest: profileDigest(restored),
-          parentDigest: latest.profileDigest,
-          profilePath: latest.parentPath,
-          parentPath: latest.profilePath,
-          candidateId: null,
-          measurementId: null,
-          override: false,
-          reason: `rolled back ${latest.version}`,
-        }
-        learnerStore.appendVersion(entry)
-        return entry
-      },
     },
   }
 }

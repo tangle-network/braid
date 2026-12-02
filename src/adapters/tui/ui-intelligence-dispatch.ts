@@ -50,14 +50,12 @@ function requiresOperationId(intent: BraidIntent): boolean {
     return (
       intent.command === 'ask' ||
       intent.command === 'analyze' ||
-      intent.command === 'compare' ||
-      (intent.command === 'runner' && intent.args[0] === 'advice')
+      intent.command === 'compare'
     )
   }
   if (intent.type !== 'headless-command') return false
   return (
     intent.command === 'ask' ||
-    intent.command === 'runner_advice' ||
     intent.command === 'analyze' ||
     intent.command === 'compare' ||
     intent.command === 'promote_analysis' ||
@@ -73,7 +71,6 @@ function requiresOperationId(intent: BraidIntent): boolean {
 function isIntelligenceHeadlessCommand(command: string): boolean {
   return [
     'ask',
-    'runner_advice',
     'analyze',
     'compare',
     'promote_analysis',
@@ -450,15 +447,7 @@ export async function dispatchIntelligenceIntent(
     if (operationId === undefined)
       invalid('OPERATION_ID_REQUIRED', `${command} requires operationId`)
   }
-  const adviceReplay =
-    intent.type === 'headless-command' &&
-    intent.command === 'runner_advice' &&
-    context.app.state().operations.some((operation) => operation.id === intent.operationId)
-  if (
-    intent.type === 'headless-command' &&
-    isIntelligenceHeadlessCommand(intent.command) &&
-    !adviceReplay
-  ) {
+  if (intent.type === 'headless-command' && isIntelligenceHeadlessCommand(intent.command)) {
     const capability = capabilityForHeadlessCommand(intent.command)
     const availability =
       capability === undefined ? undefined : context.view().capabilities[capability]
@@ -473,9 +462,6 @@ export async function dispatchIntelligenceIntent(
     return accepted(context.app, fixture.data, operationId)
   }
   if (intent.type === 'run-command') {
-    if (intent.command === 'runner' && intent.args[0] === 'advice') {
-      return runRunnerAdvice(context, intent.args.slice(1).join(' '), 'last', intent.operationId)
-    }
     if (intent.command !== 'ask' && intent.command !== 'analyze' && intent.command !== 'compare') {
       return undefined
     }
@@ -506,13 +492,6 @@ export async function dispatchIntelligenceIntent(
 
   if (intent.type !== 'headless-command') return undefined
   switch (intent.command) {
-    case 'runner_advice':
-      return runRunnerAdvice(
-        context,
-        String(intent.params.task ?? ''),
-        String(intent.params.source ?? 'last'),
-        intent.operationId,
-      )
     case 'ask': {
       const source = intent.params.source
       const question = intent.params.question
@@ -654,43 +633,4 @@ export async function dispatchIntelligenceIntent(
     default:
       return undefined
   }
-}
-
-async function runRunnerAdvice(
-  context: IntelligenceDispatchContext,
-  task: string,
-  source: string,
-  operationId?: string,
-): Promise<UiDispatchResult> {
-  const { runnerAdviceQuestion } = await import('../../app/runner-advice.js')
-  const state = context.app.state()
-  const clientRequestDigest = context.app.intelligence.analysis.clientRequestDigest({
-    command: 'runner_advice',
-    task,
-    source,
-  })
-  if (
-    operationId !== undefined &&
-    state.operations.some((operation) => operation.id === operationId)
-  )
-    return runAnalysis(context, { operationId, clientRequestDigest }, operationId)
-  const selectedSource = sourceRequest(state, source)
-  if (selectedSource.runId === undefined)
-    invalid('ANALYSIS_SOURCE_INVALID', 'Runner advice requires a finished run source')
-  const feedback = await context.app.feedback.list({
-    conversationId: String(selectedSource.conversationId ?? state.conversationId),
-  })
-  const catalog = await context.profileConnections.profiles.list()
-  const question = await runnerAdviceQuestion({ task, feedback, profiles: catalog.profiles })
-  return runAnalysis(
-    context,
-    {
-      ...selectedSource,
-      question,
-      recipe: 'ask',
-      clientRequestDigest,
-      ...(operationId === undefined ? {} : { operationId }),
-    },
-    operationId,
-  )
 }

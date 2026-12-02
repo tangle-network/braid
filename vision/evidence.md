@@ -4,7 +4,7 @@ Checked 2026-10-07. Sources establish their advertised contracts or recorded res
 
 ## Braid baseline
 
-[PR 126](https://github.com/tangle-network/braid/pull/126) and [PR 127](https://github.com/tangle-network/braid/pull/127) merged test cleanup, explicit task feedback, portable profile drafts, and observational runner advice. The [learning implementation](../src/app/profile-learning.ts) labels drafts `unmeasured`; [advice](../src/app/runner-advice.ts) forbids causal superiority claims from feedback alone.
+[PR 126](https://github.com/tangle-network/braid/pull/126) and [PR 127](https://github.com/tangle-network/braid/pull/127) merged test cleanup and explicit task feedback. Feedback reasons still become lessons in [profile learning](../src/app/profile-learning.ts), which `/learn propose` measures. The unmeasured profile-draft command and the runner-advice command are gone.
 
 The [retained live attempt](../artifacts/verification/profile-learning/live-advice-unavailable.md) failed routing authorization before any advice call. It proves neither advice quality nor cloud delegation. [Packaged UI evidence](../artifacts/verification/profile-learning/README.md) establishes the recorded interaction flow, not provider execution.
 

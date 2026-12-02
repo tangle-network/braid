@@ -58,10 +58,8 @@ New cloud connections delete the sandbox after one turn; choose retained executi
 | Stop the selected run | `/cancel` |
 | Ask what a completed run established | `/ask <question>` |
 | Record whether a finished task met your needs | `/feedback accept [reason...]` or `/feedback reject [reason...]` |
-| Review a profile draft from your corrections | `/profile learn [new-file]` |
-| Learn a measured profile version from your sessions | `/learn`, then `task`, `propose`, `measure`, `promote` or `rollback` ([how](docs/05-profiles-and-connections.md#learn-a-profile-version-from-your-sessions)); `/learn learner` measures and promotes how Braid learns ([how](docs/05-profiles-and-connections.md#the-learner-is-a-profile-too)) |
+| Learn a measured profile version from your sessions | `/learn`, then `task`, `propose`, `measure`, `promote` or `rollback` ([how](docs/05-profiles-and-connections.md#learn-a-profile-version-from-your-sessions)) |
 | Test a learned procedure pack on new task briefs, assigned at random | `braid canary pack`, `seal`, `status` and `observe`; `braid assign <task-id> --skill <name> --repository <owner/name>` ([how](docs/05-profiles-and-connections.md#test-a-learned-procedure-pack-on-new-work)) |
-| Request a runner recommendation for the next task | `/runner advice <task>` |
 | Change the next turn's runner or model | `/runner`, then `/model` |
 
 `/fork` previews what carries over before you confirm.
@@ -82,20 +80,10 @@ After a finished run, explain what to repeat or fix:
 
 ```text
 /feedback reject Repair the implementation instead of weakening the regression test.
-/profile learn learned-agent.json
 ```
 
-The profile preview shows lessons from this conversation, their feedback sources, and the exact changes to a portable `AgentProfile`.
-The draft is **unmeasured**. Private values and metadata follow profile export redaction rules, with a notice when redaction changes the profile.
-Press `Ctrl+S` to save a new file, then explicitly select it with `/profile learned-agent.json` when ready.
-
-`/runner advice <task>` uses this conversation's feedback, the latest finished run, and compatible runner/model pairs in your profile catalog.
-It uses the existing analysis connection and can incur model charges.
-The result is advice based on recorded observations; it does not automatically switch runners or establish which runner is best.
-
-The next step is to compare candidates on held-out tasks through Runtime and Eval before using results to learn runner selection.
-Profile drafts can already be saved and reused locally; profile sharing and cloud publication are not implemented in this workflow.
-See [profile learning and runner advice](docs/05-profiles-and-connections.md#profile-learning-and-runner-advice).
+Written reasons become lessons that `/learn propose` can turn into measured instruction candidates.
+See [feedback](docs/05-profiles-and-connections.md#feedback).
 
 ## Your work, accounts, and costs
 

@@ -46,8 +46,7 @@ Natural-language instructions express strategy. Adapters establish supported beh
 
 - `/ask` explains a frozen execution using cited evidence.
 - Feedback records the user's judgment and corrections.
-- `/profile learn` proposes an unmeasured profile revision.
-- `/runner advice` offers an observational recommendation without changing execution.
+- Recorded feedback reasons are lessons `/learn propose` can measure. There is no unmeasured profile-draft command and no runner-advice command.
 - Eval compares exact candidates with their baseline.
 - Live supervision explains current state and delivers steering through Runtime.
 

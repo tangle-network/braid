@@ -128,8 +128,8 @@ const DEFINITIONS: readonly CommandDefinition[] = [
   [
     'runner',
     [],
-    'Select a runner or request advice from task outcomes',
-    '/runner [name | advice <task>]',
+    'Select a runner',
+    '/runner [name]',
     'run.runner',
     'explicit',
   ],
