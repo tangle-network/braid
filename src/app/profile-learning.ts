@@ -16,8 +16,6 @@ export interface LearnedProfileDraft {
   readonly changes: readonly AgentProfileDiff[]
   readonly lessons: readonly PreferenceMemoryEntry[]
   readonly feedbackIds: readonly string[]
-  /** The task each feedback id judged, as the person typed it, keyed by feedback id. */
-  readonly feedbackTasks?: Readonly<Record<string, string>>
 }
 
 /** User corrections become portable guidance; Eval owns their interpretation. */
@@ -58,15 +56,5 @@ export async function draftProfileFromFeedback(
     changes: diffAgentProfiles(profile, candidate),
     lessons,
     feedbackIds: [...new Set(lessons.map((lesson) => lesson.sourceTrajectoryId))],
-    feedbackTasks: Object.freeze(feedbackTasks(trajectories)),
   })
-}
-
-function feedbackTasks(trajectories: readonly FeedbackTrajectory[]): Record<string, string> {
-  const tasks: Record<string, string> = {}
-  for (const trajectory of trajectories) {
-    const intent = (trajectory as { readonly task?: { readonly intent?: unknown } }).task?.intent
-    if (typeof intent === 'string' && intent.trim() !== '') tasks[trajectory.id] = intent
-  }
-  return tasks
 }

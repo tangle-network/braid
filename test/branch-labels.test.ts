@@ -26,7 +26,7 @@ async function waitUntil(predicate: () => boolean, label: string): Promise<void>
   }
 }
 
-test('the fork preview, /graph and a learned lesson name branches and tasks, never ids, at 90x24', async () => {
+test('the fork preview and /graph name branches and turns, never ids, at 90x24', async () => {
   const columns = 90
   const terminal = new VirtualTerminal(columns, 24)
   const tui = new TuiMainScreen(terminal)
@@ -84,25 +84,6 @@ test('the fork preview, /graph and a learned lesson name branches and tasks, nev
     assert.match(graph, /Make the failing test pass/u)
     assert.doesNotMatch(graph, /get_graph|\bid: |\btype: /u)
     assertPresentable(graph)
-    terminal.sendInput('\u001b')
-    await waitUntil(
-      () => !terminal.getViewport().join('\n').includes('conversation graph'),
-      'graph close',
-    )
-
-    await app.feedback.record({
-      operationId: 'op-branch-labels-feedback',
-      runId: sent.runId,
-      outcome: 'accept',
-      reason: 'Fixed the code and proved it with a passing test.',
-    })
-    terminal.sendInput('/profile learn careful-agent.json')
-    terminal.sendInput('\r')
-    assertPresentable(await waitForScreen('learned profile'))
-    terminal.sendInput('\r')
-    const lesson = await waitForScreen('From your feedback on "Make the failing')
-    assert.doesNotMatch(lesson, new RegExp(String(sent.runId), 'u'))
-    assertPresentable(lesson)
   } finally {
     view.stop()
     await done
