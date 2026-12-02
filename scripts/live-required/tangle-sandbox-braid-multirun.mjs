@@ -550,6 +550,84 @@ export function failedToolPartCountForRun(frame, runId) {
     ).length
 }
 
+const SLEEP_CANCEL_SETTLE_MS = 3_000
+
+function mentionsSleepCommand(part, holdSeconds) {
+  const toolName =
+    typeof part?.toolName === 'string'
+      ? part.toolName
+      : typeof part?.name === 'string'
+        ? part.name
+        : ''
+  const input = part?.input ?? part?.arguments
+  const blob = `${toolName} ${typeof input === 'string' ? input : JSON.stringify(input ?? null)}`
+  const flat = blob.replace(/["\\\s,[\]{}:]+/gu, ' ')
+  return new RegExp(`(?:^| )sleep ${holdSeconds}(?: |$)`, 'u').test(` ${flat} `)
+}
+
+/** The branch is inside the proof's sleep, and that tool call has not returned. */
+export function sleepHoldOpen(frame, runId, holdSeconds) {
+  if (!Number.isSafeInteger(holdSeconds) || holdSeconds < 1) return false
+  return messagesForRun(frame, runId).some((message) => {
+    const parts = Array.isArray(message?.parts) ? message.parts : []
+    return parts.some((part) => {
+      if (part?.kind !== 'tool-call' || part.status !== 'running') return false
+      if (!mentionsSleepCommand(part, holdSeconds)) return false
+      if (typeof part.callId !== 'string') return true
+      return !parts.some(
+        (other) =>
+          other?.kind === 'tool-result' &&
+          other.callId === part.callId &&
+          (other.status === 'complete' ||
+            other.status === 'completed' ||
+            other.status === 'failed'),
+      )
+    })
+  })
+}
+
+/**
+ * Cancel only after the sleep tool has been running long enough for the model fetch that emitted
+ * it to finish. Cutting that fetch is what leaves the Router holding the generation's maximum.
+ */
+export function cancelWhenSleepSettled(seenAt, now, frame, runId, holdSeconds, settleMs) {
+  if (!isActive(runStatus(frame, runId)) || !sleepHoldOpen(frame, runId, holdSeconds)) {
+    return { ready: false, seenAt: undefined }
+  }
+  const openedAt = seenAt ?? now
+  return { ready: now - openedAt >= settleMs, seenAt: openedAt }
+}
+
+export async function cancelBranchDuringSleep(
+  runtime,
+  runId,
+  holdSeconds,
+  label,
+  timeoutMs,
+  settleMs = SLEEP_CANCEL_SETTLE_MS,
+) {
+  let seenAt
+  await waitForFrame(
+    runtime,
+    `${label} sleep hold`,
+    (frame) => {
+      const decision = cancelWhenSleepSettled(
+        seenAt,
+        performance.now(),
+        frame,
+        runId,
+        holdSeconds,
+        settleMs,
+      )
+      seenAt = decision.seenAt
+      return decision.ready
+    },
+    timeoutMs,
+  )
+  await settlePermissions(runtime, timeoutMs)
+  await sendCancellationAfterActivityBrowserDismissal(runtime, label, timeoutMs)
+}
+
 export function assertBranchATranscript(frame, runId, marker) {
   const transcript = assistantTranscriptForRun(frame, runId)
   const transcriptMarkerLineCount = exactTranscriptMarkerLineCount(frame, runId, marker)
@@ -929,8 +1007,7 @@ export async function runProof({
     })
     terminalEvidence.focusB = runtime.snapshot()
     await phase('cancel-b.dispatch', async () => {
-      await settlePermissions(runtime, timeoutMs)
-      await sendCancellationAfterActivityBrowserDismissal(runtime, 'branch B', timeoutMs)
+      await cancelBranchDuringSleep(runtime, runBId, holdSeconds, 'branch B', timeoutMs)
       cancelDispatchFrame = await waitForFrame(
         runtime,
         'branch B cancellation dispatch',

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { failedProofEvidenceLine } from './tangle-sandbox-braid-multirun.mjs'
+import {
+  cancelBranchDuringSleep,
+  cancelWhenSleepSettled,
+  failedProofEvidenceLine,
+  sleepHoldOpen,
+} from './tangle-sandbox-braid-multirun.mjs'
 
 const secret = `sk-${'a'.repeat(24)}`
 
@@ -44,4 +49,89 @@ test('a failed multi-run proof prints redacted phase timings and the last frame'
 
 test('a passed multi-run proof prints no failure evidence', () => {
   assert.equal(failedProofEvidenceLine({ status: 'passed' }, {}), '')
+})
+
+function runningFrame(runId, parts) {
+  return {
+    state: {
+      runs: [{ id: runId, status: 'running' }],
+      messages: [{ runId, role: 'assistant', parts }],
+    },
+    view: { runs: [{ id: runId, status: 'running' }], interactions: [] },
+  }
+}
+
+test('cancellation waits until the sleep tool is running and has settled', () => {
+  const runId = 'run-b'
+  const streaming = runningFrame(runId, [{ kind: 'reasoning', status: 'running', text: 'think' }])
+  const pendingSleep = runningFrame(runId, [
+    { kind: 'tool-call', status: 'pending', toolName: 'bash', input: { command: 'sleep 180' } },
+  ])
+  const wrongDuration = runningFrame(runId, [
+    { kind: 'tool-call', status: 'running', toolName: 'bash', input: { command: 'sleep 1800' } },
+  ])
+  const sleeping = runningFrame(runId, [
+    {
+      kind: 'tool-call',
+      status: 'running',
+      toolName: 'bash',
+      callId: 'call-sleep',
+      input: { command: ['sleep', '180'] },
+    },
+  ])
+  assert.equal(sleepHoldOpen(streaming, runId, 180), false)
+  assert.equal(sleepHoldOpen(pendingSleep, runId, 180), false)
+  assert.equal(sleepHoldOpen(wrongDuration, runId, 180), false)
+  assert.equal(sleepHoldOpen(sleeping, runId, 180), true)
+  assert.deepEqual(cancelWhenSleepSettled(undefined, 1_000, streaming, runId, 180, 3_000), {
+    ready: false,
+    seenAt: undefined,
+  })
+  const firstSight = cancelWhenSleepSettled(undefined, 5_000, sleeping, runId, 180, 3_000)
+  assert.equal(firstSight.ready, false)
+  assert.equal(firstSight.seenAt, 5_000)
+  assert.equal(
+    cancelWhenSleepSettled(firstSight.seenAt, 7_999, sleeping, runId, 180, 3_000).ready,
+    false,
+  )
+  assert.equal(
+    cancelWhenSleepSettled(firstSight.seenAt, 8_000, sleeping, runId, 180, 3_000).ready,
+    true,
+  )
+})
+
+test('the proof does not cancel a branch until its sleep hold is open', async () => {
+  const runId = 'run-b'
+  const frames = [
+    runningFrame(runId, [{ kind: 'reasoning', status: 'running', text: 'think' }]),
+    runningFrame(runId, [
+      {
+        kind: 'tool-call',
+        status: 'running',
+        toolName: 'bash',
+        input: { command: 'sleep 180' },
+      },
+    ]),
+  ]
+  const inputs = []
+  let reads = 0
+  const runtime = {
+    inputs,
+    permissions: [],
+    screen: () => 'type / for commands ·',
+    async captureState() {
+      const frame = frames[Math.min(reads, frames.length - 1)]
+      reads += 1
+      return frame
+    },
+    input(value) {
+      inputs.push({ reads, value })
+    },
+  }
+  await cancelBranchDuringSleep(runtime, runId, 180, 'branch B', 2_000, 0)
+  assert.deepEqual(
+    inputs.map((entry) => entry.value),
+    ['\u0003'],
+  )
+  assert.equal(inputs[0].reads, 3)
 })
