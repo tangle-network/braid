@@ -2386,7 +2386,7 @@ test('an OpenCode profile that declares a visible ceiling stays unverified', asy
   const profile = createProfileRecord(
     advertised.source,
     defineAgentProfile({
-      name: advertised.profile.name,
+      name: advertised.profile.name ?? 'OpenCode',
       ...(advertised.profile.description === undefined
         ? {}
         : { description: advertised.profile.description }),
