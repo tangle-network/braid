@@ -369,7 +369,13 @@ function importFinding(ids: ConversationImportIds, value: unknown, label: string
         }),
     ...optionalField('confidence', confidence),
     citations,
-    supported: booleanValue(finding.supported, `${label}.supported`) && hasRetainedSupport,
+    quoted:
+      booleanValue(
+        finding.quoted === undefined ? finding.supported : finding.quoted,
+        finding.quoted === undefined && finding.supported !== undefined
+          ? `${label}.supported`
+          : `${label}.quoted`,
+      ) && hasRetainedSupport,
   }
 }
 

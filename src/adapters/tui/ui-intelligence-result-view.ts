@@ -62,7 +62,7 @@ export function withIntelligenceResult(
         status: analysis.status,
         lines: rendered.slice(1),
         analysisFindingCount: analysisView.findings.length,
-        analysisSupportedFindingCount: analysisView.citationSupport.supportedFindings,
+        analysisQuotedFindingCount: analysisView.citationSupport.quotedFindings,
         analysisCitationSupport: analysisView.citationSupport.status,
         ...(analysisView.execution === undefined
           ? {}

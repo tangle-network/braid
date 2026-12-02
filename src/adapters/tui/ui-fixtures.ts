@@ -126,7 +126,7 @@ const FIXTURE_ANALYSIS_RECORD: AnalysisRecord = Object.freeze({
       text: 'The fix strips accents before the other replacements, and the accent test now passes.',
       severity: 'info' as const,
       confidence: 0.94,
-      supported: true,
+      quoted: true,
       citations: Object.freeze([
         Object.freeze({
           id: createCitationId('citation-accents'),
@@ -140,7 +140,7 @@ const FIXTURE_ANALYSIS_RECORD: AnalysisRecord = Object.freeze({
       text: 'Letters with no accent to strip, such as ß, ø and æ, have no test.',
       severity: 'medium' as const,
       confidence: 0.88,
-      supported: true,
+      quoted: true,
       citations: Object.freeze([
         Object.freeze({
           id: createCitationId('citation-untested-letters'),
@@ -188,7 +188,7 @@ const PRODUCT_DEMO_ANALYSIS_RECORD: AnalysisRecord = Object.freeze({
       text: 'The route was explicit, but the final answer did not cite its materialization receipt.',
       severity: 'medium' as const,
       confidence: 0.93,
-      supported: true,
+      quoted: true,
       citations: Object.freeze([
         Object.freeze({
           id: createCitationId('citation-route-receipt'),
@@ -202,7 +202,7 @@ const PRODUCT_DEMO_ANALYSIS_RECORD: AnalysisRecord = Object.freeze({
       text: 'Profile inspection and route resolution ran serially even though their inputs were independent.',
       severity: 'low' as const,
       confidence: 0.86,
-      supported: true,
+      quoted: true,
       citations: Object.freeze([
         Object.freeze({
           id: createCitationId('citation-serial-route'),

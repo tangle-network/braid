@@ -242,7 +242,7 @@ export function mapAnalystFinding(
     ...(findingSeverity === undefined ? {} : { severity: findingSeverity }),
     ...(finding.confidence === undefined ? {} : { confidence: finding.confidence }),
     citations,
-    supported: refs.length > 0 && citations.length === refs.length,
+    quoted: refs.length > 0 && citations.length === refs.length,
   }
 }
 
