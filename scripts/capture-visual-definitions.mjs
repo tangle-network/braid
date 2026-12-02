@@ -1,4 +1,4 @@
-import { assertPresentableFrame, presentableFrameProblems } from './live-demo/public-safety.mjs'
+import { presentableFrameProblems } from './live-demo/public-safety.mjs'
 
 export function isRunningWorkStripRow(line) {
   return /^(?:focus|work) .+ · running(?: ·|\s|$)/u.test(line.trimStart())
@@ -48,7 +48,7 @@ function analysisDefinition(columns, normalized) {
         'review summary again',
       )
       // The flag guards the captured summary; this guards the summary after the receipt closes.
-      assertPresentableFrame(terminal.screen())
+      assertPresentableFixtureFrame(terminal.screen())
       await terminal.closeNormally()
       return { point, record }
     },
