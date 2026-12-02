@@ -14,87 +14,12 @@ import type {
 } from './learning-types.js'
 
 export const ADDITION_RULE =
-  'Addition: promote only when the skill eval keeps the unit and no family falls: ' +
-  'over the tasks of a family both profiles finished, the candidate may fail at most one more ' +
-  'the active profile passed than it passes the active profile failed.' +
-  ' The paired decision is agent-eval decidePairedPromotion. An addition must clear a threshold of 0.'
+  'Addition: promote only when the skill eval keeps the unit. The paired decision is ' +
+  'agent-eval decidePairedPromotion. An addition must clear a threshold of 0.'
 export const COMPRESSION_RULE =
-  'Compression: promote only when no family falls (as for an addition) at equal or fewer loaded tokens, ' +
+  'Compression: promote only at equal or fewer loaded tokens, ' +
   'and the skill eval does not keep what was removed. A compression is non-inferiority: ' +
   'decidePairedPromotion must clear a negative threshold, the margin.'
-
-/**
- * The noise rule a family is judged by. Each task replays once under each
- * profile, so one task can flip on run noise alone; the gate has, per family,
- * the paired outcomes of the tasks both profiles finished. A family falls when
- * the candidate fails at least this many more of them that the active profile
- * passed than it passes of those the active profile failed: the smallest fall
- * one flipped replay cannot make. A significance test cannot fire at the
- * family sizes measures have (three to ten tasks): a sign test calls even
- * 3 of 3 falling to 0 of 3 p = 0.125.
- */
-export const FAMILY_FALL_TASKS = 2
-
-/** One family's paired outcomes: the tasks both profiles finished, and which way they moved. */
-export interface FamilyChange {
-  readonly family: string
-  /** Tasks of the family both profiles finished. */
-  readonly paired: number
-  readonly basePassed: number
-  readonly candidatePassed: number
-  /** Passed under the active profile and failed under the candidate. */
-  readonly lost: number
-  /** Failed under the active profile and passed under the candidate. */
-  readonly gained: number
-}
-
-/** Each family's paired outcomes between the active profile and a candidate. */
-export function familyChanges(
-  tasks: readonly LearningTask[],
-  replays: ReadonlyMap<string, TaskReplay>,
-  baseDigest: string,
-  candidateDigest: string,
-): FamilyChange[] {
-  const byFamily = new Map<
-    string,
-    { paired: number; base: number; candidate: number; lost: number; gained: number }
-  >()
-  const seen = new Set<string>()
-  for (const task of tasks) {
-    if (seen.has(task.id)) continue
-    seen.add(task.id)
-    const before = replays.get(`${baseDigest}:${task.id}`)?.pass
-    const after = replays.get(`${candidateDigest}:${task.id}`)?.pass
-    if (typeof before !== 'boolean' || typeof after !== 'boolean') continue
-    const family = byFamily.get(task.family) ?? {
-      paired: 0,
-      base: 0,
-      candidate: 0,
-      lost: 0,
-      gained: 0,
-    }
-    family.paired++
-    if (before) family.base++
-    if (after) family.candidate++
-    if (before && !after) family.lost++
-    if (!before && after) family.gained++
-    byFamily.set(task.family, family)
-  }
-  return [...byFamily.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([family, value]) => ({
-      family,
-      paired: value.paired,
-      basePassed: value.base,
-      candidatePassed: value.candidate,
-      lost: value.lost,
-      gained: value.gained,
-    }))
-}
-
-function fallen(changes: readonly FamilyChange[]): FamilyChange[] {
-  return changes.filter((change) => change.lost - change.gained >= FAMILY_FALL_TASKS)
-}
 
 /**
  * Compression non-inferiority threshold, in pass-rate units, passed to
@@ -135,35 +60,6 @@ function pairedUnits(
 function decisionText(decision: PairedPromotionDecision): string {
   const interval = `[${signed(decision.low)}, ${signed(decision.high)}]`
   return `paired ${decision.label} ${signed(decision.delta)} interval ${interval}`
-}
-
-function described(change: FamilyChange): string {
-  return `${change.family} ${change.basePassed}/${change.paired} to ${change.candidatePassed}/${change.paired} (${change.lost} lost, ${change.gained} gained)`
-}
-
-function familyReport(changes: readonly FamilyChange[]): {
-  readonly falls: FamilyChange[]
-  readonly text: string
-} {
-  const applicable = changes.filter((change) => change.paired >= FAMILY_FALL_TASKS)
-  const falls = fallen(applicable)
-  if (applicable.length === 0) {
-    const largest = changes.reduce((size, change) => Math.max(size, change.paired), 0)
-    const noun = largest === 1 ? 'task' : 'tasks'
-    return {
-      falls,
-      text:
-        `family check not applicable (a family falls at ${FAMILY_FALL_TASKS} net losses; ` +
-        `largest family has ${largest} paired ${noun})`,
-    }
-  }
-  const held = `no family falls (${applicable.map(described).join('; ')})`
-  const skipped = changes.filter((change) => change.paired < FAMILY_FALL_TASKS)
-  if (skipped.length === 0) return { falls, text: held }
-  return {
-    falls,
-    text: `${held}; family check not applicable for ${skipped.map((change) => change.family).join(', ')}`,
-  }
 }
 
 export interface MeasureInput {
@@ -238,7 +134,7 @@ export function armSummary(
   }
 }
 
-/** The promotion gate: the skill eval, then each family's paired outcomes, then agent-eval's paired decision. */
+/** The promotion gate: the skill eval, then agent-eval's paired decision. */
 export function promotionGate(
   candidate: LearningCandidate,
   report: Pick<SkillEvalReport, 'decision'>,
@@ -255,13 +151,8 @@ export function promotionGate(
     const missing = tasks.length - measured.known
     return refuse(`${missing} of ${tasks.length} candidate replays have no check result`)
   }
-  const changes = familyChanges(tasks, replays, baseDigest, candidate.profileDigest)
-  if (changes.length === 0) return refuse('no family has a task both profiles finished')
-  const family = familyReport(changes)
-  const fallWord =
-    family.falls.length === 1 ? 'a family falls' : `${family.falls.length} families fall`
-  const fell = `${fallWord}: ${family.falls.map(described).join('; ')}`
   const units = pairedUnits(tasks, replays, baseDigest, candidate.profileDigest)
+  if (units.before.length === 0) return refuse('no task both profiles finished')
   const threshold = compression ? NONINFERIORITY_MARGIN : 0
   const decision = decidePairedPromotion(units.before, units.after, {
     threshold,
@@ -282,23 +173,23 @@ export function promotionGate(
       return refuse(`the skill eval keeps ${candidate.name}: removing it loses answers`)
     if (candidate.kind !== 'removal' && report.decision === 'cut')
       return refuse('the skill eval cuts the unit')
-    if (family.falls.length > 0) return refuse(fell)
-    if (short !== null) return refuse(`${family.text}; ${short}`)
+    if (short !== null) return refuse(short)
     return {
       promotable: true,
       rule,
-      reason: `${family.text} at ${measured.loadedTokens} loaded tokens against ${base.loadedTokens}; ${shown}`,
+      reason: `${measured.loadedTokens} loaded tokens against ${base.loadedTokens}; ${shown}`,
     }
   }
-  if (family.falls.length > 0) return refuse(fell)
   if (short !== null) return refuse(short)
   if (report.decision !== 'keep') return refuse(`the skill eval is ${report.decision}; ${shown}`)
   return {
     promotable: true,
     rule,
-    reason:
-      `kept by the skill eval; ${family.text}; ` +
-      `${measured.loadedTokens - base.loadedTokens} more loaded tokens; ${shown}`,
+    reason: [
+      'kept by the skill eval',
+      `${measured.loadedTokens - base.loadedTokens} more loaded tokens`,
+      shown,
+    ].join('; '),
   }
 }
 
