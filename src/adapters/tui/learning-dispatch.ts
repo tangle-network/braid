@@ -64,7 +64,6 @@ function measurementLines(result: CandidateMeasurement): string[] {
   return [
     `Skill eval: ${result.decision}. ${result.reason}`,
     `Headroom: ${result.headroom}`,
-    `Blind judge: ${result.wins} wins, ${result.losses} losses, ${result.ties} ties, ${result.notJudged} not judged`,
     `Pass: candidate ${percent(result.candidate.passed, result.candidate.known)} · active ${percent(result.base.passed, result.base.known)}`,
     `Worst family: candidate ${worst(result.candidate)} · active ${worst(result.base)}`,
     `Loaded tokens (estimated): candidate ${result.candidate.loadedTokens} · active ${result.base.loadedTokens}`,
