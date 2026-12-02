@@ -605,7 +605,10 @@ function parseInputPart(value: unknown): InputPart | undefined {
 }
 
 /** The reason a tool call and its result travel as bounded text; previews name it. */
-export const TOOL_TEXT_REASON = `Tool call and result carried as text (output excerpts up to ${MAX_TOOL_EXCERPT_BYTES / 1024} KiB each, ${MAX_TOOL_TEXT_TOTAL_BYTES / 1024} KiB in all)`
+export const TOOL_TEXT_REASON =
+  'Tool call and result carried as text ' +
+  `(output excerpts up to ${MAX_TOOL_EXCERPT_BYTES / 1024} KiB each, ` +
+  `${MAX_TOOL_TEXT_TOTAL_BYTES / 1024} KiB in all)`
 
 function isToolSourcePart(value: unknown): boolean {
   const type =
