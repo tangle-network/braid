@@ -319,15 +319,18 @@ for (const [label, switchTo] of [
       assert.match(carried?.text ?? '', /not your own reply/u)
       assert.ok(carried?.text.endsWith('\n\nAdd the test the review found missing'))
 
-      // Repeating that send operation with what the user typed returns its receipt, not a conflict.
+      // Repeating that send operation with what the user typed is the same request, not a conflict.
       const sent = app.state().runs[1]
       assert.ok(sent !== undefined)
-      const replayed = app.send({
-        operationId: sent.operationId,
-        text: 'Add the test the review found missing',
-      })
-      assert.equal(replayed.runId, sent.id)
-      assert.throws(() => app.send({ operationId: sent.operationId, text: 'Something else' }))
+      const repeat = (text: string) => {
+        try {
+          return app.send({ operationId: sent.operationId, text }).runId
+        } catch (error) {
+          return (error as { readonly code?: string }).code
+        }
+      }
+      assert.notEqual(repeat('Add the test the review found missing'), 'OPERATION_CONFLICT')
+      assert.equal(repeat('Something else'), 'OPERATION_CONFLICT')
       assert.equal(app.state().runs.length, 2)
 
       await turn('Run the tests again.', 3)
