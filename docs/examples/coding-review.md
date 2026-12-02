@@ -1,40 +1,47 @@
-# A code change and a cited review
+# A code change and a quoted review
 
-The task was to finish a JavaScript `slugify` function: normalize accents, replace punctuation and underscores, trim dashes, and lowercase.
-The agent edited the implementation, added edge cases, and ran eight tests.
-All eight passed in the captured run.
+The project is a small JavaScript `slugify` function with six tests, one of which fails: accented words keep their accents.
+The task was:
+
+```text
+Make the failing test pass without changing the tests.
+```
+
+Claude Code read `src/slugify.js` and `test/slugify.test.js`, edited `src/slugify.js` to normalize to NFD and remove combining marks, and ran `npm test`.
+All six tests passed, and the test file was unchanged.
 
 Then the user asked:
 
 ```text
-/ask Did the completed run prove Unicode accent removal in slugify? Cite the edited source and passing test, then name one remaining gap.
+/ask What did this run prove, and what is still untested?
 ```
 
-![Braid analysis citing the code and tests from the completed slugify run](../assets/run-review.png)
+![Braid's review of the slugify run: three findings, all quoted, each pointing at the edit or the test file](../assets/braid-review.png)
 
-The analysis cited the combining-mark replacement, the `Café Crème` assertion, and the passing test output.
-It also noted that the tests did not cover every script or character that Unicode normalization cannot decompose.
-These are findings about this recorded run, not a guarantee of general Unicode correctness.
+The review listed three findings, each quoting the part of the run it rests on:
+
+1. The final `npm test` run passed all 6 tests with 0 failures, including "joins words with a dash" and "removes accents", after the accent-stripping edit. It quotes the test run.
+2. The tests cover joining words with a dash, lowercasing, collapsing punctuation, trimming dashes, digits and accent removal, and the edit added NFD normalization for accents. It quotes the test file.
+3. Still untested: empty or non-string input, non-Latin scripts (the regex strips anything outside a-z0-9), and other edge cases; only the six example cases ran. It quotes `src/slugify.js`.
+
+The user pressed `p` and sent the third finding into the conversation, switched to OpenCode with `/runner opencode` and `/model zai-coding-plan/glm-5.4`, and asked it to fix the gap with a test.
+OpenCode continued with the conversation. Non-string input now throws a `TypeError`, non-Latin letters are kept through Unicode-aware character classes, and three new tests covering these cases and empty input pass, 9 of 9.
+
+These are findings about this one recorded run, not a guarantee of general Unicode correctness.
 
 ## Capture source
 
-This is an unchanged screenshot from a real installed Braid 0.3.2 release-candidate run on September 26, 2026.
-It uses Pi through Local CLI Bridge and the `glm-5.2` route.
-It is not a fixture, and it is not a capture from the final public npm archive.
+The README's recordings and this screenshot come from one real session of the installed npm release of Braid, through a local CLI Bridge, on December 2, 2026.
 
 | Recorded item | Value |
 | --- | --- |
-| Captured at | 2026-09-26 10:06:05 UTC |
-| Tested source | `4c6f15df37c9236f0d963cc9ab16fca418032255` |
-| Equivalent merged source tree | `d476fe7353f63e792d920ba254ff879e9682a53d` |
-| Installed candidate archive SHA-256 | `2d7d56e7becbf932b6f5bef17a07f8b29ea2874b4a0f2e8b405e9d271ec19479` |
-| Screenshot SHA-256 | `0088e9fecbd4c770e7f349b111082f1e04376fcd24f363e7a575b2b9ca8773a8` |
-| Workspace checks | 8 passed, 0 failed |
-| Analysis | 3 findings with quotes; 6 model calls |
-| Analysis duration | 365.748 seconds |
-| Analysis cost | Actual cost unknown; estimated model cost $0.0816942 |
+| Braid | 0.3.19, installed from npm |
+| Coding agent | Claude Code 2.1.334, model `sonnet` |
+| Switched to | OpenCode 1.19.6, model `zai-coding-plan/glm-5.4` |
+| Tests after the first turn | 6 passed, 0 failed; test file unchanged |
+| Review | 3 findings, all quoted; citation check passed |
+| Tests after the switch | 9 passed, 0 failed |
+| Real time before cuts | coding turn 6.4 s, review 18.8 s, OpenCode turn 125 s |
 
-The recording demonstrates a completed coding task and a review with citations.
-It does not establish typical latency, total billed cost, or equivalent behavior on every runner.
-The measured analysis took over six minutes.
-Use the [release notes](https://github.com/tangle-network/braid/releases/tag/v0.3.2) for the published release, and the [capability comparison](../launch/comparison.md) for other recorded routes.
+The recordings cut waiting time; the clock in their title bar shows real elapsed time.
+They show one completed task, one review and one switch. They do not establish typical latency, cost, or the same behavior on every agent.
