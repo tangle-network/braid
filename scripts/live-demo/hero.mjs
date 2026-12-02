@@ -12,7 +12,6 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 import { configureWithPublicTui } from '../live-core/setup-tui.mjs'
-import { jsonRequest } from './http.mjs'
 import {
   copyWorkspace,
   createHeroWorkspace,
@@ -26,6 +25,7 @@ import {
   readTestFile,
   sha256,
 } from './hero-workspace.mjs'
+import { jsonRequest } from './http.mjs'
 import { assertPublicCapture } from './public-safety.mjs'
 import { createCapturedTerminal, normalizeTerminal, pause, typeText } from './terminal.mjs'
 

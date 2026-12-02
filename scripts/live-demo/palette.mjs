@@ -31,7 +31,8 @@ export async function loadBrandPalette(path = process.env.BRAID_DEMO_PALETTE) {
       `The demo needs the generated brand palette at ${String(source)} (pnpm check:brand-palette writes it): ${error.message}`,
     )
   }
-  const palette = parsed.dark ?? parsed.palettes?.dark ?? parsed
+  // The generator writes { source, palette }; a brand file has palettes.dark.
+  const palette = parsed.palette ?? parsed.dark ?? parsed.palettes?.dark ?? parsed
   const missing = ROLES.filter((role) => !/^#[0-9a-f]{6}$/iu.test(palette[role] ?? ''))
   if (missing.length > 0)
     throw new Error(`The brand palette at ${String(source)} lacks ${missing.join(', ')}`)

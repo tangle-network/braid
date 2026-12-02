@@ -86,8 +86,7 @@ If a connection is unavailable, the conversation opens offline and retains full 
  › _
 
 
- profile Release engineer · pi / glm-5.2 · via Local CLI Bridge
- in 1.2k · out 567 · $0.0312 · latency 120ms
+ Release engineer · Pi · glm-5.2 · local
 ```
 
 The main shell has no persistent header.
@@ -96,11 +95,11 @@ The transcript begins at the top of the viewport and remains visually primary.
 
 The calm context rail uses one compact identity/status row from 60 through 99 columns.
 
-At 100 columns and above, the first row labels the profile, runner, model, and backend.
+The row names the profile, the agent by its product name (agent-interface `harnessDisplayName`), the model, and where it runs: `local` for CLI Bridge, `cloud` for Tangle Sandbox, or `Tangle inference`.
 
-It adds a distinct connection, configured reasoning and caps, known sandbox facts, and measured values when they fit.
+At 100 columns and above, the same row adds the reasoning effort when one is set and the branch name when it is not main.
 
-Remote or sandbox execution appears there only when location changes the user's mental model.
+Hosts, machines, regions, memory, CPU, tokens, cost, latency and configured limits appear in `/activity` run details, not in the status line.
 
 The composer has separators above and below normal input and keeps at least three usable rows.
 
@@ -110,7 +109,7 @@ The composer grows to at most 40% of terminal height, then scrolls internally.
 
 During work, the context rail gives priority to state, cancel, queue, and steer controls.
 
-At rest, it gives priority to execution identity and measured usage.
+At rest, it gives priority to execution identity.
 
 Transient confirmations temporarily replace the context line so they remain visible at 40 columns.
 
@@ -163,8 +162,7 @@ Headless state retains complete measurement status, including unavailable fields
  › _
 
 
- profile reviewer · runner codex · model openai/gpt-5.6 · backend Sandbox · think xhigh
- working · Ctrl+C cancel
+ reviewer · Codex · gpt-5.6 · cloud · think xhigh             working · Ctrl+C stop
 ```
 
 The main shell has no activity pane, including while a run is active.

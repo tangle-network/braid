@@ -5,9 +5,9 @@ import type {
   ConfigurationSession,
   ConfigurationSessionState,
 } from '../../app/configuration-session.js'
+import { runnerDisplayName } from '../shared/runner-display-name.js'
 import { sanitizeTerminalText } from '../shared/sanitize.js'
 import { compactCredentialStatus, credentialStatus } from './configuration-credential.js'
-import { shortDigest } from './configuration-presenters.js'
 import {
   compactWorkspaceRequestSummary,
   workspaceRequestSummary,
@@ -154,9 +154,11 @@ export function reviewSummary(
     const connection = state.connections.find((item) => item.id === selection.connection.id)
     const effective = effectiveValues(selection, confirmation)
     return [
-      `${sanitizeTerminalText(profile?.label ?? selection.profile.displayName)} → ${sanitizeTerminalText(connection?.label ?? selection.connection.name)}`,
-      `profile digest ${shortDigest(selection.profileDigest)} · connection ${selection.connection.kind}`,
-      `runner: ${sanitizeTerminalText(effective.runner)} · model: ${sanitizeTerminalText(effective.model)}`,
+      setupIdentityLine(
+        profile?.label ?? selection.profile.displayName,
+        effective,
+        connection?.label ?? selection.connection.name,
+      ),
       `effort: ${sanitizeTerminalText(effective.effort)} · workdir: ${sanitizeTerminalText(effective.workdir)}`,
       ...workspaceRequestSummary(effective.workspaceRequest),
       `verification: ${sanitizeTerminalText(effective.verification)}`,
@@ -170,6 +172,26 @@ export function reviewSummary(
   } catch {
     return ['Effective values are unavailable until both choices are selected.']
   }
+}
+
+/**
+ * "Coding agent · Claude Code · sonnet · Local CLI Bridge": the profile, its agent by product
+ * name, the model and the connection. Setup is where the connection's name belongs; the
+ * profile digest stays in the profile details view.
+ */
+function setupIdentityLine(
+  profileLabel: string,
+  effective: ConfigurationEffectiveValues,
+  connectionLabel: string,
+): string {
+  return [
+    profileLabel,
+    runnerDisplayName(effective.runner),
+    effective.model.split('/').at(-1) ?? effective.model,
+    connectionLabel,
+  ]
+    .map(sanitizeTerminalText)
+    .join(' · ')
 }
 
 export function compactReviewSummary(
@@ -186,9 +208,12 @@ export function compactReviewSummary(
     const effective = effectiveValues(selection, confirmation)
     const unsupported = effective.unsupported.length > 0 ? effective.unsupported.join(', ') : 'none'
     return [
-      `profile ${profile?.label ?? selection.profile.displayName} → ${connection?.label ?? selection.connection.name}`,
-      `cred ${compactCredentialStatus(selection, credentialPrepared, credentialCommitted)} · conn ${selection.connection.kind} · digest ${compactDigest(selection.profileDigest)}`,
-      `runner: ${shortValue(effective.runner, 14)} · model: ${shortValue(effective.model, 16)}`,
+      setupIdentityLine(
+        profile?.label ?? selection.profile.displayName,
+        effective,
+        connection?.label ?? selection.connection.name,
+      ),
+      `cred ${compactCredentialStatus(selection, credentialPrepared, credentialCommitted)}`,
       `effort: ${shortValue(effective.effort, 12)} · start in: ${shortValue(effective.workdir, 18)}`,
       ...compactWorkspaceRequestSummary(effective.workspaceRequest),
       `verify: ${shortValue(effective.verification, 18)} · unsupported: ${shortValue(unsupported, 12)}`,
@@ -256,11 +281,6 @@ function withWorkspaceRequest(
       ? { workdir: workspaceRequest.cwd.path }
       : {}),
   }
-}
-
-function compactDigest(value: string): string {
-  const digest = shortDigest(value).replace(/^sha256:/u, '')
-  return digest.length <= 10 ? digest : `${digest.slice(0, 5)}…${digest.slice(-3)}`
 }
 
 function shortValue(value: string, limit: number): string {
