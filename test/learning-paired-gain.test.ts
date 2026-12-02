@@ -150,10 +150,9 @@ test('learn.2 compression is refused: 1 gained and 2 lost of 6', async () => {
   const [result] = output.results
   assert(result !== undefined)
   assert.equal(result.gate.promotable, false, result.gate.reason)
-  assert.match(result.gate.reason, /family check not applicable/u)
+  assert.doesNotMatch(result.gate.reason, /family/u)
   assert.match(result.gate.reason, /margin -0\.314/u)
   assert.match(result.gate.reason, /interval \[-0\.630, \+0\.398\]/u)
-  assert.doesNotMatch(result.gate.reason, /no family falls/u)
   assert.equal(output.selected, null)
 })
 
@@ -196,7 +195,7 @@ test('learn.1 compression shape stays promotable above the margin', async () => 
   const [result] = output.results
   assert(result !== undefined)
   assert.equal(result.gate.promotable, true, result.gate.reason)
-  assert.match(result.gate.reason, /no family falls/u)
+  assert.doesNotMatch(result.gate.reason, /family/u)
   assert.match(result.gate.reason, /interval \[\+0\.056, \+0\.365\]/u)
   assert.equal(output.selected, 'removal-invented')
 })
