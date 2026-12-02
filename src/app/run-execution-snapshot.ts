@@ -56,12 +56,7 @@ export function snapshotRunExecution(
   const nativeProof = input.nativeContextBoundaryProof ?? original?.nativeContextBoundaryProof
   const snapshot = {
     operationId: input.operationId,
-    text: turnTextWithSentFindings(
-      state,
-      target.branchId,
-      input.text,
-      original?.requested.text,
-    ),
+    text: turnTextWithSentFindings(state, target.branchId, input.text, original?.requested.text),
     ...target,
     profile: snapshotAgentProfile(profile),
     ...(selectedMode === undefined ? {} : { mode: selectedMode }),
