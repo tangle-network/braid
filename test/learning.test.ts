@@ -871,7 +871,9 @@ test('/learn learner is not a command', async () => {
         ),
       'learner',
     )
-    const response = session.responses.find((item) => item.requestId === requestId)
+    const response = session.responses.find(
+      (item) => (item.type === 'ack' || item.type === 'error') && item.requestId === requestId,
+    )
     assert.equal(response?.type, 'error')
     assert(response?.type === 'error')
     assert.equal(response.code, 'INVALID_PARAMS')
