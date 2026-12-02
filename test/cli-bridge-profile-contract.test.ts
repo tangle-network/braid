@@ -335,30 +335,44 @@ test('retained analysis preserves requested route and measured usage without inv
   const root = await mkdtemp(join(tmpdir(), 'braid-native-model-observation-'))
   const bridge = await startRuntimeBridgeServer({ responseText: 'NATIVE_CONTRACT_REPLY' })
   try {
-    for (const harness of ['codex', 'kimi-code'] as const) {
-      assert.throws(
-        () =>
-          createRuntimeTraceModelOwner({
-            profile: {
-              name: 'Unsupported native analysis policy',
-              harness,
-              model: { default: 'default' },
-            },
-            connection: {
-              id: createConnectionId('connection-native-policy'),
-              kind: 'cli-bridge',
-              updatedAt: at,
-            },
-            baseUrl: bridge.endpoint,
-            model: `${harness}/default`,
-          }),
-        /tools|permissions/u,
-      )
-    }
+    assert.throws(
+      () =>
+        createRuntimeTraceModelOwner({
+          profile: {
+            name: 'Unsupported native analysis policy',
+            harness: 'kimi-code',
+            model: { default: 'default' },
+          },
+          connection: {
+            id: createConnectionId('connection-native-policy'),
+            kind: 'cli-bridge',
+            updatedAt: at,
+          },
+          baseUrl: bridge.endpoint,
+          model: 'kimi-code/default',
+        }),
+      /tools|permissions/u,
+    )
+    assert.doesNotThrow(() =>
+      createRuntimeTraceModelOwner({
+        profile: {
+          name: 'Codex analyst policy',
+          harness: 'codex',
+          model: { default: 'default' },
+        },
+        connection: {
+          id: createConnectionId('connection-codex-policy'),
+          kind: 'cli-bridge',
+          updatedAt: at,
+        },
+        baseUrl: bridge.endpoint,
+        model: 'codex/default',
+      }),
+    )
     assert.equal(
       bridge.requests.length,
       0,
-      'unsupported native policy must refuse before admission',
+      'a refused policy and a Codex profile both stay quiet before a model call',
     )
     assert.equal(bridge.sessions.length, 0)
     const route = 'pi/openai/gpt-5'
