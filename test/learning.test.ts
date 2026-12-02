@@ -70,7 +70,6 @@ import {
   learningFixtureResponse,
 } from '../src/testing/learning-fixture.js'
 import type { BraidResponse } from '../src/views/headless/protocol.js'
-import type { EntityBrowserDocument } from '../src/views/tui/entity-browser.js'
 import { runRpc } from '../src/views/headless/rpc.js'
 
 const TIDY = '---\nname: tidy\ndescription: Remove dead code.\n---\n\n# Tidy\n\nRemove dead code.\n'
