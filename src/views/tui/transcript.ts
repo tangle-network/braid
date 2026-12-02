@@ -1,7 +1,16 @@
-import { type Component, Container, matchesKey, Spacer, Text } from '@earendil-works/pi-tui'
+import {
+  type Component,
+  Container,
+  matchesKey,
+  Spacer,
+  Text,
+  visibleWidth,
+  wrapTextWithAnsi,
+} from '@earendil-works/pi-tui'
 import type { BraidViewModel, MessageView, TranscriptPartView } from '../shared/models.js'
 import { sanitizeDiff, sanitizeMarkdown, sanitizeTerminalText } from '../shared/sanitize.js'
-import { toolCallLabel } from '../shared/tool-call-target.js'
+import { displayPathText } from '../shared/display-paths.js'
+import { toolCallDisplayLabel } from '../shared/tool-call-target.js'
 import { SafeMarkdown } from './safe-markdown.js'
 import type { BraidTheme } from './theme.js'
 
@@ -195,6 +204,25 @@ export class TranscriptView extends Container {
     const container = new Container()
     if (this.#theme.highContrast)
       container.addChild(new Text(this.#theme.accent(`${message.role}:`), 1, 0))
+    if (message.role === 'user' && message.sentFindings !== undefined) {
+      // The agent read a heading and quoted findings; the person sees what they did:
+      // the finding they sent, as one indented quote, then what they typed.
+      const marker = this.#theme.highContrast ? '' : this.#theme.accent('› ')
+      const { findings, typed } = message.sentFindings
+      container.addChild(
+        new Text(
+          `${marker}${this.#theme.muted(findings.length === 1 ? 'Review finding' : 'Review findings')}`,
+          1,
+          0,
+        ),
+      )
+      for (const finding of findings)
+        container.addChild(
+          new HangingText(this.#theme.muted('│ '), sanitizeTerminalText(finding), 3, true),
+        )
+      container.addChild(new HangingText(marker, sanitizeTerminalText(typed), 1))
+      return container
+    }
     if (message.role === 'user') {
       container.addChild(
         new Text(
@@ -207,6 +235,8 @@ export class TranscriptView extends Container {
     }
 
     container.addChild(new Spacer(1))
+    if (message.continuedOn !== undefined)
+      container.addChild(new Text(this.#theme.muted(`↳ ${message.continuedOn}`), 1, 0))
     const streamingTail = message.status === 'streaming' && this.#followTail
     const parts = message.parts
     const folded = foldedToolParts(parts)
@@ -244,7 +274,9 @@ export class TranscriptView extends Container {
       container.addChild(new Text(this.#theme.warning(this.#theme.progress('working')), 1, 0))
     }
     for (const finding of message.reviewFindings ?? [])
-      container.addChild(new Text(this.#theme.muted(reviewFindingLine(finding)), 1, 0))
+      container.addChild(
+        new HangingText(this.#theme.muted('↳ '), this.#theme.muted(reviewFindingLine(finding)), 1),
+      )
     return container
   }
 
@@ -269,7 +301,7 @@ export class TranscriptView extends Container {
       container.addChild(new Text(this.#theme.muted(`${label}${part.status ?? 'unknown'}`), 1, 0))
     if (text) container.addChild(this.#markdown(text))
     if (part.error)
-      container.addChild(new Text(this.#theme.danger(sanitizeTerminalText(part.error)), 1, 0))
+      container.addChild(new Text(this.#theme.danger(this.#shownText(part.error)), 1, 0))
     return container
   }
 
@@ -304,7 +336,7 @@ export class TranscriptView extends Container {
     const word =
       status === 'failed' || status === 'cancelled' || status === 'unknown' ? ` · ${status}` : ''
     const expanded = part.collapsed === false || this.#expandedParts.has(part.id)
-    const detail = detailText(part)
+    const detail = displayPathText(detailText(part), this.#view?.workspace)
     const focus = this.#detailCursorId === part.id ? this.#theme.accent('◆ ') : ''
     container.addChild(
       new Text(`${focus}${color(`${symbol} ${sanitizeTerminalText(label)}${word}`)}`, 1, 0),
@@ -327,8 +359,13 @@ export class TranscriptView extends Container {
       }
     }
     if (part.error)
-      container.addChild(new Text(this.#theme.danger(sanitizeTerminalText(part.error)), 2, 0))
+      container.addChild(new Text(this.#theme.danger(this.#shownText(part.error)), 2, 0))
     return container
+  }
+
+  /** Tool output with workspace paths relative and the home directory as `~`. */
+  #shownText(value: string): string {
+    return displayPathText(sanitizeTerminalText(value), this.#view?.workspace)
   }
 
   #foldedCards(count: number): Text {
@@ -365,6 +402,34 @@ export class TranscriptView extends Container {
   }
 }
 
+/** Text after a prefix whose wrapped lines align under the text, not under the prefix. */
+class HangingText implements Component {
+  readonly #prefix: string
+  readonly #text: string
+  readonly #paddingX: number
+  readonly #repeatPrefix: boolean
+
+  /** `repeatPrefix` draws the prefix on every line, as a quote bar. */
+  constructor(prefix: string, text: string, paddingX: number, repeatPrefix = false) {
+    this.#prefix = prefix
+    this.#text = text
+    this.#paddingX = paddingX
+    this.#repeatPrefix = repeatPrefix
+  }
+
+  invalidate(): void {}
+
+  render(width: number): string[] {
+    const indent = this.#paddingX + visibleWidth(this.#prefix)
+    const pad = ' '.repeat(this.#paddingX)
+    const hang = this.#repeatPrefix ? `${pad}${this.#prefix}` : ' '.repeat(indent)
+    return this.#text
+      .split('\n')
+      .flatMap((paragraph) => wrapTextWithAnsi(paragraph, Math.max(1, width - indent - 1)))
+      .map((line, index) => (index === 0 ? `${pad}${this.#prefix}${line}` : `${hang}${line}`))
+  }
+}
+
 /** Finished tool cards beyond this many in a row fold into one line above the last three. */
 const MAX_UNFOLDED_TOOL_RUN = 4
 const TOOL_RUN_TAIL = 3
@@ -391,7 +456,7 @@ function foldedToolParts(
 
 function cardLabel(part: TranscriptPartView, workspace: string | null | undefined): string {
   if (part.kind === 'reasoning') return 'thought'
-  if (part.toolName !== undefined) return toolCallLabel(part.toolName, part.input, workspace)
+  if (part.toolName !== undefined) return toolCallDisplayLabel(part.toolName, part.input, workspace)
   const subject = part.subject?.title
   if (subject && /(?:agent[-_ ]?)?turn[-_ ]result/iu.test(subject)) return 'run result'
   return subject ?? part.kind
@@ -406,7 +471,7 @@ function reviewFindingLine(finding: string): string {
     characters.length <= MAX_REVIEW_FINDING_CHARACTERS
       ? characters.join('')
       : `${characters.slice(0, MAX_REVIEW_FINDING_CHARACTERS - 1).join('')}…`
-  return `↳ Review finding: ${shown}`
+  return `Review finding: ${shown}`
 }
 
 /** The transcript names the cause; /activity keeps the whole record. */

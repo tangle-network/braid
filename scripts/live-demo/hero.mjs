@@ -33,6 +33,8 @@ const run = promisify(execFile)
 const TYPE_DELAY_MS = 40
 const TURN_LIMIT_MS = 240_000
 const HERO_TOOL_CALL_LIMIT = 6
+// A switching send transfers the conversation before its run exists.
+const SWITCH_START_TIMEOUT_MS = 90_000
 const UNTESTED =
   /\buntested\b|\bnot (?:yet )?(?:tested|covered)\b|\bno tests?\b|\bnothing tests\b/iu
 export const CLIP_NAMES = Object.freeze(['switch', 'fork'])
@@ -66,6 +68,11 @@ export async function recordHero(options) {
   // The switch clip hands the conversation to the other headline agent.
   const switchTo = options.switchTo ?? SWITCH_TARGETS[runner === 'codex' ? 'claude-code' : 'codex']
   const switchRoute = routeModule.materializeBridgeModelRoute(switchTo.runner, switchTo.model)
+  // The switched turn names its agent the way the installed Braid does.
+  const { runnerDisplayName } = await import(
+    pathToFileURL(join(dirname(binary), '..', 'views', 'shared', 'runner-display-name.js')).href
+  )
+  const switchAgent = runnerDisplayName(switchTo.runner)
   const host = await hostChecks(binary, endpoint, runner, route, clips, switchTo, switchRoute)
 
   const temporaryRoot = await mkdtemp(join(tmpdir(), 'braid-hero-'))
@@ -208,8 +215,14 @@ export async function recordHero(options) {
     const clipResults = {}
     for (const clip of clips) {
       terminal.mark(`clip:start:${clip}`)
-      clipResults[clip] = await CLIPS[clip](terminal, { hero, expect, switchTo })
+      clipResults[clip] = await CLIPS[clip](terminal, { hero, expect, switchTo, switchAgent })
       terminal.mark(`clip:end:${clip}`)
+      // A clip may end on an open view (the fork ends on /graph); close it before the next.
+      for (let layer = 0; layer < 3; layer += 1) {
+        terminal.input('\u001b')
+        await pause(300)
+      }
+      await terminal.waitForStable(`conversation after the ${clip} clip`)
     }
 
     await terminal.closeNormally()
@@ -467,7 +480,8 @@ function reviewFindings(record) {
     (item) => item.entityType === 'analysis' && item.entityId === analysis?.entityId,
   )
   const total = detail?.analysisFindingCount ?? 0
-  const supported = detail?.analysisSupportedFindingCount ?? 0
+  // 0.3.18 renamed the count to "quoted"; earlier releases call it "supported".
+  const supported = detail?.analysisQuotedFindingCount ?? detail?.analysisSupportedFindingCount ?? 0
   // The selector lists supported findings in their review order; find the untested one.
   const texts = findingTexts(detail?.lines ?? [])
   return {
@@ -494,10 +508,13 @@ function findingTexts(lines) {
 }
 
 function toolPartsFor(record, runId) {
-  return (record.state?.messages ?? [])
-    .filter((message) => runId === undefined || message.runId === runId)
-    .flatMap((message) => message.parts ?? [])
-    .filter((part) => part.kind === 'tool')
+  return (
+    (record.state?.messages ?? [])
+      .filter((message) => runId === undefined || message.runId === runId)
+      .flatMap((message) => message.parts ?? [])
+      // 0.3.18 names a tool part "tool-call"; earlier releases call it "tool".
+      .filter((part) => part.kind === 'tool-call' || part.kind === 'tool')
+  )
 }
 
 function answerLines(record, runId, columns) {
@@ -552,7 +569,7 @@ async function slugifySample(workspace, input) {
 }
 
 const CLIPS = {
-  async switch(terminal, { hero, expect, switchTo }) {
+  async switch(terminal, { hero, expect, switchTo, switchAgent }) {
     await pause(800)
     await submit(terminal, `/runner ${switchTo.runner}`)
     await pause(400)
@@ -562,19 +579,10 @@ const CLIPS = {
     await pause(600)
     const before = await terminal.captureState(30_000, { stable: false })
     const knownRuns = new Set((before.state?.runs ?? []).map((candidate) => candidate.id))
+    // The send itself carries the conversation into the new agent's session (no preview to
+    // confirm), so the run starts only after that transfer; allow for it.
     await submit(terminal, HERO_SWITCH_PROMPT)
-    // A hand-off preview asks before Braid copies the conversation to a new agent.
-    await pause(1_500)
-    const afterSubmit = await terminal.captureState(30_000, { stable: false })
-    const started = (afterSubmit.state?.runs ?? []).some(
-      (candidate) => !knownRuns.has(candidate.id),
-    )
-    if (!started) {
-      await pause(1_200)
-      terminal.input('\r')
-    }
-    await pause(800)
-    if (!(await runStarted(terminal, knownRuns))) {
+    if (!(await runStarted(terminal, knownRuns, SWITCH_START_TIMEOUT_MS))) {
       expect(false, `The switched turn did not start; Braid shows:\n${terminal.screen()}`)
       for (let layer = 0; layer < 3; layer += 1) {
         terminal.input('\u001b')
@@ -585,9 +593,12 @@ const CLIPS = {
     terminal.mark('cut:start:switch-agent')
     const turn = await waitForTurn(terminal, knownRuns)
     terminal.mark('cut:end:switch-agent')
+    const continuedLine = `Continued on ${switchAgent} with this conversation`
+    const continued = normalizeTerminal(terminal.screen()).includes(continuedLine)
+    expect(continued, `The switched turn does not say "${continuedLine}"`)
     const proof = await switchProof(hero.workspace)
     await pause(2_000)
-    return { durationMs: turn.durationMs, ...proof }
+    return { durationMs: turn.durationMs, continued, ...proof }
   },
 
   async fork(terminal, { expect }) {
@@ -596,20 +607,37 @@ const CLIPS = {
     await submit(terminal, '/fork')
     await pause(1_000)
     const preview = normalizeTerminal(terminal.screen())
-    expect(preview.includes('to branch 2'), 'The fork preview does not say "to branch 2"')
+    expect(
+      preview.includes('New branch: branch 2'),
+      'The fork preview does not say "New branch: branch 2"',
+    )
     await pause(2_500)
     terminal.input('\r')
     const after = await waitForBranchChange(terminal, before.view?.branch)
     expect(after !== undefined, 'The fork did not move the conversation to a new branch')
     await pause(800)
+    // The clip ends on /graph showing both branches, as the README's alt text says; the
+    // graph stays open past the clip's end marker and the loop closes it.
     await submit(terminal, '/graph')
-    await pause(2_400)
+    const graphShown = await waitForGraph(terminal)
+    expect(graphShown, `/graph does not show main and branch 2; Braid shows:\n${terminal.screen()}`)
     const graph = normalizeTerminal(terminal.screen())
     expect(!/\bid:|\btype:|get_graph/u.test(graph), 'The graph still prints ids or get_graph')
-    terminal.input('\u001b')
-    await pause(300)
-    return { branched: after !== undefined }
+    await pause(4_000)
+    return { branched: after !== undefined, graphShown }
   },
+}
+
+/** The graph view replaces the composer and lists both branches. */
+async function waitForGraph(terminal, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const screen = normalizeTerminal(terminal.screen())
+    if (/\bmain\b/u.test(screen) && /\bbranch 2\b/u.test(screen) && !screen.includes('new message'))
+      return true
+    await pause(250)
+  }
+  return false
 }
 
 async function runStarted(terminal, knownRuns, timeoutMs = 15_000) {

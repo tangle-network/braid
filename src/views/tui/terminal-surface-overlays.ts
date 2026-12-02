@@ -17,6 +17,7 @@ import {
   type EntityBrowserDocument,
   type EntityBrowserRow,
 } from './entity-browser.js'
+import { FindingPicker } from './finding-picker.js'
 import { GraphView } from './graph.js'
 import { type HelpViewOptions, HelpViewPanel } from './help.js'
 import type { ModalCoordinator } from './modal-coordinator.js'
@@ -446,9 +447,7 @@ export class TerminalSurfaceOverlays {
       this.openUnavailable('send unavailable', 'Select a completed review first')
       return
     }
-    const findings = (selected.analysisReview?.findings ?? []).filter(
-      (finding) => finding.supported,
-    )
+    const findings = (selected.analysisReview?.findings ?? []).filter((finding) => finding.quoted)
     if (findings.length === 0) {
       this.openUnavailable(
         'send unavailable',
@@ -456,15 +455,14 @@ export class TerminalSurfaceOverlays {
       )
       return
     }
-    const selector = new SearchableSelector({
-      title: 'Send a finding to this conversation',
-      items: findings.map((finding) => ({
-        value: finding.id,
-        label: finding.title,
-        description: finding.sent ? 'sent' : (finding.citation ?? 'quoted'),
+    const picker = new FindingPicker(this.#options.theme, {
+      findings: findings.map((finding) => ({
+        id: finding.id,
+        text: finding.title,
+        ...(finding.citation === undefined ? {} : { citation: finding.citation }),
+        sent: finding.sent,
       })),
-      theme: this.#options.theme,
-      footer: 'enter send · esc cancel',
+      rows: this.#options.rows,
       onCancel: () => this.#options.modals.closeTop(),
       onSelect: (item) => {
         void this.#options.controller
@@ -472,7 +470,7 @@ export class TerminalSurfaceOverlays {
             type: 'headless-command',
             command: 'promote_analysis',
             operationId: this.#options.nextOperationId(),
-            params: { analysisId: selected.entityId, findingIds: [item.value] },
+            params: { analysisId: selected.entityId, findingIds: [item.id] },
           })
           .then((result) => {
             this.#options.modals.closeTop()
@@ -488,7 +486,18 @@ export class TerminalSurfaceOverlays {
           })
       },
     })
-    this.#options.modals.open(selector, { anchor: 'center', width: '84%', maxHeight: '80%' }, false)
+    // The picker replaces the review on screen; esc returns to it.
+    this.#options.modals.open(
+      picker,
+      {
+        anchor: 'top-left',
+        width: '100%',
+        maxHeight: '100%',
+        margin: 0,
+        fullScreenBelow: Number.MAX_SAFE_INTEGER,
+      },
+      false,
+    )
   }
 
   #hasActivity(id: string): boolean {

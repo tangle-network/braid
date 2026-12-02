@@ -76,8 +76,15 @@ export interface MessageView {
   readonly partsTruncated?: boolean
   /** Why the run failed or ended unverified, or that the provider gave no cause. */
   readonly outcome?: string
+  /** Names the agent this turn's run continued on after a runner or model switch. */
+  readonly continuedOn?: string
   /** Review findings sent into this conversation about this turn's run. */
   readonly reviewFindings?: readonly string[]
+  /**
+   * A user turn that carried sent review findings: the findings and what the person typed.
+   * `text` stays the exact message the agent received.
+   */
+  readonly sentFindings?: { readonly findings: readonly string[]; readonly typed: string }
 }
 
 export interface UsageView {
@@ -406,7 +413,7 @@ export interface AnalysisReviewView {
 export interface AnalysisReviewFindingView {
   readonly id: string
   readonly title: string
-  readonly supported: boolean
+  readonly quoted: boolean
   /** Set only when it is not "info". */
   readonly severity?: string
   /** What the first citation points to, such as "Edit src/slugify.js", or its quote. */
@@ -437,6 +444,8 @@ export interface GraphNodeView {
   readonly elapsedMs?: number
   readonly startedAt?: string
   readonly costUsd?: number
+  /** Where a branch continues another: that branch's label and the turn it starts after. */
+  readonly forkedFrom?: { readonly branch: string; readonly turn?: string }
 }
 
 export interface DetailsView {
@@ -453,7 +462,7 @@ export interface EntityDetailView {
   readonly lines: readonly string[]
   readonly runtimeReadOnly?: true
   readonly analysisFindingCount?: number
-  readonly analysisSupportedFindingCount?: number
+  readonly analysisQuotedFindingCount?: number
   readonly analysisCitationSupport?: 'passed' | 'failed' | 'unavailable'
   readonly analysisExecution?: AnalysisExecutionView
 }
@@ -544,7 +553,7 @@ export interface AnalysisView {
   }[]
   readonly citationSupport: {
     readonly status: 'passed' | 'failed' | 'unavailable'
-    readonly supportedFindings: number
+    readonly quotedFindings: number
   }
   readonly execution?: AnalysisExecutionView
   readonly footer: readonly { readonly label: string; readonly value: string }[]
@@ -588,6 +597,11 @@ export interface ForkPreviewView {
   readonly sourceLabel?: string
   /** What the preview shows for the new branch, such as "branch 2". */
   readonly destinationLabel?: string
+  /**
+   * The decision in plain lines, such as "Keeps the 2 messages so far"; never an id.
+   * `fields` keep the full plan, which the preview shows as its details.
+   */
+  readonly summary?: readonly string[]
   readonly kind: 'conversation' | 'workspace' | 'cross-runner'
   /** Exact retry-safe identity consumed by the controller, never rendered as decision copy. */
   readonly execution?: {

@@ -31,7 +31,14 @@ const PRESENTABLE_FRAME_PATTERNS = [
     'internal id',
     /\b(?:run|event|branch|analysis|session|conversation|environment|attachment|trajectory)-[0-9a-f]{6,}/iu,
   ],
+  // Ids built from a name rather than a hash: connection-local-cli-bridge, branch-1, conv-1.
+  // The tail must carry a digit or another hyphen, so prose such as "run-time" passes.
+  [
+    'named id',
+    /\b(?:connection|conv|conversation|run|session|branch|environment|operation|message|profile|turn)-(?=[a-z0-9-]*[\d-])[a-z0-9][a-z0-9-]*/u,
+  ],
   ['UUID', /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/iu],
+  ['runtime term', /\bprovider session\b|\bsource connection\b/iu],
   ['hex hash', /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b/iu],
   ['middle-truncated id', /[0-9a-z]{3,}…[0-9a-f]{4,}/iu],
   ['ISO timestamp', /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/u],
@@ -45,6 +52,7 @@ const PRESENTABLE_FRAME_PATTERNS = [
   ['home or temp path', /(?:\/home\/|\/Users\/|\/root\/|\/tmp\/|\/private\/|\/var\/folders\/)/u],
   ['email address', /[\w.+-]+@[\w-]+\.[\w.-]+/u],
   ['headless command', /\bget_graph\b|\bpromote\b/u],
+  ['graph relation label', /─(?:[a-z]+(?: [a-z]+)*|…)→/u],
 ]
 const CONNECTION_NAME_PATTERNS = [['connection name', /Local CLI Bridge|\bbackend \w/u]]
 

@@ -133,43 +133,14 @@ When a runner ignores model or effort, the status line labels the field `runner-
 
 Model discovery results are connection-scoped, carry a retrieval time and source, and refresh without replacing an active user selection by list position.
 
-## Profile learning and runner advice
+## Feedback
 
 After a run finishes, `/feedback accept [reason...]` or `/feedback reject [reason...]` records an explicit task judgment.
 `/feedback list` shows the selected conversation's judgments and run references.
 Written reasons supply preference lessons; a judgment without a reason records the outcome but contributes no instruction.
 Permission approvals do not become task-quality feedback.
 The [feedback contract](06-conversations-forks-and-analysis.md#feedback-trajectory) defines persistence and export scope.
-
-`/profile learn` creates an unmeasured draft from the current profile and reasons recorded in the selected conversation.
-Braid uses Eval's preference-memory helper and Interface's canonical guidance composition, replacing its previous feedback guidance instead of stacking copies.
-The preview shows each lesson and its source, the exact canonical profile patches, and the complete candidate.
-
-The candidate follows the existing profile export rules before lessons are added.
-Private metadata and credential-bearing values are redacted, and the preview reports when this changes the source profile.
-Review those changes before reuse; redaction is not a replacement for configuring the required secret references.
-
-`/profile learn <new-file>` opens the same preview with a save action.
-`Ctrl+S` saves that reviewed candidate to a new file; an existing file is never overwritten.
-`Esc` closes the preview without saving, and saving does not select the candidate.
-Select it explicitly with `/profile <new-file>` when ready; normal profile validation and provider capability checks still apply.
-
-`/runner advice <task>` sends the next task, a bounded selection of this conversation's explicit feedback, and compatible runner/model pairs from the profile catalog to the existing trace-analysis route.
-It uses the latest completed or failed run on the selected branch as frozen trace evidence.
-Catalog membership establishes a configured candidate; provider availability must still be checked before dispatch.
-The analyst is asked to distinguish user judgments from trace evidence, account for missing comparisons and unknown costs, and say when the evidence is insufficient.
-The recommendation does not change the runner or profile and may incur analysis model charges.
-
-Headless clients use the same application operations:
-
-| Command | Behavior |
-| --- | --- |
-| `learn_profile` | Returns the unmeasured candidate, profile digests, exact patches, lessons, feedback identifiers, and redaction flag. Takes no parameters and writes no file. |
-| `save_profile` | Saves the reviewed `profile` at `ref` using an operation identifier. Set `createOnly: true` to refuse an existing target. |
-| `runner_advice` | Requires an operation identifier and `task`; optional `source` selects a run instead of the default `last`. An identical retry replays the first request's stored result while its frozen source remains available. |
-
-These commands retain corrections and support an explicit runner choice.
-A `/profile learn` draft is unmeasured; `/learn` below measures candidates before any of them is served.
+`/learn` below measures candidates before any of them is served.
 
 ## Learn a profile version from your sessions
 
@@ -194,7 +165,7 @@ Every promotion is a new profile version you can roll back.
      The committed text files beside its `SKILL.md`, such as `references/` and scripts, mount with it through Interface's `mountSkillDirectory`, each pinned to the same commit with its own record and its executable bit.
      They mount under the profile harness's skill directory, and every runner's materializer writes them beside the skill's `SKILL.md` in its own skills directory, so relative links hold on any runner; a binary file, a link or a submodule is not mounted, and the candidate's evidence says which;
    - a **workflow**: an inline skill for two skills your sessions run in that order in at least two sessions, with both skills pinned;
-   - **instructions** from feedback reasons, through the same lesson composition as `/profile learn`;
+   - **instructions** from feedback reasons, composed into the profile's instructions;
    - a **removal** of an inline skill the profile carries;
    - a **child profile**: a subagent type your Claude Code sessions start, added to the profile's `subagents`.
      Its definition is the Claude Code file whose frontmatter `name` is that type, from the workspace's `.claude/agents`, then `agents` beside the Claude Code projects folder (`~/.claude/agents`).
@@ -229,9 +200,9 @@ Every promotion is a new profile version you can roll back.
 3. **Measure.** `/learn measure [--kind kind]...` replays every task under the active profile once, then runs Eval's skill eval for each candidate against it on the same tasks.
    `--kind` measures only the proposal's candidates of that kind, such as `--kind instruction-block`.
    The measurement keeps the active profile's result and check output on each task, which the next proposal ranks instruction blocks against.
-   The blind judge sees each pair of answers with its check verdict and prefers a pass to a fail; anything else is a tie.
+   The comparison is the check: a pass is preferred to a fail, and anything else is a tie. It is not a separate judge.
    A removal is measured as the unit it removes, so `keep` means removing it loses answers.
-   The panel shows the decision (`keep`, `cut` or `inconclusive`) and why, wins, losses and ties, pass rates, the worst family on each side, and each side's loaded tokens.
+   The panel shows the decision (`keep`, `cut` or `inconclusive`) and why, pass rates, the worst family on each side, and each side's loaded tokens.
    Loaded tokens are an estimate (characters / 4) of the text the profile always loads: prompts, instructions, inline skills, tools, agents and commands.
 4. **Promote.** A candidate is promotable under one of two rules, and the panel names the rule it was judged by:
    - addition (more loaded tokens): the skill eval keeps it, and the paired decision clears 0;
@@ -250,7 +221,7 @@ The Sources row gives each harness's sessions, skill invocations and unreadable 
 Everything stays in a private local store: `learn/` beside Braid's state, or `BRAID_LEARN_DIRECTORY`.
 It holds the tasks, the proposal, every measurement, each version's profile, and a search ledger per measurement at `searches/<id>/ledger.jsonl`.
 The ledger is Eval's search ledger: each candidate is a node keyed by the SHA-256 of the unit it adds, and each replay is a scored cell, so `agent-eval procedure-registry --ledger <path>` reads it.
-Each ledger names the learner that wrote it by the SHA-256 of the learner's settings, so a change to how Braid learns shows up as a new procedure revision.
+Each ledger names the learner that wrote it by agent-eval `hashCanonical` of the learner's settings, so a change to how Braid learns shows up as a new procedure revision.
 `BRAID_LEARN_CLAUDE_CODE_PROJECTS`, `BRAID_LEARN_CODEX_SESSIONS` and `BRAID_LEARN_CHANGE_LEDGER` point the readers at another Claude Code projects directory, Codex sessions directory or ledger file.
 `agent-eval procedure-registry <sessions> [--harness codex] --change-ledger <ledger> --ledger <path>` reads the same sessions, ledger and search ledger.
 
@@ -260,28 +231,11 @@ What this does not do:
 - Replays use a fresh git worktree of the run's workspace; a task outside a git repository replays in an empty directory.
 - Learned versions are not shared, published or routed automatically.
 
-### The learner is a profile too
+### Learner settings
 
-How Braid learns is itself an AgentProfile, `braid-learner`, with its settings under `extensions.braid.learning`: the sources it reads, the candidate kinds it proposes, how many skills, removals, child profiles and instruction blocks, how many session rows it tries, how many sessions a workflow needs, and the seed and concurrency of its replays.
-`/learn propose` and `/learn measure` use the active learner, and each proposal and measurement records it.
-Braid's default learner is active until a learner version is promoted.
-
-1. **Measure.** `/learn learner measure` splits your tasks per family by the learner's seed: the larger half of each family is held out, the rest are selection tasks.
-   It builds up to five one-change variants of the active learner: bring back a kind it dropped, propose twice as many skills, or stop proposing one kind.
-   Every learner, the active one first, proposes from the same sources, measures its candidates on the selection tasks under the rules above and picks one, or keeps the active profile when none passes.
-   Its instruction blocks are ranked against the selection tasks only.
-   Each pick then replays on the held-out tasks.
-   Replays are shared by profile, so a candidate or pick that several learners share runs once.
-2. **Promote.** A variant is promotable only when its pick's worst-family success on the held-out tasks is higher than the active learner's pick, with every held-out replay known; a tie keeps the active learner.
-   `/learn learner promote [variant]` saves it as learner version `learner.N`, by default the promotable variant with the highest held-out worst-family success and then the fewest candidates.
-   `--override` promotes a refused variant and records that.
-   The promoted learner changes what the next `/learn propose` proposes; it does not change the active agent profile.
-3. **Roll back.** `/learn learner rollback` restores the learner the active version replaced.
-
-The learner's rounds, versions and profiles live in `learner/` inside the learning store, with a search ledger per round at `learner/searches/<id>/ledger.jsonl`.
-In that ledger each learner is a node keyed by its settings' SHA-256, with the active learner as the root and each variant's profile diff on its edge; the selection tasks are the train split, and each node's cells are its pick's held-out replays.
-The held-out tasks judge picks the learners never chose on, but they also choose between learners, so a promoted learner's held-out score is the score it was selected by, not a fresh estimate.
-A round costs one replay per distinct profile per task: the active profile on every selection task, each distinct candidate on the selection tasks, and each distinct pick on the held-out tasks.
+`/learn propose` and `/learn measure` read the active learner settings: the sources, the candidate kinds, how many skills, removals, child profiles and instruction blocks, how many session rows, how many sessions a workflow needs, and the seed and concurrency of the replays.
+Each proposal and measurement records those settings.
+There is no command that measures or promotes a different learner, and these settings do not change the served profile.
 
 ### Test a learned procedure pack on new work
 
@@ -311,15 +265,19 @@ A procedure contract supplies the procedures: agent-eval trace-contract rules ov
    For each assignment, observe finds the sessions whose user turns carry its line, typed or injected (a brief a coordinator sends through a CLI Bridge arrives as an injected turn), and reports their procedure mistakes per rule, input and output tokens, and the time from first to last event.
    A value with no evidence behind it stays null and is never counted as zero.
 
-The ledger is a hash-chained JSONL file: each entry names the digest of the one before it.
+The ledger is a hash-chained JSONL file: each entry names the digest of the one before it, and that digest is agent-eval `hashCanonical`.
 When the ledger sits in a git checkout with an `origin`, every append is a commit pushed to `origin`'s `main`, so the remote's order is the ledger's order across hosts.
 The configuration (`--config`, else `BRAID_CANARY_CONFIG`, else `canary/config.json` in Braid's data directory) names the ledger file, the seed file (32 or more bytes, readable only by its owner) and the pack directory.
-The primary outcome is decided outside Braid, by a checker the protocol names by digest.
+5. **Read out.** `braid canary readout --outcomes <file>` joins the checker's outcomes to the assignments made at or before the cutoff and calls agent-eval `decideRandomizedCanary`.
+   The file is `{ outcomes, witness }`. Each outcome names one assignment's checked result, cost, trace and the digests of what was served and what checked it.
+   The witness names when the checker closed and attested the cohort, and whether the confirmatory family slot was reserved before traffic.
+   The freeze time is the cutoff plus the registered maturity. Braid does not compute an interval; a cohort below the decision's minimum of 40 clusters is refused by that decision.
 
-Headless clients send `learn` with an operation identifier and `action` (`status`, `task`, `propose`, `measure`, `promote`, `rollback` or `learner`).
-`task` takes `check` (a string array) and optional `runId`, `family` and `timeoutSeconds`; `propose` takes `sinceDays`; `measure` takes `kinds` (a string array of candidate kinds); `promote` takes `candidateId` and `override`.
-`learner` takes `step` (`status`, `measure`, `promote` or `rollback`); its `promote` takes `variant` and `override`.
-Each returns the stored record the action wrote: the task, proposal, measurement, learner round or version entry, or the whole status.
+The checker's outcomes are decided outside Braid. The readout's interval is not.
+
+Headless clients send `learn` with an operation identifier and `action` (`status`, `task`, `propose`, `measure`, `promote`, `void` or `rollback`).
+`task` takes `check` (a string array) and optional `runId`, `family` and `timeoutSeconds`; `propose` takes `sinceDays`; `measure` takes `kinds` (a string array of candidate kinds); `promote` takes `candidateId` and `override`; `void` takes `version` and `reason`.
+Each returns the stored record the action wrote: the task, proposal, measurement or version entry, or the whole status.
 
 ## Profile picker
 

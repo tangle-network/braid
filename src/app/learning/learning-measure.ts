@@ -250,10 +250,22 @@ export function createReplayer(
 }
 
 /**
+ * The skill eval's preference reads the check verdict this measure wrote into
+ * the answer. A pass is preferred to a fail. Anything else is a tie. It is not
+ * a separate judge, so its wording is not shown as one. The three replacements
+ * are the three sentences the skill eval emits.
+ */
+function checkPreferenceReason(reason: string): string {
+  return reason
+    .replaceAll('Blind judges reliably prefer', 'The check reliably prefers')
+    .replaceAll('Blind judges prefer', 'The check prefers')
+    .replaceAll('blind judges reliably prefer', 'the check reliably prefers')
+}
+
+/**
  * Measure every candidate against the base profile on the held-out tasks with
  * agent-eval's skill eval. The base replays once per task and is shared by every
- * candidate. Each replay's check decides pass or fail; the blind judge prefers a
- * passing answer to a failing one and otherwise calls a tie.
+ * candidate. Each replay's check decides pass or fail.
  */
 export async function measureCandidates(input: MeasureInput): Promise<MeasureOutput> {
   const { runSkillEval } = await import('@tangle-network/agent-eval')
@@ -311,7 +323,7 @@ export async function measureCandidates(input: MeasureInput): Promise<MeasureOut
       kind: candidate.kind,
       name: candidate.name,
       decision: report.decision,
-      reason: report.reason,
+      reason: checkPreferenceReason(report.reason),
       headroom: `${report.headroom.verdict}: the arm without the unit passes ${report.headroom.passed} of ${report.headroom.passed + report.headroom.failed} known`,
       wins: comparison?.preference.wins ?? 0,
       losses: comparison?.preference.losses ?? 0,

@@ -242,9 +242,22 @@ The destination profile is the selected `AgentProfile`, or the profile named by 
 
 The graph links source and destination runs with `handed_off` and displays both runner and profile digests.
 
+Each tool call travels as text the destination agent can use: `Tool request: Bash npm test` or `Tool request: Edit src/slugify.js` (the target from the same label the transcript shows), the edit's removed and added text or written content, then `Tool result (exit 0): …`, `Tool result (failed, exit 1): …`, or `Tool result: none recorded`.
+Every excerpt is redacted and cut to 2 KiB with a `[truncated; N bytes in all]` mark; one plan carries at most 256 KiB of tool text, newest turns first, and an older tool past that limit keeps only its request line.
+The `/fork --runner` preview counts these as `N tool calls as text (output cut to 2 KiB)` under `copied context`.
+
 Native hidden state, process memory, cached tool state, runner-specific todos, and opaque tool identifiers do not transfer unless represented by a canonical portable artifact.
 
 The interface says `new session with copied context`, never `resumed`, for this operation.
+
+### Switching runner or model on the same branch
+
+`/runner` or `/model` followed by a send hands off on the same branch when the new runner or model differs from the run that produced the branch's latest message.
+Braid builds the same canonical plan `/fork --runner` previews, transfers it through the connection's provider-owned context transfer, and runs the turn in the destination session that transfer opened.
+Choosing the new runner accepts only the standard conversions: reasoning is omitted and tool calls and results become portable text; the request records `acceptedBy: 'policy'` with the plan digest.
+Any other omission or change, or an unfinished source turn, refuses the send with `N parts of this conversation can't be carried to <Agent>; use /fork --runner <runner> to preview what carries over`, and a connection without context transfer refuses with the branch-history reason.
+The transfer is a `conversation-fork` operation keyed to the send's operation, so a retried send reuses its recorded transfer; the run receipt carries the transfer request and receipt, the graph links the source run to the destination environment with `handed_off`, and the transcript shows `Continued on <Agent> with this conversation`.
+A changed effort, mode or profile with the same runner and model is not a switch.
 
 ## Retry
 
@@ -354,7 +367,7 @@ Restart replay restores the last committed analyst state before terminal reconci
 
 The result stores analyst identity, source digest, question or recipe, findings, exact citations, uncertainty, deterministic checks, errors, usage, cost, latency, and package versions.
 
-A finding without a valid citation is labeled unsupported and cannot be promoted as a cited finding.
+A finding without a valid citation is labeled not quoted and cannot be promoted as a cited finding.
 
 Citation validation proves that each reference resolves inside the frozen event or span range and that quoted snippets obey redaction policy.
 
@@ -372,7 +385,7 @@ The destination agent sees that the content is an external analysis rather than 
 
 Promotion is a user action and never follows automatically from analyst completion.
 
-The activity browser lets the user repeat `p` to promote supported cited findings one at a time.
+The activity browser lets the user repeat `p` to promote quoted findings one at a time.
 
 ## Named analyses
 

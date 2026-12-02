@@ -23,10 +23,7 @@
  * runs' commit, promotes the winner as `learn.1` with rollback, and serves a
  * new conversation on another runner whose record names the version.
  *
- * The second test measures the learner itself. Its sessions invoke `audit` and
- * `notes` more often than `tidy`, so Braid's default learner never proposes the
- * one skill the agent uses; the variant that proposes more skills picks `tidy`
- * on the selection tasks, wins on the held-out ones, and is promoted.
+ * The second test checks that `/learn learner` is not a command.
  *
  * The third test learns a child profile. Its sessions start a `tidier`
  * subagent whose definition the user keeps in a committed checkout, a built-in
@@ -61,8 +58,6 @@ import { learningDocument } from '../src/adapters/tui/learning-dispatch.js'
 import type { BraidApplication } from '../src/app/application.js'
 import { createBraidApplication, createDeterministicExecution } from '../src/app/composition.js'
 import type {
-  LearnerMeasurement,
-  LearnerStatus,
   LearningMeasurement,
   LearningProposal,
   LearningStatus,
@@ -75,7 +70,6 @@ import {
   learningFixtureResponse,
 } from '../src/testing/learning-fixture.js'
 import type { BraidResponse } from '../src/views/headless/protocol.js'
-import type { EntityBrowserDocument } from '../src/views/tui/entity-browser.js'
 import { runRpc } from '../src/views/headless/rpc.js'
 
 const TIDY = '---\nname: tidy\ndescription: Remove dead code.\n---\n\n# Tidy\n\nRemove dead code.\n'
@@ -584,6 +578,7 @@ test('learning reads Claude Code and Codex sessions with their change ledger, me
     }
     const tidyResult = result(tidy.id)
     assert.equal(tidyResult.decision, 'keep', tidyResult.reason)
+    assert.doesNotMatch(tidyResult.reason, /blind judge/iu)
     assert.equal(tidyResult.wins, 6)
     assert.equal(tidyResult.losses, 0)
     assert.equal(tidyResult.base.worstFamily?.family, 'cleanup')
@@ -861,225 +856,29 @@ async function addTasks(app: BraidApplication, session: Session, count: number):
   }
 }
 
-test('the learner is a versioned profile: a variant whose pick wins on held-out tasks is promoted, drives the next proposal and rolls back', async () => {
-  // Each session runs audit and notes twice and tidy once, so the default learner's two skill
-  // candidates are the two the agent ignores, and only a learner that proposes more finds tidy.
-  const { app, controller, session, workspace, close } = await learningHarness([
-    'audit',
-    'notes',
-    'audit',
-    'notes',
-    'tidy',
-  ])
-  const skillNames = (proposal: LearningProposal) =>
-    proposal.candidates
-      .filter((candidate) => candidate.kind === 'skill')
-      .map((candidate) => candidate.name)
-      .sort()
+test('/learn learner is not a command', async () => {
+  const { session, workspace, close } = await learningHarness([])
   try {
     await call(session, 'initialize', { workspace })
-    await addTasks(app, session, 24)
-
-    const before = (await call(
-      session,
-      'learn',
-      { action: 'learner', step: 'status' },
-      'op-learner-status-0',
-    )) as LearnerStatus
-    assert.equal(before.active.version, null, "Braid's default learner is active")
-    assert.equal(before.settings.candidates.maxSkills, 2)
-    const first = (await call(
-      session,
-      'learn',
-      { action: 'propose' },
-      'op-learner-propose-0',
-    )) as LearningProposal
-    assert.deepEqual(first.learner, before.active)
-    assert.deepEqual(skillNames(first), ['audit', 'notes'])
-
-    const round = (await call(
-      session,
-      'learn',
-      { action: 'learner', step: 'measure' },
-      'op-learner-measure',
-    )) as LearnerMeasurement
-    assert.equal(round.selectionTasks.length, 12)
-    assert.equal(round.heldOutTasks.length, 12)
-    assert.equal(
-      new Set([...round.selectionTasks, ...round.heldOutTasks]).size,
-      24,
-      'no task both picks and judges',
+    const requestId = `req-${session.serial++}`
+    session.input.write(
+      `${JSON.stringify({ version: 1, requestId, command: 'learn', operationId: 'op-learner-gone', params: { action: 'learner', step: 'status' } })}\n`,
     )
-    assert.deepEqual(
-      round.arms.map((arm) => arm.name),
-      [
-        'active',
-        'skills-4',
-        'without-skill',
-        'without-workflow',
-        'without-instructions',
-        'without-removal',
-      ],
+    await until(
+      () =>
+        session.responses.some(
+          (item) => (item.type === 'ack' || item.type === 'error') && item.requestId === requestId,
+        ),
+      'learner',
     )
-    const arm = (name: string) => {
-      const found = round.arms.find((item) => item.name === name)
-      assert(found !== undefined, name)
-      return found
-    }
-    const active = arm('active')
-    assert.equal(active.pick.kind, 'removal', "the default learner's best pick only compresses")
-    assert.equal(active.heldOut.worstFamily?.family, 'cleanup')
-    assert.equal(active.heldOut.worstFamily?.passed, 0)
-    const wider = arm('skills-4')
-    assert.equal(wider.pick.name, 'tidy')
-    assert.equal(wider.heldOut.known, 12)
-    assert.equal(wider.heldOut.worstFamily?.rate, 1)
-    assert.equal(wider.gate.promotable, true, wider.gate.reason)
-    for (const other of round.arms.slice(2))
-      assert.equal(other.gate.promotable, false, `${other.name}: ${other.gate.reason}`)
-    assert.equal(round.selected, 'skills-4')
-
-    // The round is an Eval search ledger whose artifacts are learner profiles.
-    const state = replaySearchLedgerText(
-      await readFile(round.ledgerPath, 'utf8'),
-      round.searchId,
-      round.ledgerPath,
+    const response = session.responses.find(
+      (item) => (item.type === 'ack' || item.type === 'error') && item.requestId === requestId,
     )
-    assert.notEqual(state.closed, null)
-    const nodes = state.nodes()
-    assert.equal(nodes.length, round.arms.length)
-    assert.deepEqual(
-      nodes.filter((node) => node.status === 'selected').map((node) => node.artifactDigest),
-      [wider.learnerDigest],
-    )
-
-    // The terminal shows the round.
-    const panel = await controller.dispatch({
-      type: 'run-command',
-      command: 'learn',
-      args: ['learner'],
-      operationId: 'op-learner-panel',
-    })
-    assert(panel.kind === 'accepted')
-    const rows = (panel.data as EntityBrowserDocument).rows
-    assert.equal(
-      rows.find((row) => row.current === true && row.kind === 'learner variant')?.title,
-      'skills-4',
-    )
-
-    const promoted = (await call(
-      session,
-      'learn',
-      { action: 'learner', step: 'promote' },
-      'op-learner-promote',
-    )) as LearningVersion
-    assert.equal(promoted.version, 'learner.1')
-    assert.equal(promoted.candidateId, 'skills-4')
-    assert.equal(promoted.override, false)
-    assert.equal(
-      app.runtimeSelection.profile().version,
-      undefined,
-      'a learner version changes how Braid learns, not the profile it serves',
-    )
-
-    // The promoted learner proposes the skill the default one never reached; its pick is measured and served.
-    const next = (await call(
-      session,
-      'learn',
-      { action: 'propose' },
-      'op-learner-propose-1',
-    )) as LearningProposal
-    assert.deepEqual(next.learner, { version: 'learner.1', digest: wider.learnerDigest })
-    assert.deepEqual(skillNames(next), ['audit', 'notes', 'tidy'])
-    // tidy mounts with its directory: the text files beside SKILL.md, pinned to the same commit.
-    const tidyMount = next.candidates.find(
-      (candidate) => candidate.kind === 'skill' && candidate.name === 'tidy',
-    )
-    assert(tidyMount !== undefined)
-    assert.deepEqual(
-      (tidyMount.profile.resources?.files ?? []).map((file) => [
-        file.path,
-        file.executable === true,
-      ]),
-      [
-        ['.pi/skills/tidy/references/format.md', false],
-        ['.pi/skills/tidy/scripts/check.sh', true],
-      ],
-      'siblings mount under the profile harness skill directory, executable bit kept',
-    )
-    assert.deepEqual(await verifyResourceProvenance(tidyMount.profile), [])
-    // Served on another runner, tidy's files still land beside its SKILL.md there.
-    const codexSkill = materializeProfile({ ...tidyMount.profile, harness: 'codex' }, 'codex')
-      .files.filter((file) => file.relPath.startsWith('.codex/skills/tidy/'))
-      .map((file) => [file.relPath, file.mode === 0o755])
-      .sort()
-    assert.deepEqual(codexSkill, [
-      ['.codex/skills/tidy/SKILL.md', false],
-      ['.codex/skills/tidy/references/format.md', false],
-      ['.codex/skills/tidy/scripts/check.sh', true],
-    ])
-    assert(
-      tidyMount.evidence.includes(
-        'mounted with 2 files beside SKILL.md, each pinned to the same commit',
-      ),
-      tidyMount.evidence.join('\n'),
-    )
-    assert(tidyMount.evidence.includes('not mounted: icon.png: binary, so it has no inline form'))
-    const measured = (await call(
-      session,
-      'learn',
-      { action: 'measure' },
-      'op-learner-profile-measure',
-    )) as LearningMeasurement
-    assert.equal(measured.procedureDigest, wider.learnerDigest)
-    assert.equal(measured.selected, tidyMount.id)
-    const learned = (await call(
-      session,
-      'learn',
-      { action: 'promote' },
-      'op-learner-profile-promote',
-    )) as LearningVersion
-    assert.equal(learned.version, 'learn.1')
-    assert.deepEqual(learned.learner, next.learner, 'the profile version names its learner')
-
-    const back = (await call(
-      session,
-      'learn',
-      { action: 'learner', step: 'rollback' },
-      'op-learner-rollback',
-    )) as LearningVersion
-    assert.equal(back.version, 'default')
-    const after = (await call(
-      session,
-      'learn',
-      { action: 'learner', step: 'status' },
-      'op-learner-status-1',
-    )) as LearnerStatus
-    assert.deepEqual(after.active, before.active)
-    assert.deepEqual(
-      after.versions.map((version) => [version.action, version.version]),
-      [
-        ['promote', 'learner.1'],
-        ['rollback', 'default'],
-      ],
-    )
-    const restored = (await call(
-      session,
-      'learn',
-      { action: 'propose' },
-      'op-learner-propose-2',
-    )) as LearningProposal
-    assert.deepEqual(restored.learner, before.active)
-    // Removing a skill mounted with its directory removes its files and records too.
-    const removal = restored.candidates.find(
-      (candidate) => candidate.kind === 'removal' && candidate.name === 'tidy',
-    )
-    assert(
-      removal !== undefined,
-      'the promoted profile carries tidy, so tidy is a removal candidate',
-    )
-    assert.deepEqual(removal.profile.resources?.files ?? [], [])
-    assert.deepEqual(await verifyResourceProvenance(removal.profile), [])
+    assert.equal(response?.type, 'error')
+    assert(response?.type === 'error')
+    assert.equal(response.code, 'INVALID_PARAMS')
+    assert.match(response.message, /status, task, propose, measure, promote, void or rollback/u)
+    assert.doesNotMatch(response.message, /learner/u)
   } finally {
     await close()
   }

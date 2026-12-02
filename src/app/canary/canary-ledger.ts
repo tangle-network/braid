@@ -18,11 +18,11 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, closeSync, existsSync, fsyncSync, openSync, readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { hashCanonical } from '@tangle-network/agent-eval/ledger-core'
 import {
   acquirePrivateFileLock,
   releasePrivateFileLock,
 } from '../../adapters/persistence/safe-file.js'
-import { canonicalJson } from '../../domain/canonical.js'
 import { AppError } from '../errors.js'
 import { sha256Hex } from '../learning/learning-profile.js'
 
@@ -76,8 +76,9 @@ export function canaryDigest(text: string): string {
   return `sha256:${sha256Hex(text)}`
 }
 
+/** The chain digest. It is ledger-core's canonical digest, so a reordered key is the same entry. */
 function entryDigest(entry: Omit<LedgerEntry, 'digest'>): string {
-  return canaryDigest(canonicalJson(entry))
+  return hashCanonical(entry)
 }
 
 /** Read and verify the chain. A missing file is an empty ledger. */

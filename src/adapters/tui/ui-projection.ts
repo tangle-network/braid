@@ -2,6 +2,7 @@ import type {
   InteractionRequest,
   InteractionOutcome as ProtocolInteractionOutcome,
 } from '@tangle-network/agent-interface'
+import { sentFindingsInTurnText } from '../../app/conversation-context.js'
 import { messagesVisibleOnBranch } from '../../app/conversation-visibility.js'
 import { selectedRunConfiguration } from '../../app/effective-run-configuration.js'
 import { profileModelSettings } from '../../app/profile-model-settings.js'
@@ -25,6 +26,7 @@ import type {
   WorkStripItemView,
 } from '../../views/shared/models.js'
 import { freezeView } from '../../views/shared/models.js'
+import { runnerDisplayName } from '../../views/shared/runner-display-name.js'
 import {
   boundVisibleText,
   redactStructuredValue,
@@ -176,6 +178,8 @@ function messagesFor(
     const text = options.completeText ? message.text : boundVisibleText(message.text)
     const run = message.role === 'assistant' && message.runId ? runs.get(message.runId) : undefined
     const outcome = run === undefined ? undefined : runOutcomeDetail(run)
+    const continuedOn = run === undefined ? undefined : runnerSwitchLine(run)
+    const carried = message.role === 'user' ? sentFindingsInTurnText(message.text) : undefined
     return Object.freeze({
       id: message.id,
       role: message.role,
@@ -190,11 +194,29 @@ function messagesFor(
       parts: Object.freeze(partFor(message, text)),
       ...(message.partsTruncated ? { partsTruncated: true } : {}),
       ...(outcome === undefined ? {} : { outcome: sanitizeTerminalText(outcome) }),
+      ...(continuedOn === undefined ? {} : { continuedOn }),
       ...(message.role === 'assistant' && message.runId && sentFindings.has(message.runId)
         ? { reviewFindings: Object.freeze(sentFindings.get(message.runId) ?? []) }
         : {}),
+      ...(carried === undefined
+        ? {}
+        : {
+            sentFindings: Object.freeze({
+              findings: Object.freeze(carried.findings.map((finding) => boundVisibleText(finding))),
+              typed: boundVisibleText(carried.typed),
+            }),
+          }),
     })
   })
+}
+
+/** A turn on the same branch that carried this conversation into a newly selected agent. */
+function runnerSwitchLine(run: BraidState['runs'][number]): string | undefined {
+  const transfer = run.receipt.requested.portableContextTransferReceipt
+  if (transfer === undefined || transfer.source.branchId !== run.branchId) return undefined
+  const runner = run.receipt.requested.runner
+  const agent = runner === undefined ? 'the selected agent' : runnerDisplayName(runner)
+  return sanitizeTerminalText(`Continued on ${agent} with this conversation`)
 }
 
 export function runViews(state: BraidState): RunView[] {
@@ -654,10 +676,11 @@ function graphTitleFor(state: BraidState, node: GraphQueryResult['nodes'][number
       return text ?? (generic ? 'turn' : node.title)
     }
     case 'run': {
-      if (!generic) return node.title
+      // An execution observation records a run node titled only "Run".
+      if (!generic && node.title.trim().toLocaleLowerCase() !== 'run') return node.title
       const run = state.runs.find((candidate) => String(candidate.id) === node.id)
       const runner = run?.receipt.requested.runner ?? run?.receipt.provider
-      return runner === undefined ? 'run' : `${sanitizeTerminalText(runner)} run`
+      return runner === undefined ? 'run' : `${runnerDisplayName(sanitizeTerminalText(runner))} run`
     }
     case 'analysis': {
       const analysis = state.analyses.find((candidate) => String(candidate.id) === node.id)
@@ -667,6 +690,32 @@ function graphTitleFor(state: BraidState, node: GraphQueryResult['nodes'][number
     }
     default:
       return generic ? node.type : node.title
+  }
+}
+
+/** The branch a fork continues and the turn it starts after, titled by its message. */
+function forkedFromFor(
+  state: BraidState,
+  branchId: string,
+): GraphNodeView['forkedFrom'] | undefined {
+  const source = state.branches.find((candidate) => String(candidate.id) === branchId)?.source
+  if (source === undefined) return undefined
+  const throughMessage =
+    source.throughMessageId === undefined
+      ? undefined
+      : state.messages.find((candidate) => candidate.id === source.throughMessageId)
+  const turnId = source.throughTurnId ?? throughMessage?.turnId
+  const turn =
+    turnId === undefined ? undefined : state.turns.find((candidate) => candidate.id === turnId)
+  const turnTitle =
+    turn === undefined
+      ? throughMessage?.role === 'user'
+        ? messageTextFor(state, throughMessage.id)
+        : undefined
+      : messageTextFor(state, turn.userMessageId)
+  return {
+    branch: branchLabel(state, String(source.branchId)),
+    ...(turnTitle === undefined ? {} : { turn: turnTitle }),
   }
 }
 
@@ -723,6 +772,7 @@ export function graphFor(
         ? semanticIncoming.get(`${node.type}:${node.id}`)
         : (canonicalIncoming.get(canonicalNode.id) ?? incoming.get(canonicalNode.id))) ?? undefined
     const parentIds = semanticParents.get(`${node.type}:${node.id}`)
+    const forkedFrom = node.type === 'branch' ? forkedFromFor(state, node.id) : undefined
     return {
       id: node.id,
       type: node.type,
@@ -735,6 +785,7 @@ export function graphFor(
       ...(node.elapsedMs === undefined || remote ? {} : { elapsedMs: node.elapsedMs }),
       ...(remote ? {} : { startedAt: node.createdAt }),
       ...(node.costUsd === undefined ? {} : { costUsd: node.costUsd }),
+      ...(forkedFrom === undefined ? {} : { forkedFrom }),
     }
   })
   // The semantic query is chronological. A tree display must place a parent before its

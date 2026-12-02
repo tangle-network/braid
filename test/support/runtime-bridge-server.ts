@@ -49,6 +49,8 @@ export interface RuntimeBridgeServerOptions {
     readonly cacheCreationInputTokens?: number
     readonly reasoningTokens?: number
   }
+  /** Harness tool calls the turn streams before its text, each followed by its outcome. */
+  readonly tools?: readonly RuntimeBridgeTool[]
   readonly holdStreams?: boolean
   readonly statusFailureStatus?: number
   /** Never answer a run status read, as a provider whose control plane hangs; close ends them. */
@@ -61,6 +63,16 @@ export interface RuntimeBridgeServerOptions {
     readonly delayMs?: number
     readonly effect?: 'cancel_requested' | 'cancelled'
   }
+}
+
+/** One tool the harness ran itself, as cli-bridge reports it beside `tool_calls`. */
+export interface RuntimeBridgeTool {
+  readonly id: string
+  readonly name: string
+  readonly input: Readonly<Record<string, unknown>>
+  readonly outcome:
+    | { readonly status: 'completed'; readonly output: string }
+    | { readonly status: 'error'; readonly error: string }
 }
 
 export interface RuntimeBridgeCancellationRequest {
@@ -315,6 +327,7 @@ function runtimeResponseFrames(
   responseText: string,
   estimatedCostUsd?: number,
   usage?: RuntimeBridgeServerOptions['usage'],
+  tools?: RuntimeBridgeServerOptions['tools'],
 ): readonly RuntimeResponseFrame[] {
   const terminal = {
     choices: [{ delta: {}, finish_reason: 'stop' }],
@@ -336,10 +349,35 @@ function runtimeResponseFrames(
     },
     profile_materialization: profileMaterialization(body),
   }
+  const toolFrames = (tools ?? []).flatMap((tool, index) => [
+    choiceFrame(2 * index + 1, {
+      tool_calls: [
+        {
+          index: 0,
+          id: tool.id,
+          type: 'function',
+          function: { name: tool.name, arguments: JSON.stringify(tool.input) },
+        },
+      ],
+    }),
+    choiceFrame(2 * index + 2, {
+      tool_results: [{ id: tool.id, name: tool.name, ...tool.outcome }],
+    }),
+  ])
+  const next = toolFrames.length + 1
   return [
-    contentFrame(1, responseText),
-    { id: 2, wire: `id: 2\ndata: ${JSON.stringify(terminal)}\n\n` },
+    ...toolFrames,
+    contentFrame(next, responseText),
+    { id: next + 1, wire: `id: ${next + 1}\ndata: ${JSON.stringify(terminal)}\n\n` },
   ]
+}
+
+/** One chunk as cli-bridge `src/streaming/sse.ts` writes a delta: OpenAI choices plus its extensions. */
+function choiceFrame(id: number, delta: Readonly<Record<string, unknown>>): RuntimeResponseFrame {
+  return {
+    id,
+    wire: `id: ${id}\ndata: ${JSON.stringify({ choices: [{ delta, finish_reason: null }] })}\n\n`,
+  }
 }
 
 function contentFrame(id: number, text: string): RuntimeResponseFrame {
@@ -934,6 +972,7 @@ export async function startRuntimeBridgeServer(
         text,
         options.estimatedCostUsd,
         options.usage,
+        options.tools,
       )
       const run =
         existing ??
@@ -989,7 +1028,13 @@ export async function startRuntimeBridgeServer(
         : {}),
     })
     const text = responseText(options.responseText, body)
-    const frames = runtimeResponseFrames(body, text, options.estimatedCostUsd, options.usage)
+    const frames = runtimeResponseFrames(
+      body,
+      text,
+      options.estimatedCostUsd,
+      options.usage,
+      options.tools,
+    )
     const run =
       existing ??
       ({

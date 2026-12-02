@@ -149,10 +149,13 @@ export async function guardFrames(castTextValue, label) {
   const failures = []
   const seen = new Set()
   let frames = 0
+  // A screen replaced at the same instant is never displayed (a clip replays its earlier
+  // output at time 0); check each screen as it stands after the last write at its time.
+  const output = events.filter(([, kind, data]) => kind === 'o' && data.length > 0)
   try {
-    for (const [at, kind, data] of events) {
-      if (kind !== 'o' || data.length === 0) continue
+    for (const [index, [at, , data]] of output.entries()) {
       await new Promise((resolveWrite) => terminal.write(data, resolveWrite))
+      if (output[index + 1]?.[0] === at) continue
       const buffer = terminal.buffer.active
       const screen = Array.from(
         { length: header.height },

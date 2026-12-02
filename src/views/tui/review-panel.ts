@@ -171,7 +171,7 @@ export class ReviewPanel extends Container implements Focusable {
       return lines
     }
     const findings = review?.findings ?? []
-    const cited = findings.filter((finding) => finding.supported).length
+    const cited = findings.filter((finding) => finding.quoted).length
     const count =
       findings.length === 0
         ? 'no findings'
@@ -191,17 +191,18 @@ export class ReviewPanel extends Container implements Focusable {
     for (const [index, finding] of findings.entries()) {
       const marks = [
         ...(finding.severity === undefined ? [] : [finding.severity]),
-        ...(finding.supported ? [] : ['not quoted']),
+        ...(finding.quoted ? [] : ['not quoted']),
       ]
       const number = `${index + 1}. `
       const body = `${this.#theme.text(finding.title)}${
         marks.length === 0 ? '' : this.#theme.warning(` · ${marks.join(' · ')}`)
       }${finding.sent ? this.#theme.success(' · sent') : ''}`
-      lines.push(...this.#hanging(`${this.#theme.accent(number)}${body}`, width, number.length))
+      lines.push(...this.#hanging(this.#theme.accent(number), body, width, number.length))
       if (finding.citation !== undefined)
         lines.push(
           ...this.#hanging(
-            `${' '.repeat(number.length)}${this.#theme.muted(`↳ ${finding.citation}`)}`,
+            `${' '.repeat(number.length)}${this.#theme.muted('↳ ')}`,
+            this.#theme.muted(finding.citation),
             width,
             number.length + 2,
           ),
@@ -245,7 +246,7 @@ export class ReviewPanel extends Container implements Focusable {
       return item === undefined ? 'esc close' : 'x stop review · esc close'
     const keys = [
       ...(scrolls ? ['↑↓ scroll'] : []),
-      ...((review?.findings ?? []).some((finding) => finding.supported) && !this.#receipt
+      ...((review?.findings ?? []).some((finding) => finding.quoted) && !this.#receipt
         ? ['p send to chat']
         : []),
       this.#receipt ? 'i summary' : 'i receipt',
@@ -272,13 +273,13 @@ export class ReviewPanel extends Container implements Focusable {
   }
 
   /** Wraps a numbered line so continuation rows align under its text. */
-  #hanging(value: string, width: number, indent: number): string[] {
-    const lineWidth = Math.max(1, width - 1)
-    const [first = '', ...rest] = wrapTextWithAnsi(value, lineWidth)
-    const continuation = rest.flatMap((line) =>
-      wrapTextWithAnsi(`${' '.repeat(indent)}${line.trimStart()}`, lineWidth),
+  /** `prefix` is `indent` columns wide; the body wraps once beside it and every row keeps that indent. */
+  #hanging(prefix: string, body: string, width: number, indent: number): string[] {
+    const bodyWidth = Math.max(1, width - 1 - indent)
+    const hang = ' '.repeat(indent)
+    return wrapTextWithAnsi(body, bodyWidth).map((line, index) =>
+      this.#line(`${index === 0 ? prefix : hang}${line}`, width),
     )
-    return [first, ...continuation].map((line) => this.#line(line, width))
   }
 
   #line(value: string, width: number): string {

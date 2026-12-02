@@ -1,4 +1,4 @@
-import { assertPresentableFrame, presentableFrameProblems } from './live-demo/public-safety.mjs'
+import { presentableFrameProblems } from './live-demo/public-safety.mjs'
 
 export function isRunningWorkStripRow(line) {
   return /^(?:focus|work) .+ · running(?: ·|\s|$)/u.test(line.trimStart())
@@ -25,6 +25,7 @@ function analysisDefinition(columns, normalized) {
     columns,
     rows: 24,
     uiFixture: 'analysis',
+    presentableFrame: {},
     run: async (terminal) => {
       terminal.input('/ask What did this run prove, and what is still untested?')
       terminal.input('\r')
@@ -32,7 +33,6 @@ function analysisDefinition(columns, normalized) {
         () => normalized(terminal.screen()).includes('findings, all quoted'),
         'review summary',
       )
-      assertPresentableFrame(terminal.screen())
       const { point, record } = await terminal.captureState()
       terminal.input('i')
       terminal.input('\u001b[F')
@@ -47,7 +47,8 @@ function analysisDefinition(columns, normalized) {
         () => normalized(terminal.screen()).includes('findings, all quoted'),
         'review summary again',
       )
-      assertPresentableFrame(terminal.screen())
+      // The flag guards the captured summary; this guards the summary after the receipt closes.
+      assertPresentableFixtureFrame(terminal.screen())
       await terminal.closeNormally()
       return { point, record }
     },
@@ -360,9 +361,8 @@ function conversationForkPreviewDefinition(columns, normalized) {
       terminal.input('\r')
       await terminal.waitFor(
         () =>
-          normalized(terminal.screen()).includes('same conversation · new branch') &&
-          normalized(terminal.screen()).includes('from main · ') &&
-          normalized(terminal.screen()).includes('to branch 2') &&
+          normalized(terminal.screen()).includes('New branch: branch 2') &&
+          normalized(terminal.screen()).includes('Shares the project files') &&
           normalized(terminal.screen()).includes('enter/y create fork'),
         'conversation fork preview',
       )
@@ -386,7 +386,16 @@ function connectionForkPreviewDefinition(columns, normalized) {
       await terminal.waitForStable('connection selection draft')
       terminal.input('\r')
       await terminal.waitForStable('connection selection submitted')
-      const selected = await terminal.captureState()
+      // A settled screen can precede the durable write; read the state until it lands.
+      const deadline = Date.now() + 5_000
+      let selected = await terminal.captureState()
+      while (
+        selected.record.state?.runConfiguration?.connectionId !== 'connection-local-cli-bridge' &&
+        Date.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        selected = await terminal.captureState()
+      }
       if (selected.record.state?.runConfiguration?.connectionId !== 'connection-local-cli-bridge')
         throw new Error(
           `keyboard connection selection did not update the durable catalog: ${selected.point.screen}`,
@@ -476,17 +485,10 @@ function commandPaletteDefinition(columns, normalized) {
   }
 }
 
-// The README records at 90x24; 120x40 is the first wide layout. Both frames must pass
-// the public frame guard: no ids, hosts, limits, usage or connection names. The
-// deterministic backend's reply names itself as a fixture, so that transcript line is
-// left out of the guarded text; the chrome around it is what these frames prove.
-function presentableScreen(screen) {
-  return screen
-    .split('\n')
-    .filter((line) => !line.includes('Fixture response through'))
-    .join('\n')
-}
-
+// The README records at 90x24; 120x40 is the first wide layout. A definition with
+// `presentableFrame` must pass the public frame guard (scripts/live-demo/public-safety.mjs):
+// no ids, hosts, limits, usage or connection names. `{ allowConnectionName: true }` admits
+// the connection name on setup screens. capture:frames runs the guard on every such state.
 function presentableStatusDefinitions(columns, rows, normalized) {
   const size = `${columns}x${rows}`
   return [
@@ -494,9 +496,9 @@ function presentableStatusDefinitions(columns, rows, normalized) {
       name: `empty-${size}`,
       columns,
       rows,
+      presentableFrame: {},
       run: async (terminal) => {
         const { point, record } = await terminal.captureState()
-        assertPresentableFrame(presentableScreen(point.screen))
         await terminal.closeNormally()
         return { point, record }
       },
@@ -506,6 +508,7 @@ function presentableStatusDefinitions(columns, rows, normalized) {
       columns,
       rows,
       environment: { BRAID_FIXTURE_CHUNK_DELAY_MS: '1000' },
+      presentableFrame: {},
       run: async (terminal) => {
         terminal.input('W6 active streaming')
         terminal.input('\r')
@@ -514,7 +517,6 @@ function presentableStatusDefinitions(columns, rows, normalized) {
           'active work status',
         )
         const { point, record } = await terminal.captureState()
-        assertPresentableFrame(presentableScreen(point.screen))
         terminal.input('/cancel')
         terminal.input('\r')
         await terminal.waitFor(

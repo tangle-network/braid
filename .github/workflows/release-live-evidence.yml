@@ -1,4 +1,6 @@
 name: Release Live Evidence
+# verify-workflow-run.mjs binds a run to its commit through this name.
+run-name: Release Live Evidence ${{ inputs.commit }}
 
 on:
   workflow_dispatch:
@@ -30,26 +32,38 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.commit }}
 
+      # Any commit main contains can be checked; the workflow code itself runs from main.
       - name: Confirm the exact protected main commit
         env:
           REQUESTED_COMMIT: ${{ inputs.commit }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$REQUESTED_COMMIT"
-          test "$REQUESTED_COMMIT" = "$GITHUB_SHA"
           test "$(printf '%s' "$REQUESTED_COMMIT" | wc -c)" = 40
           git fetch origin main
           git merge-base --is-ancestor "$REQUESTED_COMMIT" origin/main
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
-      - name: Verify the candidate workflow run
+      - name: Download the endorsed candidate
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: braid-release-${{ inputs.commit }}
+          path: ${{ runner.temp }}/braid-endorsed-candidate
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run_id }}
+
+      - name: Verify the candidate workflow run and its signed commit
         env:
           GH_TOKEN: ${{ github.token }}
           BRAID_RELEASE_RUN_ID: ${{ inputs.candidate_run_id }}
           BRAID_RELEASE_EXPECT_WORKFLOW: .github/workflows/release.yml
           BRAID_RELEASE_EXPECT_COMMIT: ${{ inputs.commit }}
           BRAID_RELEASE_EXPECT_BRANCH: main
-        run: node scripts/release/verify-workflow-run.mjs
+          BRAID_RELEASE_CHECKOUT: ${{ github.workspace }}
+          BRAID_RELEASE_ENDORSED_ROOT: ${{ runner.temp }}/braid-endorsed-candidate
+        run: |
+          BRAID_RELEASE_EXPECT_VERSION="$(node -p "require('./package.json').version")" \
+            node scripts/release/verify-workflow-run.mjs
 
       - name: Download the exact candidate
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8

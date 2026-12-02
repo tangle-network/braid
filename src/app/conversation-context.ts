@@ -27,6 +27,13 @@ import { redactSensitiveText } from '../domain/redaction.js'
 import type { BraidState } from '../domain/state.js'
 import type { ConversationHost, PlanContextInput } from './conversation-types.js'
 import { messagesThroughBoundary, messagesVisibleOnBranch } from './conversation-visibility.js'
+import {
+  MAX_TOOL_EXCERPT_BYTES,
+  MAX_TOOL_TEXT_TOTAL_BYTES,
+  portableToolText,
+  type ToolTextBudget,
+  toolTextBudget,
+} from './portable-tool-text.js'
 import { AppError } from './errors.js'
 
 export { messagesVisibleOnBranch } from './conversation-visibility.js'
@@ -186,6 +193,91 @@ function portableAnalysisAttachment(
   }
 }
 
+function quotedFinding(text: string): string {
+  return redactSensitiveText(text)
+    .split('\n')
+    .map((line) => `> ${line}`)
+    .join('\n')
+}
+
+/**
+ * The text a turn hands its agent: review findings sent into the branch since its last turn,
+ * quoted ahead of what the user typed. A sent finding lives only in Braid until a turn carries it,
+ * so this is the one path by which it reaches a continued session, a newly selected agent, and,
+ * as part of that user message, any later context transfer. A finding already quoted in a visible
+ * user message was delivered. A replay passes the run's recorded text and gets exactly that text
+ * back when the typed text is unchanged.
+ */
+export function turnTextWithSentFindings(
+  state: BraidState,
+  branchId: string,
+  text: string,
+  recordedText?: string,
+): string {
+  if (!state.branches.some((branch) => branch.id === branchId)) return text
+  const quoted = [
+    ...new Set(
+      analysisAttachmentsVisibleOnBranch(state, branchId as BranchId, new Set()).flatMap(
+        (attachment) => attachment.selectedFindings.map((finding) => quotedFinding(finding.text)),
+      ),
+    ),
+  ]
+  if (quoted.length === 0) return text
+  const delivered = messagesVisibleOnBranch(state, branchId)
+    .filter((message) => message.role === 'user')
+    .map((message) => message.text)
+  const prefix =
+    recordedText === undefined
+      ? undefined
+      : recordedText.endsWith(text)
+        ? recordedText.slice(0, recordedText.length - text.length)
+        : ''
+  const pending = quoted.filter((block) =>
+    prefix === undefined
+      ? !delivered.some((message) => message.includes(block))
+      : prefix.includes(block),
+  )
+  if (pending.length === 0) return text
+  const heading = pending.length === 1 ? SENT_FINDING_HEADING : SENT_FINDINGS_HEADING
+  return `${heading}\n${pending.join('\n\n')}\n\n${text}`
+}
+
+const SENT_FINDING_HEADING =
+  'Review finding sent into this conversation (from a review of earlier work, not your own reply):'
+const SENT_FINDINGS_HEADING =
+  'Review findings sent into this conversation (from a review of earlier work, not your own replies):'
+
+/**
+ * Reads back a user message that `turnTextWithSentFindings` composed: the findings it quoted and
+ * what the person typed. The message keeps the agent's exact text; this lets a view show the
+ * findings as the person sent them. Text that does not open with the heading returns undefined.
+ */
+export function sentFindingsInTurnText(
+  text: string,
+): { readonly findings: readonly string[]; readonly typed: string } | undefined {
+  const newline = text.indexOf('\n')
+  if (newline < 0) return undefined
+  const heading = text.slice(0, newline)
+  if (heading !== SENT_FINDING_HEADING && heading !== SENT_FINDINGS_HEADING) return undefined
+  const blocks = text.slice(newline + 1).split('\n\n')
+  const findings: string[] = []
+  let index = 0
+  for (; index < blocks.length; index += 1) {
+    const lines = (blocks[index] ?? '').split('\n')
+    if (!lines.every((line) => line.startsWith('> '))) break
+    findings.push(lines.map((line) => line.slice(2)).join('\n'))
+    if (heading === SENT_FINDING_HEADING) {
+      index += 1
+      break
+    }
+  }
+  if (findings.length === 0 || index >= blocks.length) return undefined
+  return Object.freeze({
+    findings: Object.freeze(findings),
+    typed: blocks.slice(index).join('\n\n'),
+  })
+}
+
 export function portablePlanForState(
   state: BraidState,
   input: PlanContextInput,
@@ -310,7 +402,12 @@ export function canonicalPortableContextPlanForState(
   const source = sourceBoundaryForRun(sourceRun, branch.id, through.id)
   if (source === undefined) return undefined
 
-  const sourceMessages = selected.map((message) => canonicalSourceMessage(message))
+  // Tool text shares one budget, spent on the newest turns first.
+  const toolBudget = toolTextBudget()
+  const sourceMessages = [...selected]
+    .reverse()
+    .map((message) => canonicalSourceMessage(message, state.workspace, toolBudget))
+    .reverse()
   const sourceContextMaterial = {
     source,
     completeness: sourceMessages.every((message) => message.complete)
@@ -412,8 +509,15 @@ interface CanonicalSourceMessage {
   readonly complete: boolean
 }
 
-function canonicalSourceMessage(message: MessageRecord): CanonicalSourceMessage {
-  const parts = message.parts.map((part) => canonicalSourcePart(part))
+function canonicalSourceMessage(
+  message: MessageRecord,
+  workspace: string | null,
+  toolBudget: ToolTextBudget,
+): CanonicalSourceMessage {
+  const parts = [...message.parts]
+    .reverse()
+    .map((part) => canonicalSourcePart(part, workspace, toolBudget))
+    .reverse()
   const fallback =
     parts.length === 0 && message.text.length > 0
       ? [{ type: 'text' as const, text: redactSensitiveText(message.text) }]
@@ -429,7 +533,13 @@ function canonicalSourceMessage(message: MessageRecord): CanonicalSourceMessage 
   }
 }
 
-function canonicalSourcePart(part: MessageRecord['parts'][number]): unknown {
+function canonicalSourcePart(
+  part: MessageRecord['parts'][number],
+  workspace: string | null,
+  toolBudget: ToolTextBudget,
+): unknown {
+  if (part.kind === 'tool-call' || part.kind === 'tool-result')
+    return { type: part.kind, text: portableToolText(part, workspace, toolBudget) }
   const text = redactSensitiveText(part.text ?? part.title ?? part.kind, 16_384)
   switch (part.kind) {
     case 'text':
@@ -488,7 +598,9 @@ function canonicalPartDecision(part: unknown): {
       partIndex,
       action: 'transform',
       output,
-      reason: 'Provider part converted to portable text',
+      reason: isToolSourcePart(part)
+        ? TOOL_TEXT_REASON
+        : 'Provider part converted to portable text',
     }),
   }
 }
@@ -523,6 +635,33 @@ function parseInputPart(value: unknown): InputPart | undefined {
     }
   }
   return undefined
+}
+
+/** The reason a tool call and its result travel as bounded text; previews name it. */
+export const TOOL_TEXT_REASON =
+  'Tool call and result carried as text ' +
+  `(output excerpts up to ${MAX_TOOL_EXCERPT_BYTES / 1024} KiB each, ` +
+  `${MAX_TOOL_TEXT_TOTAL_BYTES / 1024} KiB in all)`
+
+/** How many tool calls a plan carries as text, judged from the source parts themselves. */
+export function toolTextPartCount(plan: CanonicalPortableContextPlan): number {
+  const sources = new Map(plan.source.messages.map((message) => [message.id, message.parts]))
+  return plan.messages
+    .flatMap((message) =>
+      message.parts.map((part) => ({ part, source: sources.get(message.messageId) })),
+    )
+    .filter(
+      ({ part, source }) =>
+        part.action === 'transform' && isToolSourcePart(source?.[part.partIndex]),
+    ).length
+}
+
+function isToolSourcePart(value: unknown): boolean {
+  const type =
+    typeof value === 'object' && value !== null
+      ? (value as { readonly type?: unknown }).type
+      : undefined
+  return type === 'tool-call' || type === 'tool-result'
 }
 
 function isReasoningSourcePart(value: unknown): boolean {

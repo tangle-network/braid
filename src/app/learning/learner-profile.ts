@@ -1,16 +1,13 @@
+import { hashCanonical } from '@tangle-network/agent-eval/ledger-core'
 import type { AgentProfile } from '@tangle-network/agent-interface'
 import { AppError } from '../errors.js'
-import { sha256Hex } from './learning-profile.js'
 import type { LearnerSettings, LearningCandidateKind } from './learning-types.js'
 
 /**
- * How Braid learns, as an AgentProfile of its own. `/learn` reads its settings
- * to choose what to propose and how to measure, names it in every ledger it
- * writes, and can measure and promote a changed learner the way it promotes a
- * changed agent profile: by what the learner's picks do on held-out tasks.
+ * How Braid learns, as settings on an AgentProfile. `/learn propose` and
+ * `/learn measure` read them, and every ledger names them.
  */
 export const LEARNER_PROFILE_NAME = 'braid-learner'
-export const LEARNER_VERSION_PREFIX = 'learner.'
 const EXTENSION = 'braid'
 
 /** Every candidate kind, in the order a proposal lists them. */
@@ -121,58 +118,9 @@ export function learnerSettings(profile: AgentProfile): LearnerSettings {
 
 /**
  * The procedure revision every ledger names: what the learner does, not what
- * it is called. The settings are read back in their fixed order first, so the
- * digest does not depend on how they were built or stored.
+ * it is called. The settings are read back through the canonical encoder, so
+ * the digest does not depend on key order.
  */
 export function learnerDigest(settings: LearnerSettings): `sha256:${string}` {
-  return `sha256:${sha256Hex(JSON.stringify(learnerSettings(learnerProfile(settings))))}`
-}
-
-export interface LearnerVariant {
-  readonly name: string
-  readonly summary: string
-  readonly settings: LearnerSettings
-}
-
-export const MAX_LEARNER_VARIANTS = 5
-
-/**
- * One-lever changes to the active learner: bring back a kind it dropped,
- * propose twice as many skills, or stop proposing one kind. A variant that proposes a
- * subset of the active learner's candidates costs no new selection replays.
- */
-export function learnerVariants(active: LearnerSettings): LearnerVariant[] {
-  const { candidates } = active
-  const variants: LearnerVariant[] = []
-  const withKinds = (kinds: readonly LearningCandidateKind[]): LearnerSettings => ({
-    ...active,
-    candidates: { ...candidates, kinds: CANDIDATE_KINDS.filter((kind) => kinds.includes(kind)) },
-  })
-  for (const kind of CANDIDATE_KINDS.filter((item) => !candidates.kinds.includes(item)))
-    variants.push({
-      name: `with-${kind}`,
-      summary: `Propose ${kind} candidates again`,
-      settings: withKinds([...candidates.kinds, kind]),
-    })
-  if (candidates.kinds.includes('skill') && candidates.maxSkills > 0 && candidates.maxSkills <= 8)
-    variants.push({
-      name: `skills-${candidates.maxSkills * 2}`,
-      summary: `Propose up to ${candidates.maxSkills * 2} skill candidates`,
-      settings: {
-        ...active,
-        candidates: {
-          ...candidates,
-          maxSkills: candidates.maxSkills * 2,
-          rowsTried: Math.max(candidates.rowsTried, candidates.maxSkills * 4),
-        },
-      },
-    })
-  if (candidates.kinds.length > 1)
-    for (const kind of candidates.kinds)
-      variants.push({
-        name: `without-${kind}`,
-        summary: `Stop proposing ${kind} candidates`,
-        settings: withKinds(candidates.kinds.filter((item) => item !== kind)),
-      })
-  return variants.slice(0, MAX_LEARNER_VARIANTS)
+  return hashCanonical(learnerSettings(learnerProfile(settings)))
 }

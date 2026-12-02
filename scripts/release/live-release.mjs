@@ -8,8 +8,9 @@
 // With --pr: full code gate at the PR head on the pinned Beelink, then --runs consecutive LIVE-07 runs, each
 // started only once the shared Sandbox account has settled; results go to the PR as comments. At N/N with an
 // unchanged head and no unread human review, the PR is merged with --match-head-commit. Then, for the merge
-// commit (or --commit): Release candidate (publish=false), Release Live Evidence (retried once), Release
-// publish=true. --dry-run prints the plan and the read-only preflight (credential files, account state) only.
+// commit (or --commit): lock main (a no-bypass ruleset, released at the publish dispatch and on any exit),
+// Release candidate (publish=false), Release Live Evidence (retried once), Release publish=true.
+// --dry-run prints the plan and the read-only preflight (credential files, account state, lock) only.
 //
 // Two subcommands run on the Beelink and are started by the driver, not by hand:
 //   observe          one account observation using the installed Sandbox SDK; exit 0 when settled
@@ -23,6 +24,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { RELEASE_CREDENTIALS, RELEASE_LIVE_CONFIG, releaseCredentialsJson } from './live-config.mjs'
+import { MainLock } from './main-lock.mjs'
 
 const REPO = 'tangle-network/braid'
 const REPO_URL = `git@github.com:${REPO}.git`
@@ -440,12 +442,14 @@ class Driver {
     return 'timeout'
   }
 
-  async dispatch(workflow, fields) {
+  async dispatch(workflow, fields, { afterDispatch } = {}) {
     const after = now()
     await sleep(1000)
     const args = ['workflow', 'run', workflow, '-R', REPO, '--ref', 'main']
     for (const [k, v] of Object.entries(fields)) args.push('-f', `${k}=${v}`)
     await this.gh(args)
+    // The run's github.sha is fixed once the dispatch is accepted.
+    afterDispatch?.()
     for (let i = 0; i < 12; i++) {
       await sleep(10_000)
       const id = await this.gh([
@@ -611,12 +615,31 @@ class Driver {
         this.log(`PR head ${sha} lacks scripts/release/live-release.mjs; merge main into it first`)
         ok = false
       }
+      const lock = new MainLock({ gh: this.o.gh, repo: REPO })
+      let held
+      try {
+        held = lock.locks()
+      } catch (error) {
+        held = [`unreadable: ${error.message}`]
+      }
+      const admin = await this.gh(['api', `repos/${REPO}`, '--jq', '.permissions.admin'])
+      if (held.length === 0 && admin === 'true') {
+        this.log('main is unlocked and this identity can lock it for the release')
+      } else {
+        this.log(`main lock unavailable: held by ${held.join(', ') || 'none'}; admin ${admin}`)
+        ok = false
+      }
       if (!pr) {
         const head = await this.gh(['api', `repos/${REPO}/commits/main`, '--jq', '.sha'])
-        if (head !== sha) {
+        if (head === sha) {
+          this.log(`main's head is ${sha}; candidate, evidence and publish accept it`)
+        } else if (await this.mainContains(sha)) {
           this.log(
-            `main's head is ${head}, not ${sha}; the release workflows refuse any other commit`,
+            `main contains ${sha} but its head is ${head}: candidate and evidence accept it; publish needs main's head to be ${sha}`,
           )
+          ok = false
+        } else {
+          this.log(`main does not contain ${sha}; the release workflows refuse it`)
           ok = false
         }
       }
@@ -634,10 +657,11 @@ class Driver {
               `at ${o.runs}/${o.runs}, head unchanged and no unread human review: ready, wait 5 min, re-check, ${o.gh} pr merge ${o.pr} --squash --match-head-commit ${sha}`,
             ]
           : []),
+        'lock main (a no-bypass ruleset) until the publish dispatch',
         `release.yml commit=${pr ? '<merge commit>' : sha} publish=false (candidate)`,
         'wait for a settled account',
         'release-live-evidence.yml commit, candidate_run_id (retried once after a settled account)',
-        'release.yml publish=true live_evidence_run_id; read the npm latest dist-tag',
+        'release.yml publish=true live_evidence_run_id, unlocking main once it is dispatched; read the npm latest dist-tag',
       ]
       for (const [i, step] of steps.entries()) console.log(`  ${i + 1}. ${step}`)
       this.finish(
@@ -792,18 +816,41 @@ class Driver {
     return merged
   }
 
-  // Both workflows run from main and refuse a commit that is not main's head, so a merge during a
-  // release fails each later dispatch in seconds. Stop on the moved head instead of retrying it.
+  // The release workflows accept any commit main contains (git merge-base --is-ancestor), so a
+  // merge during a release changes nothing. compare <commit>...main is identical or ahead then.
+  async mainContains(commit) {
+    const status = await this.gh([
+      'api',
+      `repos/${REPO}/compare/${commit}...main`,
+      '--jq',
+      '.status',
+    ])
+    return status === 'identical' || status === 'ahead'
+  }
+
   async requireMainHead(commit, step) {
     const head = await this.gh(['api', `repos/${REPO}/commits/main`, '--jq', '.sha'])
     if (head !== commit)
       this.finish(
-        `main moved to ${head} before ${step}; not published: rerun with --commit ${head} once it passes the full gate`,
+        `main moved to ${head} before ${step}; npm provenance names the dispatch head, so ${commit} cannot publish: hold merges and rerun with --commit ${head}; not published`,
       )
   }
 
+  async requireOnMain(commit, step) {
+    if (!(await this.mainContains(commit)))
+      this.finish(`main does not contain ${commit} before ${step}; not published`)
+  }
+
   async release(commit) {
-    await this.requireMainHead(commit, 'the candidate')
+    await this.requireOnMain(commit, 'the candidate')
+    // main stays still from the candidate to the publish dispatch, whose head npm provenance
+    // names. The lock is released on every exit (main-lock.mjs) and right after that dispatch.
+    const lock = new MainLock({ gh: this.o.gh, repo: REPO, log: (m) => this.log(m) })
+    try {
+      lock.take(commit)
+    } catch (error) {
+      this.finish(`could not lock main before the candidate: ${error.message}; nothing dispatched`)
+    }
     const candidate = await this.dispatch('release.yml', { commit, publish: 'false' })
     if (candidate.conclusion !== 'success')
       this.finish(
@@ -816,7 +863,6 @@ class Driver {
         this.finish(
           `candidate ${candidate.id} passed; account never settled for live evidence; not published`,
         )
-      await this.requireMainHead(commit, `live evidence attempt ${attempt}`)
       evidence = await this.dispatch('release-live-evidence.yml', {
         commit,
         candidate_run_id: candidate.id,
@@ -825,12 +871,14 @@ class Driver {
     }
     if (evidence.conclusion !== 'success')
       this.finish(`live evidence ${evidence.id} ended ${evidence.conclusion} twice; not published`)
+    // npm provenance names the publish run's dispatch commit (main's head), so publish only
+    // while that head is the commit. A moved head needs its own candidate and evidence.
     await this.requireMainHead(commit, 'publish')
-    const publish = await this.dispatch('release.yml', {
-      commit,
-      publish: 'true',
-      live_evidence_run_id: evidence.id,
-    })
+    const publish = await this.dispatch(
+      'release.yml',
+      { commit, publish: 'true', live_evidence_run_id: evidence.id },
+      { afterDispatch: () => lock.release() },
+    )
     if (publish.conclusion !== 'success') {
       // npm can accept a publish and serve it only after the run's wait ends. Rerunning the
       // run's failed jobs is the recovery: its registry check reads the identical tarball as
