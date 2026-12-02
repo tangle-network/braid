@@ -98,7 +98,7 @@ test('a Claude Code turn, a failed Read and a fork read as the conversation at 9
     tui,
     theme: createBraidTheme(false),
     workspace: WORKSPACE,
-    nextOperationId: () => `op-graph-shape-${++operation}`,
+    nextOperationId: () => `operation-graph-shape-${++operation}`,
   })
   const done = view.start()
   const screen = async (): Promise<string> => {
@@ -118,7 +118,7 @@ test('a Claude Code turn, a failed Read and a fork read as the conversation at 9
     }
   }
   try {
-    const sent = app.send({ operationId: 'op-graph-task', text: TASK })
+    const sent = app.send({ operationId: 'operation-graph-task', text: TASK })
     await sent.completion
     await app.waitForIdle()
 
