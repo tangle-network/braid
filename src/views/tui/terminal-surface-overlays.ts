@@ -446,9 +446,7 @@ export class TerminalSurfaceOverlays {
       this.openUnavailable('send unavailable', 'Select a completed review first')
       return
     }
-    const findings = (selected.analysisReview?.findings ?? []).filter(
-      (finding) => finding.quoted,
-    )
+    const findings = (selected.analysisReview?.findings ?? []).filter((finding) => finding.quoted)
     if (findings.length === 0) {
       this.openUnavailable(
         'send unavailable',
