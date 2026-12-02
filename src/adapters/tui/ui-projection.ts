@@ -669,7 +669,7 @@ function graphTitleFor(state: BraidState, node: GraphQueryResult['nodes'][number
       if (!generic) return node.title
       const run = state.runs.find((candidate) => String(candidate.id) === node.id)
       const runner = run?.receipt.requested.runner ?? run?.receipt.provider
-      return runner === undefined ? 'run' : `${sanitizeTerminalText(runner)} run`
+      return runner === undefined ? 'run' : `${runnerDisplayName(sanitizeTerminalText(runner))} run`
     }
     case 'analysis': {
       const analysis = state.analyses.find((candidate) => String(candidate.id) === node.id)
@@ -679,6 +679,32 @@ function graphTitleFor(state: BraidState, node: GraphQueryResult['nodes'][number
     }
     default:
       return generic ? node.type : node.title
+  }
+}
+
+/** The branch a fork continues and the turn it starts after, titled by its message. */
+function forkedFromFor(
+  state: BraidState,
+  branchId: string,
+): GraphNodeView['forkedFrom'] | undefined {
+  const source = state.branches.find((candidate) => String(candidate.id) === branchId)?.source
+  if (source === undefined) return undefined
+  const throughMessage =
+    source.throughMessageId === undefined
+      ? undefined
+      : state.messages.find((candidate) => candidate.id === source.throughMessageId)
+  const turnId = source.throughTurnId ?? throughMessage?.turnId
+  const turn =
+    turnId === undefined ? undefined : state.turns.find((candidate) => candidate.id === turnId)
+  const turnTitle =
+    turn === undefined
+      ? throughMessage?.role === 'user'
+        ? messageTextFor(state, throughMessage.id)
+        : undefined
+      : messageTextFor(state, turn.userMessageId)
+  return {
+    branch: branchLabel(state, String(source.branchId)),
+    ...(turnTitle === undefined ? {} : { turn: turnTitle }),
   }
 }
 
@@ -735,6 +761,7 @@ export function graphFor(
         ? semanticIncoming.get(`${node.type}:${node.id}`)
         : (canonicalIncoming.get(canonicalNode.id) ?? incoming.get(canonicalNode.id))) ?? undefined
     const parentIds = semanticParents.get(`${node.type}:${node.id}`)
+    const forkedFrom = node.type === 'branch' ? forkedFromFor(state, node.id) : undefined
     return {
       id: node.id,
       type: node.type,
@@ -747,6 +774,7 @@ export function graphFor(
       ...(node.elapsedMs === undefined || remote ? {} : { elapsedMs: node.elapsedMs }),
       ...(remote ? {} : { startedAt: node.createdAt }),
       ...(node.costUsd === undefined ? {} : { costUsd: node.costUsd }),
+      ...(forkedFrom === undefined ? {} : { forkedFrom }),
     }
   })
   // The semantic query is chronological. A tree display must place a parent before its

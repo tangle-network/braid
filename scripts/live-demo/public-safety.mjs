@@ -45,6 +45,7 @@ const PRESENTABLE_FRAME_PATTERNS = [
   ['home or temp path', /(?:\/home\/|\/Users\/|\/root\/|\/tmp\/|\/private\/|\/var\/folders\/)/u],
   ['email address', /[\w.+-]+@[\w-]+\.[\w.-]+/u],
   ['headless command', /\bget_graph\b|\bpromote\b/u],
+  ['graph relation label', /─(?:[a-z]+(?: [a-z]+)*|…)→/u],
 ]
 const CONNECTION_NAME_PATTERNS = [['connection name', /Local CLI Bridge|\bbackend \w/u]]
 

@@ -118,9 +118,8 @@ test('a Claude Code turn, a failed Read and a fork read as the conversation at 9
     }
   }
   try {
-    const sent = await controller.dispatch({ type: 'send', operationId: 'op-graph-task', text: TASK })
-    assert.equal(sent.kind, 'accepted', JSON.stringify(sent))
-    if (sent.kind === 'accepted') await sent.completion
+    const sent = app.send({ operationId: 'op-graph-task', text: TASK })
+    await sent.completion
     await app.waitForIdle()
 
     // The failed card names the directory as the workspace does, never by its absolute path.
