@@ -1109,12 +1109,7 @@
     {
       "license": "MIT",
       "name": "ws",
-      "version": "8.21.3"
-    },
-    {
-      "license": "MIT",
-      "name": "ws",
-      "version": "8.22.0"
+      "version": "8.23.0"
     },
     {
       "license": "MIT",
