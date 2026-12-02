@@ -2,6 +2,7 @@ import type { AgentProfile } from '@tangle-network/agent-interface'
 import { snapshotAgentProfile } from '@tangle-network/agent-interface/profile-snapshot'
 import type { BraidState } from '../domain/state.js'
 import type { RunExecutionSnapshot, SendInput } from './application-types.js'
+import { turnTextWithSentFindings } from './conversation-context.js'
 import {
   branchHistoryBlocked,
   branchHistoryRefusal,
@@ -55,7 +56,12 @@ export function snapshotRunExecution(
   const nativeProof = input.nativeContextBoundaryProof ?? original?.nativeContextBoundaryProof
   const snapshot = {
     operationId: input.operationId,
-    text: input.text,
+    text: turnTextWithSentFindings(
+      state,
+      target.branchId,
+      input.text,
+      original?.requested.text,
+    ),
     ...target,
     profile: snapshotAgentProfile(profile),
     ...(selectedMode === undefined ? {} : { mode: selectedMode }),
