@@ -207,6 +207,8 @@ export class TranscriptView extends Container {
     }
 
     container.addChild(new Spacer(1))
+    if (message.continuedOn !== undefined)
+      container.addChild(new Text(this.#theme.muted(`↳ ${message.continuedOn}`), 1, 0))
     const streamingTail = message.status === 'streaming' && this.#followTail
     const parts = message.parts
     const folded = foldedToolParts(parts)

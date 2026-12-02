@@ -16,6 +16,7 @@ import { createConnectionId, createOperationId } from '../src/domain/ids.js'
 import { DEFAULT_RUN_CAPABILITIES, type ExecutionPort } from '../src/ports/execution.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
+import { contextTransferBridge } from './support/context-transfer-bridge.js'
 import { VirtualTerminal } from './support/virtual-terminal.js'
 
 async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 10_000) {
@@ -211,33 +212,11 @@ const BRIDGE: ConnectionRecord = {
 }
 
 /**
- * One CLI Bridge serving several agents, each of which imports history into a fresh session, as
- * the Bridge at drewstone/cli-bridge 4d91429d reports for Claude Code, Codex and OpenCode. It
- * records exactly what each turn hands its agent.
+ * One CLI Bridge serving several agents with provider-owned context transfer. It records exactly
+ * what each turn hands its agent, and the conversation a runner switch carried across.
  */
 function recordingBridge() {
-  const turns: { runner: string; text: string }[] = []
-  const execution: ExecutionPort = {
-    capabilities: () => DEFAULT_RUN_CAPABILITIES,
-    admit: (input) => {
-      const runner = input.profile.harness ?? 'none'
-      return {
-        capabilities: DEFAULT_RUN_CAPABILITIES,
-        providerSessionId: `session-${runner}`,
-        materializationReceipt: {
-          provider: 'cli-bridge',
-          runner,
-          model: input.profile.model?.default ?? 'none',
-          portableContext: 'provider-owned',
-        },
-      }
-    },
-    async *streamTurn(input) {
-      turns.push({ runner: input.profile.harness ?? 'none', text: input.text })
-      yield* codingExecution.streamTurn(input)
-    },
-  }
-  return { execution, turns }
+  return contextTransferBridge((input) => codingExecution.streamTurn(input))
 }
 
 for (const [label, switchTo] of [
@@ -311,6 +290,12 @@ for (const [label, switchTo] of [
       await turn('Add the test the review found missing', 2)
       const carried = bridge.turns[1]
       assert.equal(carried?.runner, switchTo?.runner ?? 'claude-code')
+      // A newly selected agent receives the conversation itself, not only the finding.
+      assert.equal(bridge.transfers.length, switchTo === undefined ? 0 : 1)
+      if (switchTo !== undefined)
+        assert.ok(
+          carried?.imported?.some((message) => /Make the failing test pass\./u.test(message.text)),
+        )
       assert.match(carried?.text ?? '', /> Letters with no accent to strip have no test\./u)
       assert.doesNotMatch(carried?.text ?? '', /normalizes accents/u)
       assert.match(carried?.text ?? '', /not your own reply/u)

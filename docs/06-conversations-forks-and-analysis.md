@@ -246,6 +246,15 @@ Native hidden state, process memory, cached tool state, runner-specific todos, a
 
 The interface says `new session with copied context`, never `resumed`, for this operation.
 
+### Switching runner or model on the same branch
+
+`/runner` or `/model` followed by a send hands off on the same branch when the new runner or model differs from the run that produced the branch's latest message.
+Braid builds the same canonical plan `/fork --runner` previews, transfers it through the connection's provider-owned context transfer, and runs the turn in the destination session that transfer opened.
+Choosing the new runner accepts only the standard conversions: reasoning is omitted and tool calls and results become portable text; the request records `acceptedBy: 'policy'` with the plan digest.
+Any other omission or change, or an unfinished source turn, refuses the send with `N parts of this conversation can't be carried to <Agent>; use /fork --runner <runner> to preview what carries over`, and a connection without context transfer refuses with the branch-history reason.
+The transfer is a `conversation-fork` operation keyed to the send's operation, so a retried send reuses its recorded transfer; the run receipt carries the transfer request and receipt, the graph links the source run to the destination environment with `handed_off`, and the transcript shows `Continued on <Agent> with this conversation`.
+A changed effort, mode or profile with the same runner and model is not a switch.
+
 ## Retry
 
 Retry creates a new run for the same turn and retains the original run, partial output, outcome, and cost.

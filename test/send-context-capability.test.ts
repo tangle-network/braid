@@ -424,11 +424,11 @@ function sharedBridge() {
   return { execution, admitted }
 }
 
-for (const [runner, model, admits] of [
-  ['codex', 'gpt-5.4', true],
-  ['opencode', 'zai-coding-plan/glm-4.6', false],
+for (const [runner, model] of [
+  ['codex', 'gpt-5.4'],
+  ['opencode', 'zai-coding-plan/glm-4.6'],
 ] as const) {
-  test(`after a Claude Code turn on a shared bridge, a switch to ${runner} is ${admits ? 'admitted' : 'refused'} by its own route`, async () => {
+  test(`after a Claude Code turn on a bridge without context transfer, a switch to ${runner} is refused before it runs`, async () => {
     const fake = sharedBridge()
     const app = createBraidApplication({ fixture: 'deterministic', execution: fake.execution })
     app.initialize('/workspace')
@@ -449,28 +449,27 @@ for (const [runner, model, admits] of [
         runner,
         model,
       })
-      const capability = sendCapability(app)
+      // Even a route that reports provider-owned context cannot receive this conversation
+      // unless the connection transfers it, so the switch fails closed instead of starting
+      // the new agent with only this turn's text.
+      assert.deepEqual(sendCapability(app), {
+        available: false,
+        source: 'provider',
+        reason: GENERIC_REFUSAL,
+      })
       const before = runRequests(app)
       const result = await controller.dispatch({
         type: 'send',
         operationId: `operation-${runner}-turn`,
         text: 'add the missing test',
       })
-      if (admits) {
-        assert.deepEqual(capability, { available: true, source: 'provider' })
-        assert.equal(result.kind, 'accepted')
-        await app.waitForIdle()
-        assert.equal(runRequests(app), before + 1)
-        assert.deepEqual(fake.admitted, ['claude-code', runner])
-        assert.equal(app.state().runs.at(-1)?.status, 'completed')
-      } else {
-        assert.deepEqual(result, {
-          kind: 'unavailable',
-          code: 'CONTEXT_TRANSFER_UNAVAILABLE',
-          reason: GENERIC_REFUSAL,
-        })
-        assert.equal(runRequests(app), before)
-      }
+      assert.deepEqual(result, {
+        kind: 'unavailable',
+        code: 'CONTEXT_TRANSFER_UNAVAILABLE',
+        reason: GENERIC_REFUSAL,
+      })
+      assert.equal(runRequests(app), before)
+      assert.deepEqual(fake.admitted, ['claude-code'])
     } finally {
       await app.close()
     }

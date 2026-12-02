@@ -90,7 +90,10 @@ export function validateExecutionContext(
     conversationId,
     branchId,
     portableContext: admission?.materializationReceipt?.portableContext,
-    continuesSession: input.sessionId !== undefined && input.contextBoundary === undefined,
+    // An accepted context transfer carried the branch history into this session.
+    continuesSession:
+      input.sessionId !== undefined &&
+      (input.contextBoundary === undefined || input.contextTransferReceipt !== undefined),
   })
   if (blocked)
     throw new AppError(

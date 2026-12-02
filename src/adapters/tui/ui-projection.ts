@@ -25,6 +25,7 @@ import type {
   WorkStripItemView,
 } from '../../views/shared/models.js'
 import { freezeView } from '../../views/shared/models.js'
+import { runnerDisplayName } from '../../views/shared/runner-display-name.js'
 import {
   boundVisibleText,
   redactStructuredValue,
@@ -176,6 +177,7 @@ function messagesFor(
     const text = options.completeText ? message.text : boundVisibleText(message.text)
     const run = message.role === 'assistant' && message.runId ? runs.get(message.runId) : undefined
     const outcome = run === undefined ? undefined : runOutcomeDetail(run)
+    const continuedOn = run === undefined ? undefined : runnerSwitchLine(run)
     return Object.freeze({
       id: message.id,
       role: message.role,
@@ -190,11 +192,21 @@ function messagesFor(
       parts: Object.freeze(partFor(message, text)),
       ...(message.partsTruncated ? { partsTruncated: true } : {}),
       ...(outcome === undefined ? {} : { outcome: sanitizeTerminalText(outcome) }),
+      ...(continuedOn === undefined ? {} : { continuedOn }),
       ...(message.role === 'assistant' && message.runId && sentFindings.has(message.runId)
         ? { reviewFindings: Object.freeze(sentFindings.get(message.runId) ?? []) }
         : {}),
     })
   })
+}
+
+/** A turn on the same branch that carried this conversation into a newly selected agent. */
+function runnerSwitchLine(run: BraidState['runs'][number]): string | undefined {
+  const transfer = run.receipt.requested.portableContextTransferReceipt
+  if (transfer === undefined || transfer.source.branchId !== run.branchId) return undefined
+  const runner = run.receipt.requested.runner
+  const agent = runner === undefined ? 'the selected agent' : runnerDisplayName(runner)
+  return sanitizeTerminalText(`Continued on ${agent} with this conversation`)
 }
 
 export function runViews(state: BraidState): RunView[] {
