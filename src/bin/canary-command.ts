@@ -7,6 +7,7 @@
  *   braid canary seal --protocol <file>
  *   braid canary status
  *   braid canary observe --contract <file>
+ *   braid canary readout --outcomes <file>
  *
  * Every command reads the canary configuration from `--config`, else
  * `BRAID_CANARY_CONFIG`, else `canary/config.json` in Braid's data directory.
@@ -22,6 +23,7 @@ import {
   sealCanary,
 } from '../app/canary/canary-protocol.js'
 import { observeCanary } from '../app/canary/canary-observe.js'
+import { readCanaryDecision } from '../app/canary/canary-readout.js'
 import { learnPacks } from '../app/canary/canary-pack.js'
 import { defaultBraidDataDirectory, defaultLearningConfiguration } from './state-path.js'
 
@@ -33,6 +35,7 @@ Usage:
   braid canary seal --protocol <file>
   braid canary status [--format text|json]
   braid canary observe --contract <file> [--format text|json]
+  braid canary readout --outcomes <file> [--format text|json]
 
 Options:
   --config <path>   Canary configuration (default: BRAID_CANARY_CONFIG, else canary/config.json in Braid's data directory)
@@ -45,6 +48,10 @@ task is not eligible; send the brief as written.
 observe reads this host's sessions since the seal and reports, per assignment,
 the sessions whose brief carries its line: procedure mistakes under the sealed
 contract, tokens, and the span from first to last event. Unknown stays null.
+
+readout joins the checker's outcomes to the assignments made at or before the
+cutoff and reports agent-eval's decideRandomizedCanary. The interval is that
+decision's. A cohort below its minimum clusters is refused.
 `
 
 class UsageError extends Error {}
@@ -201,7 +208,34 @@ async function run(argv: readonly string[]): Promise<number> {
     }
     return 0
   }
-  throw new UsageError('braid canary takes pack, seal, status or observe')
+  if (action === 'readout') {
+    const file = readJson(required(flags, 'outcomes')) as {
+      outcomes?: Parameters<typeof readCanaryDecision>[1]
+      witness?: Parameters<typeof readCanaryDecision>[2]
+    }
+    if (!Array.isArray(file.outcomes) || file.witness === undefined)
+      throw new UsageError('--outcomes is { outcomes, witness }')
+    const decision = readCanaryDecision(
+      readCanaryConfig(configPath(flags)),
+      file.outcomes,
+      file.witness,
+    )
+    if (format === 'json') json(decision)
+    else {
+      const interval = decision.nominal95Interval
+      const shown = interval === null ? 'none' : `[${interval.low}, ${interval.high}]`
+      process.stdout.write(
+        `method: ${decision.method}\n` +
+          `assignments: ${decision.assignments}, clusters: ${decision.clusters}\n` +
+          `refusal: ${decision.refusal ?? 'none'}\n` +
+          `delta: ${decision.delta ?? 'none'}\n` +
+          `interval: ${shown}\n` +
+          `success: ${decision.successCriterionMet ? 'yes' : 'no'}\n`,
+      )
+    }
+    return 0
+  }
+  throw new UsageError('braid canary takes pack, seal, status, observe or readout')
 }
 
 export async function runCanaryCommand(argv: readonly string[]): Promise<number> {
