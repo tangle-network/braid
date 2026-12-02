@@ -133,7 +133,10 @@ function workStripItem(
   const marker = item.focused ? theme.accent('focus') : theme.muted('work')
   const state = sanitizeNotification(item.state)
   const runner = runnerDisplayName(sanitizeNotification(item.runner ?? '?'))
-  const model = sanitizeNotification(item.model ?? '?').split('/').at(-1) ?? '?'
+  const model =
+    sanitizeNotification(item.model ?? '?')
+      .split('/')
+      .at(-1) ?? '?'
   const branchWidth = Math.max(12, Math.min(mode === 'wide' ? 44 : 28, Math.floor(width / 3)))
   const branch = compactWorkIdentity(item.label, branchWidth)
   const actionEntries = Object.entries(item.actions)
