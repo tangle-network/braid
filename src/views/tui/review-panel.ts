@@ -153,7 +153,8 @@ export class ReviewPanel extends Container implements Focusable {
     const view = this.#options.view()
     const runner = review?.runner ?? view.runner
     const model = review?.model ?? view.model
-    const route = `${sanitizeTerminalText(runnerDisplayName(runner))} · ${sanitizeTerminalText(model)}`
+    const agent = sanitizeTerminalText(runnerDisplayName(runner))
+    const route = `${agent} · ${sanitizeTerminalText(model)}`
     const lines: string[] = []
     if (this.#notice !== undefined)
       lines.push(...this.#wrap(this.#theme.success(this.#notice), width))
