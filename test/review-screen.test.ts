@@ -311,7 +311,12 @@ for (const [label, switchTo] of [
           return (error as { readonly code?: string }).code
         }
       }
-      assert.notEqual(repeat('Add the test the review found missing'), 'OPERATION_CONFLICT')
+      // The run's durable effect settles just after the run goes idle; until then a repeat is
+      // held for reconciliation. Once settled it replays the same run.
+      await waitUntil(
+        () => repeat('Add the test the review found missing') === sent.id,
+        'the repeated send to replay its run',
+      )
       assert.equal(repeat('Something else'), 'OPERATION_CONFLICT')
       assert.equal(app.state().runs.length, 2)
 

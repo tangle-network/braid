@@ -27,6 +27,13 @@ import { redactSensitiveText } from '../domain/redaction.js'
 import type { BraidState } from '../domain/state.js'
 import type { ConversationHost, PlanContextInput } from './conversation-types.js'
 import { messagesThroughBoundary, messagesVisibleOnBranch } from './conversation-visibility.js'
+import {
+  MAX_TOOL_EXCERPT_BYTES,
+  MAX_TOOL_TEXT_TOTAL_BYTES,
+  portableToolText,
+  type ToolTextBudget,
+  toolTextBudget,
+} from './portable-tool-text.js'
 import { AppError } from './errors.js'
 
 export { messagesVisibleOnBranch } from './conversation-visibility.js'
@@ -362,7 +369,12 @@ export function canonicalPortableContextPlanForState(
   const source = sourceBoundaryForRun(sourceRun, branch.id, through.id)
   if (source === undefined) return undefined
 
-  const sourceMessages = selected.map((message) => canonicalSourceMessage(message))
+  // Tool text shares one budget, spent on the newest turns first.
+  const toolBudget = toolTextBudget()
+  const sourceMessages = [...selected]
+    .reverse()
+    .map((message) => canonicalSourceMessage(message, state.workspace, toolBudget))
+    .reverse()
   const sourceContextMaterial = {
     source,
     completeness: sourceMessages.every((message) => message.complete)
@@ -464,8 +476,15 @@ interface CanonicalSourceMessage {
   readonly complete: boolean
 }
 
-function canonicalSourceMessage(message: MessageRecord): CanonicalSourceMessage {
-  const parts = message.parts.map((part) => canonicalSourcePart(part))
+function canonicalSourceMessage(
+  message: MessageRecord,
+  workspace: string | null,
+  toolBudget: ToolTextBudget,
+): CanonicalSourceMessage {
+  const parts = [...message.parts]
+    .reverse()
+    .map((part) => canonicalSourcePart(part, workspace, toolBudget))
+    .reverse()
   const fallback =
     parts.length === 0 && message.text.length > 0
       ? [{ type: 'text' as const, text: redactSensitiveText(message.text) }]
@@ -481,7 +500,13 @@ function canonicalSourceMessage(message: MessageRecord): CanonicalSourceMessage 
   }
 }
 
-function canonicalSourcePart(part: MessageRecord['parts'][number]): unknown {
+function canonicalSourcePart(
+  part: MessageRecord['parts'][number],
+  workspace: string | null,
+  toolBudget: ToolTextBudget,
+): unknown {
+  if (part.kind === 'tool-call' || part.kind === 'tool-result')
+    return { type: part.kind, text: portableToolText(part, workspace, toolBudget) }
   const text = redactSensitiveText(part.text ?? part.title ?? part.kind, 16_384)
   switch (part.kind) {
     case 'text':
@@ -540,7 +565,9 @@ function canonicalPartDecision(part: unknown): {
       partIndex,
       action: 'transform',
       output,
-      reason: 'Provider part converted to portable text',
+      reason: isToolSourcePart(part)
+        ? TOOL_TEXT_REASON
+        : 'Provider part converted to portable text',
     }),
   }
 }
@@ -575,6 +602,33 @@ function parseInputPart(value: unknown): InputPart | undefined {
     }
   }
   return undefined
+}
+
+/** The reason a tool call and its result travel as bounded text; previews name it. */
+export const TOOL_TEXT_REASON =
+  'Tool call and result carried as text ' +
+  `(output excerpts up to ${MAX_TOOL_EXCERPT_BYTES / 1024} KiB each, ` +
+  `${MAX_TOOL_TEXT_TOTAL_BYTES / 1024} KiB in all)`
+
+/** How many tool calls a plan carries as text, judged from the source parts themselves. */
+export function toolTextPartCount(plan: CanonicalPortableContextPlan): number {
+  const sources = new Map(plan.source.messages.map((message) => [message.id, message.parts]))
+  return plan.messages
+    .flatMap((message) =>
+      message.parts.map((part) => ({ part, source: sources.get(message.messageId) })),
+    )
+    .filter(
+      ({ part, source }) =>
+        part.action === 'transform' && isToolSourcePart(source?.[part.partIndex]),
+    ).length
+}
+
+function isToolSourcePart(value: unknown): boolean {
+  const type =
+    typeof value === 'object' && value !== null
+      ? (value as { readonly type?: unknown }).type
+      : undefined
+  return type === 'tool-call' || type === 'tool-result'
 }
 
 function isReasoningSourcePart(value: unknown): boolean {
