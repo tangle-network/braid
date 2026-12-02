@@ -10,7 +10,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/braid-hero-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/braid-hero-light.png">
-    <img src="docs/assets/braid-hero.gif" width="880" alt="Braid in a terminal on a small JavaScript project. Claude Code reads the code and the tests, edits src/slugify.js and runs npm test: all six tests pass. /ask then reviews the run and lists three findings, each quoting the edit or the test file, and the finding about inputs that are still untested is sent into the conversation. Waits are cut; the clock in the title bar shows real elapsed time.">
+    <img src="docs/assets/braid-hero.gif" width="880" alt="Braid in a terminal on a small JavaScript project. Claude Code reads the code and the tests, edits src/slugify.js and runs npm test: all six tests pass. /ask then reviews the run and lists three findings, each quoting the test run, the test file or the source, and the finding about inputs that are still untested is sent into the conversation. Waits are cut; the clock in the title bar shows real elapsed time.">
   </picture>
 </p>
 
@@ -73,7 +73,7 @@ If part of the conversation cannot be carried over, or the agent you pick cannot
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/braid-switch-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/braid-switch-light.png">
-    <img src="docs/assets/braid-switch-light.png" width="760" alt="After the review, /runner opencode and /model zai-coding-plan/glm-5.4 switch the next turn to OpenCode. The sent finding appears above the request to fix the gap with a test. Braid notes that OpenCode continued with this conversation; OpenCode adds tests for empty, non-Latin and non-decomposing input, fixes a dropped letter in src/slugify.js and reports all nine tests passing. Waits are cut; the clock shows real elapsed time.">
+    <img src="docs/assets/braid-switch-light.png" width="760" alt="After the review, /runner opencode and /model zai-coding-plan/glm-5.4 switch the next turn to OpenCode. The sent finding appears above the request to fix the gap with a test. Braid notes that OpenCode continued with this conversation; OpenCode makes non-string input throw a TypeError, keeps non-Latin letters, adds three tests and reports all nine passing. Waits are cut; the clock shows real elapsed time.">
   </picture>
 </p>
 
