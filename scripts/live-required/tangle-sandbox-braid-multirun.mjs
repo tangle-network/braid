@@ -423,6 +423,12 @@ async function writeArtifact(path, result, environment) {
   await writeFile(path, `${safeJson(result, environment)}\n`, { mode: 0o600 })
 }
 
+async function publishProofEvidence(path, result, environment, passed) {
+  await writeArtifact(path, result, environment)
+  if (passed) return
+  process.stdout.write(`${failedProofEvidenceLine(result, environment)}\n`)
+}
+
 export function frameRunIds(frame) {
   return (frame.view?.runs ?? []).map((run) => run.id)
 }
@@ -596,6 +602,30 @@ export async function assertBranchAWorkspace(client, controlRef, marker) {
     gitStdout,
     gitWorktree: gitStdout === 'true',
   }
+}
+
+/** One stdout line for a failed proof: phase timings and the last terminal frame, redacted. */
+export function failedProofEvidenceLine(result, environment = process.env) {
+  if (result?.status === 'passed') return ''
+  const failure = result?.terminal?.phases?.failure
+  return `PROOF_EVIDENCE ${safeJson(
+    {
+      status: result?.status ?? 'failed',
+      error: result?.error ?? null,
+      timings: result?.timings ?? {},
+      phases: result?.phases ?? {},
+      terminalFrame:
+        failure === undefined || failure === null
+          ? null
+          : {
+              screen: failure.screen ?? null,
+              outputTail: failure.outputTail ?? null,
+              latestFrame: failure.latestFrame ?? null,
+              exited: failure.exited ?? null,
+            },
+    },
+    environment,
+  )}`
 }
 
 /** Evidence placeholder that keeps a failed proof explicit instead of omitting the fields. */
@@ -1252,7 +1282,7 @@ export async function runProof({
     cleanup: publicCleanup,
     error: proofError === undefined ? null : safeMessage(proofError, environment),
   }
-  await writeArtifact(outputPath, result, environment)
+  await publishProofEvidence(outputPath, result, environment, passed)
   if (!passed) {
     const error =
       proofError ??
