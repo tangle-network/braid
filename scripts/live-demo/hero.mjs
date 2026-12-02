@@ -474,7 +474,8 @@ function reviewFindings(record) {
     (item) => item.entityType === 'analysis' && item.entityId === analysis?.entityId,
   )
   const total = detail?.analysisFindingCount ?? 0
-  const supported = detail?.analysisSupportedFindingCount ?? 0
+  // 0.3.18 renamed the count to "quoted"; earlier releases call it "supported".
+  const supported = detail?.analysisQuotedFindingCount ?? detail?.analysisSupportedFindingCount ?? 0
   // The selector lists supported findings in their review order; find the untested one.
   const texts = findingTexts(detail?.lines ?? [])
   return {
@@ -501,10 +502,13 @@ function findingTexts(lines) {
 }
 
 function toolPartsFor(record, runId) {
-  return (record.state?.messages ?? [])
-    .filter((message) => runId === undefined || message.runId === runId)
-    .flatMap((message) => message.parts ?? [])
-    .filter((part) => part.kind === 'tool')
+  return (
+    (record.state?.messages ?? [])
+      .filter((message) => runId === undefined || message.runId === runId)
+      .flatMap((message) => message.parts ?? [])
+      // 0.3.18 names a tool part "tool-call"; earlier releases call it "tool".
+      .filter((part) => part.kind === 'tool-call' || part.kind === 'tool')
+  )
 }
 
 function answerLines(record, runId, columns) {
