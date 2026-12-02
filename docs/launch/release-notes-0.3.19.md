@@ -9,4 +9,4 @@ The terminal shows what you did and what happens next, in plain words, without i
 - **Sent findings in the transcript.** The next message shows `› Review finding`, the finding as an indented quote, then what you typed. The agent receives the same text as before.
 - **Tool names.** Cards and citations use one casing across agents, so OpenCode's tools read `Edit` and `Bash` like Claude Code's.
 - **Paths in failed tools.** A failed tool's error shows workspace paths relative (`'src'`) and your home directory as `~`.
-- **Codex pricing.** agent-eval 2.0.46 prices the served Codex model, so a Codex route through CLI Bridge enforces its cost ceiling.
+- **Codex reviews.** agent-eval 2.0.48 prices the served Codex model, so a Codex route through CLI Bridge enforces its cost ceiling, and `/ask` sends Codex the findings schema so its review comes back as structured findings.
