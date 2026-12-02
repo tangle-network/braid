@@ -14,6 +14,7 @@ import type {
 import { freezeView } from '../../views/shared/models.js'
 import { sanitizeTerminalText } from '../../views/shared/sanitize.js'
 import { viewStatusForSemanticStatus } from '../../views/shared/semantic-query-types.js'
+import { analysisReviewFor } from './analysis-review-projection.js'
 
 export interface IntelligenceResultViewOptions {
   readonly durableAnalyses: readonly AnalysisRecord[]
@@ -30,12 +31,17 @@ export function withIntelligenceResult(
   if (analysis !== undefined) {
     const analysisView = analysisViewForRecord(analysis)
     const rendered = analysisLines(analysisView)
+    const title = reviewTitle(analysis)
+    const projected = view.activity.find((item) => item.id === `analysis:${analysis.id}`)
+    const review =
+      projected?.analysisReview ??
+      analysisReviewFor({ messages: [], analysisAttachments: [], workspace: view.workspace }, analysis)
     return attach(
       view,
       {
         id: `analysis:${analysis.id}`,
         kind: 'analysis',
-        title: rendered[0] ?? `analysis ${analysis.id}`,
+        title,
         status: viewStatusForSemanticStatus(analysis.status),
         ...(analysis.question === undefined
           ? {}
@@ -44,11 +50,12 @@ export function withIntelligenceResult(
         ...(analysis.source.runId === undefined ? {} : { runId: analysis.source.runId }),
         entityType: 'analysis',
         entityId: String(analysis.id),
+        analysisReview: review,
       },
       {
         entityType: 'analysis',
         entityId: String(analysis.id),
-        title: rendered[0] ?? `analysis ${analysis.id}`,
+        title,
         status: analysis.status,
         lines: rendered.slice(1),
         analysisFindingCount: analysisView.findings.length,
@@ -93,6 +100,13 @@ export function withIntelligenceResult(
       lines: rendered.slice(1),
     },
   )
+}
+
+/** "Review · <question>", or the recipe in words for /analyze. */
+function reviewTitle(analysis: AnalysisRecord): string {
+  const subject =
+    analysis.question ?? analysis.recipe?.replace(/[-_]+/gu, ' ').trim() ?? 'analysis'
+  return `Review · ${sanitizeTerminalText(subject)}`
 }
 
 function attach(

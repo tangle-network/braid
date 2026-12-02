@@ -1,6 +1,7 @@
 import { type Component, Container, matchesKey, Spacer, Text } from '@earendil-works/pi-tui'
 import type { BraidViewModel, MessageView, TranscriptPartView } from '../shared/models.js'
 import { sanitizeDiff, sanitizeMarkdown, sanitizeTerminalText } from '../shared/sanitize.js'
+import { toolCallLabel } from '../shared/tool-call-target.js'
 import { SafeMarkdown } from './safe-markdown.js'
 import type { BraidTheme } from './theme.js'
 
@@ -82,14 +83,7 @@ export class TranscriptView extends Container {
 
   navigationHint(): string {
     if (this.canScroll && !this.#followTail) return 'PgUp/PgDn history · End follow'
-    const detailCount = this.#detailParts().length
-    if (detailCount > 1) {
-      const current = this.#detailCursorId
-        ? this.#detailParts().findIndex((part) => part.id === this.#detailCursorId) + 1
-        : detailCount
-      return `Ctrl+E next detail (${current}/${detailCount})`
-    }
-    if (detailCount === 1) return 'Ctrl+E details'
+    if (this.#detailParts().length > 0) return 'Ctrl+E details'
     if (this.canScroll) return 'PgUp/PgDn history'
     return '/ commands · Ctrl+P'
   }
@@ -214,7 +208,16 @@ export class TranscriptView extends Container {
 
     container.addChild(new Spacer(1))
     const streamingTail = message.status === 'streaming' && this.#followTail
-    for (const part of message.parts) container.addChild(this.#part(part, streamingTail))
+    const parts = message.parts
+    const folded = foldedToolParts(parts)
+    for (const [index, part] of parts.entries()) {
+      const fold = folded.get(index)
+      if (fold !== undefined && !fold.some((id) => this.#expandedParts.has(id))) {
+        if (fold[0] === part.id) container.addChild(this.#foldedCards(fold.length))
+        continue
+      }
+      container.addChild(this.#part(part, streamingTail))
+    }
     if (message.parts.length === 0 && message.text) {
       container.addChild(this.#markdown(streamingTailText(message.text, streamingTail)))
     }
@@ -240,6 +243,8 @@ export class TranscriptView extends Container {
     } else if (message.status === 'streaming') {
       container.addChild(new Text(this.#theme.warning(this.#theme.progress('working')), 1, 0))
     }
+    for (const finding of message.reviewFindings ?? [])
+      container.addChild(new Text(this.#theme.muted(reviewFindingLine(finding)), 1, 0))
     return container
   }
 
@@ -271,7 +276,7 @@ export class TranscriptView extends Container {
   #card(part: TranscriptPartView): Container {
     const container = new Container()
     const status = part.status
-    const label = cardLabel(part)
+    const label = cardLabel(part, this.#view?.workspace)
     const color =
       status === 'failed'
         ? this.#theme.danger
@@ -280,20 +285,30 @@ export class TranscriptView extends Container {
           : status === 'complete'
             ? this.#theme.success
             : this.#theme.muted
+    const plain = this.#theme.color === 'none'
     const symbol =
-      status === 'failed' ? 'x' : status === 'complete' ? 'ok' : status === 'running' ? '>' : '·'
+      status === 'failed'
+        ? plain
+          ? 'x'
+          : '✗'
+        : status === 'complete'
+          ? plain
+            ? 'ok'
+            : '✓'
+          : status === 'running'
+            ? plain
+              ? '>'
+              : '●'
+            : '·'
+    // The symbol carries the outcome; only a failure, a cancellation or an unknown end adds a word.
+    const word =
+      status === 'failed' || status === 'cancelled' || status === 'unknown' ? ` · ${status}` : ''
     const expanded = part.collapsed === false || this.#expandedParts.has(part.id)
     const detail = detailText(part)
-    const detailParts = this.#detailParts()
-    const detailIndex = detailParts.findIndex((candidate) => candidate.id === part.id)
     const focus = this.#detailCursorId === part.id ? this.#theme.accent('◆ ') : ''
-    const position =
-      detailParts.length > 1 && detailIndex >= 0 ? ` ${detailIndex + 1}/${detailParts.length}` : ''
     container.addChild(
       new Text(
-        `${focus}${color(`${symbol} ${sanitizeTerminalText(label)}${status === undefined ? '' : ` · ${status}`}`)}${position}${
-          detail ? this.#theme.muted(expanded ? ' · details open' : ' · Ctrl+E details') : ''
-        }`,
+        `${focus}${color(`${symbol} ${sanitizeTerminalText(label)}${word}`)}`,
         1,
         0,
       ),
@@ -318,6 +333,11 @@ export class TranscriptView extends Container {
     if (part.error)
       container.addChild(new Text(this.#theme.danger(sanitizeTerminalText(part.error)), 2, 0))
     return container
+  }
+
+  #foldedCards(count: number): Text {
+    const symbol = this.#theme.color === 'none' ? 'ok' : '✓'
+    return new Text(this.#theme.success(`${symbol} ${count} earlier tools`), 1, 0)
   }
 
   #markdown(text: string, paddingX = 1): SafeMarkdown {
@@ -349,12 +369,48 @@ export class TranscriptView extends Container {
   }
 }
 
-function cardLabel(part: TranscriptPartView): string {
+/** Finished tool cards beyond this many in a row fold into one line above the last three. */
+const MAX_UNFOLDED_TOOL_RUN = 4
+const TOOL_RUN_TAIL = 3
+
+/** Maps each folded part's index to the ids of its fold, in order. */
+function foldedToolParts(
+  parts: readonly TranscriptPartView[],
+): ReadonlyMap<number, readonly string[]> {
+  const folded = new Map<number, readonly string[]>()
+  let start = 0
+  const close = (end: number) => {
+    if (end - start <= MAX_UNFOLDED_TOOL_RUN) return
+    const ids = parts.slice(start, end - TOOL_RUN_TAIL).map((part) => part.id)
+    for (let index = start; index < end - TOOL_RUN_TAIL; index += 1) folded.set(index, ids)
+  }
+  for (const [index, part] of parts.entries()) {
+    if (part.toolName !== undefined && part.status === 'complete') continue
+    close(index)
+    start = index + 1
+  }
+  close(parts.length)
+  return folded
+}
+
+function cardLabel(part: TranscriptPartView, workspace: string | null | undefined): string {
   if (part.kind === 'reasoning') return 'thought'
-  if (part.toolName !== undefined) return part.toolName
+  if (part.toolName !== undefined) return toolCallLabel(part.toolName, part.input, workspace)
   const subject = part.subject?.title
   if (subject && /(?:agent[-_ ]?)?turn[-_ ]result/iu.test(subject)) return 'run result'
   return subject ?? part.kind
+}
+
+const MAX_REVIEW_FINDING_CHARACTERS = 72
+
+/** One muted line per sent finding; the review keeps the whole text and its citations. */
+function reviewFindingLine(finding: string): string {
+  const characters = Array.from(sanitizeTerminalText(finding).replace(/\s+/gu, ' ').trim())
+  const shown =
+    characters.length <= MAX_REVIEW_FINDING_CHARACTERS
+      ? characters.join('')
+      : `${characters.slice(0, MAX_REVIEW_FINDING_CHARACTERS - 1).join('')}…`
+  return `↳ Review finding: ${shown}`
 }
 
 /** The transcript names the cause; /activity keeps the whole record. */

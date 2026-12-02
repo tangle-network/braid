@@ -1101,3 +1101,63 @@ test('Tab starts the runs list on the focused run however much activity arrived 
     await app.close()
   }
 })
+
+test('tool cards name their target and carry no per-card hints', async () => {
+  const calls = [
+    ['Bash', { command: 'npm test' }],
+    ['Read', { file_path: '/workspace/src/slugify.js' }],
+    ['Edit', { file_path: '/workspace/src/slugify.js', old_string: 'a', new_string: 'b' }],
+    ['Bash', { command: 'npm test\nnpm run lint' }],
+  ] as const
+  const execution: ExecutionPort = {
+    capabilities: () => DEFAULT_RUN_CAPABILITIES,
+    async *streamTurn(input) {
+      for (const [index, [toolName, args]] of calls.entries()) {
+        const toolCallId = `call-${index + 1}`
+        yield { type: 'tool_call', toolName, toolCallId, args }
+        yield { type: 'tool_result', toolName, toolCallId, result: 'ok' }
+      }
+      yield {
+        type: 'final',
+        status: 'completed',
+        reason: 'completed',
+        text: 'All 6 tests pass.',
+        task: { id: `task-${input.runId}`, intent: input.text },
+        timestamp: '2026-12-01T00:00:00.000Z',
+      }
+    },
+  }
+  const terminal = new VirtualTerminal(90, 24)
+  const app = createBraidApplication({ fixture: 'deterministic', execution })
+  app.initialize('/workspace')
+  let operation = 0
+  const view = new BraidTerminalApp({
+    controller: createApplicationUiController(app),
+    tui: new TuiMainScreen(terminal),
+    theme: createBraidTheme({ color: 'truecolor' }),
+    workspace: '/workspace',
+    nextOperationId: () => `op-tool-cards-${++operation}`,
+  })
+  const done = view.start()
+  terminal.sendInput('Make the failing test pass.')
+  terminal.sendInput('\r')
+  await waitUntil(() => app.state().runs.length === 1)
+  await app.waitForIdle()
+  await terminal.waitForRender()
+
+  const screen = terminal.getViewport().map((line) => line.trimEnd())
+  const cards = screen.filter((line) => /^\s*[✓●✗]/u.test(line)).map((line) => line.trim())
+  assert.deepEqual(cards, [
+    '✓ Bash npm test',
+    '✓ Read src/slugify.js',
+    '✓ Edit src/slugify.js',
+    '✓ Bash npm test',
+  ])
+  const text = screen.join('\n')
+  assert.equal(text.match(/Ctrl\+E/gu)?.length, 1, text)
+  assert.doesNotMatch(text, /\/workspace\//u)
+  assert.doesNotMatch(text, /\d+\/\d+/u)
+
+  view.stop()
+  await done
+})

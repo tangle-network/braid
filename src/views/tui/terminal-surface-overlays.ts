@@ -20,6 +20,7 @@ import {
 import { GraphView } from './graph.js'
 import { type HelpViewOptions, HelpViewPanel } from './help.js'
 import type { ModalCoordinator } from './modal-coordinator.js'
+import { ReviewPanel } from './review-panel.js'
 import { SearchableSelector } from './selector.js'
 import { createWorkerSteerPrompt } from './supervisor-actions.js'
 import { UnavailablePanel } from './terminal-shell.js'
@@ -124,14 +125,27 @@ export class TerminalSurfaceOverlays {
       this.openUnavailable(`/${command}`, 'The saved analysis is missing from activity')
       return
     }
-    this.#openActivity('analyses', selectedId, true, sourceContext)
+    this.#openBrowser(this.#reviewPanel(command, selectedId))
   }
 
   openIntelligenceProgress(
     command: 'ask' | 'analyze' | 'compare',
     sourceContext?: string,
+    question?: string,
   ): IntelligenceProgressHandle {
     let active = true
+    if (command !== 'compare') {
+      const review = this.#reviewPanel(command, undefined, question)
+      this.#openBrowser(review, false, () => {
+        active = false
+      })
+      return {
+        complete: (data) => {
+          if (!active) return
+          this.openIntelligenceResult(command, data)
+        },
+      }
+    }
     const panel = this.#activityPanel(
       'analyses',
       undefined,
@@ -192,6 +206,20 @@ export class TerminalSurfaceOverlays {
       return
     }
     this.#options.modals.open(panel, { anchor: 'center', width: '90%', maxHeight: '90%' })
+  }
+
+  #reviewPanel(command: 'ask' | 'analyze', activityId?: string, question?: string): ReviewPanel {
+    const panel: ReviewPanel = new ReviewPanel(this.#options.theme, {
+      view: () => this.#options.controller.view(),
+      rows: this.#options.rows,
+      onClose: () => this.#options.modals.closeTop(),
+      command,
+      ...(activityId === undefined ? {} : { activityId }),
+      ...(question === undefined ? {} : { question }),
+      onSend: (item) => this.#openAnalysisPromotion(item, panel),
+      onStop: (item) => this.#openActivityCancel(item),
+    })
+    return panel
   }
 
   #openActivity(
@@ -413,25 +441,27 @@ export class TerminalSurfaceOverlays {
     this.#setSupervisionStatus(`worker terminal ${result.outcome}: ${selected.title}`)
   }
 
-  #openAnalysisPromotion(selected: ActivityItemView): void {
+  #openAnalysisPromotion(selected: ActivityItemView, review?: ReviewPanel): void {
     if (selected.kind !== 'analysis' || selected.entityId === undefined) {
-      this.openUnavailable('promotion unavailable', 'Select a completed analysis first')
+      this.openUnavailable('send unavailable', 'Select a completed review first')
       return
     }
-    const findings = (selected.analysisFindings ?? []).filter((finding) => finding.supported)
+    const findings = (selected.analysisReview?.findings ?? []).filter(
+      (finding) => finding.supported,
+    )
     if (findings.length === 0) {
       this.openUnavailable(
-        'promotion unavailable',
-        'This analysis has no cited finding that can be sent to the branch',
+        'send unavailable',
+        'This review has no cited finding that can be sent to the conversation',
       )
       return
     }
     const selector = new SearchableSelector({
-      title: 'send cited finding to branch',
+      title: 'Send a finding to this conversation',
       items: findings.map((finding) => ({
         value: finding.id,
         label: finding.title,
-        description: 'cited finding',
+        description: finding.sent ? 'sent' : (finding.citation ?? 'cited'),
       })),
       theme: this.#options.theme,
       footer: 'enter send · esc cancel',
@@ -448,11 +478,12 @@ export class TerminalSurfaceOverlays {
             this.#options.modals.closeTop()
             if (result.kind !== 'accepted') {
               this.openUnavailable(
-                'promotion unavailable',
+                'send unavailable',
                 result.kind === 'unavailable' ? result.reason : result.message,
               )
               return
             }
+            review?.setNotice('Sent to this conversation')
             this.#options.requestRender()
           })
       },

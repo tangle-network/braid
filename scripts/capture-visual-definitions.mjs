@@ -1,5 +1,46 @@
+import { assertPresentableFrame } from './live-demo/public-safety.mjs'
+
 export function isRunningWorkStripRow(line) {
   return /^(?:focus|work) .+ · running(?: ·|\s|$)/u.test(line.trimStart())
+}
+
+/**
+ * The review screen a README frame shows: findings first, receipt behind `i`. Sending a finding
+ * needs a durable analysis, which test/review-screen.test.ts drives through the real root.
+ */
+function analysisDefinition(columns, normalized) {
+  return {
+    name: columns === 80 ? 'analysis' : `analysis-${columns}`,
+    columns,
+    rows: 24,
+    uiFixture: 'analysis',
+    run: async (terminal) => {
+      terminal.input('/ask What did this run prove, and what is still untested?')
+      terminal.input('\r')
+      await terminal.waitFor(
+        () => normalized(terminal.screen()).includes('findings, all cited'),
+        'review summary',
+      )
+      assertPresentableFrame(terminal.screen())
+      const { point, record } = await terminal.captureState()
+      terminal.input('i')
+      terminal.input('\u001b[F')
+      await terminal.waitFor(
+        () =>
+          normalized(terminal.screen()).includes('source complete') &&
+          normalized(terminal.screen()).includes('analysis time'),
+        'review receipt',
+      )
+      terminal.input('i')
+      await terminal.waitFor(
+        () => normalized(terminal.screen()).includes('findings, all cited'),
+        'review summary again',
+      )
+      assertPresentableFrame(terminal.screen())
+      await terminal.closeNormally()
+      return { point, record }
+    },
+  }
 }
 
 export function createStateDefinitions(normalized) {
@@ -196,23 +237,7 @@ export function createStateDefinitions(normalized) {
         return { point, record }
       },
     },
-    {
-      name: 'analysis',
-      columns: 80,
-      rows: 24,
-      uiFixture: 'analysis',
-      run: async (terminal) => {
-        terminal.input('/ask Where did this run waste time?')
-        terminal.input('\r')
-        await terminal.waitFor(
-          () => normalized(terminal.screen()).includes('/ask · frozen question'),
-          'analysis result',
-        )
-        const { point, record } = await terminal.captureState()
-        await terminal.closeNormally()
-        return { point, record }
-      },
-    },
+    ...[80, 90].map((columns) => analysisDefinition(columns, normalized)),
     {
       name: 'comparison',
       columns: 80,
