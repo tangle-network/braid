@@ -55,6 +55,8 @@ const codingExecution: ExecutionPort = {
 
 /** Cites the frozen run's own tool spans, found through the trace store as a real analyst does. */
 class ToolCitingAnalyst implements AnalysisAnalyst {
+  constructor(private readonly editClaim = 'The fix normalizes accents in src/slugify.js.') {}
+
   list() {
     return [
       {
@@ -99,12 +101,7 @@ class ToolCitingAnalyst implements AnalysisAnalyst {
       started_at: '2026-12-01T00:00:00Z',
       ended_at: '2026-12-01T00:00:01Z',
       findings: [
-        finding(
-          'finding-edit',
-          'The fix normalizes accents in src/slugify.js.',
-          'Edit',
-          'slugify.js',
-        ),
+        finding('finding-edit', this.editClaim, 'Edit', 'slugify.js'),
         finding(
           'finding-untested',
           'Letters with no accent to strip have no test.',
@@ -342,3 +339,53 @@ for (const [label, switchTo] of [
     }
   })
 }
+
+test('a long review finding wraps under its own text, never at the panel edge', async () => {
+  // Two-letter words fill each wrapped row to within two columns of the edge, so a row that
+  // gains its three-column indent after wrapping would spill a word back to the panel edge.
+  const claim = `The fix normalizes accents ${'so we go up to an ox in a pen as it is '.repeat(6)}ok.`
+  const terminal = new VirtualTerminal(90, 24)
+  const app = createBraidApplication({
+    fixture: 'deterministic',
+    execution: codingExecution,
+    intelligence: { analyst: new ToolCitingAnalyst(claim) },
+  })
+  app.initialize('/workspace')
+  let operation = 0
+  const view = new BraidTerminalApp({
+    controller: createApplicationUiController(app),
+    tui: new TuiMainScreen(terminal),
+    theme: createBraidTheme({ color: 'truecolor' }),
+    workspace: '/workspace',
+    nextOperationId: () => `op-review-wrap-${++operation}`,
+  })
+  const done = view.start()
+  const rows = () => terminal.getViewport().map((line) => line.trimEnd())
+  try {
+    terminal.sendInput('Make the failing test pass.')
+    terminal.sendInput('\r')
+    await waitUntil(() => app.state().runs.length === 1, 'the coding run')
+    await app.waitForIdle()
+    terminal.sendInput('/ask What did this run prove?')
+    terminal.sendInput('\r')
+    await waitUntil(() => app.state().analyses.some((a) => a.status === 'completed'), 'the review')
+    await terminal.waitForRender()
+    await waitUntil(() => /2 findings, all quoted/u.test(rows().join('\n')), 'the review summary')
+
+    const screen = rows()
+    const first = screen.findIndex((line) => line.includes('1. The fix normalizes'))
+    const citation = screen.findIndex((line, index) => index > first && line.includes('↳ '))
+    assert.ok(first >= 0 && citation > first + 1, screen.join('\n'))
+    const column = screen[first]?.indexOf('1. ') ?? -1
+    const continuation = screen.slice(first + 1, citation)
+    assert.ok(continuation.length >= 2, screen.join('\n'))
+    for (const row of continuation) {
+      assert.equal(row.slice(column, column + 3), '   ', `${row}\n---\n${screen.join('\n')}`)
+      assert.notEqual(row.charAt(column + 3), ' ', `${row}\n---\n${screen.join('\n')}`)
+    }
+    assert.equal(screen[citation]?.indexOf('↳ '), column + 3, screen.join('\n'))
+  } finally {
+    view.stop()
+    await done
+  }
+})

@@ -306,7 +306,7 @@ An unknown slash command is not sent to the agent and opens a correction list.
 
 Command completion searches names, aliases, descriptions, profile commands, and currently valid arguments.
 
-Unavailable commands remain searchable and explain the exact missing capability rather than disappearing without explanation.
+Completion lists only the commands available on this connection; the command palette and direct invocation still name an unavailable command and explain the exact missing capability.
 
 Destructive or externally consequential commands show the resolved target before confirmation.
 
