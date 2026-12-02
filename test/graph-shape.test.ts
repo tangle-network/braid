@@ -118,7 +118,7 @@ test('a Claude Code turn, a failed Read and a fork read as the conversation at 9
     }
   }
   try {
-    const sent = app.send({ operationId: 'operation-graph-task', text: TASK })
+    const sent = app.send({ operationId: 'operation-graph-turn', text: TASK })
     await sent.completion
     await app.waitForIdle()
 
