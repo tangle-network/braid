@@ -167,9 +167,7 @@ export function sessionIndex(sessions: readonly SkillSessionRecord[]): SessionIn
 /** Parent key and change refs, in the shape the change join reads. */
 function recordedChanges(record: SkillSessionRecord): SessionChanges {
   const parent =
-    record.parentSessionId === null
-      ? null
-      : sessionKey(record.harness, record.parentSessionId)
+    record.parentSessionId === null ? null : sessionKey(record.harness, record.parentSessionId)
   return {
     parentSessionId: parent,
     refs: record.changes?.map((change) => change.ref),
