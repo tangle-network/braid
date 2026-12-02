@@ -98,12 +98,7 @@ class ToolCitingAnalyst implements AnalysisAnalyst {
       started_at: '2026-12-01T00:00:00Z',
       ended_at: '2026-12-01T00:00:01Z',
       findings: [
-        finding(
-          'finding-edit',
-          this.editClaim,
-          'Edit',
-          'slugify.js',
-        ),
+        finding('finding-edit', this.editClaim, 'Edit', 'slugify.js'),
         finding(
           'finding-untested',
           'Letters with no accent to strip have no test.',
@@ -202,9 +197,9 @@ test('the review screen leads with cited findings, sends one, and shows it in th
 })
 
 test('a long review finding wraps under its own text, never at the panel edge', async () => {
-  const claim =
-    'The fix normalizes accents in src/slugify.js so every accented letter the failing test recorded, ' +
-    'including the combining marks that macOS file names carry, now maps to the plain letter expected by the suite.'
+  // Two-letter words fill each wrapped row to within two columns of the edge, so a row that
+  // gains its three-column indent after wrapping would spill a word back to the panel edge.
+  const claim = `The fix normalizes accents ${'so we go up to an ox in a pen as it is '.repeat(6)}ok.`
   const terminal = new VirtualTerminal(90, 24)
   const app = createBraidApplication({
     fixture: 'deterministic',

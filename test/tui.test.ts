@@ -1253,7 +1253,18 @@ test('Claude Code tool cards through a CLI Bridge name their target and outcome'
     try {
       terminal.sendInput('Make the failing test pass.')
       terminal.sendInput('\r')
-      await waitUntil(() => app.state().runs[0]?.complete === true, 10_000)
+      await waitUntil(() => app.state().runs[0]?.complete === true, 10_000).catch(() => {
+        const run = app.state().runs[0]
+        assert.fail(
+          JSON.stringify({
+            status: run?.status,
+            complete: run?.complete,
+            run: JSON.stringify(run).slice(0, 4000),
+            requests: bridge.requests.map((request) => request.body.model),
+            screen: terminal.getViewport().map((line) => line.trimEnd()),
+          }),
+        )
+      })
       await app.waitForIdle()
       await terminal.waitForRender()
 
