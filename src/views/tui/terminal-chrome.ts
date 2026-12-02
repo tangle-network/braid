@@ -73,7 +73,7 @@ export class TerminalChrome implements Component {
     const identity = {
       workspace: view.workspace,
       conversationTitle: view.conversationTitle,
-      branch: view.branch,
+      branch: view.branchLabel ?? view.branch,
       profileName: target.profileName,
       runner: target.runner,
       model: target.model,

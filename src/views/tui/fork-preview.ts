@@ -67,16 +67,24 @@ export class ForkPreviewPanel extends Container implements Focusable {
       this.addChild(this.#line(this.#theme.muted('same conversation · new branch')))
       const addedScope = forkAdditionalScope(preview)
       if (addedScope !== undefined) this.addChild(this.#line(this.#theme.muted(addedScope)))
-      this.#addForkIdentities(preview.source, preview.destination)
-
       const boundaryField = preview.fields.find((field) => isBoundaryField(field.label))
-      this.addChild(
-        this.#line(
-          boundaryField
-            ? `boundary: ${sanitizeTerminalText(boundaryField.source)} → ${sanitizeTerminalText(boundaryField.destination)}`
-            : this.#theme.warning('boundary: not reported by the fork plan'),
-        ),
-      )
+      if (preview.sourceLabel !== undefined && preview.destinationLabel !== undefined) {
+        // People recognize the branch by its label and the context by its size;
+        // the ids behind both stay in the plan the confirmation executes.
+        const context =
+          boundaryField === undefined ? '' : ` · ${sanitizeTerminalText(boundaryField.destination)}`
+        this.addChild(this.#line(`from ${sanitizeTerminalText(preview.sourceLabel)}${context}`))
+        this.addChild(this.#line(`to ${sanitizeTerminalText(preview.destinationLabel)}`))
+      } else {
+        this.#addForkIdentities(preview.source, preview.destination)
+        this.addChild(
+          this.#line(
+            boundaryField
+              ? `boundary: ${sanitizeTerminalText(boundaryField.source)} → ${sanitizeTerminalText(boundaryField.destination)}`
+              : this.#theme.warning('boundary: not reported by the fork plan'),
+          ),
+        )
+      }
       const fields = preview.fields.filter((field) => field !== boundaryField)
       for (const field of fields) {
         this.addChild(

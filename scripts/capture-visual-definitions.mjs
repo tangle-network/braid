@@ -1,7 +1,18 @@
-import { assertPresentableFrame } from './live-demo/public-safety.mjs'
+import { assertPresentableFrame, presentableFrameProblems } from './live-demo/public-safety.mjs'
 
 export function isRunningWorkStripRow(line) {
   return /^(?:focus|work) .+ · running(?: ·|\s|$)/u.test(line.trimStart())
+}
+
+/**
+ * The README and recordings show these screens. Fixture captures name their
+ * deterministic provider, so they run the presentable-frame patterns without the
+ * fixture-word check that live public captures also apply.
+ */
+export function assertPresentableFixtureFrame(screen, options = {}) {
+  const problems = presentableFrameProblems(screen, options)
+  if (problems.length > 0)
+    throw new Error(`Frame is not presentable:\n${problems.join('\n')}\n${screen}`)
 }
 
 /**
@@ -230,6 +241,7 @@ export function createStateDefinitions(normalized) {
       name: 'graph-or-analysis',
       columns: 80,
       rows: 24,
+      presentableFrame: {},
       run: async (terminal) => {
         terminal.input('\u0007')
         await terminal.waitFor(
@@ -310,6 +322,7 @@ function forkPreviewDefinition(columns, normalized) {
     columns,
     rows: columns === 40 ? 12 : columns === 80 ? 24 : columns === 120 ? 40 : 60,
     uiFixture: 'fork',
+    presentableFrame: {},
     run: async (terminal) => {
       terminal.input('/fork')
       await terminal.waitFor(
@@ -337,6 +350,7 @@ function conversationForkPreviewDefinition(columns, normalized) {
     name: `conversation-fork-preview-${columns}`,
     columns,
     rows,
+    presentableFrame: {},
     run: async (terminal) => {
       terminal.input('/fork')
       await terminal.waitFor(
@@ -347,6 +361,8 @@ function conversationForkPreviewDefinition(columns, normalized) {
       await terminal.waitFor(
         () =>
           normalized(terminal.screen()).includes('same conversation · new branch') &&
+          normalized(terminal.screen()).includes('from main · ') &&
+          normalized(terminal.screen()).includes('to branch 2') &&
           normalized(terminal.screen()).includes('enter/y create fork'),
         'conversation fork preview',
       )
@@ -363,6 +379,8 @@ function connectionForkPreviewDefinition(columns, normalized) {
     columns,
     rows: columns === 40 ? 12 : columns === 80 ? 24 : columns === 120 ? 40 : 60,
     uiFixture: 'product-demo',
+    // This preview is about choosing a connection, so it may name one.
+    presentableFrame: { allowConnectionName: true },
     run: async (terminal) => {
       terminal.input('/connection select connection-local-cli-bridge')
       await terminal.waitForStable('connection selection draft')

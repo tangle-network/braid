@@ -22,7 +22,7 @@ export function effectiveElapsedMs(
 
 export function formatDuration(milliseconds: number): string {
   const value = Math.max(0, milliseconds)
-  if (value < 1_000) return `${Math.round(value)}ms`
+  // People read seconds; a sub-second run reads as "0.4s", never raw milliseconds.
   if (value < 60_000) return `${(value / 1_000).toFixed(value < 10_000 ? 1 : 0)}s`
   if (value < 3_600_000) {
     const minutes = Math.floor(value / 60_000)
