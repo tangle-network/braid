@@ -124,4 +124,3 @@ export function learnerSettings(profile: AgentProfile): LearnerSettings {
 export function learnerDigest(settings: LearnerSettings): `sha256:${string}` {
   return hashCanonical(learnerSettings(learnerProfile(settings)))
 }
-

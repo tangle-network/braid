@@ -47,11 +47,7 @@ type AnalysisTerminal =
 
 function requiresOperationId(intent: BraidIntent): boolean {
   if (intent.type === 'run-command') {
-    return (
-      intent.command === 'ask' ||
-      intent.command === 'analyze' ||
-      intent.command === 'compare'
-    )
+    return intent.command === 'ask' || intent.command === 'analyze' || intent.command === 'compare'
   }
   if (intent.type !== 'headless-command') return false
   return (
