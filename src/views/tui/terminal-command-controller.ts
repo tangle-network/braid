@@ -182,10 +182,7 @@ export class TerminalCommandController {
       return
     }
     if (command !== 'approve' && command !== 'reject') {
-      const availability = commandAvailability(
-        command === 'runner' && args[0] === 'advice' ? 'ask' : command,
-        this.#controller.view().capabilities,
-      )
+      const availability = commandAvailability(command, this.#controller.view().capabilities)
       if (!availability.available) {
         this.#overlays.openUnavailable(
           `/${command}`,
@@ -237,14 +234,11 @@ export class TerminalCommandController {
       })
       return
     }
-    const analysisCommand = command === 'runner' && args[0] === 'advice' ? 'ask' : command
     const intelligenceProgress =
-      analysisCommand === 'ask' || analysisCommand === 'analyze' || analysisCommand === 'compare'
+      command === 'ask' || command === 'analyze' || command === 'compare'
         ? this.#overlays.openIntelligenceProgress(
-            analysisCommand,
-            command === 'runner'
-              ? 'Runner advice from recorded task feedback'
-              : intelligenceSourceContext(analysisCommand, args, this.#controller.view()),
+            command,
+            intelligenceSourceContext(command, args, this.#controller.view()),
             command === 'ask' ? askQuestion(args) : undefined,
           )
         : undefined
@@ -253,13 +247,7 @@ export class TerminalCommandController {
       if (command === 'feedback' && args[0] === 'list') this.#overlays.openFeedback(result.data)
       else if (command === 'learn') this.#overlays.openLearning(result.data)
       else if (command === 'fork') this.#overlays.openSurface('fork')
-      else if (command === 'profile' && args[0] === 'learn') {
-        this.#overlays.openLearnedProfile(result.data, args[1])
-      } else if (
-        analysisCommand === 'ask' ||
-        analysisCommand === 'analyze' ||
-        analysisCommand === 'compare'
-      ) {
+      else if (command === 'ask' || command === 'analyze' || command === 'compare') {
         intelligenceProgress?.complete(result.data)
       }
     })

@@ -37,7 +37,7 @@ Useful primary repository paths to inspect through available tools:
 
 | Repository | Paths |
 | --- | --- |
-| tangle-network/braid | `docs/01-product-contract.md`, `docs/04-runtime-contracts.md`, `docs/05-profiles-and-connections.md`, `docs/06-conversations-forks-and-analysis.md`, `src/app/profile-learning.ts`, `src/app/runner-advice.ts`, `src/adapters/runtime/supervisor-control.ts`, `package.json` |
+| tangle-network/braid | `docs/01-product-contract.md`, `docs/04-runtime-contracts.md`, `docs/05-profiles-and-connections.md`, `docs/06-conversations-forks-and-analysis.md`, `src/app/profile-learning.ts`, `src/adapters/runtime/supervisor-control.ts`, `package.json` |
 | tangle-network/agent-runtime | `docs/improve.md`, `docs/durability.md`, `src/durable/pursuit-versions.ts`, `src/mcp/tools/coordination.ts` |
 | tangle-network/discovery | `docs/02-architecture.md` |
 
