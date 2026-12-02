@@ -10,6 +10,9 @@ import type { EvalAnalystRequest } from '../src/adapters/analysis/eval-analyst.j
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import type { AnalysisAnalyst } from '../src/app/analysis-execution-session.js'
 import { createBraidApplication } from '../src/app/composition.js'
+import { canonicalDigest } from '../src/domain/canonical.js'
+import type { ConnectionRecord } from '../src/domain/entities.js'
+import { createConnectionId, createOperationId } from '../src/domain/ids.js'
 import { DEFAULT_RUN_CAPABILITIES, type ExecutionPort } from '../src/ports/execution.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
@@ -198,3 +201,130 @@ test('the review screen leads with cited findings, sends one, and shows it in th
     await done
   }
 })
+
+const AT = '2026-12-01T00:00:00.000Z'
+const BRIDGE: ConnectionRecord = {
+  id: createConnectionId('connection-review-bridge'),
+  kind: 'cli-bridge',
+  name: 'CLI Bridge',
+  providerOptions: { transport: 'local' },
+  createdAt: AT,
+  updatedAt: AT,
+  lastHealth: { status: 'unknown' },
+}
+
+/**
+ * One CLI Bridge serving several agents, each of which imports history into a fresh session, as
+ * the Bridge at drewstone/cli-bridge 4d91429d reports for Claude Code, Codex and OpenCode. It
+ * records exactly what each turn hands its agent.
+ */
+function recordingBridge() {
+  const turns: { runner: string; text: string }[] = []
+  const execution: ExecutionPort = {
+    capabilities: () => DEFAULT_RUN_CAPABILITIES,
+    admit: (input) => {
+      const runner = input.profile.harness ?? 'none'
+      return {
+        capabilities: DEFAULT_RUN_CAPABILITIES,
+        providerSessionId: `session-${runner}`,
+        materializationReceipt: {
+          provider: 'cli-bridge',
+          runner,
+          model: input.profile.model?.default ?? 'none',
+          portableContext: 'provider-owned',
+        },
+      }
+    },
+    async *streamTurn(input) {
+      turns.push({ runner: input.profile.harness ?? 'none', text: input.text })
+      yield* codingExecution.streamTurn(input)
+    },
+  }
+  return { execution, turns }
+}
+
+for (const [label, switchTo] of [
+  ['the same agent', undefined],
+  ['a newly selected agent', { runner: 'opencode', model: 'zai-coding-plan/glm-5.4' }],
+] as const) {
+  test(`a sent finding reaches ${label} with the next turn, once`, async () => {
+    const bridge = recordingBridge()
+    const app = createBraidApplication({
+      fixture: 'deterministic',
+      execution: bridge.execution,
+      intelligence: { analyst: new ToolCitingAnalyst() },
+    })
+    app.initialize('/workspace')
+    await app.configuration.selectConnection({
+      connection: BRIDGE,
+      operation: {
+        id: createOperationId('operation-select-review-bridge'),
+        kind: 'connection-change',
+        requestDigest: canonicalDigest({ command: 'select_connection', connectionId: BRIDGE.id }),
+        status: 'acknowledged',
+        target: { kind: 'connection', id: BRIDGE.id },
+        result: { connectionId: BRIDGE.id },
+        createdAt: AT,
+        updatedAt: AT,
+        acknowledgedAt: AT,
+      },
+    })
+    await app.conversations.branches.setRunOverrides({
+      operationId: 'operation-runner-claude',
+      runner: 'claude-code',
+      model: 'sonnet',
+    })
+    const terminal = new VirtualTerminal(90, 24)
+    let operation = 0
+    const view = new BraidTerminalApp({
+      controller: createApplicationUiController(app),
+      tui: new TuiMainScreen(terminal),
+      theme: createBraidTheme({ color: 'truecolor' }),
+      workspace: '/workspace',
+      nextOperationId: () => `op-sent-finding-${++operation}`,
+    })
+    const done = view.start()
+    const screen = () => terminal.getViewport().join('\n')
+    const turn = async (text: string, count: number) => {
+      terminal.sendInput(text)
+      terminal.sendInput('\r')
+      await waitUntil(() => bridge.turns.length === count, `turn ${count}`)
+      await app.waitForIdle()
+    }
+    try {
+      await turn('Make the failing test pass.', 1)
+      terminal.sendInput('/ask What did this run prove?')
+      terminal.sendInput('\r')
+      await waitUntil(() => app.state().analyses.some((a) => a.status === 'completed'), 'review')
+      await terminal.waitForRender()
+      await waitUntil(() => /2 findings, all quoted/u.test(screen()), 'the review summary')
+      terminal.sendInput('p')
+      await terminal.waitForRender()
+      terminal.sendInput('\u001b[B')
+      terminal.sendInput('\r')
+      await waitUntil(() => app.state().analysisAttachments.length === 1, 'the sent finding')
+      terminal.sendInput('\u001b')
+      await terminal.waitForRender()
+
+      if (switchTo !== undefined)
+        await app.conversations.branches.setRunOverrides({
+          operationId: 'operation-runner-switch',
+          ...switchTo,
+        })
+      await turn('Add the test the review found missing', 2)
+      const carried = bridge.turns[1]
+      assert.equal(carried?.runner, switchTo?.runner ?? 'claude-code')
+      assert.match(carried?.text ?? '', /> Letters with no accent to strip have no test\./u)
+      assert.doesNotMatch(carried?.text ?? '', /normalizes accents/u)
+      assert.match(carried?.text ?? '', /not your own reply/u)
+      assert.ok(carried?.text.endsWith('\n\nAdd the test the review found missing'))
+
+      await turn('Run the tests again.', 3)
+      assert.equal(bridge.turns[2]?.text, 'Run the tests again.')
+    } finally {
+      view.stop()
+      await done
+      await app.close()
+    }
+  })
+}
