@@ -46,25 +46,26 @@ export function renderTerminalContext(
   const mode = terminalContextModeForColumns(safeWidth)
   const synthetic = isSyntheticFixture(identity.model)
   const profile = terminalValuePart(theme, identity.profileName)
-  if (mode === 'narrow') return fitTerminalColumns([profile], right, safeWidth, priority)
-
-  const runner = terminalValuePart(theme, runnerDisplayName(cleanTerminalField(identity.runner)))
-  const model = synthetic ? '' : terminalValuePart(theme, compactModelName(identity.model))
-  const place = terminalValuePart(theme, executionPlaceLabel(identity.backend, identity.connection))
-  if (mode === 'standard') {
-    return fitTerminalColumns([profile, runner, model, place], right, safeWidth, priority)
-  }
-
-  const effortValue = synthetic ? '' : cleanTerminalField(identity.effort)
-  const effort = effortValue ? terminalValuePart(theme, `think ${effortValue}`) : ''
   const branchValue = cleanTerminalField(identity.branch)
+  // Off main, the branch is where the next message goes, so every width names it.
   // Only a named branch reaches the status line; a raw branch id is bookkeeping.
   const branch =
     branchValue && branchValue !== 'main' && !/^branch-/u.test(branchValue)
       ? terminalValuePart(theme, branchValue)
       : ''
+  if (mode === 'narrow') return fitTerminalColumns([profile, branch], right, safeWidth, priority)
+
+  const runner = terminalValuePart(theme, runnerDisplayName(cleanTerminalField(identity.runner)))
+  const model = synthetic ? '' : terminalValuePart(theme, compactModelName(identity.model))
+  const place = terminalValuePart(theme, executionPlaceLabel(identity.backend, identity.connection))
+  if (mode === 'standard') {
+    return fitTerminalColumns([profile, runner, model, place, branch], right, safeWidth, priority)
+  }
+
+  const effortValue = synthetic ? '' : cleanTerminalField(identity.effort)
+  const effort = effortValue ? terminalValuePart(theme, `think ${effortValue}`) : ''
   return fitTerminalColumns(
-    [profile, runner, model, place, effort, branch],
+    [profile, runner, model, place, branch, effort],
     right,
     safeWidth,
     priority,

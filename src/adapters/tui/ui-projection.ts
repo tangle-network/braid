@@ -2,6 +2,7 @@ import type {
   InteractionRequest,
   InteractionOutcome as ProtocolInteractionOutcome,
 } from '@tangle-network/agent-interface'
+import { sentFindingsInTurnText } from '../../app/conversation-context.js'
 import { messagesVisibleOnBranch } from '../../app/conversation-visibility.js'
 import { selectedRunConfiguration } from '../../app/effective-run-configuration.js'
 import { profileModelSettings } from '../../app/profile-model-settings.js'
@@ -178,6 +179,7 @@ function messagesFor(
     const run = message.role === 'assistant' && message.runId ? runs.get(message.runId) : undefined
     const outcome = run === undefined ? undefined : runOutcomeDetail(run)
     const continuedOn = run === undefined ? undefined : runnerSwitchLine(run)
+    const carried = message.role === 'user' ? sentFindingsInTurnText(message.text) : undefined
     return Object.freeze({
       id: message.id,
       role: message.role,
@@ -196,6 +198,14 @@ function messagesFor(
       ...(message.role === 'assistant' && message.runId && sentFindings.has(message.runId)
         ? { reviewFindings: Object.freeze(sentFindings.get(message.runId) ?? []) }
         : {}),
+      ...(carried === undefined
+        ? {}
+        : {
+            sentFindings: Object.freeze({
+              findings: Object.freeze(carried.findings.map((finding) => boundVisibleText(finding))),
+              typed: boundVisibleText(carried.typed),
+            }),
+          }),
     })
   })
 }

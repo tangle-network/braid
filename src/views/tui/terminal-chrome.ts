@@ -60,9 +60,6 @@ export class TerminalChrome implements Component {
       value === deferred
         ? this.#theme.warning(sanitizeNotification(value))
         : statusText(this.#theme, view, value)
-    if (mode === 'narrow' && transientNotice !== undefined) {
-      return boundedTerminalRows([noticeText(transientNotice), ...workStrip], safeWidth)
-    }
     const statusValue = transientNotice ?? conciseStatus(view, state.quitArmed)
     const status = noticeText(statusValue)
     const navigation =

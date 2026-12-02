@@ -238,11 +238,44 @@ export function turnTextWithSentFindings(
       : prefix.includes(block),
   )
   if (pending.length === 0) return text
-  const heading =
-    pending.length === 1
-      ? 'Review finding sent into this conversation (from a review of earlier work, not your own reply):'
-      : 'Review findings sent into this conversation (from a review of earlier work, not your own replies):'
+  const heading = pending.length === 1 ? SENT_FINDING_HEADING : SENT_FINDINGS_HEADING
   return `${heading}\n${pending.join('\n\n')}\n\n${text}`
+}
+
+const SENT_FINDING_HEADING =
+  'Review finding sent into this conversation (from a review of earlier work, not your own reply):'
+const SENT_FINDINGS_HEADING =
+  'Review findings sent into this conversation (from a review of earlier work, not your own replies):'
+
+/**
+ * Reads back a user message that `turnTextWithSentFindings` composed: the findings it quoted and
+ * what the person typed. The message keeps the agent's exact text; this lets a view show the
+ * findings as the person sent them. Text that does not open with the heading returns undefined.
+ */
+export function sentFindingsInTurnText(
+  text: string,
+): { readonly findings: readonly string[]; readonly typed: string } | undefined {
+  const newline = text.indexOf('\n')
+  if (newline < 0) return undefined
+  const heading = text.slice(0, newline)
+  if (heading !== SENT_FINDING_HEADING && heading !== SENT_FINDINGS_HEADING) return undefined
+  const blocks = text.slice(newline + 1).split('\n\n')
+  const findings: string[] = []
+  let index = 0
+  for (; index < blocks.length; index += 1) {
+    const lines = (blocks[index] ?? '').split('\n')
+    if (!lines.every((line) => line.startsWith('> '))) break
+    findings.push(lines.map((line) => line.slice(2)).join('\n'))
+    if (heading === SENT_FINDING_HEADING) {
+      index += 1
+      break
+    }
+  }
+  if (findings.length === 0 || index >= blocks.length) return undefined
+  return Object.freeze({
+    findings: Object.freeze(findings),
+    typed: blocks.slice(index).join('\n\n'),
+  })
 }
 
 export function portablePlanForState(
