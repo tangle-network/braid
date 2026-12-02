@@ -1,4 +1,5 @@
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui'
+import { runnerDisplayName } from '../shared/runner-display-name.js'
 import { sanitizeTerminalText } from '../shared/sanitize.js'
 import type { BraidTheme } from './theme.js'
 
@@ -12,11 +13,6 @@ export interface TerminalIdentityView {
   readonly backend?: string
   readonly connection: string
   readonly effort?: string
-  readonly maxVisibleOutputTokens?: number
-  readonly maxReasoningTokens?: number
-  readonly maxTotalOutputTokens?: number
-  readonly execution?: string
-  readonly executionFacts?: readonly string[]
 }
 
 export function terminalContextModeForColumns(columns: number): 'narrow' | 'standard' | 'wide' {
@@ -34,7 +30,11 @@ export function renderTerminalIdentity(
   return [renderTerminalContext(theme, identity, [], width)]
 }
 
-/** Renders the selected AgentProfile and execution route beside the composer. */
+/**
+ * Renders the selected AgentProfile and where it runs beside the composer:
+ * "Coding agent · Claude Code · sonnet · local". Hosts, limits, usage and ids belong
+ * in /activity run details, not in the status line.
+ */
 export function renderTerminalContext(
   theme: BraidTheme,
   identity: TerminalIdentityView,
@@ -45,58 +45,26 @@ export function renderTerminalContext(
   const safeWidth = Math.max(1, Math.floor(width))
   const mode = terminalContextModeForColumns(safeWidth)
   const synthetic = isSyntheticFixture(identity.model)
-  const model = synthetic
-    ? ''
-    : mode === 'wide'
-      ? cleanTerminalField(identity.model)
-      : compactModelName(identity.model)
-  const profile = terminalValuePart(
-    theme,
-    mode === 'narrow' ? identity.profileName : `profile ${identity.profileName}`,
-  )
+  const profile = terminalValuePart(theme, identity.profileName)
   if (mode === 'narrow') return fitTerminalColumns([profile], right, safeWidth, priority)
 
-  const compactRoute = terminalValuePart(
-    theme,
-    model ? `${identity.runner} / ${model}` : identity.runner,
-  )
+  const runner = terminalValuePart(theme, runnerDisplayName(cleanTerminalField(identity.runner)))
+  const model = synthetic ? '' : terminalValuePart(theme, compactModelName(identity.model))
+  const place = terminalValuePart(theme, executionPlaceLabel(identity.backend, identity.connection))
   if (mode === 'standard') {
-    return fitTerminalColumns(
-      [
-        profile,
-        compactRoute,
-        terminalValuePart(
-          theme,
-          `via ${executionConnectionLabel(identity.backend, identity.connection)}`,
-        ),
-      ],
-      right,
-      safeWidth,
-      priority,
-    )
+    return fitTerminalColumns([profile, runner, model, place], right, safeWidth, priority)
   }
 
-  const route = terminalValuePart(theme, `runner ${identity.runner}`)
-  const modelPart = model ? terminalValuePart(theme, `model ${model}`) : ''
-  const backendLabel = executionBackendLabel(identity.backend, identity.connection)
-  const backend = terminalValuePart(theme, `backend ${backendLabel}`)
-  const connectionValue = cleanTerminalField(identity.connection)
-  const connection =
-    !synthetic &&
-    connectionValue &&
-    connectionValue.toLocaleLowerCase() !== backendLabel.toLocaleLowerCase()
-      ? terminalValuePart(theme, `connection ${connectionValue}`)
-      : ''
   const effortValue = synthetic ? '' : cleanTerminalField(identity.effort)
   const effort = effortValue ? terminalValuePart(theme, `think ${effortValue}`) : ''
-  const configuredLimits = synthetic ? '' : configuredLimitGroup(theme, identity)
   const branchValue = cleanTerminalField(identity.branch)
+  // Only a named branch reaches the status line; a raw branch id is bookkeeping.
   const branch =
-    branchValue && branchValue !== 'main' && branchValue !== 'branch-1'
+    branchValue && branchValue !== 'main' && !/^branch-/u.test(branchValue)
       ? terminalValuePart(theme, branchValue)
       : ''
   return fitTerminalColumns(
-    [profile, route, modelPart, backend, connection, effort, configuredLimits, branch],
+    [profile, runner, model, place, effort, branch],
     right,
     safeWidth,
     priority,
@@ -107,62 +75,27 @@ export function isSyntheticFixture(value: string | null | undefined): boolean {
   return cleanTerminalField(value).toLocaleLowerCase() === 'fixture/deterministic'
 }
 
-function configuredLimitGroup(theme: BraidTheme, identity: TerminalIdentityView): string {
-  const limits = [
-    identity.maxVisibleOutputTokens === undefined
-      ? undefined
-      : `vis ${compactTerminalNumber(identity.maxVisibleOutputTokens)}`,
-    identity.maxReasoningTokens === undefined
-      ? undefined
-      : `reas ${compactTerminalNumber(identity.maxReasoningTokens)}`,
-    identity.maxTotalOutputTokens === undefined
-      ? undefined
-      : `total ${compactTerminalNumber(identity.maxTotalOutputTokens)}`,
-  ].filter((value): value is string => value !== undefined)
-  return limits.length === 0 ? '' : terminalValuePart(theme, `caps ${limits.join(' · ')}`)
-}
-
 function compactModelName(value: string): string {
   const safe = cleanTerminalField(value)
   const segments = safe.split('/').filter((segment) => segment.length > 0)
   return segments.at(-1) ?? safe
 }
 
-function executionBackendLabel(backend: string | undefined, connection: string): string {
+/** Says where the agent runs: on this machine, in a cloud sandbox, or through Tangle inference. */
+function executionPlaceLabel(backend: string | undefined, connection: string): string {
   const provider = cleanTerminalField(backend).toLocaleLowerCase()
   const human = cleanTerminalField(connection)
-  const normalizedHuman = human.toLocaleLowerCase()
-  if (
-    provider === 'fixture' ||
-    provider === 'deterministic' ||
-    provider === 'deterministic fixture' ||
-    normalizedHuman === 'deterministic fixture'
-  )
-    return 'local'
-  if (provider === 'cli-bridge') return 'CLI Bridge'
-  if (/cli bridge/iu.test(human)) return human || 'CLI Bridge'
-  if (provider === 'tangle-sandbox' || /tangle sandbox/iu.test(human)) return 'Sandbox'
+  if (provider === 'tangle-sandbox' || /tangle sandbox/iu.test(human)) return 'cloud'
   if (provider === 'tangle-inference' || /tangle inference/iu.test(human)) return 'Tangle inference'
-  return human || cleanTerminalField(backend) || 'local'
-}
-
-function executionConnectionLabel(backend: string | undefined, connection: string): string {
-  const provider = cleanTerminalField(backend).toLocaleLowerCase()
-  const human = cleanTerminalField(connection)
-  const normalizedHuman = human.toLocaleLowerCase()
   if (
     provider === 'fixture' ||
     provider === 'deterministic' ||
     provider === 'deterministic fixture' ||
-    normalizedHuman === 'deterministic fixture'
+    provider === 'cli-bridge' ||
+    /cli bridge|deterministic fixture/iu.test(human)
   )
     return 'local'
-  if (provider === 'cli-bridge' || /cli bridge/iu.test(human)) return human || 'CLI Bridge'
-  if (provider === 'tangle-sandbox' || /tangle sandbox/iu.test(human)) return 'Sandbox'
-  if (provider === 'tangle-inference' || /tangle inference/iu.test(human)) {
-    return 'Tangle inference'
-  }
-  return human || executionBackendLabel(backend, connection)
+  return human || 'local'
 }
 
 export function cleanTerminalField(value: string | null | undefined): string {
@@ -194,12 +127,6 @@ function prefixes(parts: readonly string[], width: number, separator: string): r
     current = candidate
   }
   return result
-}
-
-export function compactTerminalNumber(value: number): string {
-  if (value < 1_000) return String(Math.round(value))
-  if (value < 1_000_000) return `${(value / 1_000).toFixed(value < 10_000 ? 1 : 0)}k`
-  return `${(value / 1_000_000).toFixed(value < 10_000_000 ? 1 : 0)}m`
 }
 
 export function fitTerminalColumns(
