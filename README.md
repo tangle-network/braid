@@ -1,118 +1,108 @@
-# Braid
+<h1 align="center">Braid</h1>
 
-**One terminal for coding agents, conversation branches, and reviews of finished runs.**
+<p align="center">
+  <b>Run Claude Code, Codex or OpenCode from one terminal, and check what any finished run proved.</b>
+  <br>
+  Switch agents mid-conversation, or branch the conversation to try another approach.
+</p>
 
-Use Pi, Codex, or OpenCode through the same interface, on your machine or in a Tangle cloud sandbox.
-Record which results you accept, turn corrections into portable agent profiles, and see which runner, model, and workspace each turn used.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/braid-hero-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/braid-hero-light.png">
+    <img src="docs/assets/braid-hero.gif" width="880" alt="Braid in a terminal on a small JavaScript project. Claude Code reads the code and the tests, edits src/slugify.js and runs npm test: all six tests pass. /ask then reviews the run and lists three findings, each quoting the test run, the test file or the source, and the finding about inputs that are still untested is sent into the conversation. Waits are cut; the clock in the title bar shows real elapsed time.">
+  </picture>
+</p>
 
-[Install and start](#start-with-a-local-coding-agent) · [Cloud setup](docs/getting-started.md#use-a-tangle-cloud-sandbox) · [Commands](#while-you-work)
-
-![Braid reviewing a completed code change, with citations to the edited function and passing tests](docs/assets/run-review.png)
-
-A real run: the agent fixed a `slugify` function and passed eight tests.
-Then `/ask` reviewed the result, citing the code and test output and identifying a coverage gap.
-[Read the captured example](docs/examples/coding-review.md).
-
-## Start with a local coding agent
-
-You need **Node.js 22.19+**, **Linux or macOS**, and a coding agent that is installed and signed in.
-Start [CLI Bridge](https://github.com/drewstone/cli-bridge#install) in a separate terminal; it connects Braid to your local coding tools.
-[The setup guide](docs/getting-started.md#use-a-local-coding-agent) has the complete commands.
-
-With CLI Bridge running at `http://127.0.0.1:3344`:
+## Install Braid
 
 ```bash
 npm install --global @tangle-network/braid
+```
+
+Braid works with the coding agents you have already installed and signed in to: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [Pi](https://github.com/earendil-works/pi) and [OpenCode](https://github.com/anomalyco/opencode).
+[CLI Bridge](https://github.com/drewstone/cli-bridge#install) connects them to Braid.
+Start it in a second terminal and leave it running. It needs [pnpm](https://pnpm.io/installation).
+
+```bash
+git clone https://github.com/drewstone/cli-bridge.git && cd cli-bridge
+pnpm install
+# List only the agents you are signed in to: claude, codex, pi, opencode
+BRIDGE_BACKENDS=claude,codex pnpm start
+```
+
+Then open Braid in your project:
+
+```bash
 cd your-project
 braid
 ```
 
-1. Choose a profile from the runner and model combinations advertised by your bridge.
-2. Choose **Local CLI Bridge**, review the selection, and apply it.
-3. Type a task in the conversation, for example:
+Pick an agent and model, choose **Local CLI Bridge**, apply it, and type a task.
+`/help` searches every command.
+
+Braid runs on macOS and Linux. It needs the Node.js version listed under `engines` in its [package.json](package.json).
+Braid is free, and local runs use your own agent subscriptions.
+To work in a cloud sandbox instead, [create a Tangle account](https://sandbox.tangle.tools/?utm_source=github&utm_medium=readme&utm_campaign=braid-readme) and follow the [cloud setup](docs/getting-started.md#use-a-tangle-cloud-sandbox). Cloud runs bill to that account.
+
+## Check what a run proved
 
 ```text
-Find where this project handles authentication. Explain the flow and cite the files. Do not edit anything.
+/ask What did this run prove, and what is still untested?
 ```
 
-The transcript shows the response and tool activity.
-The status line identifies the selected runner and model.
-Use `/help` for commands, or `/quit` to leave.
+A separate review reads the finished run and lists its findings.
+Each finding quotes the part of the run it rests on, such as the edit or the test run.
+Nothing reaches your conversation until you press `p` and pick a finding to send.
+A review makes its own model calls through your current connection, and Braid downloads a Python analysis environment the first time.
+[Set up reviews](docs/getting-started.md#review-a-finished-run) before your first one; a cloud sandbox connection cannot run them.
 
-A **profile** is the saved set of instructions and settings for an agent.
-Braid can generate one from your bridge's model catalog, so this local path needs no profile JSON.
-If setup says **No AgentProfiles**, [check discovery or supply a profile](docs/getting-started.md#setup-has-no-profiles).
-
-**Prefer a cloud workspace?** Follow [Tangle Sandbox setup](docs/getting-started.md#use-a-tangle-cloud-sandbox).
-It requires a Tangle account, an API key, and available credit.
-New cloud connections delete the sandbox after one turn; choose retained execution before relying on files or background work.
-
-## While you work
-
-| What you want to do | Command |
-| --- | --- |
-| See running work, waiting questions, and usage | `/activity` or `F2` |
-| Try another approach from this conversation | `/fork` |
-| Inspect the conversation's branches | `/graph` |
-| Add the next task while a run continues | `/queue <task>` |
-| Stop the selected run | `/cancel` |
-| Ask what a completed run established | `/ask <question>` |
-| Record whether a finished task met your needs | `/feedback accept [reason...]` or `/feedback reject [reason...]` |
-| Learn a measured profile version from your sessions | `/learn`, then `task`, `propose`, `measure`, `promote` or `rollback` ([how](docs/05-profiles-and-connections.md#learn-a-profile-version-from-your-sessions)) |
-| Test a learned procedure pack on new task briefs, assigned at random | `braid canary pack`, `seal`, `status` and `observe`; `braid assign <task-id> --skill <name> --repository <owner/name>` ([how](docs/05-profiles-and-connections.md#test-a-learned-procedure-pack-on-new-work)) |
-| Change the next turn's runner or model | `/runner`, then `/model` |
-
-`/fork` previews what carries over before you confirm.
-A conversation fork shares the workspace by default; `/fork --workspace` requests a separate workspace when the provider supports it.
-Changing runners uses a new provider session with an explicit context transfer.
-It does not copy a runner's private memory.
-
-`/ask` runs a separate analysis of a completed or failed run.
-It can make additional model calls and charges; its findings cite the saved run without changing that conversation.
-Read the [analysis setup and commands](docs/getting-started.md#review-a-finished-run) before using it.
-
-Commands that need an unavailable provider feature explain what is missing.
-See the [conversation and control reference](docs/06-conversations-forks-and-analysis.md) for continuation, permissions, queueing, and worker controls.
-
-## Keep corrections for the next task
-
-After a finished run, explain what to repeat or fix:
+## Switch agents mid-conversation
 
 ```text
-/feedback reject Repair the implementation instead of weakening the regression test.
+/runner opencode
+/model zai-coding-plan/glm-5.4
 ```
 
-Written reasons become lessons that `/learn propose` can turn into measured instruction candidates.
-See [feedback](docs/05-profiles-and-connections.md#feedback).
+`/runner` picks the agent for the next turn and `/model` picks its model.
+When OpenCode takes over a conversation that Claude Code started, Braid opens a new OpenCode session with the conversation copied in, and the transcript says "Continued on OpenCode with this conversation".
+Messages and tool calls carry over as text; the previous agent's private reasoning does not.
+If part of the conversation cannot be carried over, or the agent you pick cannot take over a conversation at all, Braid refuses the turn and says why.
 
-## Your work, accounts, and costs
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/braid-switch-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/braid-switch-light.png">
+    <img src="docs/assets/braid-switch-light.png" width="760" alt="After the review, /runner opencode and /model zai-coding-plan/glm-5.4 switch the next turn to OpenCode. The sent finding appears above the request to fix the gap with a test. Braid notes that OpenCode continued with this conversation; OpenCode makes non-string input throw a TypeError, keeps non-Latin letters, adds three tests and reports all nine passing. Waits are cut; the clock shows real elapsed time.">
+  </picture>
+</p>
 
-- **Local work:** CLI Bridge uses the coding tools and accounts you configure.
-  Their subscription limits and API charges still apply.
-- **Cloud work:** Tangle provides model access and sandbox compute.
-  Review the selected connection, workspace source, and lifecycle before sending a task.
-- **Saved work:** Braid keeps conversations and run records in an encrypted local database.
-  A saved conversation does not imply that a remote process or its files still exist.
-- **Credentials:** enter keys through the masked setup prompt.
-  Keep them out of profiles and prompts; inspect exported run content before sharing it.
-- **Usage:** reported, estimated, and unavailable costs remain distinct.
-  An unavailable cost is not zero.
+## Branch to try another approach
 
-[Security and storage](docs/07-security-and-privacy.md) · [Profiles and connections](docs/05-profiles-and-connections.md) · [Recorded capability comparisons](docs/launch/comparison.md)
+```text
+/fork
+/graph
+```
 
-## Use Braid from another program
+`/fork` starts a branch from the conversation so far.
+Its preview shows what the branch keeps, including whether it shares your project files, before you confirm.
+Add `--runner opencode` to give the branch to another agent. `/graph` maps the conversation's branches and hand-offs.
 
-`braid rpc` exposes JSON Lines commands over the same application core.
-For scripts and integrations, start with the [headless interface guide](docs/components/headless-and-accessibility.md).
-For terminal scrollback, use `braid --inline`; for plain text, use `braid --plain`.
-To start a profile with one task, run `braid --profile <name|path> --prompt "<task>"`; setup finishes before the message is sent.
-Unattended starts and credentials from the environment are covered in [start without the setup screens](docs/getting-started.md#start-without-the-setup-screens).
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/braid-fork-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/braid-fork-light.png">
+    <img src="docs/assets/braid-fork-light.png" width="760" alt="/fork previews a new branch that keeps the conversation and shares the project files. After confirming, the status line shows branch 2, and /graph shows the main branch and the new one.">
+  </picture>
+</p>
 
-## Contribute
+## Docs
 
-Read the [product contract](docs/01-product-contract.md), [component map](docs/components/README.md), and [verification guide](docs/08-verification.md).
-The [vision](vision/README.md) records ranked directions, their evidence, and longer-term research bets.
-Braid uses [agent-runtime](https://github.com/tangle-network/agent-runtime) for execution and [pi-tui](https://www.npmjs.com/package/@earendil-works/pi-tui) for terminal rendering.
-See [third-party notices](THIRD_PARTY_NOTICES.md) for attribution.
+- [Set up local agents and cloud sandboxes](docs/getting-started.md)
+- [Keep a cloud run working after you close Braid](docs/getting-started.md#keep-a-cloud-workspace-between-turns)
+- [See what forks, agent switches and reviews carry over](docs/06-conversations-forks-and-analysis.md)
+- [Check where Braid stores your conversations and keys](docs/07-security-and-privacy.md)
+- [Drive Braid from another program with `braid rpc`](docs/components/headless-and-accessibility.md)
+- [Contribute to Braid](AGENTS.md)
 
-[MIT license](LICENSE).
+[MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
