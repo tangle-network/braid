@@ -268,16 +268,15 @@ export function promotionGate(
     binaryScale: 1,
   })
   const shown = decisionText(decision)
-  const short =
-    !decision.sufficient
-      ? `${decision.n} paired tasks is below ${decision.minimumPairs} required`
-      : decision.indeterminate
-        ? `${decision.indeterminateCause}; ${shown} carries no direction`
-        : decision.exactTestVetoes
-          ? `${shown}; McNemar veto p=${(decision.mcnemar?.pValue ?? 1).toFixed(3)}`
-          : !decision.clearsThreshold
-            ? `${shown} is not above margin ${signed(threshold)}`
-            : null
+  const short = !decision.sufficient
+    ? `${decision.n} paired tasks is below ${decision.minimumPairs} required`
+    : decision.indeterminate
+      ? `${decision.indeterminateCause}; ${shown} carries no direction`
+      : decision.exactTestVetoes
+        ? `${shown}; McNemar veto p=${(decision.mcnemar?.pValue ?? 1).toFixed(3)}`
+        : !decision.clearsThreshold
+          ? `${shown} is not above margin ${signed(threshold)}`
+          : null
   if (compression) {
     if (candidate.kind === 'removal' && report.decision === 'keep')
       return refuse(`the skill eval keeps ${candidate.name}: removing it loses answers`)
