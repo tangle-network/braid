@@ -6,6 +6,11 @@ import {
   Text,
   truncateToWidth,
 } from '@earendil-works/pi-tui'
+import {
+  CLI_BRIDGE_MISSING_NOTICE,
+  CLI_BRIDGE_MISSING_SENTENCE,
+  CLI_BRIDGE_SETUP_URL,
+} from '../../domain/cli-bridge-setup.js'
 import { sanitizeTerminalText } from '../shared/sanitize.js'
 import type { BraidTheme } from './theme.js'
 
@@ -22,7 +27,7 @@ export interface ConfigurationRecoveryOptions {
 }
 
 const SETUP_GUIDANCE = [
-  'Local: install and sign in to Pi, Codex, or OpenCode. Start CLI Bridge in another terminal, then choose Retry discovery.',
+  'Local: install and sign in to Claude Code, Codex, OpenCode, or Pi, and install CLI Bridge. Braid starts the bridge when none is running; choose Retry discovery after installing it.',
   'Have a profile? Save it as .braid/profile.json or braid.profile.json in this workspace, then retry.',
   'For a profile elsewhere, leave setup and restart Braid with --profile <path>.',
   'Cloud: create a profile using the cloud setup guide, then retry.',
@@ -134,19 +139,25 @@ export class ConfigurationRecovery extends Container implements Focusable {
         ),
       ]
     }
-    const summary =
-      width <= 44
+    const bridgeMissing = this.#options.diagnostics.includes(CLI_BRIDGE_MISSING_NOTICE)
+    const summary = bridgeMissing
+      ? [CLI_BRIDGE_MISSING_SENTENCE, 'Or save .braid/profile.json, then retry.']
+      : width <= 44
         ? ['Start CLI Bridge or add a profile.', 'Then choose Retry discovery.']
         : ['Start CLI Bridge in another terminal.', 'Or save .braid/profile.json, then retry.']
     return [
       line(theme.brand('Connect a coding agent to start')),
-      ...summary.map((text, index) =>
+      ...summary.flatMap((text, index) => [
         line(
           theme.muted(
             index === 1 && !this.#options.canRetry ? 'See setup instructions to continue.' : text,
           ),
         ),
-      ),
+        // The link wraps instead of truncating, so it stays whole at any width.
+        ...(bridgeMissing && index === 0
+          ? new Text(theme.muted(CLI_BRIDGE_SETUP_URL), 0, 0).render(width)
+          : []),
+      ]),
       ...(this.#options.error === undefined
         ? []
         : [line(theme.danger(sanitizeTerminalText(this.#options.error)))]),

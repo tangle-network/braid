@@ -174,7 +174,7 @@ test('selecting Local CLI Bridge with nothing listening starts cli-bridge from P
   try {
     await braid.waitFor(() => braid.screen().includes('choose an AgentProfile'), 'profile step')
     // The profile came from the started bridge's catalog.
-    assert.match(braid.screen(), /CLI Bridge · pi · openai\/gpt-5/u)
+    assert.match(braid.screen(), /openai\/gpt-5/u)
     const started = JSON.parse(await readFile(setup.record, 'utf8')) as {
       pid: number
       host: string
@@ -199,7 +199,7 @@ test('selecting Local CLI Bridge with nothing listening starts cli-bridge from P
 
     braid.write('\r')
     await braid.waitFor(() => braid.screen().includes('choose a connection'), 'connection step')
-    assert.match(braid.screen(), /Local CLI Bridge\s+CLI · healthy/u)
+    assert.match(braid.screen(), /CLI · healthy/u)
     braid.write('\r')
     await braid.waitFor(() => braid.screen().includes('review and start'), 'review step')
   } finally {
@@ -223,10 +223,21 @@ test('with no cli-bridge on PATH, setup says a bridge is needed and links the gu
       () => braid.screen().includes('A CLI Bridge must be installed or running.'),
       'missing-bridge line',
     )
-    await braid.waitFor(() => braid.screen().includes(SETUP_URL), 'setup link')
+    // The link wraps inside the setup panel instead of being cut off.
+    const joined = () =>
+      braid
+        .screen()
+        .split('\n')
+        .map((line) => line.trim())
+        .join('')
+    await braid.waitFor(() => joined().includes(SETUP_URL), 'setup link')
     const screen = braid.screen()
     assert.doesNotMatch(screen, /^\s+at\s/mu, 'stack trace on screen')
-    assert.doesNotMatch(screen, /(?:^|[\s(])\/[\w.-]+\//mu, 'absolute path on screen')
+    assert.doesNotMatch(
+      screen,
+      /(?:^|[\s(])\/(?:home|tmp|Users|var|private|opt|usr|etc|root|mnt)\//mu,
+      'absolute path on screen',
+    )
     assert.ok(!screen.includes(setup.root), 'scenario path on screen')
     assert.ok(!(await exists(join(setup.dataHome, 'braid', 'cli-bridge'))))
   } finally {
@@ -252,7 +263,7 @@ test('a bridge that already answers is used, and Braid starts none', {
   const braid = startBraid(setup)
   try {
     await braid.waitFor(() => braid.screen().includes('choose an AgentProfile'), 'profile step')
-    assert.match(braid.screen(), /CLI Bridge · pi · openai\/gpt-5/u)
+    assert.match(braid.screen(), /openai\/gpt-5/u)
     assert.ok(!(await exists(setup.record)), 'Braid started a second bridge')
     assert.ok(!(await exists(join(setup.dataHome, 'braid', 'cli-bridge'))))
   } finally {

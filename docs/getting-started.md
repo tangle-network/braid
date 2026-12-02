@@ -24,6 +24,10 @@ Keep that process running.
 Its default address is `http://127.0.0.1:3344`.
 Choose only backends you have installed and configured; a listed model does not establish available account quota.
 
+If a `cli-bridge` command is on your `PATH` and nothing answers at that address, Braid starts it for you.
+It runs in the background on the loopback address, logs to `cli-bridge/cli-bridge.log` in Braid's data directory, serves Claude Code, Codex, OpenCode and Pi unless `BRIDGE_BACKENDS` is set, and keeps running after Braid exits.
+Braid never starts a second bridge when one answers, and never stops one.
+
 For Pi on Linux, CLI Bridge also requires bubblewrap and its documented `fs-jail` setup.
 Use the bridge's installation guide for those requirements.
 
