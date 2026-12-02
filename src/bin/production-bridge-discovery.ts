@@ -4,6 +4,7 @@ import { redactSensitiveText } from '../domain/redaction.js'
 import {
   DEFAULT_BRIDGE_DISCOVERY_TIMEOUT_MS,
   MAX_BRIDGE_DISCOVERY_BODY_BYTES,
+  ProductionBridgeRequestError,
   requestBridge,
   safeBridgeDetail,
 } from './production-bridge-client.js'
@@ -19,6 +20,16 @@ export interface BridgeDiscoveryResult {
   readonly health: ConnectionHealth
   readonly models: readonly BridgeModel[]
   readonly diagnostics: readonly string[]
+  /** Nothing accepted a connection at the endpoint; a timeout or an HTTP error is an answer. */
+  readonly unreachable?: true
+}
+
+function refused(result: PromiseSettledResult<unknown>): boolean {
+  return (
+    result.status === 'rejected' &&
+    result.reason instanceof ProductionBridgeRequestError &&
+    result.reason.code === 'BRIDGE_UNREACHABLE'
+  )
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -100,7 +111,12 @@ export async function discoverBridge(
 
   if (modelsResult.status === 'rejected') {
     diagnostics.push(discoveryDiagnostic(endpoint, '/v1/models', modelsResult.reason))
-    return { health, models: [], diagnostics }
+    return {
+      health,
+      models: [],
+      diagnostics,
+      ...(refused(healthResult) && refused(modelsResult) ? { unreachable: true as const } : {}),
+    }
   }
   const modelsResponse = modelsResult.value
   if (!modelsResponse.ok) {

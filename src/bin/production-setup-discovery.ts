@@ -4,6 +4,7 @@ import {
   stripCliBridgeVersion,
 } from '../adapters/connections/production-connection-endpoints.js'
 import { DEFAULT_TANGLE_SANDBOX_ENDPOINT } from '../adapters/connections/production-connection-types.js'
+import { startLocalCliBridge } from '../adapters/connections/local-cli-bridge-launcher.js'
 import { readConnectionCredential } from '../adapters/connections/production-connections.js'
 import type { ProductionCompositionConfig } from '../app/production-composition.js'
 import type { ProfileRecord } from '../app/profile-types.js'
@@ -17,7 +18,7 @@ import {
   normalizeBridgeEndpoint,
   ProductionBridgeRequestError,
 } from './production-bridge-client.js'
-import { discoverBridge } from './production-bridge-discovery.js'
+import { type BridgeDiscoveryResult, discoverBridge } from './production-bridge-discovery.js'
 import { recoverPendingConnectionCredentialRemoval } from './production-connection-credential-cleanup.js'
 import { productionConfigPath, resolveProductionDatabaseKeyFile } from './production-key-path.js'
 import { projectSetupProfiles, trustedProfileSources } from './production-profile-projection.js'
@@ -29,6 +30,7 @@ import {
   productionConnectionOptions,
 } from './production-startup.js'
 import { publishedProfileSource } from './published-profile.js'
+import { defaultBraidDataDirectory } from './state-path.js'
 
 export { DEFAULT_CLI_BRIDGE_ENDPOINT } from './production-bridge-client.js'
 
@@ -56,6 +58,40 @@ function canonicalBridgeEndpoint(options: ProductionStartupLoadOptions): string 
         : 'The selected CLI Bridge endpoint is invalid; use an HTTP(S) URL without credentials, query, or fragment data',
       error,
     )
+  }
+}
+
+/**
+ * Reads the bridge catalog, first starting `cli-bridge` from PATH when nothing accepted a
+ * connection at a loopback endpoint. Without one on PATH, the only diagnostic is the setup notice.
+ */
+async function discoverLocalBridge(
+  options: ProductionStartupLoadOptions,
+  endpoint: string,
+): Promise<BridgeDiscoveryResult> {
+  const first = await discoverBridge(options, endpoint)
+  if (first.unreachable !== true) return first
+  const launch = await startLocalCliBridge(endpoint, {
+    dataDirectory: defaultBraidDataDirectory(),
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+  })
+  switch (launch.status) {
+    case 'remote':
+      return first
+    case 'started':
+      return discoverBridge(options, endpoint)
+    case 'missing':
+      return {
+        health: {
+          status: 'unreachable',
+          checkedAt: new Date().toISOString(),
+          message: 'No CLI Bridge is installed or running',
+        },
+        models: [],
+        diagnostics: [launch.notice],
+      }
+    case 'failed':
+      return { ...first, diagnostics: [launch.notice, ...first.diagnostics] }
   }
 }
 
@@ -130,7 +166,7 @@ export async function loadProductionSetup(
   })
   const endpoint = canonicalBridgeEndpoint(options)
   const [bridge, discovered] = await Promise.all([
-    discoverBridge(options, endpoint),
+    discoverLocalBridge(options, endpoint),
     discoverProfiles({
       explicit: trustedProfileSources(options),
       resolverContext: { workspaceRoot: options.workspace },
@@ -201,7 +237,7 @@ export async function loadProductionProfileCatalog(
     ...options,
     ...(connection.endpoint === undefined ? {} : { cliBridgeEndpoint: connection.endpoint }),
   })
-  const bridge = await discoverBridge(
+  const bridge = await discoverLocalBridge(
     {
       ...options,
       cliBridgeEndpoint: endpoint,
