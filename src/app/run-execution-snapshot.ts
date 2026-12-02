@@ -128,7 +128,9 @@ export function snapshotRunRetry(
   const supplied = Object.fromEntries(
     Object.entries(input).filter(([, value]) => value !== undefined),
   )
-  return freezeDeep(structuredClone({ ...original, ...supplied, ...target }))
+  // The recorded text quotes the findings this send carried; the caller repeats only what it typed.
+  const text = turnTextWithSentFindings(state, target.branchId, input.text, original.text)
+  return freezeDeep(structuredClone({ ...original, ...supplied, ...target, text }))
 }
 
 function freezeDeep<T>(value: T): T {
