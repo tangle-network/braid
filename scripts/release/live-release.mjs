@@ -612,11 +612,10 @@ class Driver {
         ok = false
       }
       if (!pr) {
-        const head = await this.gh(['api', `repos/${REPO}/commits/main`, '--jq', '.sha'])
-        if (head !== sha) {
-          this.log(
-            `main's head is ${head}, not ${sha}; the release workflows refuse any other commit`,
-          )
+        if (await this.mainContains(sha)) {
+          this.log(`main contains ${sha}; the release workflows accept it`)
+        } else {
+          this.log(`main does not contain ${sha}; the release workflows refuse it`)
           ok = false
         }
       }
@@ -792,18 +791,25 @@ class Driver {
     return merged
   }
 
-  // Both workflows run from main and refuse a commit that is not main's head, so a merge during a
-  // release fails each later dispatch in seconds. Stop on the moved head instead of retrying it.
-  async requireMainHead(commit, step) {
-    const head = await this.gh(['api', `repos/${REPO}/commits/main`, '--jq', '.sha'])
-    if (head !== commit)
-      this.finish(
-        `main moved to ${head} before ${step}; not published: rerun with --commit ${head} once it passes the full gate`,
-      )
+  // The release workflows accept any commit main contains (git merge-base --is-ancestor), so a
+  // merge during a release changes nothing. compare <commit>...main is identical or ahead then.
+  async mainContains(commit) {
+    const status = await this.gh([
+      'api',
+      `repos/${REPO}/compare/${commit}...main`,
+      '--jq',
+      '.status',
+    ])
+    return status === 'identical' || status === 'ahead'
+  }
+
+  async requireOnMain(commit, step) {
+    if (!(await this.mainContains(commit)))
+      this.finish(`main does not contain ${commit} before ${step}; not published`)
   }
 
   async release(commit) {
-    await this.requireMainHead(commit, 'the candidate')
+    await this.requireOnMain(commit, 'the candidate')
     const candidate = await this.dispatch('release.yml', { commit, publish: 'false' })
     if (candidate.conclusion !== 'success')
       this.finish(
@@ -816,7 +822,6 @@ class Driver {
         this.finish(
           `candidate ${candidate.id} passed; account never settled for live evidence; not published`,
         )
-      await this.requireMainHead(commit, `live evidence attempt ${attempt}`)
       evidence = await this.dispatch('release-live-evidence.yml', {
         commit,
         candidate_run_id: candidate.id,
@@ -825,7 +830,6 @@ class Driver {
     }
     if (evidence.conclusion !== 'success')
       this.finish(`live evidence ${evidence.id} ended ${evidence.conclusion} twice; not published`)
-    await this.requireMainHead(commit, 'publish')
     const publish = await this.dispatch('release.yml', {
       commit,
       publish: 'true',
