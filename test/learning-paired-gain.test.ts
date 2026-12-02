@@ -202,7 +202,9 @@ test('learn.1 compression shape stays promotable above the margin', async () => 
 })
 
 test('a measure below the paired minimum names the n it needs', async () => {
-  const base = ['t-0', 't-1', 't-2', 't-3', 't-4']
+  // Five pairs, three of them passes on both arms. The baseline is not saturated,
+  // so both arms replay, and five is still below the decision's minimum.
+  const base = ['t-0', 't-1', 't-2']
   const { result, selected } = await measure(5, base, base)
   assert.equal(result.gate.promotable, false, result.gate.reason)
   assert.match(result.gate.reason, /5 paired tasks is below 6 required/u)
