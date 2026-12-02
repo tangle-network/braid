@@ -13,8 +13,6 @@ export const DEFAULT_LOCAL_BRIDGE_START_TIMEOUT_MS = 30_000
 export type LocalCliBridgeOutcome =
   /** The endpoint is not a loopback HTTP address, so Braid never starts anything for it. */
   | { readonly status: 'remote' }
-  /** Something already answers; Braid leaves it alone. */
-  | { readonly status: 'answering' }
   | { readonly status: 'started' }
   | { readonly status: 'missing'; readonly notice: string }
   | { readonly status: 'failed'; readonly notice: string }
@@ -105,19 +103,19 @@ function bridgeEnvironment(
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**
- * Starts `cli-bridge` from PATH when nothing answers on a loopback endpoint.
+ * Starts `cli-bridge` from PATH for a loopback endpoint where nothing accepted a connection.
+ * The caller has already probed with its own credential; this never contacts a remote address.
  *
  * The started bridge is detached and outlives Braid: it may hold native sessions a later
  * Braid resumes, and another Braid window may be using it. Braid never stops a bridge.
  */
-export async function ensureLocalCliBridge(
+export async function startLocalCliBridge(
   endpoint: string,
   options: LocalCliBridgeLaunchOptions,
 ): Promise<LocalCliBridgeOutcome> {
   const target = loopbackTarget(endpoint)
   if (target === undefined) return { status: 'remote' }
   const request = options.fetch ?? globalThis.fetch
-  if (await answers(target.healthUrl, request)) return { status: 'answering' }
   const environment = options.environment ?? process.env
   const executable = executableOnPath('cli-bridge', environment)
   if (executable === undefined) return { status: 'missing', notice: CLI_BRIDGE_MISSING_NOTICE }
@@ -154,7 +152,7 @@ export async function ensureLocalCliBridge(
   const timeoutMs = options.startTimeoutMs ?? DEFAULT_LOCAL_BRIDGE_START_TIMEOUT_MS
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    // A bridge another process started on the same port also counts.
+    // A bridge another Braid started on the same port at the same moment also counts.
     if (await answers(target.healthUrl, request)) return { status: 'started' }
     if (exited) break
     await delay(POLL_INTERVAL_MS)

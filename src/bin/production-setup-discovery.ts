@@ -4,7 +4,7 @@ import {
   stripCliBridgeVersion,
 } from '../adapters/connections/production-connection-endpoints.js'
 import { DEFAULT_TANGLE_SANDBOX_ENDPOINT } from '../adapters/connections/production-connection-types.js'
-import { ensureLocalCliBridge } from '../adapters/connections/local-cli-bridge-launcher.js'
+import { startLocalCliBridge } from '../adapters/connections/local-cli-bridge-launcher.js'
 import { readConnectionCredential } from '../adapters/connections/production-connections.js'
 import type { ProductionCompositionConfig } from '../app/production-composition.js'
 import type { ProfileRecord } from '../app/profile-types.js'
@@ -62,27 +62,33 @@ function canonicalBridgeEndpoint(options: ProductionStartupLoadOptions): string 
 }
 
 /**
- * Starts `cli-bridge` from PATH when nothing answers on a loopback endpoint, then reads its
- * catalog. Without one on PATH, the bridge's only diagnostic is the setup notice.
+ * Reads the bridge catalog, first starting `cli-bridge` from PATH when nothing accepted a
+ * connection at a loopback endpoint. Without one on PATH, the only diagnostic is the setup notice.
  */
 async function discoverLocalBridge(
   options: ProductionStartupLoadOptions,
   endpoint: string,
 ): Promise<BridgeDiscoveryResult> {
-  const launch = await ensureLocalCliBridge(endpoint, {
+  const first = await discoverBridge(options, endpoint)
+  if (first.unreachable !== true) return first
+  const launch = await startLocalCliBridge(endpoint, {
     dataDirectory: defaultBraidDataDirectory(),
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
   })
-  if (launch.status === 'missing') {
-    return {
-      health: { status: 'unreachable', checkedAt: new Date().toISOString(), message: launch.notice },
-      models: [],
-      diagnostics: [launch.notice],
-    }
+  switch (launch.status) {
+    case 'remote':
+      return first
+    case 'started':
+      return discoverBridge(options, endpoint)
+    case 'missing':
+      return {
+        health: { ...first.health, message: 'No CLI Bridge is installed or running' },
+        models: [],
+        diagnostics: [launch.notice],
+      }
+    case 'failed':
+      return { ...first, diagnostics: [launch.notice, ...first.diagnostics] }
   }
-  const bridge = await discoverBridge(options, endpoint)
-  if (launch.status !== 'failed') return bridge
-  return { ...bridge, diagnostics: [launch.notice, ...bridge.diagnostics] }
 }
 
 function cliBridgeConnection(
