@@ -18,10 +18,16 @@ function git(cwd, ...args) {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
 }
 
-function commit(cwd, message) {
-  git(cwd, 'commit', '--allow-empty', '-q', '-m', message)
-  return git(cwd, 'rev-parse', 'HEAD')
+// Plumbing only: no commit or checkout hook of the host runs for this fixture history.
+function commit(cwd, message, parent) {
+  const tree = execFileSync('git', ['-C', cwd, 'hash-object', '-t', 'tree', '-w', '--stdin'], {
+    encoding: 'utf8',
+    input: '',
+  }).trim()
+  return git(cwd, 'commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', message)
 }
+
+const detach = (cwd, sha) => git(cwd, 'update-ref', '--no-deref', 'HEAD', sha)
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex')
 
@@ -76,11 +82,10 @@ test('a release run binds to an older main commit and refuses every other bindin
     join(checkout, 'release/endorsement-public-key.pem'),
   ])
   const a = commit(checkout, 'A')
-  const b = commit(checkout, 'B')
-  git(checkout, 'switch', '-q', '-c', 'side', a)
-  const c = commit(checkout, 'C')
+  const b = commit(checkout, 'B', a)
+  const c = commit(checkout, 'C', a)
   git(checkout, 'update-ref', 'refs/remotes/origin/main', b)
-  git(checkout, 'switch', '-q', '--detach', a)
+  detach(checkout, a)
 
   const endorsedA = join(root, 'endorsed-a')
   const endorsedB = join(root, 'endorsed-b')
@@ -145,14 +150,14 @@ test('a release run binds to an older main commit and refuses every other bindin
   assert.match(accepted.output, new RegExp(`for ${a} \\(head ${b} on main\\)`))
 
   await refused('a head beside main', run({ head_sha: c }), /head is not on main/)
-  git(checkout, 'switch', '-q', '--detach', b)
+  detach(checkout, b)
   await refused(
     'a head before the commit',
     run({ head_sha: a, display_title: `Release ${b}` }),
     /does not contain the candidate commit/,
     { endorsedRoot: endorsedB, expected: b },
   )
-  git(checkout, 'switch', '-q', '--detach', a)
+  detach(checkout, a)
   await refused('a run named for another commit', run({ display_title: `Release ${b}` }), /name/)
   await refused('an endorsement for another commit', run(), /Endorsement statement differs/, {
     endorsedRoot: endorsedB,
