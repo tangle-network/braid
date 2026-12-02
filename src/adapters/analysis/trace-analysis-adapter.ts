@@ -381,6 +381,7 @@ export async function createTraceAnalysisAdapter(
       model,
       // Coding models often return natural code and prose from RLM control turns.
       controlAdapter: 'tolerant',
+      structuredReport: true,
       ...(owner.pricing === undefined ? {} : { pricing: { ...owner.pricing } }),
       ...(outputTokenCap === undefined ? {} : { outputTokenCap }),
       maxOutputTokens,
