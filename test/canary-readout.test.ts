@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { hashCanonical } from '@tangle-network/agent-eval/ledger-core'
 import { canaryDigest } from '../src/app/canary/canary-ledger.js'
 import {
   armFor,
@@ -87,6 +88,11 @@ test('a two-assignment canary is refused by decideRandomizedCanary, with no inte
   }
   const config = readCanaryConfig(configPath)
   await sealCanary(config, protocol)
+  const first = JSON.parse(readFileSync(ledger, 'utf8').split('\n')[0] as string) as {
+    digest: string
+  }
+  const { digest: chainDigest, ...material } = first
+  assert.equal(chainDigest, hashCanonical(material))
   const tasks: Record<'control' | 'candidate', string | null> = { control: null, candidate: null }
   for (let index = 0; index < 40; index++) {
     const taskId = `task-${index}`

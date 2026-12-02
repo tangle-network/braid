@@ -15,7 +15,7 @@
 
 import type { TraceContractSpec } from '@tangle-network/agent-eval'
 import type { SkillSessionRecord } from '@tangle-network/agent-eval/analyst'
-import { canonicalJson } from '../../domain/canonical.js'
+import { hashCanonical } from '@tangle-network/agent-eval/ledger-core'
 import { AppError } from '../errors.js'
 import { type HarnessSessionPaths, readHarnessSessions } from '../learning/learning-sources.js'
 import { type AssignmentEntry, canaryDigest, readLedger, syncLedger } from './canary-ledger.js'
@@ -104,7 +104,7 @@ export async function observeCanary(
   const sealed = entries[0]
   if (sealed === undefined || sealed.kind !== 'protocol')
     throw new AppError('CANARY_NOT_SEALED', 'The ledger holds no sealed protocol')
-  const contractDigest = canaryDigest(canonicalJson(options.contract))
+  const contractDigest = hashCanonical(options.contract)
   const secondary = sealed.protocol.secondary as { contractDigest?: unknown } | undefined
   if (secondary?.contractDigest !== contractDigest)
     throw new AppError(
