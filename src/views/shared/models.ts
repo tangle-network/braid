@@ -439,6 +439,8 @@ export interface GraphNodeView {
   readonly elapsedMs?: number
   readonly startedAt?: string
   readonly costUsd?: number
+  /** Where a branch continues another: that branch's label and the turn it starts after. */
+  readonly forkedFrom?: { readonly branch: string; readonly turn?: string }
 }
 
 export interface DetailsView {

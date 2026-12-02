@@ -1,6 +1,7 @@
 import { type Component, Container, matchesKey, Spacer, Text } from '@earendil-works/pi-tui'
 import type { BraidViewModel, MessageView, TranscriptPartView } from '../shared/models.js'
 import { sanitizeDiff, sanitizeMarkdown, sanitizeTerminalText } from '../shared/sanitize.js'
+import { displayPathText } from '../shared/display-paths.js'
 import { toolCallLabel } from '../shared/tool-call-target.js'
 import { SafeMarkdown } from './safe-markdown.js'
 import type { BraidTheme } from './theme.js'
@@ -271,7 +272,7 @@ export class TranscriptView extends Container {
       container.addChild(new Text(this.#theme.muted(`${label}${part.status ?? 'unknown'}`), 1, 0))
     if (text) container.addChild(this.#markdown(text))
     if (part.error)
-      container.addChild(new Text(this.#theme.danger(sanitizeTerminalText(part.error)), 1, 0))
+      container.addChild(new Text(this.#theme.danger(this.#shownText(part.error)), 1, 0))
     return container
   }
 
@@ -306,7 +307,7 @@ export class TranscriptView extends Container {
     const word =
       status === 'failed' || status === 'cancelled' || status === 'unknown' ? ` · ${status}` : ''
     const expanded = part.collapsed === false || this.#expandedParts.has(part.id)
-    const detail = detailText(part)
+    const detail = displayPathText(detailText(part), this.#view?.workspace)
     const focus = this.#detailCursorId === part.id ? this.#theme.accent('◆ ') : ''
     container.addChild(
       new Text(`${focus}${color(`${symbol} ${sanitizeTerminalText(label)}${word}`)}`, 1, 0),
@@ -329,8 +330,13 @@ export class TranscriptView extends Container {
       }
     }
     if (part.error)
-      container.addChild(new Text(this.#theme.danger(sanitizeTerminalText(part.error)), 2, 0))
+      container.addChild(new Text(this.#theme.danger(this.#shownText(part.error)), 2, 0))
     return container
+  }
+
+  /** Tool output with workspace paths relative and the home directory as `~`. */
+  #shownText(value: string): string {
+    return displayPathText(sanitizeTerminalText(value), this.#view?.workspace)
   }
 
   #foldedCards(count: number): Text {
