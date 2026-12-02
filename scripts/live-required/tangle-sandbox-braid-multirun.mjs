@@ -554,7 +554,11 @@ const SLEEP_CANCEL_SETTLE_MS = 3_000
 
 function mentionsSleepCommand(part, holdSeconds) {
   const toolName =
-    typeof part?.toolName === 'string' ? part.toolName : typeof part?.name === 'string' ? part.name : ''
+    typeof part?.toolName === 'string'
+      ? part.toolName
+      : typeof part?.name === 'string'
+        ? part.name
+        : ''
   const input = part?.input ?? part?.arguments
   const blob = `${toolName} ${typeof input === 'string' ? input : JSON.stringify(input ?? null)}`
   const flat = blob.replace(/["\\\s,[\]{}:]+/gu, ' ')
@@ -574,7 +578,9 @@ export function sleepHoldOpen(frame, runId, holdSeconds) {
         (other) =>
           other?.kind === 'tool-result' &&
           other.callId === part.callId &&
-          (other.status === 'complete' || other.status === 'completed' || other.status === 'failed'),
+          (other.status === 'complete' ||
+            other.status === 'completed' ||
+            other.status === 'failed'),
       )
     })
   })
