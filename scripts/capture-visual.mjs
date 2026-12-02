@@ -213,7 +213,9 @@ async function spawnTerminal(
   }
   const readRecord = async (suffix = '', previousVersion) => {
     const path = `${recordPath}${suffix}`
-    const deadline = Date.now() + 5_000
+    // 15 s, like the interface handoff: a loaded gate host took longer than 5 s to answer
+    // SIGUSR2 with a fresh state frame (connection-fork-preview-120, 2026-12-02).
+    const deadline = Date.now() + 15_000
     while (true) {
       try {
         if (suffix === '.frame') {

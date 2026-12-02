@@ -343,7 +343,16 @@ function connectionForkPreviewDefinition(columns, normalized) {
       await terminal.waitForStable('connection selection draft')
       terminal.input('\r')
       await terminal.waitForStable('connection selection submitted')
-      const selected = await terminal.captureState()
+      // A settled screen can precede the durable write; read the state until it lands.
+      const deadline = Date.now() + 5_000
+      let selected = await terminal.captureState()
+      while (
+        selected.record.state?.runConfiguration?.connectionId !== 'connection-local-cli-bridge' &&
+        Date.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        selected = await terminal.captureState()
+      }
       if (selected.record.state?.runConfiguration?.connectionId !== 'connection-local-cli-bridge')
         throw new Error(
           `keyboard connection selection did not update the durable catalog: ${selected.point.screen}`,
