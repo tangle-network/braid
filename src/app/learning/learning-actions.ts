@@ -69,6 +69,14 @@ export interface LearningActions {
     readonly override?: boolean
   }): Promise<LearningVersion>
   rollback(input: { readonly operationId: string }): Promise<LearningVersion>
+  /**
+   * Append a void of a promotion. The served profile is not selected and
+   * no profile file is written.
+   */
+  voidVersion(input: {
+    readonly version: string
+    readonly reason: string
+  }): Promise<LearningVersion>
   /** The learner as a versioned profile: measured by what its picks do on held-out tasks. */
   readonly learner: {
     status(): LearnerStatus
@@ -157,6 +165,65 @@ function seatOf(replays: ReadonlyMap<string, TaskReplay>): { runner?: string; mo
     if (seat.runner !== undefined || seat.model !== undefined) return seat
   }
   return {}
+}
+
+/**
+ * Append a void of one promotion. Copies that row's profile and parent,
+ * so the served startup profile is left where it is.
+ */
+export function voidPromotedVersion(
+  store: LearningStore,
+  version: string,
+  reason: string,
+): LearningVersion {
+  const text = reason.trim()
+  if (text === '') throw new AppError('LEARNING_VOID_REASON', 'A void needs a reason')
+  const versions = store.versions()
+  const index = versions.findLastIndex(
+    (entry) => entry.action === 'promote' && entry.version === version,
+  )
+  const promoted = versions[index]
+  if (promoted === undefined)
+    throw new AppError('LEARNING_NOTHING_TO_VOID', `${version} is not a promoted learning version`)
+  const already = versions
+    .slice(index + 1)
+    .some((entry) => entry.action === 'void' && entry.version === version)
+  if (already) throw new AppError('LEARNING_ALREADY_VOID', `${version} is already void`)
+  const entry: LearningVersion = {
+    version: promoted.version,
+    action: 'void',
+    at: new Date().toISOString(),
+    profileDigest: promoted.profileDigest,
+    parentDigest: promoted.parentDigest,
+    profilePath: promoted.profilePath,
+    parentPath: promoted.parentPath,
+    candidateId: promoted.candidateId,
+    measurementId: promoted.measurementId,
+    override: false,
+    reason: text,
+    ...(promoted.learner === undefined ? {} : { learner: promoted.learner }),
+    ...(promoted.runner === undefined ? {} : { runner: promoted.runner }),
+    ...(promoted.model === undefined ? {} : { model: promoted.model }),
+  }
+  store.appendVersion(entry)
+  return entry
+}
+
+function rollbackVersion(store: LearningStore, current: LearningVersion): LearningVersion {
+  const restored = store.readProfile(current.parentPath)
+  return {
+    version: restored.version ?? 'unversioned',
+    action: 'rollback',
+    at: new Date().toISOString(),
+    profileDigest: profileDigest(restored),
+    parentDigest: current.profileDigest,
+    profilePath: current.parentPath,
+    parentPath: current.profilePath,
+    candidateId: null,
+    measurementId: null,
+    override: false,
+    reason: `rolled back ${current.version}`,
+  }
 }
 
 export function createLearningActions(
@@ -459,30 +526,20 @@ export function createLearningActions(
     },
 
     async rollback(input) {
-      const versions = store.versions()
-      const current = activeVersion(base(), versions)
+      const current = activeVersion(base(), store.versions())
       if (current === null || current.action !== 'promote')
         throw new AppError(
           'LEARNING_NOTHING_TO_ROLL_BACK',
           'The active profile is not a promoted learning version',
         )
       await select(input.operationId, current.parentPath, `before ${current.version}`)
-      const restored = store.readProfile(current.parentPath)
-      const entry: LearningVersion = {
-        version: restored.version ?? 'unversioned',
-        action: 'rollback',
-        at: new Date().toISOString(),
-        profileDigest: profileDigest(restored),
-        parentDigest: current.profileDigest,
-        profilePath: current.parentPath,
-        parentPath: current.profilePath,
-        candidateId: null,
-        measurementId: null,
-        override: false,
-        reason: `rolled back ${current.version}`,
-      }
+      const entry = rollbackVersion(store, current)
       store.appendVersion(entry)
       return entry
+    },
+
+    async voidVersion(input) {
+      return voidPromotedVersion(store, input.version, input.reason)
     },
 
     learner: {

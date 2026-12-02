@@ -16,8 +16,18 @@ import type {
 import type { BraidIntent, UiDispatchResult } from '../../views/shared/intents.js'
 import type { EntityBrowserDocument, EntityBrowserRow } from '../../views/tui/entity-browser.js'
 
-const USAGE =
-  '/learn [status | task [--family name] [--timeout seconds] -- <check...> | propose [--since days] | measure [--kind kind]... | promote [candidate] [--override] | rollback | learner [status | measure | promote [variant] [--override] | rollback]]'
+const USAGE = [
+  '/learn [status | task [--family name] [--timeout seconds] -- <check...>',
+  '| propose [--since days] | measure [--kind kind]...',
+  '| promote [candidate] [--override] | void <version> -- <reason>',
+  '| rollback | learner [status | measure | promote [variant] [--override] | rollback]]',
+].join(' ')
+
+function versionKind(action: 'promote' | 'rollback' | 'void'): string {
+  if (action === 'promote') return 'promoted'
+  if (action === 'void') return 'void'
+  return 'rolled back to'
+}
 
 export interface LearningDispatchContext {
   readonly app: BraidApplication
@@ -223,7 +233,7 @@ export function learningDocument(status: LearningStatus, notice?: string): Entit
   for (const version of [...status.versions].reverse()) {
     rows.push({
       id: `${version.action}-${version.at}`,
-      kind: version.action === 'promote' ? 'promoted' : 'rolled back to',
+      kind: versionKind(version.action),
       title: version.version,
       status: version.override ? 'override' : 'measured',
       meta: version.at.slice(0, 19).replace('T', ' '),
@@ -350,6 +360,18 @@ export async function dispatchLearningCommand(
     if (args.length > 0) throw new AppError('INVALID_PARAMS', USAGE)
     const version = await actions.rollback({ operationId: intent.operationId ?? '' })
     notice = `Rolled back: ${version.reason}`
+  } else if (action === 'void') {
+    const separator = args.indexOf('--')
+    const versionName = args[0]
+    const reason = args
+      .slice(separator + 1)
+      .join(' ')
+      .trim()
+    const extra = args.slice(1, separator)
+    if (separator < 1 || versionName === undefined || extra.length > 0 || reason === '')
+      throw new AppError('INVALID_PARAMS', `A void needs a version and a reason. ${USAGE}`)
+    const version = await actions.voidVersion({ version: versionName, reason })
+    notice = `Void ${version.version}. The served profile stays.`
   } else if (action === 'learner') {
     notice = await learnerCommand(actions, args, context)
   } else {
@@ -481,6 +503,14 @@ export async function dispatchLearningHeadlessCommand(
       const version = await actions.rollback({ operationId: intent.operationId ?? '' })
       return { kind: 'accepted', revision: revision(), data: version }
     }
+    case 'void': {
+      const versionName = optionalString(params, 'version')
+      const reason = optionalString(params, 'reason')
+      if (versionName === undefined || reason === undefined)
+        throw new AppError('INVALID_PARAMS', 'learn void needs version and reason')
+      const version = await actions.voidVersion({ version: versionName, reason })
+      return { kind: 'accepted', revision: revision(), data: version }
+    }
     case 'learner':
       return {
         kind: 'accepted',
@@ -490,7 +520,7 @@ export async function dispatchLearningHeadlessCommand(
     default:
       throw new AppError(
         'INVALID_PARAMS',
-        'learn action must be status, task, propose, measure, promote, rollback or learner',
+        'learn action must be status, task, propose, measure, promote, void, rollback or learner',
       )
   }
 }
