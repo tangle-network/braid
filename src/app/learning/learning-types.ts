@@ -177,7 +177,7 @@ export interface LearningMeasurement {
 
 export interface LearningVersion {
   readonly version: string
-  readonly action: 'promote' | 'rollback'
+  readonly action: 'promote' | 'rollback' | 'void'
   readonly at: string
   readonly profileDigest: string
   readonly parentDigest: string

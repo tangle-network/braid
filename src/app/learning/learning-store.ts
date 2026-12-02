@@ -26,7 +26,7 @@ const MAX_RECORD_BYTES = 64 * 1024 * 1024
  * | `proposal.json` | the latest proposal |
  * | `measurements/<id>.json` | one measurement round |
  * | `searches/<id>/ledger.jsonl` | the round's search ledger, read by the procedure registry |
- * | `versions.jsonl` | promotions and rollbacks, oldest first |
+ * | `versions.jsonl` | promotions, voids and rollbacks, oldest first |
  * | `profiles/<version>.json` | each promoted or restored profile |
  * | `replays/` | replay directories while a measurement runs |
  * | `learner/` | the learner's own store: its rounds, versions and profiles, in the same layout |
