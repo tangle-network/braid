@@ -71,7 +71,8 @@ export async function ensureFonts() {
       return (await exists(path)) && sha256(await readFile(path)) === expected
     }),
   )
-  if (present.every(Boolean)) return { family: FONT_FAMILY_GEIST, fontDir: FONT_DIR, font: 'Geist Mono' }
+  if (present.every(Boolean))
+    return { family: FONT_FAMILY_GEIST, fontDir: FONT_DIR, font: 'Geist Mono' }
   try {
     const response = await fetch(GEIST_RELEASE.url, { signal: AbortSignal.timeout(60_000) })
     assert.ok(response.ok, `font download returned HTTP ${response.status}`)
@@ -94,7 +95,9 @@ export async function ensureFonts() {
       assert.equal(sha256(await readFile(join(FONT_DIR, name))), expected, `${name} changed`)
     return { family: FONT_FAMILY_GEIST, fontDir: FONT_DIR, font: 'Geist Mono' }
   } catch (error) {
-    process.stderr.write(`Geist Mono unavailable (${error.message}); rendering with DejaVu Sans Mono\n`)
+    process.stderr.write(
+      `Geist Mono unavailable (${error.message}); rendering with DejaVu Sans Mono\n`,
+    )
     return { family: FONT_FAMILY_FALLBACK, fontDir: undefined, font: 'DejaVu Sans Mono' }
   }
 }
@@ -131,7 +134,7 @@ async function roundedMask(width, height, radius, path) {
 }
 
 /** Renders one retimed cast pair into dark and light window masters. */
-async function renderWindow(cast, strip, work, palette, fonts) {
+async function renderWindow(cast, strip, duration, work, palette, fonts) {
   await mkdir(work, { recursive: true })
   const termGif = join(work, 'term.gif')
   const stripGif = join(work, 'strip.gif')
@@ -186,6 +189,9 @@ async function renderWindow(cast, strip, work, palette, fonts) {
     '1',
     frames.light,
   ])
+  // agg writes no frame for an event that changes nothing on screen, so each GIF ends
+  // at its last visible change. Hold the last frame until the retimed cast ends.
+  const hold = `tpad=stop_mode=clone:stop=-1,trim=duration=${duration}`
   const masters = {}
   for (const variant of ['dark', 'light']) {
     masters[variant] = join(work, `master-${variant}.mov`)
@@ -199,7 +205,7 @@ async function renderWindow(cast, strip, work, palette, fonts) {
       '-i',
       mask,
       '-filter_complex',
-      `[1:v]fps=30,crop=iw:min(ih\\,${BAR}),pad=${ww}:${BAR}:${PAD}:(${BAR}-ih)/2:color=0x${palette.card},format=rgba[s];[2:v]fps=30,pad=${ww}:${wh - BAR}:${PAD}:${PAD}:color=0x${palette.canvas},format=rgba[t];[s][t]vstack=inputs=2[w];[3:v]format=gray[m];[w][m]alphamerge[wr];[0:v]loop=loop=-1:size=1:start=0,format=rgba[f];[f][wr]overlay=${MARGIN}:${MARGIN}:shortest=1:format=auto,format=rgba`,
+      `[1:v]fps=30,${hold},crop=iw:min(ih\\,${BAR}),pad=${ww}:${BAR}:${PAD}:(${BAR}-ih)/2:color=0x${palette.card},format=rgba[s];[2:v]fps=30,${hold},pad=${ww}:${wh - BAR}:${PAD}:${PAD}:color=0x${palette.canvas},format=rgba[t];[s][t]vstack=inputs=2[w];[3:v]format=gray[m];[w][m]alphamerge[wr];[0:v]loop=loop=-1:size=1:start=0,format=rgba[f];[f][wr]overlay=${MARGIN}:${MARGIN}:shortest=1:format=auto,format=rgba`,
       '-c:v',
       'png',
       '-pix_fmt',
@@ -236,7 +242,8 @@ export async function compose(heroDirectory, { assets }) {
   const root = resolve(heroDirectory)
   const timeline = JSON.parse(await readFile(join(root, 'timeline.json'), 'utf8'))
   const guard = JSON.parse(await readFile(join(root, 'guard.json'), 'utf8'))
-  if (guard.status === 'failed') throw new Error('The frame guard failed; compose refuses to render')
+  if (guard.status === 'failed')
+    throw new Error('The frame guard failed; compose refuses to render')
   const palette = await loadBrandPalette()
   const fonts = await ensureFonts()
   await mkdir(assets, { recursive: true })
@@ -248,7 +255,14 @@ export async function compose(heroDirectory, { assets }) {
   }
   try {
     for (const [name, entry] of Object.entries(timeline)) {
-      const rendered = await renderWindow(entry.cast, entry.strip, join(work, name), palette, fonts)
+      const rendered = await renderWindow(
+        entry.cast,
+        entry.strip,
+        entry.duration,
+        join(work, name),
+        palette,
+        fonts,
+      )
       const stem = name === 'hero' ? 'braid-hero' : `braid-${name}`
       for (const variant of ['dark', 'light']) {
         const path = join(assets, `${stem}-${variant}.png`)
@@ -351,16 +365,19 @@ export async function compose(heroDirectory, { assets }) {
     budgetProblems,
   }
   await writeFile(join(root, 'compose.json'), `${JSON.stringify(report, null, 2)}\n`)
-  if (budgetProblems.length > 0)
-    throw new Error(`Media over budget:\n${budgetProblems.join('\n')}`)
+  if (budgetProblems.length > 0) throw new Error(`Media over budget:\n${budgetProblems.join('\n')}`)
   return report
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2)
-  const heroDirectory = args.find((arg, index) => !arg.startsWith('--') && args[index - 1] !== '--assets')
+  const heroDirectory = args.find(
+    (arg, index) => !arg.startsWith('--') && args[index - 1] !== '--assets',
+  )
   if (heroDirectory === undefined) throw new Error('usage: compose.mjs <hero dir> [--assets <dir>]')
   const assetsIndex = args.indexOf('--assets')
-  const assets = resolve(assetsIndex < 0 ? join(repository, 'docs', 'assets') : args[assetsIndex + 1])
+  const assets = resolve(
+    assetsIndex < 0 ? join(repository, 'docs', 'assets') : args[assetsIndex + 1],
+  )
   process.stdout.write(`${JSON.stringify(await compose(heroDirectory, { assets }), null, 2)}\n`)
 }

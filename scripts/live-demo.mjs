@@ -718,7 +718,9 @@ async function heroScene(argv) {
     columns: Number(process.env.BRAID_LIVE_DEMO_COLUMNS ?? 90),
     rows: Number(process.env.BRAID_LIVE_DEMO_ROWS ?? 24),
   })
-  process.stdout.write(`${JSON.stringify({ status: result.status, warnings: result.warnings }, null, 2)}\n`)
+  process.stdout.write(
+    `${JSON.stringify({ status: result.status, warnings: result.warnings }, null, 2)}\n`,
+  )
 }
 
 if (process.argv.includes('--scene')) await heroScene(process.argv.slice(2))

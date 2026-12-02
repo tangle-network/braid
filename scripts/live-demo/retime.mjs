@@ -254,8 +254,7 @@ function summarize(failures) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2)
   const rawCastPath = args.find((arg) => !arg.startsWith('--'))
-  if (rawCastPath === undefined)
-    throw new Error('usage: retime.mjs <raw.cast> [--report-only]')
+  if (rawCastPath === undefined) throw new Error('usage: retime.mjs <raw.cast> [--report-only]')
   const { outputs, report } = await retime(rawCastPath, {
     reportOnly: args.includes('--report-only'),
   })

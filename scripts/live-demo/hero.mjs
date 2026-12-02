@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 import { configureWithPublicTui } from '../live-core/setup-tui.mjs'
-import { jsonRequest, pollJsonRequest } from './http.mjs'
+import { jsonRequest } from './http.mjs'
 import {
   copyWorkspace,
   createHeroWorkspace,
@@ -33,7 +33,8 @@ const run = promisify(execFile)
 const TYPE_DELAY_MS = 40
 const TURN_LIMIT_MS = 240_000
 const HERO_TOOL_CALL_LIMIT = 6
-const UNTESTED = /\buntested\b|\bnot (?:yet )?(?:tested|covered)\b|\bno tests?\b|\bnothing tests\b/iu
+const UNTESTED =
+  /\buntested\b|\bnot (?:yet )?(?:tested|covered)\b|\bno tests?\b|\bnothing tests\b/iu
 export const CLIP_NAMES = Object.freeze(['switch', 'fork'])
 const SWITCH_TARGETS = Object.freeze({
   'claude-code': Object.freeze({ runner: 'claude-code', model: 'sonnet' }),
@@ -118,7 +119,7 @@ export async function recordHero(options) {
     try {
       await waitForProfile(warmup, profile)
       await submit(warmup, 'Reply with OK.', 0)
-      await waitForTurn(warmup, endpoint, { warnings, expect })
+      await waitForTurn(warmup)
       warmupReview = await warmUpReview(warmup, 'Did the reply say OK?')
       await warmup.closeNormally()
     } finally {
@@ -137,10 +138,7 @@ export async function recordHero(options) {
     await pause(1_000)
 
     // Shots 2-5: the coding turn.
-    const coding = await recordTurn(terminal, endpoint, HERO_PROMPT, 'agent', {
-      warnings,
-      expect,
-    })
+    const coding = await recordTurn(terminal, HERO_PROMPT, 'agent')
     const codingRun = coding.record.state?.runs?.at(-1)
     const toolCalls = toolPartsFor(coding.record, codingRun?.id)
     expect(
@@ -193,20 +191,18 @@ export async function recordHero(options) {
       expect(sent.includes('Sent to this conversation'), 'The review does not say it was sent')
     }
     terminal.mark('hero:end')
-    terminal.input('\u001b')
-    await pause(300)
+    // Back to the conversation before any clip types: keys typed into an open browser
+    // are browser commands ('x' cancels).
+    for (let layer = 0; layer < 3; layer += 1) {
+      terminal.input('\u001b')
+      await pause(300)
+    }
+    await terminal.waitForStable('conversation after the review')
 
     const clipResults = {}
     for (const clip of clips) {
       terminal.mark(`clip:start:${clip}`)
-      clipResults[clip] = await CLIPS[clip](terminal, {
-        endpoint,
-        hero,
-        warnings,
-        expect,
-        routeModule,
-        switchTo,
-      })
+      clipResults[clip] = await CLIPS[clip](terminal, { hero, expect, switchTo })
       terminal.mark(`clip:end:${clip}`)
     }
 
@@ -354,19 +350,19 @@ function refuseInteraction(record) {
     )
 }
 
-async function recordTurn(terminal, endpoint, prompt, cut, context) {
+async function recordTurn(terminal, prompt, cut) {
   const before = await terminal.captureState(30_000, { stable: false })
   const knownRuns = new Set((before.state?.runs ?? []).map((candidate) => candidate.id))
   await submit(terminal, prompt)
   await pause(800)
   terminal.mark(`cut:start:${cut}`)
-  const turn = await waitForTurn(terminal, endpoint, context, knownRuns)
+  const turn = await waitForTurn(terminal, knownRuns)
   terminal.mark(`cut:end:${cut}`)
   return turn
 }
 
 /** Waits for the newest run to reach a terminal state, reading Braid's state frame. */
-async function waitForTurn(terminal, endpoint, context, knownRuns = new Set()) {
+async function waitForTurn(terminal, knownRuns = new Set()) {
   const started = Date.now()
   let record
   while (Date.now() - started < TURN_LIMIT_MS) {
@@ -505,7 +501,12 @@ async function verifyWorkspace(workspace, testSha256, expectedTests) {
 async function npmTest(workspace) {
   let stdout = ''
   try {
-    stdout = (await run('npm', ['test', '--silent', '--', '--test-reporter=tap'], { cwd: workspace, timeout: 60_000 })).stdout
+    stdout = (
+      await run('npm', ['test', '--silent', '--', '--test-reporter=tap'], {
+        cwd: workspace,
+        timeout: 60_000,
+      })
+    ).stdout
   } catch (error) {
     stdout = `${error.stdout ?? ''}`
   }
@@ -527,7 +528,7 @@ async function slugifySample(workspace, input) {
 }
 
 const CLIPS = {
-  async switch(terminal, { endpoint, hero, expect, warnings, switchTo }) {
+  async switch(terminal, { hero, expect, switchTo }) {
     await pause(800)
     await submit(terminal, `/runner ${switchTo.runner}`)
     await pause(400)
@@ -541,14 +542,24 @@ const CLIPS = {
     // A hand-off preview asks before Braid copies the conversation to a new agent.
     await pause(1_500)
     const afterSubmit = await terminal.captureState(30_000, { stable: false })
-    const started = (afterSubmit.state?.runs ?? []).some((candidate) => !knownRuns.has(candidate.id))
+    const started = (afterSubmit.state?.runs ?? []).some(
+      (candidate) => !knownRuns.has(candidate.id),
+    )
     if (!started) {
       await pause(1_200)
       terminal.input('\r')
     }
     await pause(800)
+    if (!(await runStarted(terminal, knownRuns))) {
+      expect(false, `The switched turn did not start; Braid shows:\n${terminal.screen()}`)
+      for (let layer = 0; layer < 3; layer += 1) {
+        terminal.input('\u001b')
+        await pause(300)
+      }
+      return { started: false }
+    }
     terminal.mark('cut:start:switch-agent')
-    const turn = await waitForTurn(terminal, endpoint, { warnings, expect }, knownRuns)
+    const turn = await waitForTurn(terminal, knownRuns)
     terminal.mark('cut:end:switch-agent')
     const proof = await switchProof(hero.workspace)
     await pause(2_000)
@@ -575,6 +586,17 @@ const CLIPS = {
     await pause(300)
     return { branched: after !== undefined }
   },
+}
+
+async function runStarted(terminal, knownRuns, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const record = await terminal.captureState(30_000, { stable: false })
+    refuseInteraction(record)
+    if ((record.state?.runs ?? []).some((candidate) => !knownRuns.has(candidate.id))) return true
+    await pause(500)
+  }
+  return false
 }
 
 async function waitForSelection(terminal, runner, model, timeoutMs = 30_000) {
@@ -616,9 +638,7 @@ function markerDurations(events) {
   const span = (name) => {
     const start = at(`cut:start:${name}`)
     const end = at(`cut:end:${name}`)
-    return start === undefined || end === undefined
-      ? null
-      : Number((end - start).toFixed(3))
+    return start === undefined || end === undefined ? null : Number((end - start).toFixed(3))
   }
   return {
     agentSeconds: span('agent'),
@@ -630,7 +650,9 @@ function markerDurations(events) {
 /** asciicast v2 with real, unshifted timestamps and the 'o', 'i' and 'm' events. */
 function rawCast(terminal) {
   const header = { version: 2, width: terminal.columns, height: terminal.rows }
-  return [JSON.stringify(header), ...terminal.events.map((event) => JSON.stringify(event)), ''].join(
-    '\n',
-  )
+  return [
+    JSON.stringify(header),
+    ...terminal.events.map((event) => JSON.stringify(event)),
+    '',
+  ].join('\n')
 }
