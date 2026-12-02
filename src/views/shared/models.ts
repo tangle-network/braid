@@ -408,7 +408,7 @@ export interface AnalysisReviewView {
 export interface AnalysisReviewFindingView {
   readonly id: string
   readonly title: string
-  readonly supported: boolean
+  readonly quoted: boolean
   /** Set only when it is not "info". */
   readonly severity?: string
   /** What the first citation points to, such as "Edit src/slugify.js", or its quote. */
@@ -455,7 +455,7 @@ export interface EntityDetailView {
   readonly lines: readonly string[]
   readonly runtimeReadOnly?: true
   readonly analysisFindingCount?: number
-  readonly analysisSupportedFindingCount?: number
+  readonly analysisQuotedFindingCount?: number
   readonly analysisCitationSupport?: 'passed' | 'failed' | 'unavailable'
   readonly analysisExecution?: AnalysisExecutionView
 }
@@ -546,7 +546,7 @@ export interface AnalysisView {
   }[]
   readonly citationSupport: {
     readonly status: 'passed' | 'failed' | 'unavailable'
-    readonly supportedFindings: number
+    readonly quotedFindings: number
   }
   readonly execution?: AnalysisExecutionView
   readonly footer: readonly { readonly label: string; readonly value: string }[]

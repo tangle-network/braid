@@ -18,7 +18,7 @@ import { createHmac } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RandomizedCanaryRule } from '@tangle-network/agent-eval/experiment'
-import { canonicalJson } from '../../domain/canonical.js'
+import { hashCanonical } from '@tangle-network/agent-eval/ledger-core'
 import { AppError } from '../errors.js'
 import {
   type AssignmentEntry,
@@ -175,9 +175,9 @@ export async function sealCanary(
   const sealed = sealRandomizedCanaryRule({
     ...input.analysis,
     experimentId: input.experimentId,
-    eligibilityRuleDigest: canaryDigest(canonicalJson({ eligibility, randomizer })),
-    controlProfileDigest: canaryDigest(canonicalJson({ packs: {} })),
-    candidateProfileDigest: canaryDigest(canonicalJson({ packs })),
+    eligibilityRuleDigest: hashCanonical({ eligibility, randomizer }),
+    controlProfileDigest: hashCanonical({ packs: {} }),
+    candidateProfileDigest: hashCanonical({ packs }),
     servedCodeRevisionDigest: `git:${input.served.braidCommit}`,
     outcomeCheckerDigest: input.outcome.checkerDigest,
     assignmentUnit: 'task',

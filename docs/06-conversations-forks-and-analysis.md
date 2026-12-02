@@ -363,7 +363,7 @@ Restart replay restores the last committed analyst state before terminal reconci
 
 The result stores analyst identity, source digest, question or recipe, findings, exact citations, uncertainty, deterministic checks, errors, usage, cost, latency, and package versions.
 
-A finding without a valid citation is labeled unsupported and cannot be promoted as a cited finding.
+A finding without a valid citation is labeled not quoted and cannot be promoted as a cited finding.
 
 Citation validation proves that each reference resolves inside the frozen event or span range and that quoted snippets obey redaction policy.
 
@@ -381,7 +381,7 @@ The destination agent sees that the content is an external analysis rather than 
 
 Promotion is a user action and never follows automatically from analyst completion.
 
-The activity browser lets the user repeat `p` to promote supported cited findings one at a time.
+The activity browser lets the user repeat `p` to promote quoted findings one at a time.
 
 ## Named analyses
 

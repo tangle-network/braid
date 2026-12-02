@@ -14,7 +14,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TraceContractSpec } from '@tangle-network/agent-eval'
-import { canonicalJson } from '../../domain/canonical.js'
+import { hashCanonical } from '@tangle-network/agent-eval/ledger-core'
 import { AppError } from '../errors.js'
 import {
   type HarnessSessionPaths,
@@ -150,7 +150,7 @@ export async function learnPacks(options: LearnPacksOptions): Promise<LearnedPac
     since,
     until,
     contract: options.contract.name,
-    contractDigest: canaryDigest(canonicalJson(options.contract)),
+    contractDigest: hashCanonical(options.contract),
     sessionsRead: window.length,
     skills: manifest,
     learned,

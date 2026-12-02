@@ -51,6 +51,7 @@ try {
       'scripts/release/publish-gate.test.mjs',
       'scripts/release/registry-collision.test.mjs',
       'scripts/release/release-collector.test.mjs',
+      'scripts/release/workflow-run-binding.test.mjs',
     ])
   }
   if (!args.includes('--list')) run(process.execPath, ['scripts/test-release-evidence.mjs'])

@@ -1,6 +1,6 @@
+import { hashCanonical } from '@tangle-network/agent-eval/ledger-core'
 import type { AgentProfile } from '@tangle-network/agent-interface'
 import { AppError } from '../errors.js'
-import { sha256Hex } from './learning-profile.js'
 import type { LearnerSettings, LearningCandidateKind } from './learning-types.js'
 
 /**
@@ -121,11 +121,11 @@ export function learnerSettings(profile: AgentProfile): LearnerSettings {
 
 /**
  * The procedure revision every ledger names: what the learner does, not what
- * it is called. The settings are read back in their fixed order first, so the
- * digest does not depend on how they were built or stored.
+ * it is called. The settings are read back through the canonical encoder, so
+ * the digest does not depend on key order.
  */
 export function learnerDigest(settings: LearnerSettings): `sha256:${string}` {
-  return `sha256:${sha256Hex(JSON.stringify(learnerSettings(learnerProfile(settings))))}`
+  return hashCanonical(learnerSettings(learnerProfile(settings)))
 }
 
 export interface LearnerVariant {

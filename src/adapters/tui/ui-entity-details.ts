@@ -100,7 +100,7 @@ function analysisDetail(record: AnalysisRecord | undefined): EntityDetailView | 
     status: record.status,
     lines: bounded(visible.slice(1)),
     analysisFindingCount: analysis.findings.length,
-    analysisSupportedFindingCount: analysis.citationSupport.supportedFindings,
+    analysisQuotedFindingCount: analysis.citationSupport.quotedFindings,
     analysisCitationSupport: analysis.citationSupport.status,
     ...(analysis.execution === undefined ? {} : { analysisExecution: analysis.execution }),
   }

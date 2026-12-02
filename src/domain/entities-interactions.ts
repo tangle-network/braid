@@ -135,7 +135,8 @@ export interface AnalysisFinding {
   readonly severity?: 'info' | 'low' | 'medium' | 'high' | 'critical'
   readonly confidence?: number
   readonly citations: readonly AnalysisCitation[]
-  readonly supported: boolean
+  /** The finding quotes the frozen source. This is not a judgment that the claim is true. */
+  readonly quoted: boolean
   readonly supportError?: string
 }
 

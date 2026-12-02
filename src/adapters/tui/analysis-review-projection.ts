@@ -49,7 +49,7 @@ export function analysisReviewFor(
       return {
         id: finding.id,
         title: sanitizeTerminalText(finding.text),
-        supported: finding.supported && finding.citations.length > 0,
+        quoted: finding.quoted && finding.citations.length > 0,
         ...(finding.severity === undefined || finding.severity === 'info'
           ? {}
           : { severity: finding.severity }),

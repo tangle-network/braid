@@ -139,13 +139,15 @@ async function spawnTerminal(
       resolve(event)
     }),
   )
+  // A loaded gate host can take several seconds to draw the prompt or exit, like the state
+  // frame read; a wedged process still fails here.
   const waitForExit = async (label) => {
     let timeout
     try {
       return await Promise.race([
         exitPromise,
         new Promise((_, reject) => {
-          timeout = setTimeout(() => reject(new Error(`${name} did not exit ${label}`)), 5_000)
+          timeout = setTimeout(() => reject(new Error(`${name} did not exit ${label}`)), 15_000)
         }),
       ])
     } finally {
@@ -196,7 +198,7 @@ async function spawnTerminal(
       await waitFor(
         () => output.toLowerCase().includes('ctrl+c again to quit'),
         `${name} safe exit prompt`,
-        2_000,
+        5_000,
       )
     } catch {
       await closeWithSignal()

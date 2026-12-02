@@ -241,7 +241,7 @@ function result(responses: readonly BraidResponse[]) {
     status: string
     analysis: {
       id: string
-      findings: { supported: boolean; citations: { span?: unknown; quote?: string }[] }[]
+      findings: { quoted: boolean; citations: { span?: unknown; quote?: string }[] }[]
     }
     source: { digest: string; runId?: string; runtimeRun?: unknown; complete: boolean }
   }
@@ -290,7 +290,7 @@ test('a Runtime durable run is analyzed, cited and replayed without a Braid run'
     assert.equal(first.source.complete, true)
     assert.equal(opened.runs, 0)
     const [finding] = first.analysis.findings
-    assert.equal(finding?.supported, true)
+    assert.equal(finding?.quoted, true)
     assert.deepEqual(finding?.citations[0]?.span, { traceId: `${runId}:s0`, spanId: 'edit-1' })
     assert.equal(analyst.requests.length, 1)
     const details = await step({

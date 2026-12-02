@@ -1,4 +1,6 @@
 name: Release
+# verify-workflow-run.mjs binds a run to its commit through this name.
+run-name: Release ${{ inputs.commit }}${{ inputs.publish && ' publish' || '' }}
 
 on:
   workflow_dispatch:
@@ -37,13 +39,12 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.commit }}
 
+      # Any commit main contains can be released; the workflow code itself runs from main.
       - name: Confirm an exact main commit
         env:
-          DISPATCH_COMMIT: ${{ github.sha }}
           REQUESTED_COMMIT: ${{ inputs.commit }}
         run: |
           test "$(git rev-parse HEAD)" = "$REQUESTED_COMMIT"
-          test "$REQUESTED_COMMIT" = "$DISPATCH_COMMIT"
           test "$(printf '%s' "$REQUESTED_COMMIT" | wc -c)" = 40
           git fetch origin main
           git merge-base --is-ancestor "$REQUESTED_COMMIT" origin/main
@@ -210,6 +211,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The run binding checks that the evidence run's head is on main and contains the commit.
+          fetch-depth: 0
           ref: ${{ inputs.commit }}
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -232,6 +235,7 @@ jobs:
           BRAID_RELEASE_EXPECT_WORKFLOW: .github/workflows/release-live-evidence.yml
           BRAID_RELEASE_EXPECT_COMMIT: ${{ inputs.commit }}
           BRAID_RELEASE_EXPECT_BRANCH: main
+          BRAID_RELEASE_CHECKOUT: ${{ github.workspace }}
         run: node scripts/release/verify-workflow-run.mjs
 
       - name: Download checked live evidence

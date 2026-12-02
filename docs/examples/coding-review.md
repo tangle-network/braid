@@ -30,7 +30,7 @@ It is not a fixture, and it is not a capture from the final public npm archive.
 | Installed candidate archive SHA-256 | `2d7d56e7becbf932b6f5bef17a07f8b29ea2874b4a0f2e8b405e9d271ec19479` |
 | Screenshot SHA-256 | `0088e9fecbd4c770e7f349b111082f1e04376fcd24f363e7a575b2b9ca8773a8` |
 | Workspace checks | 8 passed, 0 failed |
-| Analysis | 3 findings with supported citations; 6 model calls |
+| Analysis | 3 findings with quotes; 6 model calls |
 | Analysis duration | 365.748 seconds |
 | Analysis cost | Actual cost unknown; estimated model cost $0.0816942 |
 
