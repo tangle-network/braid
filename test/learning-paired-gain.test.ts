@@ -1,8 +1,7 @@
 /**
- * The promotion gate shows the paired held-out gain beside the skill eval:
- * exact McNemar p and the Wald interval of the pass-rate difference. A
- * candidate the judges keep, and whose families do not fall, is still refused
- * when that interval's lower bound is at or below 0.
+ * The promotion gate decides with agent-eval's decidePairedPromotion.
+ * An addition must clear 0. A compression must clear the non-inferiority
+ * margin. A measure below the decision's minimum pairs names that n.
  *
  * These cases run Braid's measure. Only the replays are scripted.
  */
@@ -16,14 +15,14 @@ import type { LearningCandidate, LearningTask } from '../src/app/learning/learni
 const BASE = 'sha256:base'
 const CANDIDATE = 'sha256:candidate'
 
-function task(id: string): LearningTask {
+function task(id: string, family = 'held-out'): LearningTask {
   return {
     id,
     runId: `run-${id}`,
     recordedAt: '2026-12-01T00:00:00.000Z',
     prompt: `Invented task ${id}`,
     check: { argv: ['true'], timeoutMs: 1_000 },
-    family: 'held-out',
+    family,
     workspace: { kind: 'empty' },
   }
 }
@@ -95,8 +94,8 @@ test('a kept candidate whose paired-gain interval includes 0 is refused', async 
   // The skill eval calls one gained task of twenty inconclusive. The gate refuses on its own interval.
   assert.equal(result.decision, 'inconclusive', result.reason)
   assert.equal(result.gate.promotable, false, result.gate.reason)
-  assert.match(result.gate.reason, /McNemar p=1\.000/u)
-  assert.match(result.gate.reason, /interval \[-0\.046, \+0\.146\]/u)
+  assert.match(result.gate.reason, /McNemar veto p=1\.000/u)
+  assert.match(result.gate.reason, /interval \[-0\.119, \+0\.236\]/u)
   assert.equal(selected, null)
 })
 
@@ -110,7 +109,104 @@ test('learn.1 shape stays promotable and the gate names the interval above 0', a
   const { result, selected } = await measure(39, base, candidate)
   assert.equal(result.decision, 'keep', result.reason)
   assert.equal(result.gate.promotable, true, result.gate.reason)
-  assert.match(result.gate.reason, /McNemar p=0\.021/u)
-  assert.match(result.gate.reason, /interval \[\+0\.060, \+0\.350\]/u)
+  assert.match(result.gate.reason, /interval \[\+0\.056, \+0\.365\]/u)
   assert.equal(selected, 'instruction-block-invented')
+})
+
+test('learn.2 compression is refused: 1 gained and 2 lost of 6', async () => {
+  // Six families of one task, the shape that promoted the removal of AGENTS.md:36.
+  // Base passes four. The removal passes three: two of those losses and one gain.
+  const tasks = Array.from({ length: 6 }, (_, index) => task(`t-${index}`, `family-${index}`))
+  const profile: AgentProfile = { name: 'invented-profile' }
+  const removal: LearningCandidate = {
+    id: 'removal-invented',
+    kind: 'removal',
+    name: 'AGENTS.md:36',
+    summary: 'An invented removal',
+    evidence: [],
+    unitText: 'The invented block the removal takes out.',
+    unitDigest: 'sha256:unit',
+    profile: { name: 'invented-profile', description: 'without the block' },
+    profileDigest: CANDIDATE,
+    loadedTokens: 80,
+    changes: null,
+  }
+  const output = await measureCandidates({
+    host: undefined as never,
+    base: profile,
+    baseDigest: BASE,
+    baseLoadedTokens: 100,
+    candidates: [removal],
+    tasks,
+    replayRoot: '/nonexistent',
+    timeoutMs: 1_000,
+    seed: 1,
+    concurrency: 1,
+    replayer: scripted({
+      [BASE]: new Set(['t-0', 't-1', 't-2', 't-3']),
+      [CANDIDATE]: new Set(['t-0', 't-1', 't-5']),
+    }),
+  })
+  const [result] = output.results
+  assert(result !== undefined)
+  assert.equal(result.gate.promotable, false, result.gate.reason)
+  assert.match(result.gate.reason, /family check not applicable/u)
+  assert.match(result.gate.reason, /margin -0\.314/u)
+  assert.match(result.gate.reason, /interval \[-0\.630, \+0\.398\]/u)
+  assert.doesNotMatch(result.gate.reason, /no family falls/u)
+  assert.equal(output.selected, null)
+})
+
+test('learn.1 compression shape stays promotable above the margin', async () => {
+  // 39 paired tasks in one family: 21 both pass, 8 both fail, 9 only the removal, 1 only the base.
+  const both = Array.from({ length: 21 }, (_, index) => `t-${index}`)
+  const lost = ['t-21']
+  const gained = Array.from({ length: 9 }, (_, index) => `t-${30 + index}`)
+  const tasks = Array.from({ length: 39 }, (_, index) => task(`t-${index}`))
+  const profile: AgentProfile = { name: 'invented-profile' }
+  const removal: LearningCandidate = {
+    id: 'removal-invented',
+    kind: 'removal',
+    name: 'AGENTS.md:36',
+    summary: 'An invented removal',
+    evidence: [],
+    unitText: 'The invented block the removal takes out.',
+    unitDigest: 'sha256:unit',
+    profile: { name: 'invented-profile', description: 'without the block' },
+    profileDigest: CANDIDATE,
+    loadedTokens: 80,
+    changes: null,
+  }
+  const output = await measureCandidates({
+    host: undefined as never,
+    base: profile,
+    baseDigest: BASE,
+    baseLoadedTokens: 100,
+    candidates: [removal],
+    tasks,
+    replayRoot: '/nonexistent',
+    timeoutMs: 1_000,
+    seed: 1,
+    concurrency: 1,
+    replayer: scripted({
+      [BASE]: new Set([...both, ...lost]),
+      [CANDIDATE]: new Set([...both, ...gained]),
+    }),
+  })
+  const [result] = output.results
+  assert(result !== undefined)
+  assert.equal(result.gate.promotable, true, result.gate.reason)
+  assert.match(result.gate.reason, /no family falls/u)
+  assert.match(result.gate.reason, /interval \[\+0\.056, \+0\.365\]/u)
+  assert.equal(output.selected, 'removal-invented')
+})
+
+test('a measure below the paired minimum names the n it needs', async () => {
+  // Five pairs, three of them passes on both arms. The baseline is not saturated,
+  // so both arms replay, and five is still below the decision's minimum.
+  const base = ['t-0', 't-1', 't-2']
+  const { result, selected } = await measure(5, base, base)
+  assert.equal(result.gate.promotable, false, result.gate.reason)
+  assert.match(result.gate.reason, /5 paired tasks is below 6 required/u)
+  assert.equal(selected, null)
 })

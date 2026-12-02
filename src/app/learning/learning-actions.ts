@@ -20,6 +20,7 @@ import {
 import { proposeCandidates } from './learning-candidates.js'
 import { recordLearnerLedger, recordLearningLedger } from './learning-ledger.js'
 import { measureCandidates } from './learning-measure.js'
+import type { TaskReplay } from './learning-replay.js'
 import { loadedTokens, profileDigest, sha256Hex } from './learning-profile.js'
 import { braidHistory, readHarnessSessions } from './learning-sources.js'
 import { LearningStore } from './learning-store.js'
@@ -68,6 +69,14 @@ export interface LearningActions {
     readonly override?: boolean
   }): Promise<LearningVersion>
   rollback(input: { readonly operationId: string }): Promise<LearningVersion>
+  /**
+   * Append a void of a promotion. The served profile is not selected and
+   * no profile file is written.
+   */
+  voidVersion(input: {
+    readonly version: string
+    readonly reason: string
+  }): Promise<LearningVersion>
   /** The learner as a versioned profile: measured by what its picks do on held-out tasks. */
   readonly learner: {
     status(): LearnerStatus
@@ -125,6 +134,96 @@ function servedRun(state: BraidState): ServedRun | null {
     }
   }
   return null
+}
+
+function loggedProfileDigest(profile: AgentProfile, versions: readonly LearningVersion[]): string {
+  const logged = [...versions]
+    .reverse()
+    .find((item) => item.action === 'promote' && item.version === profile.version)
+  return logged?.profileDigest ?? profileDigest(profile)
+}
+
+function activeVersion(
+  profile: AgentProfile,
+  versions: readonly LearningVersion[],
+): LearningVersion | null {
+  const latest = versions.at(-1)
+  if (latest === undefined) return null
+  if (latest.profileDigest === profileDigest(profile)) return latest
+  // A journal snapshot redacts model metadata, so the loaded profile's digest
+  // can differ from the version entry of the same profile. The version name
+  // still chains the log to that entry.
+  if (latest.action === 'promote' && profile.version === latest.version) return latest
+  return null
+}
+
+function seatOf(replays: ReadonlyMap<string, TaskReplay>): { runner?: string; model?: string } {
+  for (const replay of replays.values()) {
+    const seat: { runner?: string; model?: string } = {}
+    if (typeof replay.runner === 'string' && replay.runner.length > 0) seat.runner = replay.runner
+    if (typeof replay.model === 'string' && replay.model.length > 0) seat.model = replay.model
+    if (seat.runner !== undefined || seat.model !== undefined) return seat
+  }
+  return {}
+}
+
+/**
+ * Append a void of one promotion. Copies that row's profile and parent,
+ * so the served startup profile is left where it is.
+ */
+export function voidPromotedVersion(
+  store: LearningStore,
+  version: string,
+  reason: string,
+): LearningVersion {
+  const text = reason.trim()
+  if (text === '') throw new AppError('LEARNING_VOID_REASON', 'A void needs a reason')
+  const versions = store.versions()
+  const index = versions.findLastIndex(
+    (entry) => entry.action === 'promote' && entry.version === version,
+  )
+  const promoted = versions[index]
+  if (promoted === undefined)
+    throw new AppError('LEARNING_NOTHING_TO_VOID', `${version} is not a promoted learning version`)
+  const already = versions
+    .slice(index + 1)
+    .some((entry) => entry.action === 'void' && entry.version === version)
+  if (already) throw new AppError('LEARNING_ALREADY_VOID', `${version} is already void`)
+  const entry: LearningVersion = {
+    version: promoted.version,
+    action: 'void',
+    at: new Date().toISOString(),
+    profileDigest: promoted.profileDigest,
+    parentDigest: promoted.parentDigest,
+    profilePath: promoted.profilePath,
+    parentPath: promoted.parentPath,
+    candidateId: promoted.candidateId,
+    measurementId: promoted.measurementId,
+    override: false,
+    reason: text,
+    ...(promoted.learner === undefined ? {} : { learner: promoted.learner }),
+    ...(promoted.runner === undefined ? {} : { runner: promoted.runner }),
+    ...(promoted.model === undefined ? {} : { model: promoted.model }),
+  }
+  store.appendVersion(entry)
+  return entry
+}
+
+function rollbackVersion(store: LearningStore, current: LearningVersion): LearningVersion {
+  const restored = store.readProfile(current.parentPath)
+  return {
+    version: restored.version ?? 'unversioned',
+    action: 'rollback',
+    at: new Date().toISOString(),
+    profileDigest: profileDigest(restored),
+    parentDigest: current.profileDigest,
+    profilePath: current.parentPath,
+    parentPath: current.profilePath,
+    candidateId: null,
+    measurementId: null,
+    override: false,
+    reason: `rolled back ${current.version}`,
+  }
 }
 
 export function createLearningActions(
@@ -195,12 +294,6 @@ export function createLearningActions(
     }
   }
 
-  const active = (versions: readonly LearningVersion[]): LearningVersion | null => {
-    const digest = profileDigest(base())
-    const latest = versions.at(-1)
-    return latest !== undefined && latest.profileDigest === digest ? latest : null
-  }
-
   return {
     store,
     status() {
@@ -211,7 +304,7 @@ export function createLearningActions(
         proposal: store.proposal(),
         measurement: store.measurement(),
         versions,
-        active: active(versions),
+        active: activeVersion(base(), versions),
         served: servedRun(app.state()),
         learner: learnerStatus(),
       }
@@ -252,7 +345,7 @@ export function createLearningActions(
       const learner = activeLearner()
       const { sinceMs, feedback, harness, agentDirectories } = await readSources(days)
       const history = braidHistory(app.state(), feedback, sinceMs)
-      const digest = profileDigest(profile)
+      const digest = loggedProfileDigest(profile, store.versions())
       // Instruction blocks are ranked against what the active profile failed when it was last measured.
       const measured = store.measurement()
       const { candidates, skipped } = await proposeCandidates({
@@ -293,7 +386,7 @@ export function createLearningActions(
       if (proposal === null || proposal.candidates.length === 0)
         throw new AppError('LEARNING_NO_CANDIDATES', 'Propose candidates first: /learn propose')
       const profile = base()
-      const digest = profileDigest(profile)
+      const digest = loggedProfileDigest(profile, store.versions())
       if (digest !== proposal.baseProfileDigest)
         throw new AppError(
           'LEARNING_PROPOSAL_STALE',
@@ -373,6 +466,7 @@ export function createLearningActions(
         ledgerPath,
         results: output.results,
         selected: output.selected,
+        ...seatOf(output.replays),
       }
       store.saveMeasurement(measurement)
       return measurement
@@ -399,13 +493,13 @@ export function createLearningActions(
           `${candidate.name} did not pass the gate: ${result.gate.reason}. Use --override to promote it anyway.`,
         )
       const current = base()
-      const parentDigest = profileDigest(current)
+      const versions = store.versions()
+      const parentDigest = loggedProfileDigest(current, versions)
       if (parentDigest !== proposal.baseProfileDigest)
         throw new AppError(
           'LEARNING_PROPOSAL_STALE',
           'The active profile changed since the measurement; propose and measure again',
         )
-      const versions = store.versions()
       const version = `${VERSION_PREFIX}${versions.filter((item) => item.action === 'promote').length + 1}`
       const parentPath = store.saveProfile(`parent-${parentDigest.slice(7, 23)}`, current)
       const promoted: AgentProfile = { ...candidate.profile, version }
@@ -424,36 +518,28 @@ export function createLearningActions(
         learner: measurement.learner,
         override: !result.gate.promotable,
         reason: result.gate.promotable ? result.gate.reason : `override: ${result.gate.reason}`,
+        ...(measurement.runner === undefined ? {} : { runner: measurement.runner }),
+        ...(measurement.model === undefined ? {} : { model: measurement.model }),
       }
       store.appendVersion(entry)
       return entry
     },
 
     async rollback(input) {
-      const versions = store.versions()
-      const current = active(versions)
+      const current = activeVersion(base(), store.versions())
       if (current === null || current.action !== 'promote')
         throw new AppError(
           'LEARNING_NOTHING_TO_ROLL_BACK',
           'The active profile is not a promoted learning version',
         )
       await select(input.operationId, current.parentPath, `before ${current.version}`)
-      const restored = store.readProfile(current.parentPath)
-      const entry: LearningVersion = {
-        version: restored.version ?? 'unversioned',
-        action: 'rollback',
-        at: new Date().toISOString(),
-        profileDigest: profileDigest(restored),
-        parentDigest: current.profileDigest,
-        profilePath: current.parentPath,
-        parentPath: current.profilePath,
-        candidateId: null,
-        measurementId: null,
-        override: false,
-        reason: `rolled back ${current.version}`,
-      }
+      const entry = rollbackVersion(store, current)
       store.appendVersion(entry)
       return entry
+    },
+
+    async voidVersion(input) {
+      return voidPromotedVersion(store, input.version, input.reason)
     },
 
     learner: {

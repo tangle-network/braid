@@ -67,9 +67,19 @@ function digestMatches(value: unknown): value is `sha256:${string}` {
   return typeof value === 'string' && /^sha256:[0-9a-f]{64}$/u.test(value)
 }
 
+function redactMetadata(value: unknown): unknown {
+  if (!isPlainRecord(value)) return { redacted: '[redacted]' }
+  const source = value.credentialSource
+  const keepSource = source === 'managed' || source === 'subscription'
+  const others = Object.keys(value).filter((key) => key !== 'credentialSource')
+  if (others.length === 0)
+    return keepSource ? { credentialSource: source } : { redacted: '[redacted]' }
+  return { ...(keepSource ? { credentialSource: source } : {}), redacted: '[redacted]' }
+}
+
 function redactExportValue(value: unknown, key?: string): unknown {
   if (key === 'attestationNonce') return '[redacted challenge]'
-  if (key === 'metadata') return { redacted: '[redacted]' }
+  if (key === 'metadata') return redactMetadata(value)
   if (key === 'extensions') {
     return redactStructuredValue(value, undefined, { maxBytes: MAX_PROFILE_FILE_BYTES })
   }

@@ -386,3 +386,93 @@ for (const [columns, rows] of SIZES) {
     }
   })
 }
+
+/**
+ * One CLI Bridge serves several agents. Claude Code imports no history into a fresh session,
+ * Codex does, and OpenCode does not; each admission reports its own route.
+ */
+function sharedBridge() {
+  const admitted: string[] = []
+  const IMPORTS = new Set(['codex'])
+  const execution: ExecutionPort = {
+    capabilities: () => CAPABILITIES,
+    admit: (input) => {
+      const runner = input.profile.harness ?? 'none'
+      admitted.push(runner)
+      return {
+        capabilities: CAPABILITIES,
+        providerSessionId: `session-${runner}-${admitted.length}`,
+        materializationReceipt: {
+          provider: 'cli-bridge',
+          runner,
+          model: input.profile.model?.default ?? 'none',
+          portableContext: IMPORTS.has(runner) ? 'provider-owned' : 'unavailable',
+        },
+      }
+    },
+    async *streamTurn(input): AsyncIterable<BraidRuntimeEvent> {
+      yield {
+        type: 'final',
+        task: { id: input.runId, intent: input.text },
+        status: 'completed',
+        reason: 'completed',
+        text: `answered: ${input.text}`,
+        timestamp: AT,
+      }
+    },
+  }
+  return { execution, admitted }
+}
+
+for (const [runner, model, admits] of [
+  ['codex', 'gpt-5.4', true],
+  ['opencode', 'zai-coding-plan/glm-4.6', false],
+] as const) {
+  test(`after a Claude Code turn on a shared bridge, a switch to ${runner} is ${admits ? 'admitted' : 'refused'} by its own route`, async () => {
+    const fake = sharedBridge()
+    const app = createBraidApplication({ fixture: 'deterministic', execution: fake.execution })
+    app.initialize('/workspace')
+    const controller = createApplicationUiController(app)
+    try {
+      await selectConnection(app, BRIDGE)
+      await app.conversations.branches.setRunOverrides({
+        operationId: 'operation-runner-claude',
+        runner: 'claude-code',
+        model: 'sonnet',
+      })
+      await app.send({ operationId: 'operation-claude-turn', text: 'fix the slug' }).completion
+      assert.equal(app.state().runs.at(-1)?.status, 'completed')
+      assert.deepEqual(fake.admitted, ['claude-code'])
+
+      await app.conversations.branches.setRunOverrides({
+        operationId: `operation-runner-${runner}`,
+        runner,
+        model,
+      })
+      const capability = sendCapability(app)
+      const before = runRequests(app)
+      const result = await controller.dispatch({
+        type: 'send',
+        operationId: `operation-${runner}-turn`,
+        text: 'add the missing test',
+      })
+      if (admits) {
+        assert.deepEqual(capability, { available: true, source: 'provider' })
+        assert.equal(result.kind, 'accepted')
+        await app.waitForIdle()
+        assert.equal(runRequests(app), before + 1)
+        assert.deepEqual(fake.admitted, ['claude-code', runner])
+        assert.equal(app.state().runs.at(-1)?.status, 'completed')
+      } else {
+        assert.deepEqual(result, {
+          kind: 'unavailable',
+          code: 'CONTEXT_TRANSFER_UNAVAILABLE',
+          reason: GENERIC_REFUSAL,
+        })
+        assert.equal(runRequests(app), before)
+      }
+    } finally {
+      await app.close()
+    }
+  })
+}

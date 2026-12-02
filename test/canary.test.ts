@@ -16,7 +16,7 @@
 
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHmac } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -246,7 +246,8 @@ test('a learned pack is sealed, served to one arm, and every assignment holds ac
       return directory
     }
     const seed = join(root, 'seed')
-    const seedBytes = randomBytes(32)
+    // Fixed so the ten tasks cover both arms. A random seed can land all ten on one.
+    const seedBytes = Buffer.alloc(32, 1)
     writeFileSync(seed, seedBytes, { mode: 0o600 })
     const config = (directory: string) => {
       const path = join(root, `${directory.split('/').at(-1)}-config.json`)
