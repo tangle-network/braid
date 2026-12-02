@@ -325,13 +325,15 @@ export async function compose(heroDirectory, { assets }) {
       const reviewAt = entry.markers['still:review']
       if (reviewAt === undefined) throw new Error('The hero has no still:review marker')
       const stillAt = reviewAt + 1.5
+      // Take the frame first, then flatten it: overlaying the seeked master directly onto
+      // a colour source emits the bare background before the master's frame arrives.
+      const frame = join(work, 'review-frame.png')
+      await ffmpeg(['-ss', String(stillAt), '-i', rendered.masters.dark, '-frames:v', '1', frame])
       await ffmpeg([
-        '-ss',
-        String(stillAt),
         '-i',
-        rendered.masters.dark,
+        frame,
         '-filter_complex',
-        `color=${GITHUB_DARK_PAGE}:s=${cw}x${ch}[bg];[bg][0:v]overlay=format=auto`,
+        `color=${GITHUB_DARK_PAGE}:s=${cw}x${ch}[bg];[bg][0:v]overlay=format=auto:shortest=1`,
         '-frames:v',
         '1',
         still,

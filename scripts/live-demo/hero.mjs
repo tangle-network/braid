@@ -150,12 +150,14 @@ export async function recordHero(options) {
       'The coding answer runs past three lines',
     )
     const workspaceProof = await verifyWorkspace(hero.workspace, hero.testSha256, HERO_TEST_COUNT)
+    // Braid names a card's target only when the tool part carries its normalized input
+    // (command, file_path). Through CLI Bridge in 0.3.16 Claude Code's parts arrive without
+    // it and render as a bare "Bash" or "Edit"; the manifest records which the take shows.
     const codingScreen = normalizeTerminal(terminal.screen())
-    expect(codingScreen.includes('Bash npm test'), 'The transcript does not show "Bash npm test"')
-    expect(
-      codingScreen.includes('Edit src/slugify.js'),
-      'The transcript does not show "Edit src/slugify.js"',
-    )
+    const toolCardLabels = {
+      bashNpmTest: codingScreen.includes('Bash npm test'),
+      editSlugify: codingScreen.includes('Edit src/slugify.js'),
+    }
     await pause(2_500)
 
     // Shots 6-9: the review.
@@ -165,6 +167,10 @@ export async function recordHero(options) {
     expect(
       findings.supported === findings.total,
       `The review left ${findings.total - findings.supported} finding(s) unsupported`,
+    )
+    expect(
+      findings.listed === findings.total,
+      `The driver read ${findings.listed} finding lines for ${findings.total} findings, so it cannot pick the untested one`,
     )
     expect(findings.untestedIndex >= 0, 'No supported finding names what is still untested')
     terminal.mark('still:review')
@@ -222,6 +228,7 @@ export async function recordHero(options) {
       coding: {
         prompt: HERO_PROMPT,
         toolCalls: toolCalls.length,
+        toolCardLabels,
         workspaceProof,
       },
       review: { question: HERO_QUESTION, ...findings },
@@ -233,8 +240,8 @@ export async function recordHero(options) {
     await writeFile(join(output, 'braid-hero.json'), `${JSON.stringify(result, null, 2)}\n`)
     return result
   } finally {
-    if (result === undefined && terminal !== undefined && rehearsal) {
-      // A failed rehearsal keeps what it recorded, for diagnosis; it is never media.
+    if (result === undefined && terminal !== undefined) {
+      // A failed take or rehearsal keeps what it recorded, for diagnosis; it is never media.
       await mkdir(output, { recursive: true })
       await writeFile(join(output, 'raw-partial.cast'), rawCast(terminal))
     }
@@ -248,10 +255,18 @@ export async function recordHero(options) {
 }
 
 async function hostChecks(binary, endpoint, runner, route, clips, switchTo, switchRoute) {
-  const [version, health, models] = await Promise.all([
+  // One capabilities read per route: it answers 404 for a route no backend serves, and
+  // /v1/models lists every OpenCode provider (about 17 s), past the HTTP timeout.
+  const capabilities = (model) =>
+    jsonRequest(`${endpoint}/v1/capabilities?model=${encodeURIComponent(model)}`).catch((error) => {
+      throw new Error(`CLI Bridge does not serve ${model}: ${error.message}`)
+    })
+  const switching = clips.includes('switch')
+  const [version, health, , switchCapabilities] = await Promise.all([
     run(process.execPath, [binary, '--version'], { timeout: 30_000 }),
     jsonRequest(`${endpoint}/health`),
-    jsonRequest(`${endpoint}/v1/models`),
+    capabilities(route),
+    switching ? capabilities(switchRoute) : undefined,
   ])
   const backends = Object.fromEntries(
     (health.backends ?? []).map((backend) => [
@@ -260,15 +275,20 @@ async function hostChecks(binary, endpoint, runner, route, clips, switchTo, swit
     ]),
   )
   assert.equal(backends[runner]?.state, 'ready', `${runner} is not ready in CLI Bridge`)
-  const advertised = new Set((models.data ?? []).map((entry) => entry.id))
-  assert.ok(advertised.has(route), `CLI Bridge does not advertise ${route}`)
-  if (clips.includes('switch')) {
+  if (switching) {
     assert.equal(
       backends[switchTo.runner]?.state,
       'ready',
       `The switch clip needs ${switchTo.runner} ready in CLI Bridge`,
     )
-    assert.ok(advertised.has(switchRoute), `CLI Bridge does not advertise ${switchRoute}`)
+    // Braid carries the branch into the new agent only when its route can import history.
+    const transfer = switchCapabilities?.contextTransfer
+    assert.ok(
+      ['freshSession', 'requestIdempotency', 'lookup', 'attach'].every(
+        (field) => transfer?.[field] === true,
+      ),
+      `${switchRoute} cannot import branch history (contextTransfer), so Braid refuses the switch`,
+    )
   }
   return {
     braidVersion: version.stdout.trim(),
@@ -453,16 +473,20 @@ function reviewFindings(record) {
   return {
     total,
     supported,
+    listed: texts.length,
     citationCheck: detail?.analysisCitationSupport ?? null,
     untestedIndex: texts.findIndex((text) => UNTESTED.test(text)),
   }
 }
 
 function findingTexts(lines) {
-  const texts = []
+  // The detail numbers its analysts before its findings; each "1." starts a new list, and
+  // the findings are the last one, in the order the send selector lists them.
+  let texts = []
   for (const line of lines) {
-    const start = /^\s*\d+\.\s+(?:\[[^\]]*\]\s+)?(.*)$/u.exec(line)
-    if (start) texts.push(start[1])
+    const start = /^\s*(\d+)\.\s+(?:\[[^\]]*\]\s+)?(.*)$/u.exec(line)
+    if (start?.[1] === '1') texts = []
+    if (start) texts.push(start[2])
     else if (texts.length > 0 && !/^\s*(?:↳|──|!|source:)/u.test(line))
       texts[texts.length - 1] += ` ${line.trim()}`
   }

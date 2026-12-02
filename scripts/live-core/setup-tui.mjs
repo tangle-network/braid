@@ -109,16 +109,17 @@ export async function configureWithPublicTui(
     await sleep(50)
     session.write('\r')
     await waitFor(() => output.value, 'review and start', 'confirmation')
-    for (const field of [
-      'runner:',
-      'model:',
-      'effort:',
-      'workdir:',
-      'verification:',
-      'unsupported:',
-    ]) {
+    for (const field of ['effort:', 'workdir:', 'verification:', 'unsupported:']) {
       assert.ok(output.value.includes(field), `setup confirmation omitted ${field}`)
     }
+    // Braid 0.3.16 replaced the runner: and model: lines with one identity line,
+    // "Coding agent · Claude Code · sonnet · Local CLI Bridge".
+    const modelName = model.split('/').at(-1)
+    assert.ok(
+      (output.value.includes('runner:') && output.value.includes('model:')) ||
+        output.value.includes(` · ${modelName} · `),
+      `setup confirmation omitted the runner and model (${modelName})`,
+    )
     await sleep(50)
     const activationOutputStart = output.value.length
     session.write('\r')
