@@ -40,7 +40,10 @@ function relativePath(path: string, workspace: string | null | undefined): strin
     if (path.startsWith(root)) return path.slice(root.length)
     if (path === workspace) return '.'
   }
-  const base = path.split('/').filter((segment) => segment.length > 0).at(-1)
+  const base = path
+    .split('/')
+    .filter((segment) => segment.length > 0)
+    .at(-1)
   return base === undefined ? '/' : `…/${base}`
 }
 

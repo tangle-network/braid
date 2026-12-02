@@ -307,11 +307,7 @@ export class TranscriptView extends Container {
     const detail = detailText(part)
     const focus = this.#detailCursorId === part.id ? this.#theme.accent('◆ ') : ''
     container.addChild(
-      new Text(
-        `${focus}${color(`${symbol} ${sanitizeTerminalText(label)}${word}`)}`,
-        1,
-        0,
-      ),
+      new Text(`${focus}${color(`${symbol} ${sanitizeTerminalText(label)}${word}`)}`, 1, 0),
     )
     if (expanded && detail) {
       if (part.kind === 'reasoning') {

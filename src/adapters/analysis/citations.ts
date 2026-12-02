@@ -14,6 +14,7 @@ import {
 import type { AnalysisTraceBundle, AnalysisTraceSpanReference } from './trace-store.js'
 import { safeAnalysisText, safeAnalysisValue } from './trace-event-projection.js'
 import { assertJsonValue } from '../../domain/invariants-base.js'
+import { safePublicIdentifier } from '../../domain/provider-values.js'
 
 function decodePart(value: string, label: string): string {
   try {
@@ -149,10 +150,14 @@ function citationForEvent(
   assertExcerpt(source, ref.excerpt)
   const digest = canonicalDigest({ sourceId, partId, ref })
   const citationPartId = partId !== undefined && isMessagePartId(partId) ? partId : undefined
+  // A span names the run's transcript part; keep it so the review can say what was cited.
+  const runPartId =
+    partId !== undefined && citationPartId === undefined ? safePublicIdentifier(partId) : undefined
   return {
     id: createCitationId(`citation-${digest.slice(0, 40)}`),
     eventId: eventId(sourceId),
     ...(citationPartId === undefined ? {} : { partId: citationPartId }),
+    ...(runPartId === undefined ? {} : { runPartId }),
     ...(ref.excerpt === undefined ? {} : { quote: ref.excerpt }),
   }
 }

@@ -35,7 +35,10 @@ export function withIntelligenceResult(
     const projected = view.activity.find((item) => item.id === `analysis:${analysis.id}`)
     const review =
       projected?.analysisReview ??
-      analysisReviewFor({ messages: [], analysisAttachments: [], workspace: view.workspace }, analysis)
+      analysisReviewFor(
+        { messages: [], analysisAttachments: [], workspace: view.workspace },
+        analysis,
+      )
     return attach(
       view,
       {
@@ -104,8 +107,7 @@ export function withIntelligenceResult(
 
 /** "Review · <question>", or the recipe in words for /analyze. */
 function reviewTitle(analysis: AnalysisRecord): string {
-  const subject =
-    analysis.question ?? analysis.recipe?.replace(/[-_]+/gu, ' ').trim() ?? 'analysis'
+  const subject = analysis.question ?? analysis.recipe?.replace(/[-_]+/gu, ' ').trim() ?? 'analysis'
   return `Review · ${sanitizeTerminalText(subject)}`
 }
 

@@ -157,7 +157,9 @@ export class ReviewPanel extends Container implements Focusable {
     if (this.#notice !== undefined)
       lines.push(...this.#wrap(this.#theme.success(this.#notice), width))
     if (item === undefined || running(item)) {
-      lines.push(...this.#wrap(this.#theme.warning(this.#theme.progress('reviewing')), width, ` · ${route}`))
+      lines.push(
+        ...this.#wrap(this.#theme.warning(this.#theme.progress('reviewing')), width, ` · ${route}`),
+      )
       return lines
     }
     if (item.status === 'failed' || item.status === 'cancelled') {
@@ -177,7 +179,10 @@ export class ReviewPanel extends Container implements Focusable {
     lines.push(...this.#wrap(this.#theme.muted(`${route} · ${count}`), width))
     if (review?.sourceIncomplete !== undefined)
       lines.push(
-        ...this.#wrap(this.#theme.warning(`! source incomplete: ${review.sourceIncomplete}`), width),
+        ...this.#wrap(
+          this.#theme.warning(`! source incomplete: ${review.sourceIncomplete}`),
+          width,
+        ),
       )
     if (review?.citationCheckFailed === true)
       lines.push(...this.#wrap(this.#theme.warning('! citation check failed'), width))
@@ -205,7 +210,8 @@ export class ReviewPanel extends Container implements Focusable {
 
   #receiptLines(item: ActivityItemView | undefined, width: number): string[] {
     const detail = this.#detail(item)
-    if (detail === undefined) return this.#wrap(this.#theme.muted('No receipt has been recorded yet.'), width)
+    if (detail === undefined)
+      return this.#wrap(this.#theme.muted('No receipt has been recorded yet.'), width)
     return detail.lines.flatMap((value) => {
       const safe = sanitizeTerminalText(value)
       const styled = safe.startsWith('── ')

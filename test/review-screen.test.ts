@@ -96,8 +96,18 @@ class ToolCitingAnalyst implements AnalysisAnalyst {
       started_at: '2026-12-01T00:00:00Z',
       ended_at: '2026-12-01T00:00:01Z',
       findings: [
-        finding('finding-edit', 'The fix normalizes accents in src/slugify.js.', 'Edit', 'slugify.js'),
-        finding('finding-untested', 'Letters with no accent to strip have no test.', 'Bash', 'npm test'),
+        finding(
+          'finding-edit',
+          'The fix normalizes accents in src/slugify.js.',
+          'Edit',
+          'slugify.js',
+        ),
+        finding(
+          'finding-untested',
+          'Letters with no accent to strip have no test.',
+          'Bash',
+          'npm test',
+        ),
       ],
       per_analyst: [],
       total_cost_usd: 0,

@@ -11,7 +11,10 @@ const MAX_QUOTE_COLUMNS = 60
  * transcript part the citation points to. Ids, digests and timings stay in the receipt.
  */
 /** The parts of state a review reads; a pinned fixture result passes none. */
-export type AnalysisReviewContext = Pick<BraidState, 'messages' | 'analysisAttachments' | 'workspace'>
+export type AnalysisReviewContext = Pick<
+  BraidState,
+  'messages' | 'analysisAttachments' | 'workspace'
+>
 
 export function analysisReviewFor(
   state: AnalysisReviewContext,
@@ -66,6 +69,7 @@ function citationLabel(
 ): string | undefined {
   const part = parts.find(
     (candidate) =>
+      (citation.runPartId !== undefined && candidate.id === citation.runPartId) ||
       (citation.partId !== undefined && String(candidate.id) === String(citation.partId)) ||
       (citation.eventId !== undefined && candidate.source?.eventId === String(citation.eventId)),
   )
@@ -73,8 +77,9 @@ function citationLabel(
     const call =
       part.input !== undefined || part.callId === undefined
         ? part
-        : (parts.find((candidate) => candidate.callId === part.callId && candidate.input !== undefined) ??
-          part)
+        : (parts.find(
+            (candidate) => candidate.callId === part.callId && candidate.input !== undefined,
+          ) ?? part)
     return toolCallLabel(part.toolName, call.input, workspace)
   }
   if (citation.quote === undefined) return undefined
