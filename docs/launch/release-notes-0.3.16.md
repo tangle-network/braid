@@ -20,4 +20,9 @@ The terminal shows what a person needs and keeps the bookkeeping one key away.
 - **Reviews on uncapped profiles.** A review on a profile with no token caps,
   such as a default Claude Code profile, no longer refuses its own parallel
   sub-queries at the cost ceiling.
+- **Switching agents on one bridge.** After a Claude Code turn on Local CLI
+  Bridge, `/runner codex` is admitted and carries the conversation into a new
+  Codex session. Braid used to judge the switch by Claude Code's answer and
+  refuse it. A target that cannot import history is still refused, with the
+  same reason.
 - **Dependencies.** tar 8.0.4 replaces tar 7.5.x (GHSA-25mm-r35j-6hgm).
