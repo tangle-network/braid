@@ -20,7 +20,8 @@ assert(
 )
 assert(typeof expectedBranch === 'string' && expectedBranch.length > 0)
 
-const response = await fetch(`https://api.github.com/repos/${repository}/actions/runs/${runId}`, {
+const api = process.env.GITHUB_API_URL ?? 'https://api.github.com'
+const response = await fetch(`${api}/repos/${repository}/actions/runs/${runId}`, {
   headers: {
     Accept: 'application/vnd.github+json',
     Authorization: `Bearer ${token}`,
