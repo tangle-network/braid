@@ -186,6 +186,58 @@ function portableAnalysisAttachment(
   }
 }
 
+function quotedFinding(text: string): string {
+  return redactSensitiveText(text)
+    .split('\n')
+    .map((line) => `> ${line}`)
+    .join('\n')
+}
+
+/**
+ * The text a turn hands its agent: review findings sent into the branch since its last turn,
+ * quoted ahead of what the user typed. A sent finding lives only in Braid until a turn carries it,
+ * so this is the one path by which it reaches a continued session, a newly selected agent, and,
+ * as part of that user message, any later context transfer. A finding already quoted in a visible
+ * user message was delivered. A replay passes the run's recorded text and gets exactly that text
+ * back when the typed text is unchanged.
+ */
+export function turnTextWithSentFindings(
+  state: BraidState,
+  branchId: string,
+  text: string,
+  recordedText?: string,
+): string {
+  if (!state.branches.some((branch) => branch.id === branchId)) return text
+  const quoted = [
+    ...new Set(
+      analysisAttachmentsVisibleOnBranch(state, branchId as BranchId, new Set()).flatMap(
+        (attachment) => attachment.selectedFindings.map((finding) => quotedFinding(finding.text)),
+      ),
+    ),
+  ]
+  if (quoted.length === 0) return text
+  const delivered = messagesVisibleOnBranch(state, branchId)
+    .filter((message) => message.role === 'user')
+    .map((message) => message.text)
+  const prefix =
+    recordedText === undefined
+      ? undefined
+      : recordedText.endsWith(text)
+        ? recordedText.slice(0, recordedText.length - text.length)
+        : ''
+  const pending = quoted.filter((block) =>
+    prefix === undefined
+      ? !delivered.some((message) => message.includes(block))
+      : prefix.includes(block),
+  )
+  if (pending.length === 0) return text
+  const heading =
+    pending.length === 1
+      ? 'Review finding sent into this conversation (from a review of earlier work, not your own reply):'
+      : 'Review findings sent into this conversation (from a review of earlier work, not your own replies):'
+  return `${heading}\n${pending.join('\n\n')}\n\n${text}`
+}
+
 export function portablePlanForState(
   state: BraidState,
   input: PlanContextInput,
