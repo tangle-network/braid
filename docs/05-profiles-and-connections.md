@@ -314,7 +314,12 @@ A procedure contract supplies the procedures: agent-eval trace-contract rules ov
 The ledger is a hash-chained JSONL file: each entry names the digest of the one before it.
 When the ledger sits in a git checkout with an `origin`, every append is a commit pushed to `origin`'s `main`, so the remote's order is the ledger's order across hosts.
 The configuration (`--config`, else `BRAID_CANARY_CONFIG`, else `canary/config.json` in Braid's data directory) names the ledger file, the seed file (32 or more bytes, readable only by its owner) and the pack directory.
-The primary outcome is decided outside Braid, by a checker the protocol names by digest.
+5. **Read out.** `braid canary readout --outcomes <file>` joins the checker's outcomes to the assignments made at or before the cutoff and calls agent-eval `decideRandomizedCanary`.
+   The file is `{ outcomes, witness }`. Each outcome names one assignment's checked result, cost, trace and the digests of what was served and what checked it.
+   The witness names when the checker closed and attested the cohort, and whether the confirmatory family slot was reserved before traffic.
+   The freeze time is the cutoff plus the registered maturity. Braid does not compute an interval; a cohort below the decision's minimum of 40 clusters is refused by that decision.
+
+The checker's outcomes are decided outside Braid. The readout's interval is not.
 
 Headless clients send `learn` with an operation identifier and `action` (`status`, `task`, `propose`, `measure`, `promote`, `rollback` or `learner`).
 `task` takes `check` (a string array) and optional `runId`, `family` and `timeoutSeconds`; `propose` takes `sinceDays`; `measure` takes `kinds` (a string array of candidate kinds); `promote` takes `candidateId` and `override`.

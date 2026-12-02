@@ -91,7 +91,7 @@ export function readCanaryConfig(path: string): CanaryConfig {
   return config as CanaryConfig
 }
 
-function readSeed(path: string): Buffer {
+export function readCanarySeed(path: string): Buffer {
   const mode = statSync(path).mode & 0o077
   if (mode !== 0)
     throw new AppError('CANARY_SEED_EXPOSED', `The seed ${path} is readable by others`)
@@ -147,7 +147,7 @@ export async function sealCanary(
   now: () => Date = () => new Date(),
 ): Promise<SealResult> {
   const { sealRandomizedCanaryRule } = await import('@tangle-network/agent-eval/experiment')
-  const seed = readSeed(config.seed)
+  const seed = readCanarySeed(config.seed)
   const manifest = readManifest(config.packs)
   const skills = Object.keys(manifest.skills).sort()
   if (skills.length === 0)
@@ -276,7 +276,7 @@ export function assignTask(
     throw new AppError('CANARY_TASK_INVALID', 'A task id is 1 to 200 characters')
   if (!REPOSITORY.test(request.repository))
     throw new AppError('CANARY_REPOSITORY_INVALID', 'The repository is owner/name')
-  const seed = readSeed(config.seed)
+  const seed = readCanarySeed(config.seed)
   return appendLedger(
     config.ledger,
     (entries) => {
