@@ -8,8 +8,10 @@ export const CLI_BRIDGE_PI_MODEL_VALIDATION_MAX_TOTAL_TOKENS = 256
  * Build a minimal profile for a bounded route and credential check.
  *
  * This does not claim that every field in the selected profile was materialized.
- * Pi exposes only a total completion cap, including hidden reasoning.
- * Its route probe needs room to emit OK after that reasoning and cannot request a visible-only cap.
+ * Pi and OpenCode expose only a total completion cap, including hidden reasoning.
+ * Their route probes need room to emit OK after that reasoning and cannot request a
+ * visible-only cap. A ceiling the selected profile already declares is still sent,
+ * so the bridge keeps refusing a field that runner cannot enforce.
  */
 export function cliBridgeModelValidationRequest(profile: Readonly<AgentProfile>): {
   readonly model: string
@@ -25,13 +27,13 @@ export function cliBridgeModelValidationRequest(profile: Readonly<AgentProfile>)
   }
   const provider = profile.model?.provider?.trim()
   const model = materializeBridgeModelRoute(runner, authoredModel, provider)
-  const maxTokens =
-    runner === 'pi'
-      ? Math.min(
-          CLI_BRIDGE_PI_MODEL_VALIDATION_MAX_TOTAL_TOKENS,
-          profile.model?.maxTotalOutputTokens ?? CLI_BRIDGE_PI_MODEL_VALIDATION_MAX_TOTAL_TOKENS,
-        )
-      : CLI_BRIDGE_MODEL_VALIDATION_MAX_TOKENS
+  const totalCompletionCap = runner === 'opencode' || runner === 'pi'
+  const maxTokens = totalCompletionCap
+    ? Math.min(
+        CLI_BRIDGE_PI_MODEL_VALIDATION_MAX_TOTAL_TOKENS,
+        profile.model?.maxTotalOutputTokens ?? CLI_BRIDGE_PI_MODEL_VALIDATION_MAX_TOTAL_TOKENS,
+      )
+    : CLI_BRIDGE_MODEL_VALIDATION_MAX_TOKENS
   return {
     model,
     messages: [{ role: 'user', content: 'Braid model validation. Reply with exactly OK.' }],
@@ -46,8 +48,15 @@ export function cliBridgeModelValidationRequest(profile: Readonly<AgentProfile>)
         ...(profile.model?.reasoningEffort === undefined
           ? {}
           : { reasoningEffort: profile.model.reasoningEffort }),
-        ...(runner === 'pi'
-          ? {}
+        ...(totalCompletionCap
+          ? {
+              ...(profile.model?.maxVisibleOutputTokens === undefined
+                ? {}
+                : { maxVisibleOutputTokens: profile.model.maxVisibleOutputTokens }),
+              ...(profile.model?.maxReasoningTokens === undefined
+                ? {}
+                : { maxReasoningTokens: profile.model.maxReasoningTokens }),
+            }
           : { maxVisibleOutputTokens: CLI_BRIDGE_MODEL_VALIDATION_MAX_TOKENS }),
         maxTotalOutputTokens: maxTokens,
       },
