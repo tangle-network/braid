@@ -13,7 +13,10 @@ const lockModule = new URL('./main-lock.mjs', import.meta.url).href
 const REPO = 'tangle-network/braid'
 const COMMIT = 'a'.repeat(40)
 
+// The fake has no extension. The release workflow's Node 22.19 runs it as CommonJS, where
+// top-level await is a syntax error (release run 46865301090); the gate hosts' Node 24 did not.
 const FAKE_GH = `#!/usr/bin/env node
+;(async () => {
 const args = process.argv.slice(2)
 if (args[0] !== 'api') process.exit(2)
 const method = args[args.indexOf('-X') + 1]
@@ -31,6 +34,7 @@ if (!response.ok) {
   process.exit(1)
 }
 process.stdout.write(text)
+})()
 `
 
 const DRIVER = `import { MainLock } from ${JSON.stringify(lockModule)}
