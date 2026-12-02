@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -16,8 +16,6 @@ import { jsonRequest, pollJsonRequest } from './http.mjs'
 import {
   copyWorkspace,
   createHeroWorkspace,
-  HERO_FEEDBACK,
-  HERO_LEARNED_PROFILE,
   HERO_PROMPT,
   HERO_QUESTION,
   HERO_SWITCH_PROMPT,
@@ -36,7 +34,7 @@ const TYPE_DELAY_MS = 40
 const TURN_LIMIT_MS = 240_000
 const HERO_TOOL_CALL_LIMIT = 6
 const UNTESTED = /\buntested\b|\bnot (?:yet )?(?:tested|covered)\b|\bno tests?\b|\bnothing tests\b/iu
-export const CLIP_NAMES = Object.freeze(['switch', 'learn', 'fork'])
+export const CLIP_NAMES = Object.freeze(['switch', 'fork'])
 const SWITCH_TARGETS = Object.freeze({
   'claude-code': Object.freeze({ runner: 'claude-code', model: 'sonnet' }),
   codex: Object.freeze({ runner: 'codex', model: 'default' }),
@@ -85,7 +83,7 @@ export async function recordHero(options) {
     Object.keys(shared).map((name) => [name, process.env[name]]),
   )
   Object.assign(process.env, shared)
-  const profile = heroProfile(runner, model)
+  const profile = heroProfile(runner, model, options.maxTotalOutputTokens)
   let terminal
   let result
   try {
@@ -116,12 +114,12 @@ export async function recordHero(options) {
       rows,
       shared,
     })
+    let warmupReview
     try {
       await waitForProfile(warmup, profile)
       await submit(warmup, 'Reply with OK.', 0)
       await waitForTurn(warmup, endpoint, { warnings, expect })
-      await submit(warmup, '/ask Did the reply say OK?', 0)
-      await waitForReview(warmup)
+      warmupReview = await warmUpReview(warmup, 'Did the reply say OK?')
       await warmup.closeNormally()
     } finally {
       await warmup.dispose()
@@ -216,6 +214,7 @@ export async function recordHero(options) {
       status: warnings.length === 0 ? 'passed' : 'rehearsal',
       capturedAt: new Date().toISOString(),
       host,
+      warmup: { review: warmupReview },
       route: { runner, model, bridgeRoute: route },
       terminal: { columns, rows },
       durations: markerDurations(terminal.events),
@@ -411,18 +410,24 @@ async function recordReview(terminal, question, cut) {
   throw new Error(`The review took longer than ${TURN_LIMIT_MS / 1000} s; re-take`)
 }
 
-async function waitForReview(terminal) {
+/**
+ * The warm-up review only has to reach the model, so the analysis runtime is downloaded
+ * before the take; any finished state will do, and the manifest records which.
+ */
+async function warmUpReview(terminal, question) {
   const before = latestAnalysis(await terminal.captureState(30_000, { stable: false }))
+  await submit(terminal, `/ask ${question}`, 0)
   const started = Date.now()
   let analysis
   while (Date.now() - started < TURN_LIMIT_MS * 2) {
     const record = await terminal.captureState(30_000, { stable: false })
     analysis = latestAnalysis(record)
-    if (analysis !== undefined && analysis.entityId !== before?.entityId) {
-      if (analysis.status === 'complete') return record
-      if (analysis.status === 'failed' || analysis.status === 'cancelled')
-        throw new Error(`The warm-up review ended ${analysis.status}`)
-    }
+    if (
+      analysis !== undefined &&
+      analysis.entityId !== before?.entityId &&
+      ['complete', 'failed', 'cancelled'].includes(analysis.status)
+    )
+      return analysis.status
     await pause(1_000)
   }
   throw new Error(
@@ -540,29 +545,6 @@ const CLIPS = {
     return { durationMs: turn.durationMs, ...proof }
   },
 
-  async learn(terminal, { hero, expect }) {
-    await pause(800)
-    await typeText(terminal, `/feedback accept ${HERO_FEEDBACK}`, 35)
-    await pause(300)
-    terminal.input('\r')
-    await pause(1_200)
-    await submit(terminal, `/profile learn ${HERO_LEARNED_PROFILE}`)
-    terminal.mark('cut:start:learn-preview')
-    await waitForScreen(terminal, /From your feedback on|Ctrl\+S/u, 120_000)
-    terminal.mark('cut:end:learn-preview')
-    const preview = normalizeTerminal(terminal.screen())
-    expect(preview.includes('From your feedback on'), 'The learn preview does not name its feedback')
-    await pause(3_600)
-    terminal.input('\u0013')
-    await pause(400)
-    const saved = await exists(join(hero.workspace, HERO_LEARNED_PROFILE))
-    expect(saved, `Ctrl+S did not save ${HERO_LEARNED_PROFILE} in the workspace`)
-    await pause(1_600)
-    terminal.input('\u001b')
-    await pause(300)
-    return { saved }
-  },
-
   async fork(terminal, { expect }) {
     await pause(800)
     const before = await terminal.captureState(30_000, { stable: false })
@@ -607,15 +589,6 @@ async function waitForBranchChange(terminal, branch, timeoutMs = 30_000) {
   return undefined
 }
 
-async function waitForScreen(terminal, pattern, timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (pattern.test(normalizeTerminal(terminal.screen()))) return true
-    await pause(200)
-  }
-  return false
-}
-
 async function switchProof(workspace) {
   const testFile = await readTestFile(workspace)
   const tests = await npmTest(workspace)
@@ -626,15 +599,6 @@ async function switchProof(workspace) {
   assert.equal(tests.fail, 0, `npm test failed ${tests.fail} after the switch`)
   assert.ok(tests.pass > HERO_TEST_COUNT, 'The switch turn added no passing test')
   return { tests, originalBodies }
-}
-
-async function exists(path) {
-  try {
-    await stat(path)
-    return true
-  } catch {
-    return false
-  }
 }
 
 function markerDurations(events) {

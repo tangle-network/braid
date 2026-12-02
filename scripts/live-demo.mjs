@@ -697,8 +697,11 @@ async function heroScene(argv) {
   const result = await recordHero({
     binary: resolve(binary),
     endpoint: assertLocalEndpoint(endpoint),
-    runner: process.env.BRAID_LIVE_DEMO_RUNNER ?? 'codex',
-    model: process.env.BRAID_LIVE_DEMO_MODEL ?? 'default',
+    ...(process.env.BRAID_LIVE_DEMO_MAX_TOTAL_OUTPUT_TOKENS === undefined
+      ? {}
+      : { maxTotalOutputTokens: Number(process.env.BRAID_LIVE_DEMO_MAX_TOTAL_OUTPUT_TOKENS) }),
+    runner: process.env.BRAID_LIVE_DEMO_RUNNER ?? 'claude-code',
+    model: process.env.BRAID_LIVE_DEMO_MODEL ?? 'sonnet',
     ...(process.env.BRAID_LIVE_DEMO_SWITCH_RUNNER === undefined
       ? {}
       : {

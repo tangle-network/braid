@@ -13,17 +13,18 @@ export const HERO_WORKSPACE_NAME = 'slugify'
 export const HERO_PROMPT = 'Make the failing test pass without changing the tests.'
 export const HERO_QUESTION = 'What did this run prove, and what is still untested?'
 export const HERO_SWITCH_PROMPT = 'Fix the gap the review found, with a test.'
-export const HERO_FEEDBACK = 'Fixed the code and proved it with a passing test.'
-export const HERO_LEARNED_PROFILE = 'careful-agent.json'
 export const HERO_TEST_COUNT = 6
 
 /** The hero profile. It leaves out reasoningEffort because the switch clip reuses it on Codex. */
-export function heroProfile(runner, model) {
+export function heroProfile(runner, model, maxTotalOutputTokens) {
   return Object.freeze({
     name: 'Coding agent',
     description: 'Fixes code and proves it with tests.',
     harness: runner,
-    model: Object.freeze({ default: model }),
+    model: Object.freeze({
+      default: model,
+      ...(maxTotalOutputTokens === undefined ? {} : { maxTotalOutputTokens }),
+    }),
     prompt: Object.freeze({
       instructions: Object.freeze([
         'Read the code before changing it.',

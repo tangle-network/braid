@@ -19,7 +19,6 @@ export const CUT_BUDGETS = Object.freeze({
   agent: 5.6,
   review: 0.5,
   'switch-agent': 3.0,
-  'learn-preview': 1.0,
 })
 const WORKSPACE_TITLE = 'slugify'
 
