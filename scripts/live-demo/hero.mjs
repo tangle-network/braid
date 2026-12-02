@@ -217,6 +217,12 @@ export async function recordHero(options) {
       terminal.mark(`clip:start:${clip}`)
       clipResults[clip] = await CLIPS[clip](terminal, { hero, expect, switchTo, switchAgent })
       terminal.mark(`clip:end:${clip}`)
+      // A clip may end on an open view (the fork ends on /graph); close it before the next.
+      for (let layer = 0; layer < 3; layer += 1) {
+        terminal.input('\u001b')
+        await pause(300)
+      }
+      await terminal.waitForStable(`conversation after the ${clip} clip`)
     }
 
     await terminal.closeNormally()
@@ -610,14 +616,28 @@ const CLIPS = {
     const after = await waitForBranchChange(terminal, before.view?.branch)
     expect(after !== undefined, 'The fork did not move the conversation to a new branch')
     await pause(800)
+    // The clip ends on /graph showing both branches, as the README's alt text says; the
+    // graph stays open past the clip's end marker and the loop closes it.
     await submit(terminal, '/graph')
-    await pause(2_400)
+    const graphShown = await waitForGraph(terminal)
+    expect(graphShown, `/graph does not show main and branch 2; Braid shows:\n${terminal.screen()}`)
     const graph = normalizeTerminal(terminal.screen())
     expect(!/\bid:|\btype:|get_graph/u.test(graph), 'The graph still prints ids or get_graph')
-    terminal.input('\u001b')
-    await pause(300)
-    return { branched: after !== undefined }
+    await pause(4_000)
+    return { branched: after !== undefined, graphShown }
   },
+}
+
+/** The graph view replaces the composer and lists both branches. */
+async function waitForGraph(terminal, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const screen = normalizeTerminal(terminal.screen())
+    if (/\bmain\b/u.test(screen) && /\bbranch 2\b/u.test(screen) && !screen.includes('new message'))
+      return true
+    await pause(250)
+  }
+  return false
 }
 
 async function runStarted(terminal, knownRuns, timeoutMs = 15_000) {
