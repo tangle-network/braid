@@ -93,8 +93,8 @@ export function snapshotRunExecution(
 }
 
 /**
- * The admission refusal this send would meet because its connection cannot carry branch history,
- * judged from the portable-context answer the connection gave in its latest admission.
+ * The admission refusal this send would meet because its route cannot carry branch history,
+ * judged from the portable-context answer the same runner and model gave on this connection.
  */
 export function snapshotSendRefusal(
   state: BraidState,
@@ -107,7 +107,12 @@ export function snapshotSendRefusal(
     state,
     conversationId,
     branchId,
-    portableContext: reportedPortableContext(state, snapshot.connectionId),
+    portableContext: reportedPortableContext(state, snapshot.connectionId, {
+      ...(snapshot.profile.harness === undefined ? {} : { runner: snapshot.profile.harness }),
+      ...(snapshot.profile.model?.default === undefined
+        ? {}
+        : { model: snapshot.profile.model.default }),
+    }),
     continuesSession: snapshot.sessionId !== undefined && boundary === undefined,
   })
   return blocked ? branchHistoryRefusal(state, conversationId, branchId) : undefined
