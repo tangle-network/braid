@@ -6,7 +6,10 @@ import {
   TuiMainScreen,
   visibleWidth,
 } from '@earendil-works/pi-tui'
-import type { InteractionRequestMaterial } from '@tangle-network/agent-interface'
+import {
+  defineAgentProfile,
+  type InteractionRequestMaterial,
+} from '@tangle-network/agent-interface'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import { MAX_VISIBLE_RUNS } from '../src/adapters/tui/ui-projection.js'
 import { createBraidApplication } from '../src/app/composition.js'
@@ -14,13 +17,18 @@ import {
   createInteractionRequest,
   rebindInteractionRequest,
 } from '../src/app/interaction-request.js'
+import { MemoryJournal } from '../src/app/journal.js'
+import type { ConnectionRecord } from '../src/domain/entities.js'
+import { createConnectionId } from '../src/domain/ids.js'
 import type { BraidRuntimeEvent } from '../src/domain/runtime-events.js'
-import type { Clock } from '../src/ports/clock.js'
+import { type Clock, FixedClock } from '../src/ports/clock.js'
 import { DEFAULT_RUN_CAPABILITIES, type ExecutionPort } from '../src/ports/execution.js'
+import { SequenceIds } from '../src/ports/ids.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
 import { heldFixtureExecution } from './support/held-fixture.js'
 import { interactionResponseRunCapabilities } from './support/run-capabilities.js'
+import { startRuntimeBridgeServer } from './support/runtime-bridge-server.js'
 import { VirtualTerminal } from './support/virtual-terminal.js'
 
 const SIZES = [
@@ -1173,4 +1181,129 @@ test('tool cards name their target and carry no per-card hints', async () => {
 
   view.stop()
   await done
+})
+
+test('Claude Code tool cards through a CLI Bridge name their target and outcome', async () => {
+  // cli-bridge streams each harness tool as `tool_calls` with JSON arguments, then its
+  // `tool_results` outcome; the retained provider must settle the card from both.
+  const bridge = await startRuntimeBridgeServer({
+    responseText: 'All 6 tests pass.',
+    tools: [
+      {
+        id: 'toolu_1',
+        name: 'Bash',
+        input: { command: 'npm test' },
+        outcome: { status: 'error', error: '1 failing' },
+      },
+      {
+        id: 'toolu_2',
+        name: 'Edit',
+        input: { file_path: '/workspace/src/slugify.js', old_string: 'a', new_string: 'b' },
+        outcome: { status: 'completed', output: 'edited' },
+      },
+      {
+        id: 'toolu_3',
+        name: 'Bash',
+        input: { command: 'npm test' },
+        outcome: { status: 'completed', output: '6 passing' },
+      },
+    ],
+  })
+  const at = '2026-12-01T00:00:00.000Z'
+  const connection: ConnectionRecord = {
+    id: createConnectionId('connection-local-bridge'),
+    kind: 'cli-bridge',
+    name: 'local bridge',
+    endpoint: bridge.endpoint,
+    providerOptions: { transport: 'local' },
+    createdAt: at,
+    updatedAt: at,
+    lastHealth: { status: 'unknown' },
+  }
+  const clock = new FixedClock()
+  const journal = new MemoryJournal(clock)
+  const app = createBraidApplication({
+    production: {
+      profile: defineAgentProfile({
+        name: 'Claude Code',
+        harness: 'claude-code',
+        model: { default: 'sonnet' },
+      }),
+      connections: [connection],
+      connectionId: connection.id,
+      connectionOptions: {},
+    },
+    clock,
+    ids: new SequenceIds(),
+    journal,
+    effectStorage: journal,
+  })
+  const terminal = new VirtualTerminal(90, 24)
+  let operation = 0
+  const view = new BraidTerminalApp({
+    controller: createApplicationUiController(app),
+    tui: new TuiMainScreen(terminal),
+    theme: createBraidTheme({ color: 'truecolor' }),
+    workspace: '/workspace',
+    nextOperationId: () => `op-bridge-cards-${++operation}`,
+  })
+  try {
+    app.initialize('/workspace')
+    const done = view.start()
+    try {
+      terminal.sendInput('Make the failing test pass.')
+      terminal.sendInput('\r')
+      await waitUntil(() => app.state().runs[0]?.complete === true, 10_000)
+      await app.waitForIdle()
+      await terminal.waitForRender()
+
+      const screen = terminal.getViewport().map((line) => line.trimEnd())
+      const text = screen.join('\n')
+      assert.equal(app.state().runs[0]?.status, 'completed', text)
+      assert.equal(bridge.requests[0]?.body.model, 'claude-code/sonnet', text)
+      const cards = screen
+        .filter((line) => /^\s*[✓●✗·] (?:Bash|Edit)\b/u.test(line))
+        .map((line) => line.trim())
+      assert.deepEqual(
+        cards,
+        ['✗ Bash npm test · failed', '✓ Edit src/slugify.js', '✓ Bash npm test'],
+        text,
+      )
+      assert.match(text, /All 6 tests pass\./u)
+    } finally {
+      view.stop()
+      await done
+    }
+  } finally {
+    await app.close()
+    await bridge.close()
+  }
+})
+
+test('the / completion menu lists only runnable commands in plain words', async () => {
+  const terminal = new VirtualTerminal(90, 24)
+  const app = createBraidApplication({ fixture: 'deterministic' })
+  app.initialize('/workspace')
+  const view = new BraidTerminalApp({
+    controller: createApplicationUiController(app),
+    tui: new TuiMainScreen(terminal),
+    theme: createBraidTheme({ color: 'truecolor' }),
+    workspace: '/workspace',
+    nextOperationId: () => 'op-completion',
+  })
+  const done = view.start()
+  try {
+    terminal.sendInput('/a')
+    const menu = () => terminal.getViewport().map((line) => line.trimEnd())
+    await waitUntil(() => menu().some((line) => /\banalyze\b/u.test(line)), 5_000)
+    await terminal.waitForRender()
+    const text = menu().join('\n')
+    assert.match(text, /\bask\s+Ask what a finished run proved/u, text)
+    assert.match(text, /\banalyze\s+Review a finished run/u, text)
+    assert.doesNotMatch(text, /frozen|recipe|trace-analysis|unavailable —/u, text)
+    assert.doesNotMatch(text, /^\s*(?:→\s*)?\/?(?:approve|automate|attach)\b/mu, text)
+  } finally {
+    view.stop()
+    await done
+  }
 })
