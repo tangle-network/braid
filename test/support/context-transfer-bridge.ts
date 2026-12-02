@@ -15,6 +15,8 @@ const AT = '2026-12-02T00:00:00.000Z'
 const PROVIDER = 'cli-bridge'
 const SOURCE_ENVIRONMENT = 'bridge-host-environment'
 
+type TurnEvents = ReturnType<NonNullable<ExecutionPort['streamTurn']>>
+
 export interface BridgeTurn {
   readonly runner: string
   readonly text: string
@@ -94,8 +96,7 @@ function messageText(parts: readonly unknown[]): string {
  * yields `reply` for the turn, or answers with its text.
  */
 export function contextTransferBridge(
-  reply: (input: ExecuteTurnInput) => AsyncIterable<BraidRuntimeEvent> | undefined = () =>
-    undefined,
+  reply: (input: ExecuteTurnInput) => TurnEvents | undefined = () => undefined,
 ): ContextTransferBridge {
   const turns: BridgeTurn[] = []
   const transfers: ContextTransferRequest[] = []
@@ -126,7 +127,7 @@ export function contextTransferBridge(
         },
       }
     },
-    async *streamTurn(input): AsyncIterable<BraidRuntimeEvent> {
+    async *streamTurn(input) {
       const sessionId = sessionFor(input)
       const imported = input.contextTransfer?.plan.context.messages.map((message) => ({
         role: message.role,

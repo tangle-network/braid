@@ -7,7 +7,7 @@ import { canonicalDigest } from '../src/domain/canonical.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
 import { createConnectionId, createOperationId } from '../src/domain/ids.js'
 import type { BraidRuntimeEvent } from '../src/domain/runtime-events.js'
-import type { ExecuteTurnInput } from '../src/ports/execution.js'
+import type { ExecuteTurnInput, ExecutionPort } from '../src/ports/execution.js'
 import { contextTransferBridge } from './support/context-transfer-bridge.js'
 
 const AT = '2026-12-02T00:00:00.000Z'
@@ -22,7 +22,7 @@ const BRIDGE: ConnectionRecord = {
 }
 const OPENCODE = { runner: 'opencode', model: 'zai-coding-plan/glm-5.4' } as const
 
-async function bridgeApp(execution: Parameters<typeof createBraidApplication>[0]['execution']) {
+async function bridgeApp(execution: ExecutionPort) {
   const app = createBraidApplication({ fixture: 'deterministic', execution })
   app.initialize('/workspace')
   await app.configuration.selectConnection({
@@ -127,11 +127,15 @@ test('a runner and model switch carries the conversation into the new agent befo
     assert.equal(turn?.sessionId, receipt.sessionId)
     const imported = turn?.imported ?? []
     assert.ok(
-      imported.some((message) => message.role === 'user' && /remember the word heron/u.test(message.text)),
+      imported.some(
+        (message) => message.role === 'user' && /remember the word heron/u.test(message.text),
+      ),
       JSON.stringify(imported),
     )
     assert.ok(
-      imported.some((message) => message.role === 'assistant' && /I will remember heron/u.test(message.text)),
+      imported.some(
+        (message) => message.role === 'assistant' && /I will remember heron/u.test(message.text),
+      ),
       JSON.stringify(imported),
     )
     assert.ok(imported.some((message) => /Tool request: Bash/u.test(message.text)))

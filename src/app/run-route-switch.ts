@@ -78,15 +78,11 @@ export function routeSwitchFor(
   const tip = messagesVisibleOnBranch(state, snapshot.branchId)
     .filter((message) => message.runId !== undefined)
     .at(-1)
-  const sourceRun =
-    tip === undefined ? undefined : state.runs.find((run) => run.id === tip.runId)
+  const sourceRun = tip === undefined ? undefined : state.runs.find((run) => run.id === tip.runId)
   if (sourceRun === undefined) return undefined
   const runner = snapshot.profile.harness
   const model = snapshot.profile.model?.default
-  if (
-    sourceRun.receipt.requested.runner === runner &&
-    sourceRun.receipt.requested.model === model
-  )
+  if (sourceRun.receipt.requested.runner === runner && sourceRun.receipt.requested.model === model)
     return undefined
 
   const generic = {
@@ -216,7 +212,8 @@ export async function transferForRouteSwitch(
       ? undefined
       : connectionExecutionDigest(routeSwitch.connection)
   const recorded = recordedTransfer(host.state(), operationId, digest)
-  if (recorded !== undefined) return switchedSnapshot(snapshot, routeSwitch, recorded, connectionDigest)
+  if (recorded !== undefined)
+    return switchedSnapshot(snapshot, routeSwitch, recorded, connectionDigest)
 
   const requestedAt = host.now()
   if (!host.state().operations.some((operation) => operation.id === operationId))
@@ -249,12 +246,7 @@ export async function transferForRouteSwitch(
       acceptance: { planDigest: plan.digest, acceptedAt, acceptedBy: 'policy' as const },
     }),
   )
-  const result = await lookupOrTransfer(
-    port,
-    request,
-    routeSwitch.connection?.id,
-    connectionDigest,
-  )
+  const result = await lookupOrTransfer(port, request, routeSwitch.connection?.id, connectionDigest)
   if (!contextTransferResultMatchesRequest(request, result))
     throw new AppError(
       'CONTEXT_RECEIPT_CONFLICT',
@@ -305,7 +297,9 @@ function recordedTransfer(
   state: BraidState,
   operationId: ReturnType<typeof parseOperationId>,
   digest: string,
-): { readonly request: ContextTransferRequest; readonly receipt: ContextTransferReceipt } | undefined {
+):
+  | { readonly request: ContextTransferRequest; readonly receipt: ContextTransferReceipt }
+  | undefined {
   const operation = state.operations.find((candidate) => candidate.id === operationId)
   if (operation === undefined) return undefined
   if (operation.kind !== 'conversation-fork' || operation.requestDigest !== digest)
