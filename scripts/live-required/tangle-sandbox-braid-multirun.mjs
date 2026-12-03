@@ -551,6 +551,22 @@ export function failedToolPartCountForRun(frame, runId) {
 }
 
 const SLEEP_CANCEL_SETTLE_MS = 3_000
+const SLEEP_HOLD_WAIT_MS = 600_000
+
+/** The model finishes marker and git work before sleep, and that preamble can outlast one phase budget. */
+export function sleepHoldWaitMs(phaseTimeoutMs) {
+  return Math.max(phaseTimeoutMs, SLEEP_HOLD_WAIT_MS)
+}
+
+function cancelBranchBDuringSleep(runtime, runId, holdSeconds, phaseTimeoutMs) {
+  return cancelBranchDuringSleep(
+    runtime,
+    runId,
+    holdSeconds,
+    'branch B',
+    sleepHoldWaitMs(phaseTimeoutMs),
+  )
+}
 
 function mentionsSleepCommand(part, holdSeconds) {
   const toolName =
@@ -1019,7 +1035,7 @@ export async function runProof({
     })
     terminalEvidence.focusB = runtime.snapshot()
     await phase('cancel-b.dispatch', async () => {
-      await cancelBranchDuringSleep(runtime, runBId, holdSeconds, 'branch B', timeoutMs)
+      await cancelBranchBDuringSleep(runtime, runBId, holdSeconds, timeoutMs)
       cancelDispatchFrame = await waitForFrame(
         runtime,
         'branch B cancellation dispatch',
