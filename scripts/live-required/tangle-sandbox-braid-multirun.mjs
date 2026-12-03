@@ -565,23 +565,35 @@ function mentionsSleepCommand(part, holdSeconds) {
   return new RegExp(`(?:^| )sleep ${holdSeconds}(?: |$)`, 'u').test(` ${flat} `)
 }
 
+function transcriptMessages(frame) {
+  return [
+    ...(Array.isArray(frame?.state?.messages) ? frame.state.messages : []),
+    ...(Array.isArray(frame?.view?.messages) ? frame.view.messages : []),
+  ]
+}
+
+function sleepToolReturned(parts, callId) {
+  return parts.some(
+    (other) =>
+      (other?.kind === 'tool-result' || other?.kind === 'result') &&
+      other.callId === callId &&
+      (other.status === 'complete' || other.status === 'completed' || other.status === 'failed'),
+  )
+}
+
 /** The branch is inside the proof's sleep, and that tool call has not returned. */
 export function sleepHoldOpen(frame, runId, holdSeconds) {
   if (!Number.isSafeInteger(holdSeconds) || holdSeconds < 1) return false
-  return messagesForRun(frame, runId).some((message) => {
+  return transcriptMessages(frame).some((message) => {
+    if (message?.runId !== runId) return false
     const parts = Array.isArray(message?.parts) ? message.parts : []
     return parts.some((part) => {
-      if (part?.kind !== 'tool-call' || part.status !== 'running') return false
+      // The recorded frame projects a running call as kind "tool". Domain state uses "tool-call".
+      if (part?.kind !== 'tool' && part?.kind !== 'tool-call') return false
+      if (part.status !== 'running') return false
       if (!mentionsSleepCommand(part, holdSeconds)) return false
       if (typeof part.callId !== 'string') return true
-      return !parts.some(
-        (other) =>
-          other?.kind === 'tool-result' &&
-          other.callId === part.callId &&
-          (other.status === 'complete' ||
-            other.status === 'completed' ||
-            other.status === 'failed'),
-      )
+      return !sleepToolReturned(parts, part.callId)
     })
   })
 }

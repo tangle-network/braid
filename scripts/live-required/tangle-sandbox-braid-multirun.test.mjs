@@ -83,6 +83,36 @@ test('cancellation waits until the sleep tool is running and has settled', () =>
   assert.equal(sleepHoldOpen(pendingSleep, runId, 180), false)
   assert.equal(sleepHoldOpen(wrongDuration, runId, 180), false)
   assert.equal(sleepHoldOpen(sleeping, runId, 180), true)
+  const viewSleep = {
+    state: { runs: [{ id: runId, status: 'running' }], messages: [] },
+    view: {
+      runs: [{ id: runId, status: 'running' }],
+      messages: [
+        {
+          runId,
+          role: 'assistant',
+          parts: [
+            {
+              kind: 'tool',
+              status: 'running',
+              toolName: 'bash',
+              callId: 'call-view',
+              input: { command: 'sleep 180', timeout: 240000 },
+            },
+          ],
+        },
+      ],
+    },
+  }
+  assert.equal(sleepHoldOpen(viewSleep, runId, 180), true)
+  viewSleep.view.messages[0].parts.push({
+    kind: 'result',
+    status: 'complete',
+    toolName: 'bash',
+    callId: 'call-view',
+    result: '(no output)',
+  })
+  assert.equal(sleepHoldOpen(viewSleep, runId, 180), false)
   assert.deepEqual(cancelWhenSleepSettled(undefined, 1_000, streaming, runId, 180, 3_000), {
     ready: false,
     seenAt: undefined,
