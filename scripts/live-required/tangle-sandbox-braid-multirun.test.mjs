@@ -6,6 +6,7 @@ import {
   cancelWhenSleepSettled,
   failedProofEvidenceLine,
   sleepHoldOpen,
+  sleepHoldWaitMs,
 } from './tangle-sandbox-braid-multirun.mjs'
 
 const secret = `sk-${'a'.repeat(24)}`
@@ -60,6 +61,11 @@ function runningFrame(runId, parts) {
     view: { runs: [{ id: runId, status: 'running' }], interactions: [] },
   }
 }
+
+test('the sleep hold may outlast one phase budget', () => {
+  assert.equal(sleepHoldWaitMs(300_000), 600_000)
+  assert.equal(sleepHoldWaitMs(900_000), 900_000)
+})
 
 test('cancellation waits until the sleep tool is running and has settled', () => {
   const runId = 'run-b'
