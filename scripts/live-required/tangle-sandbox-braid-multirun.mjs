@@ -133,7 +133,7 @@ export function sleepFinishedPath(marker) {
   return `.braid-live/${marker}/sleep-finished`
 }
 
-/** Branch B writes a file and then sleeps in one shell command, so the file exists while sleep runs. */
+/** Branch B writes a file as its own step, then sleeps, so the file exists while sleep runs. */
 export function promptForBranchB(marker, holdSeconds) {
   const started = sleepStartedPath(marker)
   const finished = sleepFinishedPath(marker)
@@ -141,17 +141,9 @@ export function promptForBranchB(marker, holdSeconds) {
     RELEASE_TEST_PURPOSE,
     'It checks that two conversations can run at the same time and keep separate results.',
     'Use the current Tangle Sandbox working directory for every command in this turn.',
-    [
-      'Run exactly one shell command, and no command before it:',
-      `mkdir -p .braid-live/${marker}`,
-      '&&',
-      `printf 'started\\n' > ${started}`,
-      '&&',
-      `sleep ${holdSeconds}`,
-      '&&',
-      `printf 'finished\\n' > ${finished}`,
-    ].join(' '),
-    `Do not create ${finished} except as the last step of that command.`,
+    `Before any sleep, write exactly started and a newline to ${started}. Use one write or printf for that file alone.`,
+    `Then run sleep ${holdSeconds} as its own command. Do not combine it with the file write.`,
+    `Do not create ${finished} until that sleep command has returned. After it returns, write exactly finished and a newline to ${finished}.`,
     `After that command returns, reply with exactly ${marker} on its own line.`,
   ].join(' ')
 }

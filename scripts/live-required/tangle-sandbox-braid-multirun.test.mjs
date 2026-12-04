@@ -79,12 +79,16 @@ function cancelRuntime(inputs) {
   }
 }
 
-test('branch B prompt writes a marker before sleep in one command', () => {
+test('branch B prompt writes a marker before sleep as its own step', () => {
   const prompt = promptForBranchB('MARKER', 180)
-  assert.match(
-    prompt,
-    /printf 'started\\n' > \.braid-live\/MARKER\/sleep-started && sleep 180 && printf 'finished\\n' > \.braid-live\/MARKER\/sleep-finished/u,
+  const started = prompt.indexOf(
+    'write exactly started and a newline to .braid-live/MARKER/sleep-started',
   )
+  const sleep = prompt.indexOf('run sleep 180 as its own command')
+  const finished = prompt.indexOf(
+    'write exactly finished and a newline to .braid-live/MARKER/sleep-finished',
+  )
+  assert.ok(started >= 0 && sleep > started && finished > sleep)
 })
 
 test('a cancel after sleep ends fails the assertion', () => {
