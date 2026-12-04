@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
+import { execFile, spawn } from 'node:child_process'
 import { test } from 'node:test'
 
 import {
   assertCancelBeforeSleepWouldEnd,
   BRANCH_B_SLEEP_SECONDS,
   cancelBranchDuringSleep,
-  cancelWhenSleepProcessIsRunning,
   cancelWhenSleepSettled,
   failedProofEvidenceLine,
   promptForBranchB,
@@ -68,18 +68,16 @@ function runningFrame(runId, parts) {
   }
 }
 
-function cancelRuntime(inputs) {
-  return {
-    inputs,
-    permissions: [],
-    screen: () => 'type / for commands ·',
-    async captureState() {
-      return { view: { interactions: [] } }
-    },
-    input(value) {
-      inputs.push(value)
-    },
-  }
+function probeSleepProcess() {
+  return new Promise((resolve, reject) => {
+    execFile('sh', ['-c', sleepProcessProbe()], (error, stdout) => {
+      if (error && error.code !== 1) {
+        reject(error)
+        return
+      }
+      resolve({ stdout: stdout ?? '' })
+    })
+  })
 }
 
 test('branch B asks for a sleep duration nothing else in the box uses', () => {
@@ -87,47 +85,48 @@ test('branch B asks for a sleep duration nothing else in the box uses', () => {
   assert.match(prompt, /Run sleep 187 before the final response/u)
   assert.equal(prompt.includes('sleep 180'), false)
   assert.equal(BRANCH_B_SLEEP_SECONDS, 187)
-  assert.equal(sleepProcessProbe(), "pgrep -af '[s]leep 187'")
+  assert.equal(sleepProcessProbe(), "pgrep -af '[s]leep 187$'")
 })
 
-test('a process list matches sleep 187 and ignores pgrep and other durations', () => {
-  assert.equal(sleepProcessRunning({ stdout: '4321 sleep 187\n' }), true)
-  assert.equal(sleepProcessRunning({ stdout: '99 pgrep -af [s]leep 187\n' }), false)
-  assert.equal(sleepProcessRunning({ stdout: '4321 sleep 180\n' }), false)
-  assert.equal(sleepProcessRunning({ stdout: '4321 sleep 1870\n' }), false)
-  assert.equal(sleepProcessRunning({ stdout: '', exitCode: 1 }), false)
+test('the sandbox probe sees a live sleep 187 and not a finished one', async () => {
+  const children = [187, 180, 1870].map((seconds) =>
+    spawn('sleep', [String(seconds)], { stdio: 'ignore' }),
+  )
+  const stop = (child) => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  }
+  const seen = async (pid) => {
+    const deadline = Date.now() + 2_000
+    let last = { stdout: '' }
+    while (Date.now() < deadline) {
+      last = await probeSleepProcess()
+      if (new RegExp(`(?:^|\\s)${pid}(?:\\s|$)`, 'u').test(last.stdout)) return last
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    return last
+  }
+  try {
+    const live = await seen(children[0].pid)
+    assert.match(live.stdout, new RegExp(`(?:^|\\s)${children[0].pid}(?:\\s|$)`, 'u'))
+    assert.equal(live.stdout.includes(String(children[1].pid)), false)
+    assert.equal(live.stdout.includes(String(children[2].pid)), false)
+    assert.equal(sleepProcessRunning(live), true)
+    children[0].kill('SIGTERM')
+    await new Promise((resolve) => children[0].once('exit', resolve))
+    const gone = await probeSleepProcess()
+    assert.equal(new RegExp(`(?:^|\\s)${children[0].pid}(?:\\s|$)`, 'u').test(gone.stdout), false)
+    assert.equal(sleepProcessRunning(gone), false)
+  } finally {
+    for (const child of children) stop(child)
+  }
 })
 
-test('a cancel after the sleep process has exited fails before Ctrl-C', () => {
+test('a cancel after the sleep duration fails the assertion', () => {
   assert.throws(
     () => assertCancelBeforeSleepWouldEnd(0, 187_000, 187),
     /cancel landed after sleep ended/u,
   )
   assert.doesNotThrow(() => assertCancelBeforeSleepWouldEnd(0, 1_000, 187))
-})
-
-test('a cancel sent after the sleep process exited does not send Ctrl-C', async () => {
-  const inputs = []
-  const checks = [{ stdout: '4321 sleep 187\n' }, { stdout: '' }]
-  const check = async () => checks.shift() ?? { stdout: '' }
-  await assert.rejects(
-    () => cancelWhenSleepProcessIsRunning(cancelRuntime(inputs), {}, {}, 1_000, check),
-    /cancel landed after sleep ended/u,
-  )
-  assert.deepEqual(inputs, [])
-})
-
-test('cancellation waits for the sleep process, then sends Ctrl-C', async () => {
-  const inputs = []
-  const checks = [
-    { stdout: '' },
-    { stdout: '4321 sleep 187\n' },
-    { stdout: '4321 sleep 187\n' },
-    { stdout: '' },
-  ]
-  const check = async () => checks.shift() ?? { stdout: '' }
-  await cancelWhenSleepProcessIsRunning(cancelRuntime(inputs), {}, {}, 5_000, check)
-  assert.deepEqual(inputs, ['\u0003'])
 })
 
 test('the sleep hold may outlast one phase budget', () => {
