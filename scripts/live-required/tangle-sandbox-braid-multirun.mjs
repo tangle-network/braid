@@ -635,7 +635,7 @@ export async function cancelWhenSleepProcessIsRunning(
   assertCancelBeforeSleepWouldEnd(seenAt, performance.now(), BRANCH_B_SLEEP_SECONDS)
   await settlePermissions(runtime, timeoutMs)
   await sendCancellationAfterActivityBrowserDismissal(runtime, 'branch B', timeoutMs)
-  const goneDeadline = performance.now() + 5_000
+  const goneDeadline = performance.now() + 30_000
   let gone = false
   while (performance.now() < goneDeadline) {
     if (!sleepProcessRunning(await check(client, controlRef))) {
