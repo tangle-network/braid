@@ -9,6 +9,7 @@ import {
   cancellationDispatchVisible,
   frameCancellationDispatch,
   cancelBranchDuringSleep,
+  cancelWhenSleepProcessIsRunning,
   cancelWhenSleepSettled,
   failedProofEvidenceLine,
   promptForBranchB,
@@ -178,6 +179,34 @@ test('the 03:12Z frame has no cancel acknowledgement yet', () => {
   assert.equal(frameCancellationDispatch(frame, runB), undefined)
   assert.equal(cancellationDispatchVisible(frame, runA, runB), false)
   assert.equal(branchBCancelSettled(frame, runA, runB, 'evt-cancel-ack'), false)
+})
+
+test('a slow acknowledgement is not the sleep lifetime', async () => {
+  let probes = 0
+  const check = async () => {
+    probes += 1
+    if (probes <= 2) return { stdout: '4242 4 sleep 187\n' }
+    return { stdout: '' }
+  }
+  const runtime = {
+    permissions: [],
+    screen: () => 'type / for commands ·',
+    async captureState() {
+      return { view: { interactions: [] } }
+    },
+    input() {},
+  }
+  const started = performance.now()
+  const elapsed = await cancelWhenSleepProcessIsRunning(
+    runtime,
+    {},
+    {},
+    5_000,
+    check,
+    () => new Promise((resolve) => setTimeout(resolve, 400)),
+  )
+  assert.ok(elapsed < 400)
+  assert.ok(performance.now() - started >= 400)
 })
 
 test('a sleep that runs out its own time is not a cancel', () => {

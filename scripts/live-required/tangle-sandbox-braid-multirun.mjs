@@ -727,20 +727,36 @@ export async function cancelWhenSleepProcessIsRunning(
   await settlePermissions(runtime, timeoutMs)
   await sendCancellationAfterActivityBrowserDismissal(runtime, 'branch B', timeoutMs)
   const cancelledAt = performance.now()
-  await onCancelled()
   const sleepEndsAt = cancelledAt + remainingMs
+  // The acknowledgement can take longer than the process takes to die. Watch the process
+  // at the same time, and measure the lifetime from the moment the process disappears.
   let goneAt
-  while (goneAt === undefined) {
-    const verdict = sleepCancelVerdict(
-      sleepProcessRunning(await check(client, controlRef)),
-      performance.now(),
-      sleepEndsAt,
-    )
-    if (verdict === 'cancel did not stop the tool') throw new Error(verdict)
-    if (verdict === 'stopped') goneAt = performance.now()
-    else await pause(250)
-  }
-  const livedMs = Math.round(goneAt - cancelledAt)
+  const exitWatch = (async () => {
+    while (goneAt === undefined) {
+      const verdict = sleepCancelVerdict(
+        sleepProcessRunning(await check(client, controlRef)),
+        performance.now(),
+        sleepEndsAt,
+      )
+      if (verdict === 'cancel did not stop the tool') throw new Error(verdict)
+      if (verdict === 'stopped') goneAt = performance.now()
+      else await pause(250)
+    }
+    return goneAt
+  })()
+  const [exit, ack] = await Promise.all([
+    exitWatch.then(
+      (at) => ({ at }),
+      (error) => ({ error }),
+    ),
+    Promise.resolve(onCancelled()).then(
+      () => ({}),
+      (error) => ({ error }),
+    ),
+  ])
+  if (exit.error) throw exit.error
+  if (ack.error) throw ack.error
+  const livedMs = Math.round(exit.at - cancelledAt)
   if (sleepExitWasNatural(livedMs, remainingMs)) throw new Error('cancel did not stop the tool')
   console.log(`EVIDENCE SLEEP_CANCEL_MS ${livedMs}`)
   return livedMs
