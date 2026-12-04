@@ -11,6 +11,7 @@ import {
   promptForBranchB,
   sleepHoldOpen,
   sleepHoldWaitMs,
+  sleepCancelVerdict,
   sleepProcessProbe,
   sleepProcessRunning,
 } from './tangle-sandbox-braid-multirun.mjs'
@@ -127,6 +128,13 @@ test('a cancel after the sleep duration fails the assertion', () => {
     /cancel landed after sleep ended/u,
   )
   assert.doesNotThrow(() => assertCancelBeforeSleepWouldEnd(0, 1_000, 187))
+})
+
+test('a sleep still alive at its own end is a broken cancel', () => {
+  const endsAt = 187_000
+  assert.equal(sleepCancelVerdict(true, endsAt, endsAt), 'cancel did not stop the tool')
+  assert.equal(sleepCancelVerdict(true, 2_000, endsAt), 'waiting')
+  assert.equal(sleepCancelVerdict(false, 2_000, endsAt), 'stopped')
 })
 
 test('the sleep hold may outlast one phase budget', () => {
