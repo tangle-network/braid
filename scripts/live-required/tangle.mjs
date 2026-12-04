@@ -34,6 +34,7 @@ import {
   runInteractiveProof,
 } from './tangle-sandbox-braid-interactive.mjs'
 import { runProof as runMultirunProof } from './tangle-sandbox-braid-multirun.mjs'
+import { retainLiveFailureRecord } from './live-failure-record.mjs'
 import { proofRunFailure, runBraidSandboxSoak } from './tangle-sandbox-braid-soak.mjs'
 import { runConfidentialProof, runWorkspaceForkProof } from './tangle-workspace-proof.mjs'
 
@@ -437,6 +438,17 @@ export async function runSandbox({
   const overlappedMultirun = await multirunPromise
   if (cohortError !== undefined) throw cohortError
   if (cohort.status !== 'passed') {
+    let failureRecord
+    try {
+      failureRecord = await retainLiveFailureRecord(cohort, environment, repository)
+    } catch {
+      failureRecord = undefined
+    }
+    diagnosticWriter(
+      failureRecord === undefined
+        ? 'BRAID_LIVE_FAILURE_RECORD unavailable\n'
+        : `BRAID_LIVE_FAILURE_RECORD ${failureRecord}\n`,
+    )
     diagnosticWriter(
       `${SANDBOX_SOAK_DIAGNOSTIC_PREFIX}${safeJson(sandboxSoakDiagnostic(cohort), environment)}\n`,
     )

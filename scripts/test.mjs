@@ -48,6 +48,7 @@ try {
       '--test',
       'scripts/live-bridge/process.test.mjs',
       'scripts/live-required/tangle-sandbox-braid-multirun.test.mjs',
+      'scripts/live-required/live-failure-record.test.mjs',
       'scripts/release/live-evidence-binding.test.mjs',
       'scripts/release/publish-gate.test.mjs',
       'scripts/release/registry-collision.test.mjs',
