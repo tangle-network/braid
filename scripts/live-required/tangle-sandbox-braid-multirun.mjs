@@ -601,6 +601,13 @@ export function assertCancelBeforeSleepWouldEnd(seenAt, now, sleepSeconds) {
   }
 }
 
+/** waiting, stopped, or the exact failure when sleep outlives its own duration. */
+export function sleepCancelVerdict(running, now, sleepEndsAt) {
+  if (!running) return 'stopped'
+  if (now >= sleepEndsAt) return 'cancel did not stop the tool'
+  return 'waiting'
+}
+
 async function readSleepProcess(client, controlRef) {
   const box = await retainedBox(client, controlRef, 'branch B sleep process')
   return box.exec(
@@ -635,16 +642,20 @@ export async function cancelWhenSleepProcessIsRunning(
   assertCancelBeforeSleepWouldEnd(seenAt, performance.now(), BRANCH_B_SLEEP_SECONDS)
   await settlePermissions(runtime, timeoutMs)
   await sendCancellationAfterActivityBrowserDismissal(runtime, 'branch B', timeoutMs)
-  const goneDeadline = performance.now() + 5_000
-  let gone = false
-  while (performance.now() < goneDeadline) {
-    if (!sleepProcessRunning(await check(client, controlRef))) {
-      gone = true
-      break
-    }
-    await pause(250)
+  const cancelledAt = performance.now()
+  const sleepEndsAt = seenAt + BRANCH_B_SLEEP_SECONDS * 1_000
+  let goneAt
+  while (goneAt === undefined) {
+    const verdict = sleepCancelVerdict(
+      sleepProcessRunning(await check(client, controlRef)),
+      performance.now(),
+      sleepEndsAt,
+    )
+    if (verdict === 'cancel did not stop the tool') throw new Error(verdict)
+    if (verdict === 'stopped') goneAt = performance.now()
+    else await pause(250)
   }
-  if (!gone) throw new Error('branch B sleep process still running after cancel')
+  console.log(`SLEEP_CANCEL_MS ${Math.round(goneAt - cancelledAt)}`)
 }
 
 function mentionsSleepCommand(part, holdSeconds) {
