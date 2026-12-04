@@ -15,6 +15,8 @@ import {
   sleepHoldOpen,
   sleepHoldWaitMs,
   sleepCancelVerdict,
+  sleepElapsedSeconds,
+  sleepExitWasNatural,
   sleepProcessProbe,
   sleepProcessRunning,
 } from './tangle-sandbox-braid-multirun.mjs'
@@ -89,7 +91,7 @@ test('branch B asks for a sleep duration nothing else in the box uses', () => {
   assert.match(prompt, /Run sleep 187 before the final response/u)
   assert.equal(prompt.includes('sleep 180'), false)
   assert.equal(BRANCH_B_SLEEP_SECONDS, 187)
-  assert.equal(sleepProcessProbe(), "pgrep -af '[s]leep 187$'")
+  assert.equal(sleepProcessProbe(), "ps -eo pid=,etimes=,args= | grep '[s]leep 187$'")
 })
 
 test('the sandbox probe sees a live sleep 187 and not a finished one', async () => {
@@ -115,11 +117,14 @@ test('the sandbox probe sees a live sleep 187 and not a finished one', async () 
     assert.equal(live.stdout.includes(String(children[1].pid)), false)
     assert.equal(live.stdout.includes(String(children[2].pid)), false)
     assert.equal(sleepProcessRunning(live), true)
+    assert.equal(typeof sleepElapsedSeconds(live), 'number')
+    assert.ok(sleepElapsedSeconds(live) < 187)
     children[0].kill('SIGTERM')
     await new Promise((resolve) => children[0].once('exit', resolve))
     const gone = await probeSleepProcess()
     assert.equal(new RegExp(`(?:^|\\s)${children[0].pid}(?:\\s|$)`, 'u').test(gone.stdout), false)
     assert.equal(sleepProcessRunning(gone), false)
+    assert.equal(sleepElapsedSeconds(gone), undefined)
   } finally {
     for (const child of children) stop(child)
   }
@@ -173,6 +178,12 @@ test('the 03:12Z frame has no cancel acknowledgement yet', () => {
   assert.equal(frameCancellationDispatch(frame, runB), undefined)
   assert.equal(cancellationDispatchVisible(frame, runA, runB), false)
   assert.equal(branchBCancelSettled(frame, runA, runB, 'evt-cancel-ack'), false)
+})
+
+test('a sleep that runs out its own time is not a cancel', () => {
+  assert.equal(sleepExitWasNatural(2_000, 170_000), false)
+  assert.equal(sleepExitWasNatural(169_000, 170_000), true)
+  assert.equal(sleepExitWasNatural(0, 1_000), true)
 })
 
 test('a sleep still alive at its own end is a broken cancel', () => {
