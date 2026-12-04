@@ -23,6 +23,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { RELEASE_CREDENTIALS, RELEASE_LIVE_CONFIG, releaseCredentialsJson } from './live-config.mjs'
 import { MainLock } from './main-lock.mjs'
 
@@ -67,6 +68,14 @@ const MINUTE = 60_000
 const SETTLED_AGE_MINUTES = 10
 const REPORT_LINE =
   /^(live-run |live-tangle rc=|ROW |RESULT |SOAK |WAIT |EVIDENCE |PROOF_EVIDENCE |ATTEMPT |PERMISSION |LIVE-07 |build failed)|beelink-gate receipt|beelink-gate: .*(TEMPFAIL|unavailable|hold limit)/
+
+/** EVIDENCE measurements are kept whole, ahead of the sliced REPORT_LINE excerpt. */
+export function linesForReport(text) {
+  const lines = String(text).split('\n')
+  const evidence = lines.filter((line) => line.startsWith('EVIDENCE '))
+  const reported = lines.filter((line) => REPORT_LINE.test(line) && !line.startsWith('EVIDENCE '))
+  return [...evidence, ...reported]
+}
 
 const redact = (text) => String(text).replace(/(sk|tan|tg)[-_][A-Za-z0-9_-]{12,}/g, '<redacted>')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -728,7 +737,7 @@ class Driver {
         code: r.code,
         before,
         after,
-        lines: r.out.split('\n').filter((l) => REPORT_LINE.test(l)),
+        lines: linesForReport(r.out),
       })
       this.log(`LIVE-07 run ${n} rc=${r.code}; account after: ${after}`)
       if (r.code !== 0) break
@@ -750,7 +759,11 @@ class Driver {
           '',
           `Run ${r.n}. Account before: \`${r.before}\`. After: \`${r.after}\`.`,
           '```',
-          ...r.lines.map((l) => l.slice(0, 1500)).slice(0, 40),
+          ...r.lines.filter((l) => l.startsWith('EVIDENCE ')),
+          ...r.lines
+            .filter((l) => !l.startsWith('EVIDENCE '))
+            .map((l) => l.slice(0, 1500))
+            .slice(0, 40),
           '```',
         ]),
       ].join('\n'),
@@ -912,9 +925,12 @@ class Driver {
   }
 }
 
-const [mode, ...rest] = process.argv.slice(2)
 const keyDirArg = (args) =>
   args.includes('--key-dir') ? args[args.indexOf('--key-dir') + 1] : '~/.braid-live'
-if (mode === 'observe') await observe(keyDirArg(rest))
-else if (mode === 'live-run') await liveRun(Number(rest[0]) || 1, keyDirArg(rest))
-else await new Driver(parseArgs(process.argv.slice(2))).main()
+const scriptPath = fileURLToPath(import.meta.url)
+if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === scriptPath) {
+  const [mode, ...rest] = process.argv.slice(2)
+  if (mode === 'observe') await observe(keyDirArg(rest))
+  else if (mode === 'live-run') await liveRun(Number(rest[0]) || 1, keyDirArg(rest))
+  else await new Driver(parseArgs(process.argv.slice(2))).main()
+}

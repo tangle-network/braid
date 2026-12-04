@@ -4,7 +4,10 @@ import { test } from 'node:test'
 
 import {
   assertCancelBeforeSleepWouldEnd,
+  branchBCancelSettled,
   BRANCH_B_SLEEP_SECONDS,
+  cancellationDispatchVisible,
+  frameCancellationDispatch,
   cancelBranchDuringSleep,
   cancelWhenSleepSettled,
   failedProofEvidenceLine,
@@ -128,6 +131,48 @@ test('a cancel after the sleep duration fails the assertion', () => {
     /cancel landed after sleep ended/u,
   )
   assert.doesNotThrow(() => assertCancelBeforeSleepWouldEnd(0, 1_000, 187))
+})
+
+function capturedRuns(runA, statusA, runB, statusB) {
+  const run = (id, status) => ({ id, status })
+  return {
+    state: { runs: [run(runA, statusA), run(runB, statusB)] },
+    view: { runs: [run(runA, statusA), run(runB, statusB)], activity: [] },
+    events: [],
+  }
+}
+
+test('the 03:45Z frame still shows the cancel after the event window drops it', () => {
+  const runA = 'run-a'
+  const runB = 'run-b'
+  const frame = capturedRuns(runA, 'completed', runB, 'aborted')
+  frame.view.activity.push({
+    id: `activity:${runB}:control.ack:local:cancel`,
+    kind: 'system',
+    title: 'cancel',
+    status: 'cancelled',
+    detail: 'accepted',
+    runId: runB,
+    sourceEventId: 'evt-cancel-ack',
+  })
+  const dispatch = frameCancellationDispatch(frame, runB)
+  assert.equal(dispatch?.operationId, 'evt-cancel-ack')
+  assert.equal(cancellationDispatchVisible(frame, runA, runB), true)
+  assert.equal(branchBCancelSettled(frame, runA, runB, 'evt-cancel-ack'), true)
+})
+
+test('the 03:12Z frame has no cancel acknowledgement yet', () => {
+  const runA = 'run-a'
+  const runB = 'run-b'
+  const frame = capturedRuns(runA, 'waiting', runB, 'waiting')
+  frame.events.push({
+    kind: 'run.status.changed',
+    runId: runB,
+    payload: { runId: runB, status: 'streaming' },
+  })
+  assert.equal(frameCancellationDispatch(frame, runB), undefined)
+  assert.equal(cancellationDispatchVisible(frame, runA, runB), false)
+  assert.equal(branchBCancelSettled(frame, runA, runB, 'evt-cancel-ack'), false)
 })
 
 test('a sleep still alive at its own end is a broken cancel', () => {

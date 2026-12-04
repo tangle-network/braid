@@ -481,8 +481,22 @@ function eventControl(event) {
   return payload?.value?.control ?? payload?.control?.control
 }
 
-// The frame keeps 256 events; a late acknowledgement can outlive its request in that window.
+// The frame keeps 256 events. A cancel whose tool takes time to exit loses run.control there.
+// The activity row for the same acknowledgement stays: the 03:45Z frame had
+// activity:<run>:control.ack:local:cancel and no run.control event.
 const CANCEL_RECORDS = new Set(['run.control.requested', 'run.control.acknowledged'])
+function activityCancelAck(frame, runId) {
+  return (frame?.view?.activity ?? []).find((item) => {
+    return (
+      item?.runId === runId &&
+      item?.title === 'cancel' &&
+      item?.detail === 'accepted' &&
+      typeof item?.id === 'string' &&
+      item.id.endsWith(':control.ack:local:cancel')
+    )
+  })
+}
+
 export function frameCancellationDispatch(frame, runId) {
   const event = (Array.isArray(frame?.events) ? frame.events : []).find((candidate) => {
     return (
@@ -493,14 +507,32 @@ export function frameCancellationDispatch(frame, runId) {
       eventOperationId(candidate).length > 0
     )
   })
-  if (event === undefined) return undefined
-  return {
-    eventKind: eventKind(event),
-    control: eventControl(event),
-    runId: eventRunId(event),
-    operationId: eventOperationId(event),
-    sequence: event?.sequence ?? event?.event?.sequence ?? null,
+  if (event !== undefined) {
+    return {
+      eventKind: eventKind(event),
+      control: eventControl(event),
+      runId: eventRunId(event),
+      operationId: eventOperationId(event),
+      sequence: event?.sequence ?? event?.event?.sequence ?? null,
+    }
   }
+  const ack = activityCancelAck(frame, runId)
+  if (ack === undefined) return undefined
+  const operationId =
+    typeof ack.sourceEventId === 'string' && ack.sourceEventId.length > 0
+      ? ack.sourceEventId
+      : ack.id
+  return {
+    eventKind: 'activity.control.ack',
+    control: 'cancel',
+    runId,
+    operationId,
+    sequence: null,
+  }
+}
+
+function branchAStillThere(status) {
+  return isActive(status) || status === 'completed'
 }
 
 export function cancellationDispatchVisible(frame, unaffectedRunId, targetRunId) {
@@ -508,8 +540,16 @@ export function cancellationDispatchVisible(frame, unaffectedRunId, targetRunId)
   if (dispatch === undefined) return false
   const targetStatus = runStatus(frame, targetRunId)
   return (
-    isActive(runStatus(frame, unaffectedRunId)) &&
+    branchAStillThere(runStatus(frame, unaffectedRunId)) &&
     (isActive(targetStatus) || ['aborted', 'cancelled'].includes(targetStatus))
+  )
+}
+
+export function branchBCancelSettled(frame, runAId, runBId, operationId) {
+  if (frameCancellationDispatch(frame, runBId)?.operationId !== operationId) return false
+  return (
+    branchAStillThere(runStatus(frame, runAId)) &&
+    ['aborted', 'cancelled'].includes(runStatus(frame, runBId))
   )
 }
 
@@ -601,7 +641,7 @@ async function cancelBranchBDuringSleep(
       dispatch = frameCancellationDispatch(frame, runBId)
     },
   )
-  return dispatch
+  return { dispatch, elapsedMs }
 }
 
 /** pgrep -af prints "pid command". The probe pattern keeps pgrep itself out of the list. */
@@ -676,7 +716,9 @@ export async function cancelWhenSleepProcessIsRunning(
     if (verdict === 'stopped') goneAt = performance.now()
     else await pause(250)
   }
-  console.log(`EVIDENCE SLEEP_CANCEL_MS ${Math.round(goneAt - cancelledAt)}`)
+  const elapsedMs = Math.round(goneAt - cancelledAt)
+  console.log(`EVIDENCE SLEEP_CANCEL_MS ${elapsedMs}`)
+  return elapsedMs
 }
 
 function mentionsSleepCommand(part, holdSeconds) {
@@ -1145,7 +1187,7 @@ export async function runProof({
     })
     terminalEvidence.focusB = runtime.snapshot()
     await phase('cancel-b.dispatch', async () => {
-      cancelDispatch = await cancelBranchBDuringSleep(
+      const cancel = await cancelBranchBDuringSleep(
         runtime,
         client,
         controlB,
@@ -1153,6 +1195,8 @@ export async function runProof({
         runBId,
         timeoutMs,
       )
+      cancelDispatch = cancel.dispatch
+      timings.sleepCancelMs = cancel.elapsedMs
       assert.ok(cancelDispatch, 'branch B cancellation did not persist its dispatch event')
       terminalEvidence.cancelDispatch = runtime.snapshot()
     })
@@ -1160,13 +1204,10 @@ export async function runProof({
       cancelFrame = await waitForFrame(
         runtime,
         'branch B cancellation',
-        (frame) =>
-          frameCancellationDispatch(frame, runBId)?.operationId === cancelDispatch?.operationId &&
-          ['aborted', 'cancelled'].includes(runStatus(frame, runBId)) &&
-          isActive(runStatus(frame, runAId)),
+        (frame) => branchBCancelSettled(frame, runAId, runBId, cancelDispatch?.operationId),
         timeoutMs,
       )
-      assert.ok(isActive(runStatus(cancelFrame, runAId)), 'cancelling B stopped branch A')
+      assert.ok(branchAStillThere(runStatus(cancelFrame, runAId)), 'cancelling B stopped branch A')
       assertUniqueEventIds(cancelFrame, runAId, 'branch A after branch B cancellation')
       assertUniqueEventIds(cancelFrame, runBId, 'branch B cancellation')
     })
