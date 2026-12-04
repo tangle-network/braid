@@ -126,7 +126,15 @@ test('cancellation waits for the sleep process, then sends Ctrl-C', async () => 
     { stdout: '' },
   ]
   const check = async () => checks.shift() ?? { stdout: '' }
-  await cancelWhenSleepProcessIsRunning(cancelRuntime(inputs), {}, {}, 5_000, check)
+  const runtime = cancelRuntime(inputs)
+  let captures = 0
+  const captureState = runtime.captureState.bind(runtime)
+  runtime.captureState = async () => {
+    captures += 1
+    return captureState()
+  }
+  await cancelWhenSleepProcessIsRunning(runtime, {}, {}, 5_000, check)
+  assert.ok(captures > 0)
   assert.deepEqual(inputs, ['\u0003'])
 })
 

@@ -626,6 +626,7 @@ export async function cancelWhenSleepProcessIsRunning(
     if (performance.now() > deadline) {
       throw new Error(`branch B sleep process timed out after ${timeoutMs}ms`)
     }
+    await settlePermissions(runtime, timeoutMs)
     if (sleepProcessRunning(await check(client, controlRef))) seenAt = performance.now()
     else await pause(250)
   }
