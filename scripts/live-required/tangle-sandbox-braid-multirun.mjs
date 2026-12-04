@@ -129,7 +129,7 @@ export function promptFor(marker, holdSeconds) {
 export const BRANCH_B_SLEEP_SECONDS = 187
 
 export function sleepProcessProbe(seconds = BRANCH_B_SLEEP_SECONDS) {
-  return `pgrep -af '[s]leep ${seconds}'`
+  return `pgrep -af '[s]leep ${seconds}$'`
 }
 
 /** Branch B runs a distinctive sleep. The sandbox process list is the signal, not a file the model must write. */
@@ -626,6 +626,7 @@ export async function cancelWhenSleepProcessIsRunning(
     if (performance.now() > deadline) {
       throw new Error(`branch B sleep process timed out after ${timeoutMs}ms`)
     }
+    await settlePermissions(runtime, timeoutMs)
     if (sleepProcessRunning(await check(client, controlRef))) seenAt = performance.now()
     else await pause(250)
   }
