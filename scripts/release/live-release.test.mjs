@@ -12,10 +12,13 @@ test('a failed live run keeps EVIDENCE measurements ahead of the report excerpt'
   ].join('\n')
   const lines = linesForReport(text)
   assert.equal(lines[0], 'EVIDENCE SLEEP_CANCEL_MS 18432')
+  assert.equal(lines.includes('live-tangle rc=1 seconds=706 end=2026-12-04T03:45:45Z'), true)
   assert.equal(
-    lines.includes('live-tangle rc=1 seconds=706 end=2026-12-04T03:45:45Z'),
+    lines.some((line) => line.startsWith('PROOF_EVIDENCE ')),
     true,
   )
-  assert.equal(lines.some((line) => line.startsWith('PROOF_EVIDENCE ')), true)
-  assert.equal(lines.some((line) => line.startsWith('beelink-gate: probing')), false)
+  assert.equal(
+    lines.some((line) => line.startsWith('beelink-gate: probing')),
+    false,
+  )
 })
