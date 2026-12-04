@@ -2,14 +2,17 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
-  assertCancelBeforeSleepFinished,
+  assertCancelBeforeSleepWouldEnd,
+  BRANCH_B_SLEEP_SECONDS,
   cancelBranchDuringSleep,
-  cancelWhenSleepFileIsRunning,
+  cancelWhenSleepProcessIsRunning,
   cancelWhenSleepSettled,
   failedProofEvidenceLine,
   promptForBranchB,
   sleepHoldOpen,
   sleepHoldWaitMs,
+  sleepProcessProbe,
+  sleepProcessRunning,
 } from './tangle-sandbox-braid-multirun.mjs'
 
 const secret = `sk-${'a'.repeat(24)}`
@@ -79,41 +82,51 @@ function cancelRuntime(inputs) {
   }
 }
 
-test('branch B prompt writes a marker before sleep in one command', () => {
-  const prompt = promptForBranchB('MARKER', 180)
-  assert.match(
-    prompt,
-    /printf 'started\\n' > \.braid-live\/MARKER\/sleep-started && sleep 180 && printf 'finished\\n' > \.braid-live\/MARKER\/sleep-finished/u,
-  )
+test('branch B asks for a sleep duration nothing else in the box uses', () => {
+  const prompt = promptForBranchB('MARKER')
+  assert.match(prompt, /Run sleep 187 before the final response/u)
+  assert.equal(prompt.includes('sleep 180'), false)
+  assert.equal(BRANCH_B_SLEEP_SECONDS, 187)
+  assert.equal(sleepProcessProbe(), "pgrep -af '[s]leep 187'")
 })
 
-test('a cancel after sleep ends fails the assertion', () => {
+test('a process list matches sleep 187 and ignores pgrep and other durations', () => {
+  assert.equal(sleepProcessRunning({ stdout: '4321 sleep 187\n' }), true)
+  assert.equal(sleepProcessRunning({ stdout: '99 pgrep -af [s]leep 187\n' }), false)
+  assert.equal(sleepProcessRunning({ stdout: '4321 sleep 180\n' }), false)
+  assert.equal(sleepProcessRunning({ stdout: '4321 sleep 1870\n' }), false)
+  assert.equal(sleepProcessRunning({ stdout: '', exitCode: 1 }), false)
+})
+
+test('a cancel after the sleep process has exited fails before Ctrl-C', () => {
   assert.throws(
-    () => assertCancelBeforeSleepFinished({ value: 'started\n' }, { value: 'finished\n' }),
+    () => assertCancelBeforeSleepWouldEnd(0, 187_000, 187),
     /cancel landed after sleep ended/u,
   )
+  assert.doesNotThrow(() => assertCancelBeforeSleepWouldEnd(0, 1_000, 187))
 })
 
-test('a cancel sent after the sleep file is finished does not send Ctrl-C', async () => {
+test('a cancel sent after the sleep process exited does not send Ctrl-C', async () => {
   const inputs = []
-  const readFile = async (_client, _controlRef, path) =>
-    path.endsWith('/sleep-finished') ? { value: 'finished\n' } : { value: 'started\n' }
+  const checks = [{ stdout: '4321 sleep 187\n' }, { stdout: '' }]
+  const check = async () => checks.shift() ?? { stdout: '' }
   await assert.rejects(
-    () => cancelWhenSleepFileIsRunning(cancelRuntime(inputs), {}, {}, 'MARKER', 1_000, readFile, 0),
+    () => cancelWhenSleepProcessIsRunning(cancelRuntime(inputs), {}, {}, 1_000, check),
     /cancel landed after sleep ended/u,
   )
   assert.deepEqual(inputs, [])
 })
 
-test('cancellation waits for the sleep start file, then sends Ctrl-C', async () => {
+test('cancellation waits for the sleep process, then sends Ctrl-C', async () => {
   const inputs = []
-  let startedReads = 0
-  const readFile = async (_client, _controlRef, path) => {
-    if (path.endsWith('/sleep-finished')) return undefined
-    startedReads += 1
-    return startedReads === 1 ? undefined : { value: 'started\n' }
-  }
-  await cancelWhenSleepFileIsRunning(cancelRuntime(inputs), {}, {}, 'MARKER', 5_000, readFile, 0)
+  const checks = [
+    { stdout: '' },
+    { stdout: '4321 sleep 187\n' },
+    { stdout: '4321 sleep 187\n' },
+    { stdout: '' },
+  ]
+  const check = async () => checks.shift() ?? { stdout: '' }
+  await cancelWhenSleepProcessIsRunning(cancelRuntime(inputs), {}, {}, 5_000, check)
   assert.deepEqual(inputs, ['\u0003'])
 })
 
