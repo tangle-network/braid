@@ -4,10 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import {
-  liveFailureDirectory,
-  retainLiveFailureRecord,
-} from './live-failure-record.mjs'
+import { liveFailureDirectory, retainLiveFailureRecord } from './live-failure-record.mjs'
 
 function failedCohort() {
   return {

@@ -59,7 +59,10 @@ function interactionFrames(proof) {
   for (const [processName, record] of Object.entries(diagnostics)) {
     const timeline = Array.isArray(record?.interactionTimeline) ? record.interactionTimeline : []
     const errors = Array.isArray(record?.errors)
-      ? record.errors.map(interactionError).filter((error) => error !== undefined).slice(0, 8)
+      ? record.errors
+          .map(interactionError)
+          .filter((error) => error !== undefined)
+          .slice(0, 8)
       : []
     if (timeline.length === 0 && errors.length === 0) continue
     frames.push({
