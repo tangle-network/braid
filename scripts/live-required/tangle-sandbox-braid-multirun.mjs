@@ -576,13 +576,32 @@ export function sleepHoldWaitMs(phaseTimeoutMs) {
   return Math.max(phaseTimeoutMs, SLEEP_HOLD_WAIT_MS)
 }
 
-function cancelBranchBDuringSleep(runtime, client, controlRef, phaseTimeoutMs) {
-  return cancelWhenSleepProcessIsRunning(
+async function cancelBranchBDuringSleep(
+  runtime,
+  client,
+  controlRef,
+  runAId,
+  runBId,
+  phaseTimeoutMs,
+) {
+  let dispatch
+  await cancelWhenSleepProcessIsRunning(
     runtime,
     client,
     controlRef,
     sleepHoldWaitMs(phaseTimeoutMs),
+    readSleepProcess,
+    async () => {
+      const frame = await waitForFrame(
+        runtime,
+        'branch B cancellation dispatch',
+        (candidate) => cancellationDispatchVisible(candidate, runAId, runBId),
+        phaseTimeoutMs,
+      )
+      dispatch = frameCancellationDispatch(frame, runBId)
+    },
   )
+  return dispatch
 }
 
 /** pgrep -af prints "pid command". The probe pattern keeps pgrep itself out of the list. */
@@ -626,6 +645,7 @@ export async function cancelWhenSleepProcessIsRunning(
   controlRef,
   timeoutMs,
   check = readSleepProcess,
+  onCancelled = () => {},
 ) {
   const deadline = performance.now() + timeoutMs
   let seenAt
@@ -643,6 +663,7 @@ export async function cancelWhenSleepProcessIsRunning(
   await settlePermissions(runtime, timeoutMs)
   await sendCancellationAfterActivityBrowserDismissal(runtime, 'branch B', timeoutMs)
   const cancelledAt = performance.now()
+  await onCancelled()
   const sleepEndsAt = seenAt + BRANCH_B_SLEEP_SECONDS * 1_000
   let goneAt
   while (goneAt === undefined) {
@@ -655,7 +676,7 @@ export async function cancelWhenSleepProcessIsRunning(
     if (verdict === 'stopped') goneAt = performance.now()
     else await pause(250)
   }
-  console.log(`SLEEP_CANCEL_MS ${Math.round(goneAt - cancelledAt)}`)
+  console.log(`EVIDENCE SLEEP_CANCEL_MS ${Math.round(goneAt - cancelledAt)}`)
 }
 
 function mentionsSleepCommand(part, holdSeconds) {
@@ -900,7 +921,6 @@ export async function runProof({
   let secondFrame
   let focusAFrame
   let focusBFrame
-  let cancelDispatchFrame
   let cancelDispatch
   let cancelFrame
   let finalFrame
@@ -1125,14 +1145,14 @@ export async function runProof({
     })
     terminalEvidence.focusB = runtime.snapshot()
     await phase('cancel-b.dispatch', async () => {
-      await cancelBranchBDuringSleep(runtime, client, controlB, timeoutMs)
-      cancelDispatchFrame = await waitForFrame(
+      cancelDispatch = await cancelBranchBDuringSleep(
         runtime,
-        'branch B cancellation dispatch',
-        (frame) => cancellationDispatchVisible(frame, runAId, runBId),
+        client,
+        controlB,
+        runAId,
+        runBId,
         timeoutMs,
       )
-      cancelDispatch = frameCancellationDispatch(cancelDispatchFrame, runBId)
       assert.ok(cancelDispatch, 'branch B cancellation did not persist its dispatch event')
       terminalEvidence.cancelDispatch = runtime.snapshot()
     })
