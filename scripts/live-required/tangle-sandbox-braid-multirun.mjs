@@ -129,7 +129,7 @@ export function promptFor(marker, holdSeconds) {
 export const BRANCH_B_SLEEP_SECONDS = 187
 
 export function sleepProcessProbe(seconds = BRANCH_B_SLEEP_SECONDS) {
-  return `pgrep -af '[s]leep ${seconds}$'`
+  return `ps -eo pid=,etimes=,args= | grep '[s]leep ${seconds}$'`
 }
 
 /** Branch B runs a distinctive sleep. The sandbox process list is the signal, not a file the model must write. */
@@ -625,7 +625,7 @@ async function cancelBranchBDuringSleep(
   phaseTimeoutMs,
 ) {
   let dispatch
-  await cancelWhenSleepProcessIsRunning(
+  const elapsedMs = await cancelWhenSleepProcessIsRunning(
     runtime,
     client,
     controlRef,
@@ -644,14 +644,35 @@ async function cancelBranchBDuringSleep(
   return { dispatch, elapsedMs }
 }
 
-/** pgrep -af prints "pid command". The probe pattern keeps pgrep itself out of the list. */
-export function sleepProcessRunning(result, seconds = BRANCH_B_SLEEP_SECONDS) {
+const NATURAL_EXIT_MARGIN_MS = 2_000
+
+function sleepProcessRows(result, seconds) {
   const stdout = typeof result?.stdout === 'string' ? result.stdout : ''
-  const pattern = new RegExp(`(?:^|\\s)sleep ${seconds}(?:\\s|$)`, 'u')
-  return stdout.split('\n').some((line) => {
-    const trimmed = line.trim()
-    return trimmed.length > 0 && !trimmed.includes('pgrep') && pattern.test(trimmed)
-  })
+  const pattern = new RegExp(`^(\\d+)\\s+(\\d+)\\s+sleep ${seconds}$`, 'u')
+  return stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.includes('grep'))
+    .flatMap((line) => {
+      const match = line.match(pattern)
+      return match === null ? [] : [{ pid: Number(match[1]), elapsed: Number(match[2]) }]
+    })
+}
+
+/** ps prints "pid etimes command". The grep pattern keeps the probe itself out of the list. */
+export function sleepProcessRunning(result, seconds = BRANCH_B_SLEEP_SECONDS) {
+  return sleepProcessRows(result, seconds).length > 0
+}
+
+export function sleepElapsedSeconds(result, seconds = BRANCH_B_SLEEP_SECONDS) {
+  const rows = sleepProcessRows(result, seconds)
+  if (rows.length === 0) return undefined
+  return Math.min(...rows.map((row) => row.elapsed))
+}
+
+/** True when the process lived out the time it had left, so the exit is the sleep ending. */
+export function sleepExitWasNatural(livedMs, remainingMs, marginMs = NATURAL_EXIT_MARGIN_MS) {
+  return livedMs + marginMs >= remainingMs
 }
 
 export function assertCancelBeforeSleepWouldEnd(seenAt, now, sleepSeconds) {
@@ -699,12 +720,15 @@ export async function cancelWhenSleepProcessIsRunning(
   }
   const beforeCancel = await check(client, controlRef)
   if (!sleepProcessRunning(beforeCancel)) throw new Error('cancel landed after sleep ended')
-  assertCancelBeforeSleepWouldEnd(seenAt, performance.now(), BRANCH_B_SLEEP_SECONDS)
+  const elapsedSeconds = sleepElapsedSeconds(beforeCancel)
+  if (elapsedSeconds === undefined) throw new Error('could not read the sleep lifetime')
+  const remainingMs = Math.max(0, (BRANCH_B_SLEEP_SECONDS - elapsedSeconds) * 1_000)
+  if (remainingMs <= NATURAL_EXIT_MARGIN_MS) throw new Error('cancel landed after sleep ended')
   await settlePermissions(runtime, timeoutMs)
   await sendCancellationAfterActivityBrowserDismissal(runtime, 'branch B', timeoutMs)
   const cancelledAt = performance.now()
   await onCancelled()
-  const sleepEndsAt = seenAt + BRANCH_B_SLEEP_SECONDS * 1_000
+  const sleepEndsAt = cancelledAt + remainingMs
   let goneAt
   while (goneAt === undefined) {
     const verdict = sleepCancelVerdict(
@@ -716,9 +740,10 @@ export async function cancelWhenSleepProcessIsRunning(
     if (verdict === 'stopped') goneAt = performance.now()
     else await pause(250)
   }
-  const elapsedMs = Math.round(goneAt - cancelledAt)
-  console.log(`EVIDENCE SLEEP_CANCEL_MS ${elapsedMs}`)
-  return elapsedMs
+  const livedMs = Math.round(goneAt - cancelledAt)
+  if (sleepExitWasNatural(livedMs, remainingMs)) throw new Error('cancel did not stop the tool')
+  console.log(`EVIDENCE SLEEP_CANCEL_MS ${livedMs}`)
+  return livedMs
 }
 
 function mentionsSleepCommand(part, holdSeconds) {
