@@ -197,8 +197,13 @@ test('a slow acknowledgement is not the sleep lifetime', async () => {
     input() {},
   }
   const started = performance.now()
-  const elapsed = await cancelWhenSleepProcessIsRunning(runtime, {}, {}, 5_000, check, () =>
-    new Promise((resolve) => setTimeout(resolve, 400)),
+  const elapsed = await cancelWhenSleepProcessIsRunning(
+    runtime,
+    {},
+    {},
+    5_000,
+    check,
+    () => new Promise((resolve) => setTimeout(resolve, 400)),
   )
   assert.ok(elapsed < 400)
   assert.ok(performance.now() - started >= 400)
