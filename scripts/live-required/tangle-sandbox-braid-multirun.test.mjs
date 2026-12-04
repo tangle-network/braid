@@ -2,9 +2,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  assertCancelBeforeSleepFinished,
   cancelBranchDuringSleep,
+  cancelWhenSleepFileIsRunning,
   cancelWhenSleepSettled,
   failedProofEvidenceLine,
+  promptForBranchB,
   sleepHoldOpen,
   sleepHoldWaitMs,
 } from './tangle-sandbox-braid-multirun.mjs'
@@ -61,6 +64,58 @@ function runningFrame(runId, parts) {
     view: { runs: [{ id: runId, status: 'running' }], interactions: [] },
   }
 }
+
+function cancelRuntime(inputs) {
+  return {
+    inputs,
+    permissions: [],
+    screen: () => 'type / for commands ·',
+    async captureState() {
+      return { view: { interactions: [] } }
+    },
+    input(value) {
+      inputs.push(value)
+    },
+  }
+}
+
+test('branch B prompt writes a marker before sleep in one command', () => {
+  const prompt = promptForBranchB('MARKER', 180)
+  assert.match(
+    prompt,
+    /printf 'started\\n' > \.braid-live\/MARKER\/sleep-started && sleep 180 && printf 'finished\\n' > \.braid-live\/MARKER\/sleep-finished/u,
+  )
+})
+
+test('a cancel after sleep ends fails the assertion', () => {
+  assert.throws(
+    () => assertCancelBeforeSleepFinished({ value: 'started\n' }, { value: 'finished\n' }),
+    /cancel landed after sleep ended/u,
+  )
+})
+
+test('a cancel sent after the sleep file is finished does not send Ctrl-C', async () => {
+  const inputs = []
+  const readFile = async (_client, _controlRef, path) =>
+    path.endsWith('/sleep-finished') ? { value: 'finished\n' } : { value: 'started\n' }
+  await assert.rejects(
+    () => cancelWhenSleepFileIsRunning(cancelRuntime(inputs), {}, {}, 'MARKER', 1_000, readFile, 0),
+    /cancel landed after sleep ended/u,
+  )
+  assert.deepEqual(inputs, [])
+})
+
+test('cancellation waits for the sleep start file, then sends Ctrl-C', async () => {
+  const inputs = []
+  let startedReads = 0
+  const readFile = async (_client, _controlRef, path) => {
+    if (path.endsWith('/sleep-finished')) return undefined
+    startedReads += 1
+    return startedReads === 1 ? undefined : { value: 'started\n' }
+  }
+  await cancelWhenSleepFileIsRunning(cancelRuntime(inputs), {}, {}, 'MARKER', 5_000, readFile, 0)
+  assert.deepEqual(inputs, ['\u0003'])
+})
 
 test('the sleep hold may outlast one phase budget', () => {
   assert.equal(sleepHoldWaitMs(300_000), 600_000)

@@ -125,6 +125,37 @@ export function promptFor(marker, holdSeconds) {
   ].join(' ')
 }
 
+export function sleepStartedPath(marker) {
+  return `.braid-live/${marker}/sleep-started`
+}
+
+export function sleepFinishedPath(marker) {
+  return `.braid-live/${marker}/sleep-finished`
+}
+
+/** Branch B writes a file and then sleeps in one shell command, so the file exists while sleep runs. */
+export function promptForBranchB(marker, holdSeconds) {
+  const started = sleepStartedPath(marker)
+  const finished = sleepFinishedPath(marker)
+  return [
+    RELEASE_TEST_PURPOSE,
+    'It checks that two conversations can run at the same time and keep separate results.',
+    'Use the current Tangle Sandbox working directory for every command in this turn.',
+    [
+      'Run exactly one shell command, and no command before it:',
+      `mkdir -p .braid-live/${marker}`,
+      '&&',
+      `printf 'started\\n' > ${started}`,
+      '&&',
+      `sleep ${holdSeconds}`,
+      '&&',
+      `printf 'finished\\n' > ${finished}`,
+    ].join(' '),
+    `Do not create ${finished} except as the last step of that command.`,
+    `After that command returns, reply with exactly ${marker} on its own line.`,
+  ].join(' ')
+}
+
 export function terminalRecordPath(basePath, instance) {
   if (!Number.isSafeInteger(instance) || instance < 0) {
     throw new Error('Terminal record instance must be a non-negative safe integer')
@@ -558,13 +589,65 @@ export function sleepHoldWaitMs(phaseTimeoutMs) {
   return Math.max(phaseTimeoutMs, SLEEP_HOLD_WAIT_MS)
 }
 
-function cancelBranchBDuringSleep(runtime, runId, holdSeconds, phaseTimeoutMs) {
-  return cancelBranchDuringSleep(
+function cancelBranchBDuringSleep(runtime, client, controlRef, marker, phaseTimeoutMs) {
+  return cancelWhenSleepFileIsRunning(
     runtime,
-    runId,
-    holdSeconds,
-    'branch B',
+    client,
+    controlRef,
+    marker,
     sleepHoldWaitMs(phaseTimeoutMs),
+  )
+}
+
+/** A start file with no finished file means the cancel was sent while sleep was still running. */
+export function assertCancelBeforeSleepFinished(started, finished) {
+  assert.notEqual(started, undefined, 'branch B sleep start marker is missing')
+  assert.equal(finished, undefined, 'cancel landed after sleep ended')
+}
+
+async function readSleepMarker(client, controlRef, path) {
+  return readRetainedWorkspaceFile(client, controlRef, path, {
+    label: 'branch B sleep marker',
+    allowMissing: true,
+  })
+}
+
+/**
+ * The state snapshot replaces a tool call with its result, so it never shows an in-flight sleep.
+ * The shell command writes a file before sleep and another after, and the sandbox file is the signal.
+ */
+export async function cancelWhenSleepFileIsRunning(
+  runtime,
+  client,
+  controlRef,
+  marker,
+  timeoutMs,
+  readFile = readSleepMarker,
+  settleMs = 1_000,
+) {
+  const deadline = performance.now() + timeoutMs
+  let started
+  while (started === undefined) {
+    if (performance.now() > deadline) {
+      throw new Error(`branch B sleep start marker timed out after ${timeoutMs}ms`)
+    }
+    started = await readFile(client, controlRef, sleepStartedPath(marker))
+    if (started === undefined) await pause(250)
+  }
+  assertCancelBeforeSleepFinished(
+    started,
+    await readFile(client, controlRef, sleepFinishedPath(marker)),
+  )
+  await pause(settleMs)
+  assertCancelBeforeSleepFinished(
+    started,
+    await readFile(client, controlRef, sleepFinishedPath(marker)),
+  )
+  await settlePermissions(runtime, timeoutMs)
+  await sendCancellationAfterActivityBrowserDismissal(runtime, 'branch B', timeoutMs)
+  assertCancelBeforeSleepFinished(
+    started,
+    await readFile(client, controlRef, sleepFinishedPath(marker)),
   )
 }
 
@@ -959,7 +1042,7 @@ export async function runProof({
     assert.notEqual(secondBranch, firstBranch, 'independent conversations reused the branch id')
     await phase('branch-b.send', async () => {
       proofWindow?.assertAdmission()
-      await pasteAndSubmit(runtime, promptFor(markerB, holdSeconds), timeoutMs)
+      await pasteAndSubmit(runtime, promptForBranchB(markerB, holdSeconds), timeoutMs)
       secondFrame = await waitForFrame(
         runtime,
         'branch B admission',
@@ -1035,7 +1118,7 @@ export async function runProof({
     })
     terminalEvidence.focusB = runtime.snapshot()
     await phase('cancel-b.dispatch', async () => {
-      await cancelBranchBDuringSleep(runtime, runBId, holdSeconds, timeoutMs)
+      await cancelBranchBDuringSleep(runtime, client, controlB, markerB, timeoutMs)
       cancelDispatchFrame = await waitForFrame(
         runtime,
         'branch B cancellation dispatch',
