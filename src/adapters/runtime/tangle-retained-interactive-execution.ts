@@ -63,6 +63,19 @@ import {
   terminalOutcome,
 } from './tangle-retained-interactive-projection.js'
 
+
+import { appendFileSync } from 'node:fs'
+// Diagnostic only (diag/retained-trace): step names and error messages, never prompts or keys.
+function retainedTrace(step: string, detail?: unknown): void {
+  const file = process.env.BRAID_RETAINED_DEBUG_FILE
+  if (!file) return
+  const text =
+    detail instanceof Error ? `${detail.name}: ${detail.message}` : detail === undefined ? '' : String(detail)
+  try {
+    appendFileSync(file, `${new Date().toISOString()} ${step} ${text.slice(0, 400)}\n`)
+  } catch {}
+}
+
 export interface TangleRetainedInteractiveExecutionOptions {
   readonly resolve: (input: ExecuteTurnInput) => Promise<PreparedTangleRetainedConnection>
   readonly recover?: (input: ExecuteTurnInput) => Promise<PreparedTangleRetainedConnection>
@@ -132,10 +145,13 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
 
   async *streamTurn(input: ExecuteTurnInput): AsyncIterable<RuntimeEventEnvelope> {
     if (this.#cancelledRuns.has(input.runId)) return
+    retainedTrace('streamTurn.enter', input.runId)
     const prepared = await this.#prepare(input)
+    retainedTrace('streamTurn.prepared', input.runId)
     if (this.#cancelledRuns.has(input.runId)) return
     yield* this.#session(input.runId, input.signal, async (lease) => {
       const handle = this.#handles.get(input.runId) ?? (await this.#startOnce(prepared, input))
+      retainedTrace('streamTurn.started', handle.ref.run.environmentId)
       this.#rememberHandle(input.runId, handle)
       lease.publish(handle)
       if (this.#detachRequested.has(input.runId)) this.#settleDetached(input.runId)
@@ -646,6 +662,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     let terminal = false
     try {
       const opened = await begin(lease)
+      retainedTrace('session.begun', opened.handle === null ? 'null' : 'handle')
       if (opened.handle === null) return
       terminal = yield* this.#follow(
         runId,
@@ -656,9 +673,11 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
         opened.replayedSequence,
       )
     } catch (error) {
+      retainedTrace('session.error', error)
       lease.fail(error)
       throw error
     } finally {
+      retainedTrace('session.finally', runId)
       this.#activeRuns.delete(runId)
       if (terminal) this.#forgetHandle(runId)
       lease.close()
@@ -673,9 +692,16 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     lease: NativeInteractiveRunLease,
     replayedSequence: number,
   ): AsyncGenerator<RuntimeEventEnvelope, boolean> {
-    if (replayedSequence < 1) yield await observedEnvelope(runId, handle, prepared, 1)
+    retainedTrace('follow.before-observed', replayedSequence)
+    if (replayedSequence < 1) {
+      const observed = await observedEnvelope(runId, handle, prepared, 1)
+      retainedTrace('follow.observed-built', observed.cursor)
+      yield observed
+      retainedTrace('follow.observed-consumed')
+    }
     if (replayedSequence >= 2) return true
     const providerOutcome = await terminalOutcome(handle, signal)
+    retainedTrace('follow.terminal-outcome', providerOutcome === undefined ? 'none' : providerOutcome.kind)
     if (providerOutcome !== undefined) {
       const cancelled = this.#cancelledRuns.has(runId)
       yield terminalEnvelope(runId, handle, prepared, providerOutcome, 2, cancelled)
