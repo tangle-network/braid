@@ -143,6 +143,50 @@ export function latestCursorFromResponses(responses, runId) {
   return cursor
 }
 
+// What the identity wait saw for its run, by name and count only: event kinds, the run's
+// state status and pending interactions. It tells a stalled turn from a missing field
+// without carrying prompt, tool or model content into a failure record.
+export function identityWaitObservation(responses, runId) {
+  const eventKinds = {}
+  let lastEventKind
+  let otherRunEvents = 0
+  let states = 0
+  for (const response of responses ?? []) {
+    if (response?.type === 'state') states += 1
+    if (response?.type !== 'event') continue
+    if (!belongsToRun(response, runId)) {
+      otherRunEvents += 1
+      continue
+    }
+    const kind = nonEmptyString(eventParts(response)?.event.kind) ?? 'unknown'
+    eventKinds[kind] = (eventKinds[kind] ?? 0) + 1
+    lastEventKind = kind
+  }
+  let runStatus
+  let pendingInteractions
+  for (let index = (responses?.length ?? 0) - 1; index >= 0; index -= 1) {
+    const response = responses[index]
+    if (response?.type !== 'state') continue
+    const run = runFromState(response.state, runId)
+    if (run === undefined) continue
+    runStatus = nonEmptyString(run.status)
+    const interactions = response.view?.interactions ?? response.state?.interactions
+    const pending = interactions?.filter?.(
+      (interaction) => interaction?.runId === runId && interaction?.status === 'pending',
+    )
+    pendingInteractions = Array.isArray(pending) ? pending.length : undefined
+    break
+  }
+  return {
+    eventKinds,
+    ...(lastEventKind === undefined ? {} : { lastEventKind }),
+    otherRunEvents,
+    states,
+    ...(runStatus === undefined ? {} : { runStatus }),
+    ...(pendingInteractions === undefined ? {} : { pendingInteractions }),
+  }
+}
+
 export async function waitForControlIdentity(session, runId, timeoutMs, permissions) {
   const deadline = performance.now() + timeoutMs
   for (;;) {
@@ -158,7 +202,7 @@ export async function waitForControlIdentity(session, runId, timeoutMs, permissi
       ].filter(Boolean)
       throw new MissingIntegrationError(
         `Braid RPC did not expose exact provider identity fields for run ${runId}`,
-        { runId, missing },
+        { runId, missing, observed: identityWaitObservation(session.responses, runId) },
       )
     }
     await sleep(Math.min(100, Math.max(10, deadline - performance.now())))

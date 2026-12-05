@@ -14,7 +14,13 @@ function failedCohort() {
         index: 1,
         proof: {
           status: 'failed',
-          failure: { message: 'Proof permission response was not acknowledged' },
+          failure: {
+            message: 'Proof permission response was not acknowledged',
+            details: {
+              missing: ['provider event cursor'],
+              observed: { eventKinds: { 'run.started': 1 }, runStatus: 'running' },
+            },
+          },
           progress: {
             providerEnvironmentId: 'sandbox-new',
             firstControlRef: {
@@ -72,6 +78,9 @@ test('a failed proof keeps interaction frames and sandbox ids outside the checko
     // safeJson redacts a key that matches session. The sandbox id is environmentId.
     assert.equal(failed.sandboxIds.firstControlRef.sessionId, '[REDACTED]')
     assert.equal(failed.sandboxIds.firstControlRef.ignored, undefined)
+    assert.deepEqual(failed.failureDetails.missing, ['provider event cursor'])
+    assert.equal(failed.failureDetails.observed.runStatus, 'running')
+    assert.equal(passed.failureDetails, undefined)
     assert.equal(failed.interactionFrames[0].process, 'firstProcess')
     assert.equal(failed.interactionFrames[0].timeline[0].kind, 'run.interaction.responded')
     assert.equal(failed.interactionFrames[0].errors[0].code, 'CAPABILITY_UNAVAILABLE')
