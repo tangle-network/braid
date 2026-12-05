@@ -92,6 +92,19 @@ export function liveFailureDirectory(environment = process.env, repository) {
   return insideCheckout ? fallback : directory
 }
 
+// An integration error's details name what was missing (for example which identity field and
+// what the wait saw). Kept whole when small; the record is redacted by safeJson on write.
+function boundedDetails(details) {
+  if (details === null || typeof details !== 'object' || Array.isArray(details)) return undefined
+  let encoded
+  try {
+    encoded = JSON.stringify(details)
+  } catch {
+    return undefined
+  }
+  return encoded.length <= 4000 ? JSON.parse(encoded) : { truncated: encoded.slice(0, 4000) }
+}
+
 export function liveFailureRecord(cohort) {
   return {
     schema: 'braid.live-failure-record.v1',
@@ -102,10 +115,12 @@ export function liveFailureRecord(cohort) {
       const ids = sandboxIds(attempt?.proof)
       const frames = failed ? interactionFrames(attempt?.proof) : undefined
       const failureMessage = text(attempt?.proof?.failure?.message, 400)
+      const failureDetails = failed ? boundedDetails(attempt?.proof?.failure?.details) : undefined
       return {
         index: Number.isSafeInteger(attempt?.index) ? attempt.index : null,
         status: typeof attempt?.proof?.status === 'string' ? attempt.proof.status : null,
         ...(failureMessage === undefined ? {} : { failureMessage }),
+        ...(failureDetails === undefined ? {} : { failureDetails }),
         ...(ids === undefined ? {} : { sandboxIds: ids }),
         ...(frames === undefined ? {} : { interactionFrames: frames }),
       }
