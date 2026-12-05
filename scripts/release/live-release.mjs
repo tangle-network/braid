@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // One-command Braid live release, run from the operator machine:
 //
-//   node scripts/release/live-release.mjs --pr <n> [--runs 3] [--host beelink1] [--gh gh-drew] [--dry-run]
+//   node scripts/release/live-release.mjs --pr <n> [--runs 3] [--merge-only] [--host beelink1] [--gh gh-drew] [--dry-run]
 //   node scripts/release/live-release.mjs --commit <main-sha> [--host beelink1] [--gh gh-drew] [--dry-run]
 //   add --keys-from <dir> to install keys minted for this release before anything runs
 //
@@ -10,6 +10,8 @@
 // unchanged head and no unread human review, the PR is merged with --match-head-commit. Then, for the merge
 // commit (or --commit): lock main (a no-bypass ruleset, released at the publish dispatch and on any exit),
 // Release candidate (publish=false), Release Live Evidence (retried once), Release publish=true.
+// --merge-only stops after the merge and prints the --commit call, so a lane can qualify and merge a
+// release PR while the release itself stays with whoever owns it.
 // --dry-run prints the plan and the read-only preflight (credential files, account state, lock) only.
 //
 // Two subcommands run on the Beelink and are started by the driver, not by hand:
@@ -97,6 +99,7 @@ function parseArgs(argv) {
     keyDir: '~/.braid-live',
     hours: 10,
     dryRun: false,
+    mergeOnly: false,
   }
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i]
@@ -111,9 +114,11 @@ function parseArgs(argv) {
     else if (flag === '--keys-from') o.keysFrom = value()
     else if (flag === '--hours') o.hours = Number(value())
     else if (flag === '--dry-run') o.dryRun = true
+    else if (flag === '--merge-only') o.mergeOnly = true
     else fail(`unknown option ${flag}`)
   }
   if (o.pr !== undefined && o.commit !== undefined) fail('pass --pr or --commit, not both')
+  if (o.mergeOnly && o.pr === undefined) fail('--merge-only needs --pr')
   if (o.commit !== undefined && !/^[0-9a-f]{40}$/.test(o.commit)) fail('--commit needs a full SHA')
   o.ssh ??= `${o.host}-wsl`
   return o
@@ -667,11 +672,17 @@ class Driver {
               `at ${o.runs}/${o.runs}, head unchanged and no unread human review: ready, wait 5 min, re-check, ${o.gh} pr merge ${o.pr} --squash --match-head-commit ${sha}`,
             ]
           : []),
-        'lock main (a no-bypass ruleset) until the publish dispatch',
-        `release.yml commit=${pr ? '<merge commit>' : sha} publish=false (candidate)`,
-        'wait for a settled account',
-        'release-live-evidence.yml commit, candidate_run_id (retried once after a settled account)',
-        'release.yml publish=true live_evidence_run_id, unlocking main once it is dispatched; read the npm latest dist-tag',
+        ...(o.mergeOnly
+          ? [
+              'stop after the merge and print node scripts/release/live-release.mjs --commit <merge commit>',
+            ]
+          : [
+              'lock main (a no-bypass ruleset) until the publish dispatch',
+              `release.yml commit=${pr ? '<merge commit>' : sha} publish=false (candidate)`,
+              'wait for a settled account',
+              'release-live-evidence.yml commit, candidate_run_id (retried once after a settled account)',
+              'release.yml publish=true live_evidence_run_id, unlocking main once it is dispatched; read the npm latest dist-tag',
+            ]),
       ]
       for (const [i, step] of steps.entries()) console.log(`  ${i + 1}. ${step}`)
       this.finish(
@@ -689,6 +700,11 @@ class Driver {
         `PR #${o.pr} head ${sha} lacks scripts/release/live-release.mjs; merge main into it first`,
       )
     if (pr) commit = await this.verifyAndMerge(o.pr, sha)
+    if (o.mergeOnly)
+      this.finish(
+        `merged at ${o.runs}/${o.runs}; not released. Release call: node scripts/release/live-release.mjs --commit ${commit} --gh ${o.gh} --host ${o.host}`,
+        0,
+      )
     await this.release(commit)
   }
 
