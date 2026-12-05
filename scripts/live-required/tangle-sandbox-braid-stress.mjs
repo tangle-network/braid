@@ -111,6 +111,23 @@ function continuityResponsePath(coordinates) {
   return `.braid-live/${coordinates.proofId}/continuity-response.txt`
 }
 
+function continuityScriptPath(coordinates) {
+  return `.braid-live/${coordinates.proofId}/continuity-digest.sh`
+}
+
+// The follow-up command is this path. The proof writes the pipeline here so the model cannot miss
+// the digest by retyping sha256sum.
+function continuityFollowUpScript(coordinates) {
+  const markerPath = workspaceMarkerPath(coordinates)
+  const challengePath = continuityChallengePath(coordinates)
+  const responsePath = continuityResponsePath(coordinates)
+  const pipeline = [
+    `test -f ${shellQuote(markerPath)}`,
+    `sha256sum -- ${shellQuote(challengePath)} | awk '{print $1}' > ${shellQuote(responsePath)}`,
+  ].join(' && ')
+  return `set -eu\n${pipeline}\n`
+}
+
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex')
 }
@@ -293,6 +310,7 @@ function proofPrompts(coordinates, holdMs) {
   const path = workspaceMarkerPath(coordinates)
   const challengePath = continuityChallengePath(coordinates)
   const responsePath = continuityResponsePath(coordinates)
+  const scriptPath = continuityScriptPath(coordinates)
   const holdSeconds = Math.max(5, Math.ceil(holdMs / 1000))
   const commands = {
     first: [
@@ -300,9 +318,7 @@ function proofPrompts(coordinates, holdMs) {
       'git -C . rev-parse --is-inside-work-tree || git -C . init; git -C . rev-parse --is-inside-work-tree',
       `sleep ${holdSeconds}`,
     ],
-    followUp: [
-      `test -f '${path}' && sha256sum -- '${challengePath}' | awk '{print $1}' > '${responsePath}'`,
-    ],
+    followUp: [`bash ${shellQuote(scriptPath)}`],
     cancel: [`cat ${shellQuote(path)}`, `sleep ${Math.max(60, holdSeconds * 2)}`],
   }
   return {
@@ -318,8 +334,8 @@ function proofPrompts(coordinates, holdMs) {
     followUp: [
       RELEASE_TEST_PURPOSE,
       'Use the existing Tangle Sandbox workspace.',
-      `Perform exactly these two actions, in order, with no other command or file change: run this one shell command once: ${commands.followUp[0]}; then use the read tool to read ${responsePath} once.`,
-      `Do not read, write, truncate, rename, or delete ${challengePath}; do not run the shell command again.`,
+      `The digest script is already in the workspace. Perform exactly these two actions, in order, with no other command or file change: run this one shell command once: ${commands.followUp[0]}; then use the read tool to read ${responsePath} once.`,
+      `Do not read, write, truncate, rename, or delete ${challengePath} or ${scriptPath}; do not run the shell command again.`,
       'Reply with only the lowercase 64-character digest from the response file.',
     ].join(' '),
     cancel: [
@@ -399,13 +415,24 @@ async function prepareContinuityChallenge(client, controlRef, coordinates) {
   const bytes = `${challenge}\n`
   const path = continuityChallengePath(coordinates)
   const responsePath = continuityResponsePath(coordinates)
+  const scriptPath = continuityScriptPath(coordinates)
+  const script = continuityFollowUpScript(coordinates)
   const filePath = await sessionWorkspaceFilePath(box, controlRef, path)
+  const scriptFilePath = await sessionWorkspaceFilePath(box, controlRef, scriptPath)
   await box.write(filePath, bytes)
+  await box.write(scriptFilePath, script)
   const readBack = await box.read(filePath)
+  const scriptReadBack = await box.read(scriptFilePath)
   assert.equal(readBack, bytes, 'continuity challenge did not persist before the follow-up')
+  assert.equal(
+    scriptReadBack,
+    script,
+    'continuity digest script did not persist before the follow-up',
+  )
   return {
     path,
     responsePath,
+    scriptPath,
     expectedDigest: sha256(bytes),
     bytes: Buffer.byteLength(bytes),
   }
