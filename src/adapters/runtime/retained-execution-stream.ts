@@ -1,3 +1,4 @@
+import { diagTrace } from './diag-trace.js'
 import type { RetainedRunHandle } from '@tangle-network/agent-runtime/kernel'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import { abortable } from './abortable.js'
@@ -33,7 +34,9 @@ export async function* streamRetainedExecution(input: {
     if (input.includeObservation) {
       sequence += 1
       const observedAt = new Date().toISOString()
+      diagTrace('stream.observe.call')
       const observation = await input.plan.observe()
+      diagTrace('stream.observe.done', observation === undefined ? 'undefined' : 'ok')
       if (observation === undefined) {
         throw new Error('Retained execution observation is unavailable')
       }
@@ -62,6 +65,7 @@ export async function* streamRetainedExecution(input: {
         },
       }
     }
+    diagTrace('stream.events.open')
     signal.throwIfAborted()
     const providerSequence = Math.max(0, input.afterSequence - 1)
     let terminalStatusSeen = input.afterTerminalStatus === true
@@ -73,11 +77,13 @@ export async function* streamRetainedExecution(input: {
         signal,
       })) {
         sequence = envelope.sequence + 1
+        diagTrace('stream.event', `${envelope.sequence} ${envelope.event.type}`)
         if (envelope.event.type === 'status' && TERMINAL_STREAM_STATUSES.has(envelope.event.status))
           terminalStatusSeen = true
         yield { ...envelope, runId: input.runId, sequence }
       }
     } catch (error) {
+      diagTrace('stream.events.error', error)
       // A stream that already reported its terminal status carries no more run content, and
       // the exact result endpoint stays authoritative. Sandbox SDK 0.45 ends a failed run's
       // stream with a synthetic `done` that names the harness session, which the provider

@@ -1,3 +1,4 @@
+import { diagTrace } from './diag-trace.js'
 import type {
   AgentExactRunControlRef,
   InteractionAcknowledgementStatus,
@@ -98,6 +99,7 @@ export class RetainedExecutionPort implements ExecutionPort {
   }
 
   async *streamTurn(input: ExecuteTurnInput): AsyncGenerator<RuntimeEventEnvelope> {
+    diagTrace('headless.streamTurn.enter', input.runId)
     if (this.#state.isCancellationRequested(input.runId)) return
     const prepared = this.#state.preparedPlan(input.runId)
     const plan = this.#state.takePrepared(
@@ -107,8 +109,18 @@ export class RetainedExecutionPort implements ExecutionPort {
     if (plan === undefined) {
       throw new Error('Retained run was not admitted with this exact request')
     }
+    diagTrace('headless.streamTurn.start-call', input.runId)
     const starting = Promise.resolve().then(async (): Promise<RetainedRunStart> => {
-      if (input.nativeContextBoundaryProof === undefined) return { handle: await plan.start(input) }
+      if (input.nativeContextBoundaryProof === undefined) {
+        try {
+          const handle = await plan.start(input)
+          diagTrace('headless.start.resolved', handle.controlRef.environmentId)
+          return { handle }
+        } catch (error) {
+          diagTrace('headless.start.error', error)
+          throw error
+        }
+      }
       return continueRetainedNative(plan, input)
     })
     const startingHandle = starting.then(({ handle }) => handle)
