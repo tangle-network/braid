@@ -1,3 +1,4 @@
+import { diagTrace } from '../adapters/runtime/diag-trace.js'
 import type { BraidEvent } from '../domain/events.js'
 import type { BraidState } from '../domain/state.js'
 import type { Clock } from '../ports/clock.js'
@@ -124,7 +125,10 @@ function commitEventsInternal(
   const predecessor = recovery
     ? host.transitionTail().catch(() => undefined)
     : host.transitionTail()
+  const kinds = events.map((event) => event.kind).join(',')
+  diagTrace('commit.queued', kinds)
   const task = predecessor.then(async () => {
+    diagTrace('commit.predecessor-settled', kinds)
     const failure = host.storageFailure()
     if (!recovery && failure !== undefined) throw failure
     await commitApplicationEventsAsync(
@@ -139,6 +143,7 @@ function commitEventsInternal(
       events,
       (state) => assertExpectedRevision(state, expectedRevision),
     )
+    diagTrace('commit.done', kinds)
   })
   const next = task.catch((error: unknown) => {
     if (!isRevisionError(error)) host.markStorageFailure(error)

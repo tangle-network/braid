@@ -1,3 +1,4 @@
+import { diagTrace } from '../adapters/runtime/diag-trace.js'
 import { canonicalDigest } from '../domain/canonical.js'
 import type { BraidEvent, BraidEventEnvelope } from '../domain/events.js'
 import { providerEventKey } from '../domain/events.js'
@@ -516,6 +517,7 @@ export function commitApplicationEvent(input: CommitApplicationEventInput): Brai
   const nextState = reduceEvent(input.state, envelope)
   if (key) input.providerEventKeys.addProviderEvent(key)
   input.publishState(nextState)
+  diagTrace('commit.published', `subscribers=${input.subscribers.size ?? (input.subscribers as unknown as unknown[]).length}`)
   for (const subscriber of input.subscribers) {
     try {
       subscriber(structuredClone(nextState), structuredClone(envelope))
@@ -538,6 +540,7 @@ export async function commitApplicationEventsAsync(
   validate: (state: BraidState) => void = () => {},
 ): Promise<BraidState> {
   const commit = async (foreign: readonly BraidEventEnvelope[]) => {
+    diagTrace('commit.transition-entered', `foreign=${foreign.length}`)
     let state = input.state
     for (const envelope of foreign) {
       state = reduceEvent(state, envelope)
@@ -550,6 +553,7 @@ export async function commitApplicationEventsAsync(
       state = await commitApplicationEventUnlocked({ ...input, state, event })
     return state
   }
+  diagTrace('commit.with-transition', input.journal.withTransition === undefined ? 'none' : 'lock')
   return input.journal.withTransition === undefined
     ? commit([])
     : input.journal.withTransition(commit)
@@ -571,12 +575,15 @@ async function commitApplicationEventUnlocked(
         event: redacted,
       }
   const nextState = reduceEvent(input.state, envelope)
+  diagTrace('commit.append.enter', `${input.event.kind} bytes=${JSON.stringify(envelope).length}`)
   const result = input.journal.appendWithState
     ? await input.journal.appendWithState(envelope, nextState)
     : await input.journal.append(envelope)
+  diagTrace('commit.append.done', input.event.kind)
   if (result?.appended === false) return input.state
   if (key) input.providerEventKeys.addProviderEvent(key)
   input.publishState(nextState)
+  diagTrace('commit.published', `subscribers=${input.subscribers.size ?? (input.subscribers as unknown as unknown[]).length}`)
   for (const subscriber of input.subscribers) {
     try {
       subscriber(structuredClone(nextState), structuredClone(envelope))
