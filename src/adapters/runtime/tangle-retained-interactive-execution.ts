@@ -71,10 +71,15 @@ function retainedTrace(step: string, detail?: unknown): void {
   if (!file) return
   const text =
     detail instanceof Error ? `${detail.name}: ${detail.message}` : detail === undefined ? '' : String(detail)
+  const line = `${new Date().toISOString()} ${step} ${text.slice(0, 400)}\n`
+  process.stderr.write(`BRAID-TRACE ${line}`)
   try {
-    appendFileSync(file, `${new Date().toISOString()} ${step} ${text.slice(0, 400)}\n`)
-  } catch {}
+    appendFileSync(file, line)
+  } catch (error) {
+    process.stderr.write(`BRAID-TRACE write-failed ${String(error).slice(0, 200)}\n`)
+  }
 }
+retainedTrace('module.loaded', process.pid)
 
 export interface TangleRetainedInteractiveExecutionOptions {
   readonly resolve: (input: ExecuteTurnInput) => Promise<PreparedTangleRetainedConnection>
