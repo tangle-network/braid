@@ -1,3 +1,4 @@
+import { diagTrace } from '../adapters/runtime/diag-trace.js'
 import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
 import { type BraidRuntimeEvent, isRuntimeEventEnvelope } from '../domain/runtime-events.js'
 import { activeRunForBranch } from '../domain/state.js'
@@ -74,8 +75,10 @@ export async function executeRun(
       streamIdleMs(context.execution),
       idle,
       async (runtimeEvent) => {
+        diagTrace('pump.handle.enter')
         if (context.ledger.isDetached(admission.runId)) return 'stop'
         const status = context.findRun(admission.runId).status
+        diagTrace('pump.handle.status', status)
         const event = isRuntimeEventEnvelope(runtimeEvent) ? runtimeEvent.event : runtimeEvent
         if (context.isTerminal(status)) {
           if (!(awaitingFinal && continuesTerminal(status, event))) return 'stop'
@@ -90,7 +93,9 @@ export async function executeRun(
         if (terminalSeen) return 'stop'
         idle.arm()
         if (isRuntimeEventEnvelope(runtimeEvent)) {
+          diagTrace('pump.ingest.enter', `${runtimeEvent.sequence} ${runtimeEvent.event.type}`)
           const result = await context.ingestRuntimeEvent(runtimeEvent)
+          diagTrace('pump.ingest.done', `${runtimeEvent.sequence} accepted=${result.accepted}`)
           if (result.accepted && runtimeEvent.event.type === 'final') {
             terminalSeen = true
             await context.flush()

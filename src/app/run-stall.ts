@@ -1,3 +1,4 @@
+import { diagTrace } from '../adapters/runtime/diag-trace.js'
 import type { ExecutionPort } from '../ports/execution.js'
 
 /**
@@ -78,13 +79,16 @@ export async function pumpWithIdleBound<T>(
   let settled = false
   try {
     for (;;) {
+      diagTrace('pump.next.request')
       const next = await nextWithin(iterator.next(), idleMs, arm)
+      diagTrace('pump.next.got', next === STALLED ? 'stalled' : next.done ? 'done' : 'item')
       if (next === STALLED) return 'stalled'
       if (next.done) {
         settled = true
         return 'ended'
       }
       const handled = await withinDeadline(handle(next.value), idleMs)
+      diagTrace('pump.handled', String(handled))
       if (handled === STALLED) return 'stalled'
       if (handled === 'stop') return 'stopped'
     }
