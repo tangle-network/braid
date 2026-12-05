@@ -67,7 +67,10 @@ test('a failed proof keeps interaction frames and sandbox ids outside the checko
     const passed = saved.attempts.find((attempt) => attempt.index === 0)
     assert.equal(failed.sandboxIds.providerEnvironmentId, 'sandbox-new')
     assert.equal(failed.sandboxIds.firstControlRef.environmentId, 'sandbox-new')
-    assert.equal(failed.sandboxIds.firstControlRef.sessionId, 'session-1')
+    assert.equal(failed.sandboxIds.firstControlRef.executionId, 'exec-1')
+    assert.equal(failed.sandboxIds.firstControlRef.runId, 'run-1')
+    // safeJson redacts a key that matches session. The sandbox id is environmentId.
+    assert.equal(failed.sandboxIds.firstControlRef.sessionId, '[REDACTED]')
     assert.equal(failed.sandboxIds.firstControlRef.ignored, undefined)
     assert.equal(failed.interactionFrames[0].process, 'firstProcess')
     assert.equal(failed.interactionFrames[0].timeline[0].kind, 'run.interaction.responded')
