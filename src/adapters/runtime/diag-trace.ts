@@ -6,6 +6,6 @@ export function diagTrace(step: string, detail?: unknown): void {
   const text =
     detail instanceof Error ? `${detail.name}: ${detail.message}` : detail === undefined ? '' : String(detail)
   try {
-    appendFileSync(file, `${new Date().toISOString()} ${process.pid} ${step} ${text.slice(0, 400)}\n`)
+    appendFileSync(file, `${new Date().toISOString()} ${process.pid} ${step} ${text.slice(0, 1500)}\n`)
   } catch {}
 }

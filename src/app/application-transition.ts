@@ -146,6 +146,7 @@ function commitEventsInternal(
     diagTrace('commit.done', kinds)
   })
   const next = task.catch((error: unknown) => {
+    diagTrace('commit.failed', `${kinds} ${error instanceof Error ? `${error.name}: ${(error as { code?: string }).code ?? ''} ${error.message} @ ${(error.stack ?? '').split('\n').slice(1, 6).join(' | ')}` : String(error)}`)
     if (!isRevisionError(error)) host.markStorageFailure(error)
   })
   host.setTransitionTail(next)
