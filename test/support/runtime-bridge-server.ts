@@ -321,8 +321,20 @@ const GROK_ACP_CAPABILITIES: AgentEnvironmentCapabilities = {
     modes: false,
   },
   sessions: { continue: true, list: true, messages: true },
-  nativeContinuation: PI_NATIVE_CAPABILITIES.nativeContinuation,
-  interactions: PI_NATIVE_CAPABILITIES.interactions,
+  nativeContinuation: {
+    atomicBoundary: true,
+    requestIdempotency: true,
+    admissionControl: true,
+  },
+  interactions: {
+    kinds: ['permission'],
+    answerFieldTypes: ['select'],
+    responseScopes: ['interaction'],
+    secretAnswers: false,
+    concurrentRequests: false,
+    replay: true,
+    responseIdempotency: true,
+  },
   workspace: { read: true, write: true, exec: true, git: true, upload: false, download: false },
 }
 
