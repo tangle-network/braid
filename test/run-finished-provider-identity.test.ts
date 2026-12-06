@@ -31,9 +31,11 @@ const sqliteAvailable = (() => {
 // redactBraidEvent's 64 KiB budget. Every string after finalText (error, reason,
 // provider.eventId, provider.receivedAt) came out as '', and storage refused the empty identity.
 const FINAL_TEXT = Array.from(
-  { length: 1_100 },
+  { length: 1_500 },
   (_, index) => `Line ${String(index).padStart(4, '0')}: the turn's report continues here.`,
-).join('\n')
+)
+  .join('\n')
+  .slice(0, 66_148)
 const PROVIDER_EVENT_ID = '4307:2'
 const RECEIVED_AT = '2026-11-23T09:43:13.753Z'
 
@@ -131,7 +133,7 @@ test('the journal stores a bounded, replay-stable form of an unusable provider i
   const first = journalProviderIdentity({ eventId: multiLine, receivedAt: RECEIVED_AT })
   const replayed = journalProviderIdentity({ eventId: multiLine, receivedAt: RECEIVED_AT })
   assert.deepEqual(first, replayed)
-  assert.match(first.providerEventId ?? '', /^frame-9607:x{52}~sha256:[0-9a-f]{64}$/u)
+  assert.match(first.providerEventId ?? '', /^frame-9607:x{53}~sha256:[0-9a-f]{64}$/u)
   assert.equal(first.receivedAt, RECEIVED_AT)
   assert.notEqual(
     journalProviderIdentity({ eventId: `${multiLine}!` }).providerEventId,
