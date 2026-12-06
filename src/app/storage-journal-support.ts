@@ -17,6 +17,7 @@ import {
 } from '../domain/materialized-state-snapshot.js'
 import { replayEvents } from '../domain/reducer.js'
 import type { BraidState } from '../domain/state.js'
+import { isCanonicalIsoDateTime } from '../domain/text.js'
 import type { JsonValue, StateSnapshot, StoredJournalEvent } from '../ports/storage.js'
 import { isJsonValue } from '../ports/storage.js'
 
@@ -287,5 +288,34 @@ function toEnvelope(
         sequence: event.sequence,
       },
     },
+  }
+}
+
+// Storage's bound for a provider event identity (assertJournalEventInput); the journal stays under it.
+const MAX_PROVIDER_EVENT_ID = 4096
+const IDENTITY_PREFIX_CHARS = 64
+
+/**
+ * The provider identity the journal stores for one event. A usable identity is kept as is. An
+ * oversized or multi-line one becomes its safe prefix plus the SHA-256 of the whole, so a replay of
+ * the same provider event maps to the same row. An empty or non-string one is dropped: it names no
+ * provider event, and storage would refuse it and latch the whole journal read-only.
+ */
+export function journalProviderIdentity(provider: {
+  readonly eventId?: unknown
+  readonly receivedAt?: unknown
+}): { readonly providerEventId?: string; readonly receivedAt?: string } {
+  const eventId = provider.eventId
+  const receivedAt = isCanonicalIsoDateTime(provider.receivedAt) ? provider.receivedAt : undefined
+  let providerEventId: string | undefined
+  if (typeof eventId === 'string' && eventId.length > 0) {
+    providerEventId =
+      eventId.length <= MAX_PROVIDER_EVENT_ID && !/[\u0000\r\n]/u.test(eventId)
+        ? eventId
+        : `${eventId.slice(0, IDENTITY_PREFIX_CHARS).replace(/[^A-Za-z0-9._:/-]/gu, '_')}~sha256:${createHash('sha256').update(eventId, 'utf8').digest('hex')}`
+  }
+  return {
+    ...(providerEventId === undefined ? {} : { providerEventId }),
+    ...(receivedAt === undefined ? {} : { receivedAt }),
   }
 }

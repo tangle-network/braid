@@ -8,6 +8,7 @@ import type { RuntimeStreamEvent } from '@tangle-network/agent-runtime'
 import { openSqliteStorage } from '../src/adapters/storage/sqlite.js'
 import { createBraidApplication } from '../src/app/composition.js'
 import { StorageJournal } from '../src/app/storage-journal.js'
+import { journalProviderIdentity } from '../src/app/storage-journal-support.js'
 import { createRunId } from '../src/domain/ids.js'
 import { redactBraidEvent } from '../src/domain/redaction.js'
 import { FixedClock } from '../src/ports/clock.js'
@@ -123,4 +124,21 @@ test('a final whose text fills the redaction budget finishes the run instead of 
   assert.equal(finished.length, 1)
   assert.equal(finished[0]?.providerEventId, PROVIDER_EVENT_ID)
   assert.equal(finished[0]?.receivedAt, RECEIVED_AT)
+})
+
+test('the journal stores a bounded, replay-stable form of an unusable provider identity', () => {
+  const multiLine = `frame-9607:${'x'.repeat(5_000)}\nsecond line`
+  const first = journalProviderIdentity({ eventId: multiLine, receivedAt: RECEIVED_AT })
+  const replayed = journalProviderIdentity({ eventId: multiLine, receivedAt: RECEIVED_AT })
+  assert.deepEqual(first, replayed)
+  assert.match(first.providerEventId ?? '', /^frame-9607:x{52}~sha256:[0-9a-f]{64}$/u)
+  assert.equal(first.receivedAt, RECEIVED_AT)
+  assert.notEqual(
+    journalProviderIdentity({ eventId: `${multiLine}!` }).providerEventId,
+    first.providerEventId,
+  )
+  assert.deepEqual(journalProviderIdentity({ eventId: '', receivedAt: '' }), {})
+  assert.deepEqual(journalProviderIdentity({ eventId: PROVIDER_EVENT_ID }), {
+    providerEventId: PROVIDER_EVENT_ID,
+  })
 })
