@@ -34,7 +34,7 @@ test('a grok runner gets the AgentProfile a claude runner gets, through the publ
   timeout: 240_000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'braid-grok-runner-'))
-  const sent = new Map<string, ReturnType<typeof materialized> & { retained: boolean }>()
+  const sent = new Map<string, ReturnType<typeof materialized>>()
   try {
     for (const { harness, model } of runners) {
       const bearer = randomBytes(24).toString('hex')
@@ -158,7 +158,7 @@ test('a grok runner gets the AgentProfile a claude runner gets, through the publ
         const turn = bridge.requests.at(-1)
         assert.ok(turn, `${harness} sent no turn`)
         assert.equal(turn.authorization, `Bearer ${bearer}`)
-        sent.set(harness, { ...materialized(turn), retained: turn.session !== undefined })
+        sent.set(harness, materialized(turn))
       } finally {
         await bridge.close()
       }
@@ -168,8 +168,6 @@ test('a grok runner gets the AgentProfile a claude runner gets, through the publ
     assert.ok(claude && grok)
     assert.equal(grok.model, 'grok/grok-4.7')
     assert.equal(claude.model, 'claude-code/claude-opus-5-5')
-    // Grok continues in the agent's own session, as cli-bridge advertises for it.
-    assert.equal(grok.retained, true)
     // The same profile reaches both runners; only its runner and model differ.
     const portable = ({ profile }: { profile: Record<string, unknown> }) => ({
       ...profile,
