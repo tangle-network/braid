@@ -58,6 +58,7 @@ const scopeFiles = {
     'cli-bridge-profile-contract.test.js',
     'cli-bridge-retained-restart.test.js',
     'conversations.test.js',
+    'grok-runner.test.js',
     'nitro-confidential-attestation.test.js',
   ],
   coordination: ['cli-bridge-retained-restart.test.js', 'effect-admission.test.js'],
