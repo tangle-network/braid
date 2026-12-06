@@ -293,9 +293,47 @@ const GENERIC_CAPABILITIES: AgentEnvironmentCapabilities = {
   },
 }
 
+/**
+ * Capability document the Bridge publishes for its Grok route: one ACP backend over Grok's agent-host,
+ * reached as `grok/<model>` or `cursor/<model>`.
+ *
+ * Mirrors `acpNativeCapabilities` in cli-bridge `src/backends/acp.ts` with Grok's session controls
+ * (`_meta.systemPromptOverride` and `_meta.rules`): the profile reaches the agent as its prompt, model
+ * and effort only, and turns continue in the agent's own retained session.
+ */
+const GROK_ACP_CAPABILITIES: AgentEnvironmentCapabilities = {
+  ...GENERIC_CAPABILITIES,
+  profile: {
+    ...GENERIC_CAPABILITIES.profile,
+    systemPrompt: { replace: true, append: true },
+    instructions: true,
+    tools: false,
+    permissions: false,
+    subagents: false,
+    resources: {
+      files: false,
+      instructions: false,
+      tools: false,
+      skills: false,
+      agents: false,
+      commands: false,
+    },
+    modes: false,
+  },
+  sessions: { continue: true, list: true, messages: true },
+  nativeContinuation: PI_NATIVE_CAPABILITIES.nativeContinuation,
+  interactions: PI_NATIVE_CAPABILITIES.interactions,
+  workspace: { read: true, write: true, exec: true, git: true, upload: false, download: false },
+}
+
+function backendCapabilities(backend: string): AgentEnvironmentCapabilities {
+  if (backend === 'pi') return PI_NATIVE_CAPABILITIES
+  return backend === 'grok' || backend === 'cursor' ? GROK_ACP_CAPABILITIES : GENERIC_CAPABILITIES
+}
+
 /** The document the Bridge would publish for one model route, for stubbed fetches. */
 export function bridgeCapabilityDocument(model: string): AgentEnvironmentCapabilities {
-  return bridgeBackendForModel(model) === 'pi' ? PI_NATIVE_CAPABILITIES : GENERIC_CAPABILITIES
+  return backendCapabilities(bridgeBackendForModel(model))
 }
 
 function bridgeBackendForModel(model: string): string {
@@ -314,7 +352,7 @@ function capabilityDocument(
     )
     if (!advertised) return undefined
   }
-  return backend === 'pi' ? PI_NATIVE_CAPABILITIES : GENERIC_CAPABILITIES
+  return backendCapabilities(backend)
 }
 
 interface RuntimeResponseFrame {
