@@ -152,6 +152,66 @@ function valueAtPath(value: unknown, path: readonly string[]): unknown {
   return path.reduce<unknown>((current, key) => recordValue(current)?.[key], value)
 }
 
+// Stream text that can fill an event's whole byte budget. The redactor spends one budget in key
+// order and turns every string after the budget into '', so these fields go last.
+const BUDGET_LAST_FIELDS = new Set(['finalText', 'pendingText', 'text', 'delta'])
+
+/**
+ * The event as the redactor should walk it: provider metadata (the event's journal identity)
+ * redacted under its own budget, and long stream text after the short fields. A 66 KB
+ * `run.finished.finalText` once emptied the `error`, `reason` and `provider.eventId` written
+ * after it; storage refused the empty identity and ended fleet lanes with exit 75.
+ */
+function budgetOrderedEvent(event: unknown): {
+  readonly provider: unknown
+  readonly ordered: unknown
+} {
+  if (event === null || typeof event !== 'object' || Array.isArray(event))
+    return { provider: undefined, ordered: event }
+  const entries = Object.entries(event)
+  const provider = (event as { readonly provider?: unknown }).provider
+  const kept = entries.filter(([key]) => key !== 'provider')
+  return {
+    provider:
+      provider !== null && typeof provider === 'object' && !Array.isArray(provider)
+        ? provider
+        : undefined,
+    ordered: Object.fromEntries([
+      ...kept.filter(([key]) => !BUDGET_LAST_FIELDS.has(key)),
+      ...kept.filter(([key]) => BUDGET_LAST_FIELDS.has(key)),
+      // A non-object provider is not event metadata; it shares the event's budget as before.
+      ...entries.filter(
+        ([key, value]) =>
+          key === 'provider' &&
+          (value === null || typeof value !== 'object' || Array.isArray(value)),
+      ),
+    ]),
+  }
+}
+
+/** The redacted event in the input's key order, with its separately redacted provider metadata. */
+function restoreKeyOrder(event: unknown, redacted: unknown, provider: unknown): unknown {
+  if (
+    event === null ||
+    typeof event !== 'object' ||
+    Array.isArray(event) ||
+    redacted === null ||
+    typeof redacted !== 'object' ||
+    Array.isArray(redacted)
+  )
+    return redacted
+  const source = redacted as Record<string, unknown>
+  const output: Record<string, unknown> = {}
+  for (const key of Object.keys(event)) {
+    if (key === 'provider' && provider !== undefined) output[key] = provider
+    else if (Object.hasOwn(source, key)) output[key] = source[key]
+  }
+  // Keys the redactor added, such as its truncation marker.
+  for (const [key, value] of Object.entries(source))
+    if (!Object.hasOwn(output, key)) output[key] = value
+  return output
+}
+
 export function redactBraidEvent<T>(event: T): T {
   const canonicalTransfer = persistedContextTransferEventRequest(event)
   const transferPath = canonicalTransfer?.path
@@ -162,14 +222,21 @@ export function redactBraidEvent<T>(event: T): T {
     !Array.isArray(event) &&
     (event as { readonly kind?: unknown }).kind === 'conversation.imported'
   const isAnalysisEvent = analysisEvent(event)
-  const redacted = redactStructuredValueWithNumericTelemetry(
+  const { provider, ordered } = budgetOrderedEvent(event)
+  const redacted = restoreKeyOrder(
     event,
-    undefined,
-    importEvent
-      ? { maxDepth: 32, maxItems: 500_000, maxBytes: MAX_CONVERSATION_IMPORT_EVENT_BYTES }
-      : isAnalysisEvent
-        ? { maxItems: 100_000, maxBytes: MAX_ANALYSIS_EVENT_BYTES }
-        : { maxItems: 20_000 },
+    redactStructuredValueWithNumericTelemetry(
+      ordered,
+      undefined,
+      importEvent
+        ? { maxDepth: 32, maxItems: 500_000, maxBytes: MAX_CONVERSATION_IMPORT_EVENT_BYTES }
+        : isAnalysisEvent
+          ? { maxItems: 100_000, maxBytes: MAX_ANALYSIS_EVENT_BYTES }
+          : { maxItems: 20_000 },
+    ),
+    provider === undefined
+      ? undefined
+      : redactStructuredValueWithNumericTelemetry(provider, 'provider', { maxItems: 20_000 }),
   ) as T
   if (isAnalysisEvent) {
     if (!analysisEvent(redacted) || !sameSourceIds(event.analysis, redacted.analysis)) {
