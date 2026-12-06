@@ -45,8 +45,12 @@ test('a grok runner gets the AgentProfile a claude runner gets, through the publ
         responseText: reply,
       })
       try {
-        const workspace = join(root, harness)
-        await mkdir(workspace)
+        // Fleet keeps the lane's braid files in its run directory, outside the checkout it works in.
+        const lane = join(root, harness)
+        const workspace = join(lane, 'workspace')
+        const run = join(lane, 'run')
+        await mkdir(workspace, { recursive: true })
+        await mkdir(run)
         const profile = {
           name: 'fleet-worker',
           description: 'Fleet worker lane',
@@ -54,10 +58,10 @@ test('a grok runner gets the AgentProfile a claude runner gets, through the publ
           model: { default: model, reasoningEffort: 'high' },
           prompt: { appendSystemPrompt: 'End every reply with WORKER-RULE.' },
         }
-        const profilePath = join(workspace, 'profile.json')
-        const key = join(workspace, 'db.key')
-        const config = join(workspace, 'braid.json')
-        const record = join(workspace, 'final.json')
+        const profilePath = join(run, 'profile.json')
+        const key = join(run, 'db.key')
+        const config = join(run, 'braid.json')
+        const record = join(run, 'final.json')
         await writeFile(profilePath, JSON.stringify(profile), { mode: 0o600 })
         await writeFile(key, randomBytes(32).toString('hex'), { mode: 0o600 })
         // The connection file Fleet's braid_lane.mjs writes for a lane's private Bridge.
@@ -89,7 +93,7 @@ test('a grok runner gets the AgentProfile a claude runner gets, through the publ
           NODE_NO_WARNINGS: '1',
           BRAID_CLI_BRIDGE_ENDPOINT: bridge.endpoint,
           BRAID_CLI_BRIDGE_AUTH: bearer,
-          BRAID_STATE_PATH: join(workspace, 'braid.sqlcipher'),
+          BRAID_STATE_PATH: join(run, 'braid.sqlcipher'),
           XDG_CONFIG_HOME: join(root, `${harness}-config`),
           XDG_DATA_HOME: join(root, `${harness}-data`),
         }
@@ -140,7 +144,7 @@ test('a grok runner gets the AgentProfile a claude runner gets, through the publ
           !`${output}${errorOutput}`.includes(bearer),
           `${harness} printed the Bridge bearer`,
         )
-        for (const file of await readdir(workspace, { recursive: true, withFileTypes: true })) {
+        for (const file of await readdir(lane, { recursive: true, withFileTypes: true })) {
           if (!file.isFile()) continue
           const content = await readFile(join(file.parentPath, file.name))
           assert.ok(
