@@ -182,7 +182,8 @@ function budgetOrderedEvent(event: unknown): {
       // A non-object provider is not event metadata; it shares the event's budget as before.
       ...entries.filter(
         ([key, value]) =>
-          key === 'provider' && (value === null || typeof value !== 'object' || Array.isArray(value)),
+          key === 'provider' &&
+          (value === null || typeof value !== 'object' || Array.isArray(value)),
       ),
     ]),
   }
