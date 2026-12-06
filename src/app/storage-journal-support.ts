@@ -309,10 +309,14 @@ export function journalProviderIdentity(provider: {
   const receivedAt = isCanonicalIsoDateTime(provider.receivedAt) ? provider.receivedAt : undefined
   let providerEventId: string | undefined
   if (typeof eventId === 'string' && eventId.length > 0) {
-    providerEventId =
-      eventId.length <= MAX_PROVIDER_EVENT_ID && !/[\u0000\r\n]/u.test(eventId)
-        ? eventId
-        : `${eventId.slice(0, IDENTITY_PREFIX_CHARS).replace(/[^A-Za-z0-9._:/-]/gu, '_')}~sha256:${createHash('sha256').update(eventId, 'utf8').digest('hex')}`
+    const usable =
+      eventId.length <= MAX_PROVIDER_EVENT_ID &&
+      !eventId.includes('\u0000') &&
+      !eventId.includes('\r') &&
+      !eventId.includes('\n')
+    const digest = createHash('sha256').update(eventId, 'utf8').digest('hex')
+    const prefix = eventId.slice(0, IDENTITY_PREFIX_CHARS).replace(/[^A-Za-z0-9._:/-]/gu, '_')
+    providerEventId = usable ? eventId : `${prefix}~sha256:${digest}`
   }
   return {
     ...(providerEventId === undefined ? {} : { providerEventId }),
