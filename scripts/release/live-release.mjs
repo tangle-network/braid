@@ -581,15 +581,31 @@ class Driver {
       )
       return true
     }
-    if (!ready) return false
-    const account = await this.observe()
+    if (!ready) {
+      this.preflightFailure = 'credential files missing or not owner-only'
+      return false
+    }
+    let account = await this.observe()
+    // Exit 75 is beelink-gate's "not now" (a disk floor, an admission hold), not an account
+    // state: read again until the deadline, as waitSettled does, instead of ending the release.
+    while (
+      !this.o.dryRun &&
+      account.startsWith('account observation failed (exit 75)') &&
+      Date.now() < this.deadline
+    ) {
+      this.log(`account now: ${account}; reading again in 5 min`)
+      await sleep(5 * MINUTE)
+      account = await this.observe()
+    }
     this.log(`account now: ${account}`)
     if (/\b401\b|AuthError|Unauthorized/iu.test(account))
       this.log(
         "the Sandbox key was refused (expired or revoked): mint this release's keys and pass --keys-from",
       )
     // A crashed observation prints a stack, not SETTLED or BUSY; every later settle wait would spin on it.
-    return /^(SETTLED|BUSY) /.test(account)
+    const read = /^(SETTLED|BUSY) /.test(account)
+    if (!read) this.preflightFailure = account
+    return read
   }
 
   async main() {
@@ -691,8 +707,7 @@ class Driver {
       )
     }
     if (o.keysFrom) await this.installKeys()
-    if (!(await this.preflight()))
-      this.finish('preflight failed: credential files missing or not owner-only')
+    if (!(await this.preflight())) this.finish(`preflight failed: ${this.preflightFailure}`)
 
     let commit = sha
     if (pr && !(await this.hasLiveRun(sha)))
