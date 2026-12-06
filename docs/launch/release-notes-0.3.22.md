@@ -1,0 +1,5 @@
+# Braid 0.3.22 release notes
+
+- **Long turns no longer end the session.** When a turn's final text was longer than about 64 KB, braid emptied the provider event id it stored with that turn. The store then refused the write, and braid exited with code 75 (`Provider event identity must be a bounded single-line string`). Since 2026-11-30 this ended five fleet lanes, each at the end of a long turn and again on every restart. Provider event metadata now has its own space when braid strips secrets from an event, and long stream text is handled after the short fields, so a turn's `error` and `reason` also survive (#355).
+- **Bounded journal identity.** If a provider event id is longer than 4,096 characters or spans several lines, the journal stores its first 64 safe characters plus its SHA-256, so a replay of that event finds the same record. An empty id is not stored. The store still refuses an invalid identity as the final check.
+- **Includes 0.3.21.** 0.3.21 was not published, so this release also carries its OpenCode setup and local CLI Bridge changes ([0.3.21 notes](release-notes-0.3.21.md)).
