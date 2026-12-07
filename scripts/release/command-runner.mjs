@@ -165,7 +165,9 @@ export async function executeArgv({
       const waitForCleanup = async (promise, fallback) => {
         if (settlementTimedOut) return fallback
         const remaining =
-          settlementDeadline === undefined ? CLEANUP_CONFIRM_MS : Math.max(0, settlementDeadline - Date.now())
+          settlementDeadline === undefined
+            ? CLEANUP_CONFIRM_MS
+            : Math.max(0, settlementDeadline - Date.now())
         return boundedAwait(promise, remaining, fallback)
       }
       const terminationConfirmed = terminationPromise
