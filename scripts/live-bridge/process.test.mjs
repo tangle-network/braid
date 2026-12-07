@@ -191,10 +191,12 @@ test('detached descendants stay owned after their parent exits', {
     assert.equal(stillRunning.supported, true)
     assert.equal(stillRunning.gone, false)
 
-    const termination = await terminateProcess(child, { termTimeoutMs: 100, killTimeoutMs: 1_000 })
+    // killTimeoutMs bounds the wait, it does not pace it: a loaded host can take more than a second
+    // to remove a killed process, so 1 s failed release gates at load 40 on 16 cores (braid#357).
+    const termination = await terminateProcess(child, { termTimeoutMs: 100, killTimeoutMs: 10_000 })
     assert.equal(termination.descendantsExited, true, JSON.stringify(termination))
     assert.equal(termination.descendantsVerified, true, JSON.stringify(termination))
-    assert.equal(await waitForTreeGone(child, 1_000).then((status) => status.gone), true)
+    assert.equal(await waitForTreeGone(child, 10_000).then((status) => status.gone), true)
   } finally {
     if (descendantPid !== undefined) {
       try {
