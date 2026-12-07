@@ -464,7 +464,18 @@ test('stored and resolved seats reach the Tangle provider as references only', a
     record({ modelCredentials: { cliAuth: seat } as never }),
     { sandboxClient: sandbox.client() },
   )
-  await staticProvider.create({ profile, idempotencyKey: 'seat-static' })
+  try {
+    await staticProvider.create({ profile, idempotencyKey: 'seat-static' })
+  } catch (error) {
+    const issues =
+      error && typeof error === 'object' && 'issues' in error
+        ? (error as { issues: unknown }).issues
+        : undefined
+    throw new Error(
+      `seat-static create failed: ${error instanceof Error ? error.message : String(error)}; issues=${JSON.stringify(issues)}; stack=${error instanceof Error ? error.stack : ''}`,
+      { cause: error instanceof Error ? error : undefined },
+    )
+  }
   assert.deepEqual(sandbox.createCalls[0]?.secrets, ['CLAUDE_SEAT_PROOF'])
   assert.deepEqual(sandbox.createCalls[0]?.backend?.model, { cliAuth: seat, authMode: 'oauth' })
 
