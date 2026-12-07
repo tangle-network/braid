@@ -6,8 +6,8 @@ const PYTHON_VERSION = '3.12'
 // Resolve the Python cohort after the pinned RPC wheel and source archive were published.
 // Move this past the last artifact upload whenever the agent-eval pin changes:
 // https://pypi.org/pypi/agent-eval-rpc/<AGENT_EVAL_VERSION>/json
-// agent-eval-rpc 2.0.48: wheel 2026-12-02T13:48:33.068067Z, sdist 2026-12-02T13:48:35.209794Z.
-const RESOLUTION_CUTOFF = '2026-12-02T13:48:36Z'
+// agent-eval-rpc 3.0.6: wheel 2026-12-06T09:46:50.818380Z, sdist 2026-12-06T09:46:52.467593Z.
+const RESOLUTION_CUTOFF = '2026-12-06T09:46:53Z'
 const RUNTIME_PROBE = [
   'import importlib.metadata',
   'import sys',

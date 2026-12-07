@@ -27,7 +27,7 @@ test('the served Codex model is priced and the alias is not', () => {
   assert.equal(traceAnalysisOutputTokenCap('cli-bridge', 'codex'), undefined)
 })
 
-test('the analysis resolver accepts the published 2.0.48 cohort', () => {
+test('the analysis resolver accepts the published 3.0.6 cohort', () => {
   const runner = managedAnalysisRunner({
     platform: 'linux',
     architecture: 'x64',
@@ -35,7 +35,7 @@ test('the analysis resolver accepts the published 2.0.48 cohort', () => {
   })
   assert.ok(runner)
   const args = runner.args
-  assert.ok(args.includes('agent-eval-rpc[dspy]==2.0.48'))
-  // Wheel 2026-12-02T13:48:33.068067Z, sdist 2026-12-02T13:48:35.209794Z.
-  assert.ok(args.includes('2026-12-02T13:48:36Z'))
+  assert.ok(args.includes('agent-eval-rpc[dspy]==3.0.6'))
+  // Wheel 2026-12-06T09:46:50.818380Z, sdist 2026-12-06T09:46:52.467593Z.
+  assert.ok(args.includes('2026-12-06T09:46:53Z'))
 })

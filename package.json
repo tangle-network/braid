@@ -1,6 +1,6 @@
 {
   "name": "@tangle-network/braid",
-  "version": "0.3.21",
+  "version": "0.3.22",
   "description": "A universal terminal interface for portable agent profiles",
   "type": "module",
   "bin": {
@@ -120,7 +120,7 @@
     "@tangle-network/agent-profile-materialize": "1.1.401",
     "@tangle-network/agent-provider-cli-bridge": "2.0.27",
     "@tangle-network/agent-provider-daytona": "0.6.1",
-    "@tangle-network/agent-provider-tangle": "5.0.29",
+    "@tangle-network/agent-provider-tangle": "5.0.15",
     "@tangle-network/agent-runtime": "15.0.3",
     "@tangle-network/sandbox": "1.0.917",
     "@tangle-network/tcloud-attestation": "0.1.1",

@@ -39,8 +39,8 @@ importers:
         specifier: 0.6.1
         version: 0.6.1(@daytonaio/sdk@0.230.0(debug@4.4.3))
       '@tangle-network/agent-provider-tangle':
-        specifier: 5.0.29
-        version: 5.0.29(@tangle-network/sandbox@1.0.917)
+        specifier: 5.0.15
+        version: 5.0.15(@tangle-network/sandbox@1.0.917)
       '@tangle-network/agent-runtime':
         specifier: 15.0.3
         version: 15.0.3(@tangle-network/agent-eval@3.0.6)(@tangle-network/agent-interface@5.10.42)(@tangle-network/sandbox@1.0.917)
@@ -937,10 +937,10 @@ packages:
       '@daytonaio/sdk':
         optional: true
 
-  '@tangle-network/agent-provider-tangle@5.0.29':
-    resolution: {integrity: sha512-kCJasAx9mBDqMFn17YPGj6ynEBBN3PDseULUJw8jqNZ+eYq56uNou3DZeSbjizrJ8nSBRp8MsqGfqsN3yXTqsw==}
+  '@tangle-network/agent-provider-tangle@5.0.15':
+    resolution: {integrity: sha512-bhxe4ni81/koyyB86Grb2w5dASMaNMNiZXaMGHDaAYy16taMK4uEhSECbC7mhGVWKedxKT1BpigcYI+uLlb9hA==}
     peerDependencies:
-      '@tangle-network/sandbox': '>=1.0.913 <2.0.0'
+      '@tangle-network/sandbox': '>=1.0.242 <2.0.0'
 
   '@tangle-network/agent-runtime@15.0.3':
     resolution: {integrity: sha512-lLzS0umFR8EN3un5stqPh/wHl/3NZ8/ApbHTeqW6B6ZW/qr7H9PFOiUvDLG8rHRrHeCjWOmBYykC+4LJUkVsDw==}
@@ -2590,7 +2590,7 @@ snapshots:
     optionalDependencies:
       '@daytonaio/sdk': 0.230.0(debug@4.4.3)
 
-  '@tangle-network/agent-provider-tangle@5.0.29(@tangle-network/sandbox@1.0.917)':
+  '@tangle-network/agent-provider-tangle@5.0.15(@tangle-network/sandbox@1.0.917)':
     dependencies:
       '@tangle-network/agent-interface': 5.10.42
       '@tangle-network/sandbox': 1.0.917
