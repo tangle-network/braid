@@ -26,7 +26,6 @@ import { createInMemoryOperationFingerprint } from './operation-fingerprint.js'
 import {
   conversationIdForEvent,
   envelopesFromStored,
-  journalProviderIdentity,
   MAX_IN_MEMORY_EVENTS,
   type PersistedEnvelope,
   replaySnapshotTail,
@@ -240,7 +239,8 @@ export class StorageJournal implements JournalPort, EffectStoragePort {
       payload: toJson(payload),
       occurredAt: envelope.occurredAt,
       ...(envelope.cursor === undefined ? {} : { cursor: envelope.cursor }),
-      ...(provider === undefined ? {} : journalProviderIdentity(provider)),
+      ...(provider === undefined ? {} : { providerEventId: provider.eventId }),
+      ...(provider?.receivedAt === undefined ? {} : { receivedAt: provider.receivedAt }),
       ...(operationId === undefined ? {} : { operationId }),
       terminal: envelope.event.kind === 'run.finished',
     }
