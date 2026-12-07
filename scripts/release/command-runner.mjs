@@ -26,6 +26,10 @@ export {
 export const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000
 export const DEFAULT_MAX_LOG_BYTES = 64 * 1024
 const MAX_SETTLEMENT_GRACE_MS = 1_500
+// How long a command that exited without timing out may take to show its process tree gone.
+// The waits poll, so this only lengthens the slow path: a loaded host can take more than a second
+// to reap a killed descendant, and 800 ms reported a clean exit as unconfirmed cleanup (braid#357).
+const CLEANUP_CONFIRM_MS = 5_000
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -161,7 +165,7 @@ export async function executeArgv({
       const waitForCleanup = async (promise, fallback) => {
         if (settlementTimedOut) return fallback
         const remaining =
-          settlementDeadline === undefined ? 800 : Math.max(0, settlementDeadline - Date.now())
+          settlementDeadline === undefined ? CLEANUP_CONFIRM_MS : Math.max(0, settlementDeadline - Date.now())
         return boundedAwait(promise, remaining, fallback)
       }
       const terminationConfirmed = terminationPromise
@@ -170,7 +174,7 @@ export async function executeArgv({
       const reapPromise =
         parentExitCleanup ??
         Promise.resolve()
-          .then(() => reapChildTree(child, 800))
+          .then(() => reapChildTree(child, CLEANUP_CONFIRM_MS))
           .catch(() => false)
       const reapConfirmed = settlementTimedOut ? false : await waitForCleanup(reapPromise, false)
       const settlementExpired = settlementDeadline !== undefined && Date.now() >= settlementDeadline
@@ -210,7 +214,7 @@ export async function executeArgv({
     })
     child.once('exit', () => {
       parentExitCleanup = Promise.resolve()
-        .then(() => reapChildTree(child, 800))
+        .then(() => reapChildTree(child, CLEANUP_CONFIRM_MS))
         .catch(() => false)
     })
     child.once('close', (exitCode, signal) => {

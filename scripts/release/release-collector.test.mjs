@@ -708,7 +708,7 @@ test('command execution settles spawn, nonzero, signal, timeout, and parent-exit
   assert.equal(parentExit.cleanupConfirmed, true)
   const grandchildPid = Number.parseInt(await readFile(pidFile, 'utf8'), 10)
   assert(Number.isInteger(grandchildPid) && grandchildPid > 0)
-  const cleaned = await waitFor(() => !alive(grandchildPid))
+  const cleaned = await waitFor(() => !alive(grandchildPid), 10_000)
   if (!cleaned && alive(grandchildPid)) process.kill(grandchildPid, 'SIGKILL')
   assert.equal(cleaned, true)
 
