@@ -30,9 +30,11 @@ const sqliteAvailable = (() => {
 // redactBraidEvent's 64 KiB budget. Every string after finalText (error, reason,
 // provider.eventId, provider.receivedAt) came out as '', and storage refused the empty identity.
 const FINAL_TEXT = Array.from(
-  { length: 1_100 },
+  { length: 1_500 },
   (_, index) => `Line ${String(index).padStart(4, '0')}: the turn's report continues here.`,
-).join('\n')
+)
+  .join('\n')
+  .slice(0, 66_148)
 const PROVIDER_EVENT_ID = '4307:2'
 const RECEIVED_AT = '2026-11-23T09:43:13.753Z'
 
