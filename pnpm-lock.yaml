@@ -39,8 +39,8 @@ importers:
         specifier: 0.6.1
         version: 0.6.1(@daytonaio/sdk@0.230.0(debug@4.4.3))
       '@tangle-network/agent-provider-tangle':
-        specifier: 5.0.29
-        version: 5.0.29(@tangle-network/sandbox@1.0.917)
+        specifier: 5.0.15
+        version: 5.0.15(@tangle-network/sandbox@1.0.917)
       '@tangle-network/agent-runtime':
         specifier: 15.0.3
         version: 15.0.3(@tangle-network/agent-eval@3.0.6)(@tangle-network/agent-interface@5.10.42)(@tangle-network/sandbox@1.0.917)
