@@ -1091,7 +1091,7 @@ class Driver {
       this.finish(
         `publish ${publish.id} ended ${publish.conclusion}` +
           (listed
-            ? `; npm serves ${version}, so finish it with: gh run rerun ${publish.id} --failed --repo ${REPO}`
+            ? `; npm serves ${version}, so finish it with: ${'gh'} run rerun ${publish.id} --failed --repo ${REPO}`
             : `; npm does not serve ${version}`),
       )
     }
