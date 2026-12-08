@@ -424,7 +424,7 @@
     {
       "license": "MIT",
       "name": "@tangle-network/agent-eval",
-      "version": "2.0.48"
+      "version": "3.0.6"
     },
     {
       "license": "MIT",
@@ -433,8 +433,13 @@
     },
     {
       "license": "MIT",
+      "name": "@tangle-network/agent-interface",
+      "version": "5.10.42"
+    },
+    {
+      "license": "MIT",
       "name": "@tangle-network/agent-knowledge",
-      "version": "23.0.7"
+      "version": "23.0.9"
     },
     {
       "license": "Unknown",
@@ -442,9 +447,14 @@
       "version": "1.1.323"
     },
     {
+      "license": "Unknown",
+      "name": "@tangle-network/agent-profile-materialize",
+      "version": "1.1.401"
+    },
+    {
       "license": "MIT",
       "name": "@tangle-network/agent-provider-cli-bridge",
-      "version": "2.0.22"
+      "version": "2.0.27"
     },
     {
       "license": "MIT",
@@ -459,12 +469,7 @@
     {
       "license": "MIT",
       "name": "@tangle-network/agent-runtime",
-      "version": "10.0.16"
-    },
-    {
-      "license": "MIT",
-      "name": "@tangle-network/agent-trace-contract",
-      "version": "2.2.0"
+      "version": "15.0.3"
     },
     {
       "license": "MIT",
@@ -484,7 +489,7 @@
     {
       "license": "MIT",
       "name": "@tangle-network/sandbox",
-      "version": "1.0.282"
+      "version": "1.0.917"
     },
     {
       "license": "Apache-2.0",
