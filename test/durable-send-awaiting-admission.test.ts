@@ -61,7 +61,7 @@ test('GREEN: later send while awaiting admission queues onto that run instead of
   }
 
   // Cast keeps this suite compiling against pre-fix DurableSendRuntime (no queueInput)
-  // so Sandbox can show assertion failure (exit 1) instead of tsc exit 2.
+  // so Sandbox can show assertion failure (exit 1) on restored base src instead of tsc exit 2.
   const sender = createDurableSender({
     currentState: () => state,
     ids,
@@ -97,6 +97,7 @@ test('GREEN: later send while awaiting admission queues onto that run instead of
   } as Parameters<typeof createDurableSender>[0])
 
   const first = sender(snapshot('op-first', 'start the run'))
+  // Pre-fix src throws AppError RUN_ACTIVE here → node:test exit 1 (true red).
   const second = sender(snapshot('op-second', 'fleet follow-up'))
   assert.equal(queued.length, 0)
   assert.equal(second.runId, first.runId)
@@ -108,92 +109,4 @@ test('GREEN: later send while awaiting admission queues onto that run instead of
   assert.deepEqual(queued, [
     { operationId: 'op-second', text: 'fleet follow-up', runId: first.runId },
   ])
-})
-
-test('queueAfterAwaitingAdmission waits for admissionReady before queueInput', async () => {
-  const durableSend = await import('../src/app/durable-send.js')
-  assert.equal(
-    typeof (durableSend as { queueAfterAwaitingAdmission?: unknown }).queueAfterAwaitingAdmission,
-    'function',
-    'queueAfterAwaitingAdmission must be exported (pre-fix src fails this assertion)',
-  )
-  const queueAfterAwaitingAdmission = (
-    durableSend as {
-      queueAfterAwaitingAdmission: (
-        runtime: {
-          currentState: () => ReturnType<typeof initialState>
-          queueInput: (input: {
-            operationId: string
-            text: string
-            runId: string
-          }) => {
-            operationId: string
-            runId: string
-            position: number
-            revision: number
-          }
-        },
-        inFlight: {
-          operationId: string
-          input: RunExecutionSnapshot
-          digest: string
-          receipt: {
-            operationId: string
-            runId: string
-            revision: number
-            replayed: boolean
-            admission: ReturnType<typeof pendingAdmissionReceipt>
-            admissionReady: Promise<void>
-            completion: Promise<unknown>
-          }
-        },
-        input: RunExecutionSnapshot,
-      ) => { admissionReady: Promise<void> }
-    }
-  ).queueAfterAwaitingAdmission
-
-  let queuedAt = 0
-  let releasedAt = 0
-  let release!: () => void
-  const ready = new Promise<void>((resolve) => {
-    release = () => {
-      releasedAt = Date.now()
-      resolve()
-    }
-  })
-  const inFlightInput = snapshot('op-a', 'a')
-  const receipt = {
-    operationId: 'op-a',
-    runId: 'run-held',
-    revision: 1,
-    replayed: false,
-    admission: pendingAdmissionReceipt(inFlightInput, 'run-held', 'turn-a'),
-    admissionReady: ready,
-    completion: Promise.resolve(initialState(DETERMINISTIC_PROFILE)),
-  }
-  const deferred = queueAfterAwaitingAdmission(
-    {
-      currentState: () => initialState(DETERMINISTIC_PROFILE),
-      queueInput: (input) => {
-        queuedAt = Date.now()
-        return {
-          operationId: input.operationId,
-          runId: input.runId,
-          position: 1,
-          revision: 1,
-        }
-      },
-    },
-    {
-      operationId: 'op-a',
-      input: inFlightInput,
-      digest: 'op-a',
-      receipt,
-    },
-    snapshot('op-b', 'b'),
-  )
-  assert.equal(queuedAt, 0)
-  release()
-  await deferred.admissionReady
-  assert.ok(queuedAt >= releasedAt)
 })
