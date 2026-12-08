@@ -2,7 +2,7 @@ import type { RunAdmissionReceipt } from '../domain/receipts.js'
 import { activeRunForBranch, type BraidState } from '../domain/state.js'
 import type { IdSource } from '../ports/ids.js'
 import type { AdmissionRegistration } from './application-lifecycle.js'
-import type { QueueReceipt, SendReceipt } from './application-types.js'
+import type { SendReceipt } from './application-types.js'
 import { AppError } from './errors.js'
 import { pendingAdmissionReceipt } from './run-admission.js'
 import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
@@ -33,12 +33,6 @@ export interface DurableSendRuntime {
   readonly requestDigest: DurableSendInput['requestDigest']
   readonly registerAdmission: DurableSendInput['registerAdmission']
   readonly sendAsync: DurableSendInput['sendAsync']
-  /** Used when a later send arrives while an earlier one is still awaiting admission. */
-  readonly queueInput: (input: {
-    readonly operationId: string
-    readonly text: string
-    readonly runId: string
-  }) => QueueReceipt
 }
 
 export interface DurableSender {
@@ -46,15 +40,16 @@ export interface DurableSender {
   pending(operationId: string): RunExecutionSnapshot | undefined
 }
 
-interface PendingReservation {
-  readonly operationId: string
-  readonly input: RunExecutionSnapshot
-  readonly digest: string
-  readonly receipt: SendReceipt
-}
-
 export function createDurableSender(runtime: DurableSendRuntime): DurableSender {
-  const pending = new Map<string, PendingReservation>()
+  const pending = new Map<
+    string,
+    {
+      readonly operationId: string
+      readonly input: RunExecutionSnapshot
+      readonly digest: string
+      readonly receipt: SendReceipt
+    }
+  >()
 
   const send = (input: RunExecutionSnapshot): SendReceipt => {
     const state = runtime.currentState()
@@ -67,7 +62,10 @@ export function createDurableSender(runtime: DurableSendRuntime): DurableSender 
       pending.get(scope)
     if (inFlight) {
       if (inFlight.operationId !== input.operationId)
-        return queueAfterAwaitingAdmission(runtime, inFlight, input)
+        throw new AppError(
+          'RUN_ACTIVE',
+          `Run ${inFlight.receipt.runId} is awaiting admission; queue the next input explicitly`,
+        )
       if (inFlight.digest !== digest)
         throw new AppError(
           'OPERATION_CONFLICT',
@@ -100,49 +98,6 @@ export function createDurableSender(runtime: DurableSendRuntime): DurableSender 
     pending: (operationId: string) =>
       [...pending.values()].find((entry) => entry.operationId === operationId)?.input,
   })
-}
-
-/**
- * A later send while admission is still open used to throw RUN_ACTIVE and the TUI opened a
- * blocking modal that dropped fleet input. Queue onto the admitting run once it is durable.
- */
-export function queueAfterAwaitingAdmission(
-  runtime: Pick<DurableSendRuntime, 'currentState' | 'queueInput'>,
-  inFlight: PendingReservation,
-  input: RunExecutionSnapshot,
-): SendReceipt {
-  const runId = inFlight.receipt.runId
-  const turnIdPlaceholder = pendingAdmissionReceipt(input, runId, `queued-${input.operationId}`)
-  let admission: RunAdmissionReceipt = turnIdPlaceholder
-  const ready = inFlight.receipt.admissionReady ?? Promise.resolve()
-  const queueTask = ready.then(() => {
-    const queued = runtime.queueInput({
-      operationId: input.operationId,
-      text: input.text,
-      runId,
-    })
-    admission = {
-      ...turnIdPlaceholder,
-      admissionStatus: 'admitted',
-    }
-    return queued
-  })
-  const completion = queueTask.then(async (queued) => {
-    if (queued.completion !== undefined) await queued.completion
-    return structuredClone(runtime.currentState())
-  })
-  completion.catch(() => undefined)
-  return {
-    operationId: input.operationId,
-    runId,
-    revision: runtime.currentState().revision,
-    replayed: false,
-    get admission() {
-      return admission
-    },
-    admissionReady: queueTask.then(() => undefined),
-    completion,
-  }
 }
 
 export function durableSend(input: DurableSendInput): SendReceipt {
