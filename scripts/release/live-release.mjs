@@ -68,6 +68,9 @@ async function operatorModelArguments(environment) {
 const KEY_FILES = { router: 'router.key', sandbox: 'sandbox.key' }
 const MINUTE = 60_000
 const SETTLED_AGE_MINUTES = 10
+const KEY_EXPIRY_WARN_HOURS = 48
+/** Braid live proofs stamp `metadata.owner === 'braid'` on boxes they create. */
+const BRAID_RELEASE_OWNER = 'braid'
 const REPORT_LINE =
   /^(live-run |live-tangle rc=|ROW |RESULT |SOAK |WAIT |EVIDENCE |PROOF_EVIDENCE |ATTEMPT |PERMISSION |LIVE-07 |build failed)|beelink-gate receipt|beelink-gate: .*(TEMPFAIL|unavailable|hold limit)/
 
@@ -77,6 +80,99 @@ export function linesForReport(text) {
   const evidence = lines.filter((line) => line.startsWith('EVIDENCE '))
   const reported = lines.filter((line) => REPORT_LINE.test(line) && !line.startsWith('EVIDENCE '))
   return [...evidence, ...reported]
+}
+
+/** Creating API-key id when the list payload (typed or raw) exposes one. */
+export function creatingKeyId(box) {
+  if (!box || typeof box !== 'object') return undefined
+  for (const key of ['apiKeyId', 'api_key_id', 'createdByApiKeyId', 'created_by_api_key_id']) {
+    const value = box[key]
+    if (typeof value === 'string' && value) return value
+  }
+  const metadata = box.metadata
+  if (metadata && typeof metadata === 'object') {
+    for (const key of [
+      'apiKeyId',
+      'api_key_id',
+      'createdByApiKeyId',
+      'created_by_api_key_id',
+      'tangle.fleet.key_id',
+    ]) {
+      const value = metadata[key]
+      if (typeof value === 'string' && value) return value
+    }
+  }
+  return undefined
+}
+
+/** True when the box carries Braid's release/proof ownership label. */
+export function isBraidReleaseBox(box) {
+  const owner = box?.metadata?.owner
+  return owner === BRAID_RELEASE_OWNER
+}
+
+/**
+ * Boxes that count toward settle for this release key.
+ * Prefer creating-key attribution when any live box exposes it; otherwise keep only
+ * Braid-labeled boxes so Deploy Platform / hosted-seat noise does not block settle.
+ */
+export function selectSettleBoxes(boxes, { apiKeyId } = {}) {
+  const list = Array.isArray(boxes) ? boxes : []
+  if (apiKeyId && list.some((box) => creatingKeyId(box) !== undefined))
+    return list.filter((box) => creatingKeyId(box) === apiKeyId)
+  return list.filter(isBraidReleaseBox)
+}
+
+/** Settle decision used by observe(); exported for red/green unit tests. */
+export function settleFromBoxes(boxes, { now = Date.now(), settledAgeMinutes = SETTLED_AGE_MINUTES } = {}) {
+  const live = Array.isArray(boxes) ? boxes : []
+  const created = (box) => new Date(box.createdAt).getTime()
+  const newest = Math.max(0, ...live.map(created))
+  const ageMin = newest === 0 ? Number.POSITIVE_INFINITY : (now - newest) / MINUTE
+  return {
+    settled: ageMin >= settledAgeMinutes,
+    live: live.length,
+    newestAgeMin: ageMin,
+  }
+}
+
+/** Warn when a key's expiresAt is missing soon or already past. */
+export function keyExpiryWarning(expiresAt, { now = Date.now(), withinHours = KEY_EXPIRY_WARN_HOURS } = {}) {
+  if (expiresAt === undefined || expiresAt === null || expiresAt === '') return undefined
+  const exp = new Date(expiresAt).getTime()
+  if (!Number.isFinite(exp)) return undefined
+  const hours = (exp - now) / 3_600_000
+  const when = new Date(exp).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  if (hours < 0) return `key expired ${(-hours).toFixed(1)} h ago (${when})`
+  if (hours <= withinHours) return `key expires in ${hours.toFixed(1)} h (${when})`
+  return undefined
+}
+
+/** Optional mint sidecars: router.expiresAt / sandbox.expiresAt / expiresAt.json. */
+export function readKeyExpirySidecars(dir) {
+  const root = home(dir)
+  const out = {}
+  for (const role of Object.keys(KEY_FILES)) {
+    for (const name of [`${role}.expiresAt`, `${KEY_FILES[role]}.expiresAt`]) {
+      const file = path.join(root, name)
+      if (!fs.existsSync(file)) continue
+      const text = fs.readFileSync(file, 'utf8').trim()
+      if (text) out[role] = text
+      break
+    }
+  }
+  const shared = path.join(root, 'expiresAt.json')
+  if (fs.existsSync(shared)) {
+    try {
+      const json = JSON.parse(fs.readFileSync(shared, 'utf8'))
+      for (const role of Object.keys(KEY_FILES)) {
+        if (out[role] === undefined && json?.[role]) out[role] = String(json[role])
+      }
+    } catch {
+      // ignore malformed sidecar
+    }
+  }
+  return out
 }
 
 const redact = (text) => String(text).replace(/(sk|tan|tg)[-_][A-Za-z0-9_-]{12,}/g, '<redacted>')
@@ -162,14 +258,31 @@ function run(cmd, args, { input, log, echo = false } = {}) {
 // ---------------------------------------------------------------------------------------------------------
 // Beelink side.
 
+async function readSandboxKeyExpiresAt(client, apiKeyId) {
+  if (!apiKeyId || typeof client.platformFetch !== 'function') return undefined
+  try {
+    const response = await client.platformFetch(`/v1/keys/${encodeURIComponent(apiKeyId)}`)
+    const body = await response.text()
+    if (!response.ok) return undefined
+    const data = JSON.parse(body)?.data ?? JSON.parse(body)
+    return data?.expiresAt ?? data?.expires_at
+  } catch {
+    return undefined
+  }
+}
+
 async function observe(keyDir) {
   const { createHash } = await import('node:crypto')
   const { Sandbox } = await import('@tangle-network/sandbox')
-  const apiKey = fs.readFileSync(path.join(home(keyDir), KEY_FILES.sandbox), 'utf8').trim()
+  const dir = home(keyDir)
+  const apiKey = fs.readFileSync(path.join(dir, KEY_FILES.sandbox), 'utf8').trim()
   const client = new Sandbox({ baseUrl: RELEASE_LIVE_CONFIG.BRAID_TANGLE_SANDBOX_ENDPOINT, apiKey })
-  let live
+  let listed
+  let apiKeyId
   try {
-    live = await client.list({ status: ['pending', 'provisioning', 'running'] })
+    const identity = await client.getIdentity().catch(() => undefined)
+    apiKeyId = identity?.apiKeyId ?? undefined
+    listed = await client.list({ status: ['pending', 'provisioning', 'running'] })
   } catch (error) {
     // One line the driver can read: an expired or revoked key is status 401.
     const status = error?.status ?? error?.statusCode ?? error?.code ?? 'unknown'
@@ -178,9 +291,12 @@ async function observe(keyDir) {
     )
     process.exit(2)
   }
-  const created = (box) => new Date(box.createdAt).getTime()
-  const newest = Math.max(0, ...live.map(created))
-  const ageMin = newest === 0 ? Number.POSITIVE_INFINITY : (Date.now() - newest) / MINUTE
+  const accountLive = listed.length
+  const live = selectSettleBoxes(
+    listed.map((box) => (typeof box?.toJSON === 'function' ? box.toJSON() : box)),
+    { apiKeyId },
+  )
+  const { settled, newestAgeMin: ageMin } = settleFromBoxes(live)
   const ids = createHash('sha256')
     .update(
       live
@@ -191,9 +307,17 @@ async function observe(keyDir) {
     .digest('hex')
     .slice(0, 12)
   const usage = await client.usage()
-  const settled = ageMin >= SETTLED_AGE_MINUTES
+  const sidecars = readKeyExpirySidecars(dir)
+  const sandboxExpiresAt = sidecars.sandbox ?? (await readSandboxKeyExpiresAt(client, apiKeyId))
+  for (const [role, expiresAt] of [
+    ['sandbox', sandboxExpiresAt],
+    ['router', sidecars.router],
+  ]) {
+    const warning = keyExpiryWarning(expiresAt)
+    if (warning) console.log(`KEY_WARN ${role}: ${warning}`)
+  }
   console.log(
-    `${settled ? 'SETTLED' : 'BUSY'} ids=${ids} active=${usage.activeSandboxes} live=${live.length} newestAgeMin=${ageMin.toFixed(1)} at=${now()}`,
+    `${settled ? 'SETTLED' : 'BUSY'} ids=${ids} active=${usage.activeSandboxes} live=${live.length} accountLive=${accountLive} newestAgeMin=${ageMin.toFixed(1)} at=${now()}`,
   )
   process.exit(settled ? 0 : 1)
 }
@@ -384,25 +508,36 @@ class Driver {
       this.o.keyDir,
     ])
     const lines = result.out.trim().split('\n')
+    const warns = lines.filter((line) => line.startsWith('KEY_WARN '))
     const observed = lines.findLast((line) => /^(?:SETTLED|BUSY) ids=/.test(line))
-    if (observed && result.code === (observed.startsWith('SETTLED') ? 0 : 1)) return observed
+    if (observed && result.code === (observed.startsWith('SETTLED') ? 0 : 1))
+      return [observed, ...warns].join('\n')
     const reason =
       lines.find((line) => line.startsWith('OBSERVATION_FAILED ')) ??
       lines.find((line) => /^(?:Error|TypeError|Error \[)|^beelink-gate: .*unavailable/i.test(line))
     return `account observation failed (exit ${result.code}): ${reason ?? lines.at(-1)}`
   }
 
+  settleLine(obs) {
+    return String(obs)
+      .split('\n')
+      .find((line) => /^(?:SETTLED|BUSY) /.test(line))
+  }
+
   async waitSettled() {
-    const key = (obs) => obs.replace(/.*ids=(\S+) active=(\S+).*/, '$1 $2')
+    const key = (obs) => {
+      const line = this.settleLine(obs) ?? obs
+      return line.replace(/.*ids=(\S+) active=(\S+).*/, '$1 $2')
+    }
     while (Date.now() < this.deadline) {
       const a = await this.observe()
       this.log(`observe ${a}`)
-      const settled = a.startsWith('SETTLED')
+      const settled = this.settleLine(a)?.startsWith('SETTLED')
       await sleep(settled && !/\blive=0\b/.test(a) ? 5 * MINUTE : 30_000)
       if (!settled) continue
       const b = await this.observe()
       this.log(`observe ${b}`)
-      if (b.startsWith('SETTLED') && key(a) === key(b)) return b
+      if (this.settleLine(b)?.startsWith('SETTLED') && key(a) === key(b)) return b
     }
     return undefined
   }
@@ -556,9 +691,18 @@ class Driver {
     this.log(`installed this release's keys on ${this.o.ssh} and in the release-live secret`)
   }
 
+  warnKeyExpiryFromDir(dir, label) {
+    const sidecars = readKeyExpirySidecars(dir)
+    for (const role of Object.keys(KEY_FILES)) {
+      const warning = keyExpiryWarning(sidecars[role])
+      if (warning) this.log(`KEY_WARN ${role} (${label}): ${warning}`)
+    }
+  }
+
   // `installsKeys` is a dry run with --keys-from: the real run installs the keys before it reads
   // the account, so a host that still lacks them is ready, and its account read waits for that run.
   async preflight({ installsKeys = false } = {}) {
+    if (this.o.keysFrom) this.warnKeyExpiryFromDir(this.o.keysFrom, '--keys-from')
     const files = Object.values(KEY_FILES)
       .map((f) => `${this.o.keyDir}/${f}`)
       .join(' ')
@@ -585,6 +729,7 @@ class Driver {
       this.preflightFailure = 'credential files missing or not owner-only'
       return false
     }
+    this.warnKeyExpiryFromDir(this.o.keyDir, this.o.keyDir)
     let account = await this.observe()
     // Exit 75 is beelink-gate's "not now" (a disk floor, an admission hold), not an account
     // state: read again until the deadline, as waitSettled does, instead of ending the release.
@@ -598,12 +743,17 @@ class Driver {
       account = await this.observe()
     }
     this.log(`account now: ${account}`)
+    for (const line of account.split('\n')) {
+      if (line.startsWith('KEY_WARN ')) this.log(line)
+    }
     if (/\b401\b|AuthError|Unauthorized/iu.test(account))
       this.log(
         "the Sandbox key was refused (expired or revoked): mint this release's keys and pass --keys-from",
       )
     // A crashed observation prints a stack, not SETTLED or BUSY; every later settle wait would spin on it.
-    const read = /^(SETTLED|BUSY) /.test(account)
+    const read = account
+      .split('\n')
+      .some((line) => /^(SETTLED|BUSY) /.test(line))
     if (!read) this.preflightFailure = account
     return read
   }
@@ -941,7 +1091,7 @@ class Driver {
       this.finish(
         `publish ${publish.id} ended ${publish.conclusion}` +
           (listed
-            ? `; npm serves ${version}, so finish it with: gh run rerun ${publish.id} --failed --repo ${REPO}`
+            ? `; npm serves ${version}, so finish it with: ${'gh'} run rerun ${publish.id} --failed --repo ${REPO}`
             : `; npm does not serve ${version}`),
       )
     }
