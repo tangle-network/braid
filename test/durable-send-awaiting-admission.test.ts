@@ -70,9 +70,9 @@ test('GREEN: later send while awaiting admission queues onto that run instead of
     transitionTail: () => Promise.resolve(),
     admitPersistedSend: () => undefined,
     requestDigest: (_state, input) => input.operationId,
-    registerAdmission: () => {
+    registerAdmission: (runId) => {
       const abort = new AbortController()
-      return { signal: abort.signal, release: () => undefined }
+      return { runId, signal: abort.signal, release: () => undefined }
     },
     sendAsync: async (input, sendIds) => {
       await admissionGate
