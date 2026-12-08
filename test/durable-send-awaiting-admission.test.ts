@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DETERMINISTIC_PROFILE } from '../src/app/default-profiles.js'
-import {
-  createDurableSender,
-  queueAfterAwaitingAdmission,
-} from '../src/app/durable-send.js'
+import { createDurableSender } from '../src/app/durable-send.js'
 import { AppError } from '../src/app/errors.js'
 import { pendingAdmissionReceipt } from '../src/app/run-admission.js'
 import type { RunExecutionSnapshot } from '../src/app/run-execution-snapshot.js'
@@ -63,18 +60,20 @@ test('GREEN: later send while awaiting admission queues onto that run instead of
     workspace: '/workspace',
   }
 
+  // Cast keeps this suite compiling against pre-fix DurableSendRuntime (no queueInput)
+  // so Sandbox can show assertion failure (exit 1) instead of tsc exit 2.
   const sender = createDurableSender({
     currentState: () => state,
     ids,
     restartReconciliation: Promise.resolve(),
     transitionTail: () => Promise.resolve(),
     admitPersistedSend: () => undefined,
-    requestDigest: (_state, input) => input.operationId,
-    registerAdmission: (runId) => {
+    requestDigest: (_state: unknown, input: RunExecutionSnapshot) => input.operationId,
+    registerAdmission: (runId: string) => {
       const abort = new AbortController()
       return { runId, signal: abort.signal, release: () => undefined }
     },
-    sendAsync: async (input, sendIds) => {
+    sendAsync: async (input: RunExecutionSnapshot, sendIds: { runId: string; turnId: string }) => {
       await admissionGate
       const admission = pendingAdmissionReceipt(input, sendIds.runId, sendIds.turnId)
       return {
@@ -86,7 +85,7 @@ test('GREEN: later send while awaiting admission queues onto that run instead of
         completion: Promise.resolve(state),
       }
     },
-    queueInput: (input) => {
+    queueInput: (input: { operationId: string; text: string; runId: string }) => {
       queued.push(input)
       return {
         operationId: input.operationId,
@@ -95,7 +94,7 @@ test('GREEN: later send while awaiting admission queues onto that run instead of
         revision: state.revision,
       }
     },
-  })
+  } as Parameters<typeof createDurableSender>[0])
 
   const first = sender(snapshot('op-first', 'start the run'))
   const second = sender(snapshot('op-second', 'fleet follow-up'))
@@ -112,6 +111,47 @@ test('GREEN: later send while awaiting admission queues onto that run instead of
 })
 
 test('queueAfterAwaitingAdmission waits for admissionReady before queueInput', async () => {
+  const durableSend = await import('../src/app/durable-send.js')
+  assert.equal(
+    typeof (durableSend as { queueAfterAwaitingAdmission?: unknown }).queueAfterAwaitingAdmission,
+    'function',
+    'queueAfterAwaitingAdmission must be exported (pre-fix src fails this assertion)',
+  )
+  const queueAfterAwaitingAdmission = (
+    durableSend as {
+      queueAfterAwaitingAdmission: (
+        runtime: {
+          currentState: () => ReturnType<typeof initialState>
+          queueInput: (input: {
+            operationId: string
+            text: string
+            runId: string
+          }) => {
+            operationId: string
+            runId: string
+            position: number
+            revision: number
+          }
+        },
+        inFlight: {
+          operationId: string
+          input: RunExecutionSnapshot
+          digest: string
+          receipt: {
+            operationId: string
+            runId: string
+            revision: number
+            replayed: boolean
+            admission: ReturnType<typeof pendingAdmissionReceipt>
+            admissionReady: Promise<void>
+            completion: Promise<unknown>
+          }
+        },
+        input: RunExecutionSnapshot,
+      ) => { admissionReady: Promise<void> }
+    }
+  ).queueAfterAwaitingAdmission
+
   let queuedAt = 0
   let releasedAt = 0
   let release!: () => void
