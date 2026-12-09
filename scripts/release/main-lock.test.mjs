@@ -5,7 +5,6 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { isQuotaError } from './main-lock.mjs'
 
 // The release lock on main must be taken before the candidate and be gone on every way out of
 // the driver. A fake `gh` forwards `gh api` to a local rulesets API, so the real module's
@@ -251,8 +250,15 @@ test('RED: release-stale refuses when recorded pid is still alive', async (t) =>
   assert.equal(rulesets.size, 1, 'alive pid must not delete the lock')
 })
 
-test('isQuotaError recognizes GitHub core quota refusals', () => {
-  assert.equal(isQuotaError('gh api DELETE … failed: gh: HTTP 403 API rate limit exceeded'), true)
-  assert.equal(isQuotaError('secondary rate limit'), true)
-  assert.equal(isQuotaError('Not Found'), false)
+test('isQuotaError recognizes GitHub core quota refusals', async () => {
+  // Dynamic import so this suite still loads against pre-fix main-lock.mjs (true red).
+  const mod = await import('./main-lock.mjs')
+  assert.equal(
+    typeof mod.isQuotaError,
+    'function',
+    'isQuotaError must be exported (pre-fix src fails this assertion)',
+  )
+  assert.equal(mod.isQuotaError('gh api DELETE … failed: gh: HTTP 403 API rate limit exceeded'), true)
+  assert.equal(mod.isQuotaError('secondary rate limit'), true)
+  assert.equal(mod.isQuotaError('Not Found'), false)
 })
