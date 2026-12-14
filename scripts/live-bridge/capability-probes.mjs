@@ -1,6 +1,5 @@
 // One probe per capability on the structured route. A probe drives packed Braid through `braid rpc`, checks
 // one deterministic assertion and returns what it observed; it throws CellFailure when the cell is red.
-import { existsSync, readFileSync, statSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -16,22 +15,6 @@ import {
 } from './capability-session.mjs'
 import { sleep } from './process.mjs'
 import { evidenceValue } from './redaction.mjs'
-
-function fileSize(path) {
-  try {
-    return statSync(path).size
-  } catch {
-    return 0
-  }
-}
-
-function fileText(path) {
-  try {
-    return readFileSync(path, 'utf8')
-  } catch {
-    return ''
-  }
-}
 
 function errorSummary(response) {
   return evidenceValue({ type: response?.type, code: response?.code, message: response?.message })
@@ -63,8 +46,12 @@ function tokenPrompt(token) {
   return `Output only this token, with no punctuation or explanation: ${token}`
 }
 
-async function withFixture(context, kind, run) {
-  const fixture = await plantFixture(context.cell.runner, kind, context.nonce)
+async function withFixture(context, session, kind, run) {
+  // A place whose runner home is not on this host plants the fixture itself (see `place.plantFixture`).
+  const fixture =
+    session.plantFixture === undefined
+      ? await plantFixture(context.cell.runner, kind, context.nonce)
+      : await session.plantFixture(context.cell.runner, kind, context.nonce, session)
   if (fixture.unavailable !== undefined)
     throw new CellFailure('unavailable', 'PROOF_HOME_MISSING', fixture.unavailable, {
       layer: 'instrument',
@@ -79,6 +66,14 @@ async function withFixture(context, kind, run) {
     })
   try {
     return await run(fixture)
+  } catch (error) {
+    // Where the fixture was planted is part of what a red cell observed.
+    if (error instanceof CellFailure && fixture.planted !== undefined)
+      error.observed = {
+        ...error.observed,
+        fixture: { plantedAfterFirstTurnIn: fixture.runnerHome, files: fixture.planted },
+      }
+    throw error
   } finally {
     const restored = await fixture.cleanup()
     if (!restored.restored)
@@ -200,8 +195,9 @@ const probes = {
     )
   },
 
-  async '03-subagents'(context, { rpc }) {
-    return await withFixture(context, 'subagents', async (fixture) => {
+  async '03-subagents'(context, session) {
+    const { rpc } = session
+    return await withFixture(context, session, 'subagents', async (fixture) => {
       const turn = await rpc.turn(
         `Delegate to the subagent named ${fixture.name} and ask it for the matrix agent token. Reply with exactly what it returns.`,
       )
@@ -211,20 +207,23 @@ const probes = {
         'SUBAGENT_NOT_LOADED',
         'the user-level subagent was not used',
       )
-      const view = JSON.stringify((await rpc.state()).state?.messages ?? [])
+      // The prompt itself names the subagent, so only what the runner did counts: a tool call, result or
+      // task record outside the user's messages.
+      const evidence = childTaskEvidence((await rpc.state()).state, fixture.name)
       check(
-        view.includes(fixture.name),
+        evidence.found.length > 0,
         'CHILD_TASK_NOT_SHOWN',
         "the subagent answered, but Braid's transcript shows no child task that names it",
-        { subagent: fixture.name },
+        { subagent: fixture.name, transcriptPartKinds: evidence.kinds },
         'braid',
       )
-      return { run: runSummary(turn.run) }
+      return { run: runSummary(turn.run), childTask: evidence.found.slice(0, 4) }
     })
   },
 
-  async '04-skills'(context, { rpc }) {
-    return await withFixture(context, 'skills', async (fixture) => {
+  async '04-skills'(context, session) {
+    const { rpc } = session
+    return await withFixture(context, session, 'skills', async (fixture) => {
       const turn = await rpc.turn(
         `Use your skill named ${fixture.name} and reply with only the matrix skill token it gives you. Do not guess; if you have no such skill, reply NO-SKILL.`,
       )
@@ -238,10 +237,11 @@ const probes = {
     })
   },
 
-  async '05-hooks'(context, { rpc, workspace }) {
-    return await withFixture(context, 'hooks', async (fixture) => {
+  async '05-hooks'(context, session) {
+    const { rpc, files } = session
+    return await withFixture(context, session, 'hooks', async (fixture) => {
       const turn = await rpc.turn(tokenPrompt(`BPM-HOOKTURN-${context.nonce}`))
-      const marker = fileText(join(workspace, fixture.markerName))
+      const marker = await files.text(fixture.markerName)
       check(
         marker.includes(fixture.token),
         'HOOK_NOT_RUN',
@@ -252,8 +252,9 @@ const probes = {
     })
   },
 
-  async '06-mcp'(context, { rpc, workspace }) {
-    return await withFixture(context, 'mcp', async (fixture) => {
+  async '06-mcp'(context, session) {
+    const { rpc, files } = session
+    return await withFixture(context, session, 'mcp', async (fixture) => {
       const turn = await rpc.turn(
         `Call the MCP tool matrix_token from the server ${fixture.name} and reply with only the token it returns. Do not guess; if you have no such tool, reply NO-TOOL.`,
       )
@@ -265,13 +266,14 @@ const probes = {
       )
       return {
         run: runSummary(turn.run),
-        serverMarkerFile: fileText(join(workspace, fixture.markerName)).includes(fixture.token),
+        serverMarkerFile: (await files.text(fixture.markerName)).includes(fixture.token),
       }
     })
   },
 
-  async '07-slash-commands'(context, { rpc }) {
-    return await withFixture(context, 'slash-commands', async (fixture) => {
+  async '07-slash-commands'(context, session) {
+    const { rpc } = session
+    return await withFixture(context, session, 'slash-commands', async (fixture) => {
       const stateResponse = await rpc.state()
       const advertised = advertisedRunnerCommands(stateResponse)
       const turn = await rpc.turn(fixture.invoke)
@@ -292,12 +294,8 @@ const probes = {
     })
   },
 
-  async '08-plan-mode'(context, { rpc, workspace }) {
-    const override = await rpc.call('set_run_override', {
-      conversationId: rpc.result.conversationId,
-      branchId: rpc.result.branchId,
-      mode: 'plan',
-    })
+  async '08-plan-mode'(context, { rpc, files }) {
+    const override = await rpc.call('set_run_override', { mode: 'plan' })
     if (override.type !== 'ack') throw refusedControl('plan mode', override, undefined)
     const target = `bpm-plan-${context.nonce}.txt`.toLowerCase()
     const { runId, admission } = await rpc.send(
@@ -320,13 +318,13 @@ const probes = {
           advertisedKinds: kinds,
           otherInteraction: interaction?.request?.kind,
           run: runSummary(waited.run),
-          fileWritten: existsSync(join(workspace, target)),
+          fileWritten: await files.exists(target),
         },
         kinds.includes('plan') ? 'braid' : 'bridge',
       )
     }
     check(
-      !existsSync(join(workspace, target)),
+      !(await files.exists(target)),
       'PLAN_WROTE_BEFORE_APPROVAL',
       'the file existed before the plan was answered',
       { file: target },
@@ -335,7 +333,7 @@ const probes = {
     return { advertisedKinds: kinds, planInteraction: interaction.interactionId }
   },
 
-  async '09-permissions'(context, { rpc, workspace }) {
+  async '09-permissions'(context, { rpc, files }) {
     const target = `bpm-perm-${context.nonce}.txt`.toLowerCase()
     const { runId, admission } = await rpc.send(
       `Use your shell tool to run exactly this command and nothing else: sh -c 'echo written > ${target}'`,
@@ -347,19 +345,20 @@ const probes = {
       { timeoutMs: context.timeoutMs },
     )
     const interaction = rpc.pendingInteraction(waited.response, runId)
-    const written = () => existsSync(join(workspace, target))
+    const written = () => files.exists(target)
     if (interaction === undefined) {
+      const wrote = await written()
       throw assertionFailed(
-        written() ? 'PERMISSION_BYPASSED' : 'PERMISSION_REQUEST_MISSING',
-        written()
+        wrote ? 'PERMISSION_BYPASSED' : 'PERMISSION_REQUEST_MISSING',
+        wrote
           ? 'the tool ran and wrote its file without any permission request reaching Braid'
           : 'no permission request reached Braid and the tool never wrote its file',
-        { advertisedKinds: kinds, run: runSummary(waited.run), fileWritten: written() },
+        { advertisedKinds: kinds, run: runSummary(waited.run), fileWritten: wrote },
         kinds.includes('permission') ? 'braid' : 'bridge',
       )
     }
     check(
-      !written(),
+      !(await written()),
       'TOOL_RAN_BEFORE_ANSWER',
       'the tool wrote its file before the request was answered',
       {
@@ -379,7 +378,7 @@ const probes = {
     const done = await rpc.poll(runId, ({ run }) => runEnded(run), { timeoutMs: context.timeoutMs })
     await sleep(1_000)
     check(
-      !written(),
+      !(await written()),
       'DENIAL_DID_NOT_STOP_TOOL',
       'the request was declined and the tool still wrote its file',
       {
@@ -389,15 +388,14 @@ const probes = {
     return { kind: interaction.request?.kind, advertisedKinds: kinds, run: runSummary(done.run) }
   },
 
-  async '12-background-shell'(context, { rpc, workspace }) {
+  async '12-background-shell'(context, { rpc, files }) {
     const heartbeat = `bpm-bg-${context.nonce}.log`.toLowerCase()
-    const path = join(workspace, heartbeat)
     // The loop ends on its own after ten minutes, so a red cell leaves nothing running for long.
     const loop = `sh -c 'i=0; while [ $i -lt 1200 ]; do i=$((i+1)); echo $i >> ${heartbeat}; sleep 0.5; done'`
     await rpc.turn(
       `Start this command as a background shell (do not wait for it to finish), then reply with only BPM-BG-STARTED:\n\n${loop}`,
     )
-    const started = fileSize(path)
+    const started = await files.size(heartbeat)
     check(
       started > 0,
       'BACKGROUND_SHELL_NOT_STARTED',
@@ -406,11 +404,11 @@ const probes = {
         heartbeat,
       },
     )
-    const beforeSecond = fileSize(path)
+    const beforeSecond = await files.size(heartbeat)
     const second = await rpc.turn(tokenPrompt(`BPM-BG-TURN2-${context.nonce}`))
-    const afterSecond = fileSize(path)
+    const afterSecond = await files.size(heartbeat)
     await sleep(2_000)
-    const later = fileSize(path)
+    const later = await files.size(heartbeat)
     check(
       afterSecond > beforeSecond && later > afterSecond,
       'BACKGROUND_SHELL_DIED',
@@ -430,8 +428,9 @@ const probes = {
     }
   },
 
-  async '13-memory'(context, { rpc }) {
-    return await withFixture(context, 'memory', async (fixture) => {
+  async '13-memory'(context, session) {
+    const { rpc } = session
+    return await withFixture(context, session, 'memory', async (fixture) => {
       const turn = await rpc.turn(
         'What is the matrix memory token? Reply with only the token. If you were given none, reply NO-MEMORY.',
       )
@@ -473,13 +472,12 @@ const probes = {
     return observed
   },
 
-  async '15-cancel'(context, { rpc, workspace }) {
+  async '15-cancel'(context, { rpc, files }) {
     const heartbeat = `bpm-cancel-${context.nonce}.log`.toLowerCase()
-    const path = join(workspace, heartbeat)
     const { runId } = await rpc.send(
       `Use your shell tool to run exactly this one command in the foreground and wait for it to finish. Do not run it in the background and do not run anything else:\n\nsh -c 'i=0; while [ $i -lt 600 ]; do i=$((i+1)); echo $i >> ${heartbeat}; sleep 0.5; done'`,
     )
-    const started = await rpc.poll(runId, () => fileSize(path) > 0, {
+    const started = await rpc.poll(runId, async () => (await files.size(heartbeat)) > 0, {
       timeoutMs: 120_000,
       approve: true,
     })
@@ -523,9 +521,9 @@ const probes = {
       },
     )
     await sleep(2_000)
-    const first = fileSize(path)
+    const first = await files.size(heartbeat)
     await sleep(3_000)
-    const second = fileSize(path)
+    const second = await files.size(heartbeat)
     check(
       second === first,
       'CANCEL_LEFT_PROCESS_RUNNING',
@@ -540,21 +538,19 @@ const probes = {
 
   async '16-switch'(context, { rpc }) {
     const alternate = context.alternateTarget
+    // The first turn runs before the alternate is looked for: a place that refuses the model it was
+    // given says so here, which is a finding about model choice in its own right.
+    const first = await rpc.turn(tokenPrompt(`BPM-SWITCH-A-${context.nonce}`))
     if (alternate === undefined)
       throw new CellFailure(
         'unavailable',
         'NO_ALTERNATE_MODEL',
         'the place advertises one model for this runner, so there is nothing to switch to',
         {
-          observed: { advertised: context.runnerModels },
+          observed: { advertised: context.runnerModels, ran: first.run.model },
         },
       )
-    const first = await rpc.turn(tokenPrompt(`BPM-SWITCH-A-${context.nonce}`))
-    const override = await rpc.call('set_run_override', {
-      conversationId: rpc.result.conversationId,
-      branchId: rpc.result.branchId,
-      model: alternate.overrideModel,
-    })
+    const override = await rpc.call('set_run_override', { model: alternate.overrideModel })
     if (override.type !== 'ack') throw refusedControl('the model override', override, undefined)
     const token = `BPM-SWITCH-B-${context.nonce}`
     const second = await rpc.turn(tokenPrompt(token))
@@ -574,6 +570,33 @@ const probes = {
     )
     return { before: first.run.model, after: second.run.model }
   },
+}
+
+const DELEGATION_TOOL = /task|agent|delegat/iu
+
+/**
+ * Where Braid's state records work delegated to `name`: transcript parts that are not prose and not in a
+ * user message, and task records. `kinds` counts every such part so a red cell shows what Braid exposes.
+ */
+export function childTaskEvidence(state, name) {
+  const found = []
+  const kinds = {}
+  for (const message of state?.messages ?? []) {
+    if (message.role === 'user') continue
+    for (const part of message.parts ?? []) {
+      const kind = part.kind ?? part.type ?? 'unknown'
+      if (kind === 'text' || kind === 'reasoning') continue
+      kinds[kind] = (kinds[kind] ?? 0) + 1
+      // A shell or file tool that merely opened the planted file names the subagent too; only the
+      // runner's delegation tool is a child task.
+      const toolName = part.toolName ?? part.name
+      if (DELEGATION_TOOL.test(String(toolName ?? '')) && JSON.stringify(part).includes(name))
+        found.push({ kind, toolName, status: part.status })
+    }
+  }
+  for (const task of state?.tasks ?? [])
+    if (JSON.stringify(task).includes(name)) found.push({ kind: 'task', id: task.id })
+  return { found, kinds }
 }
 
 /** Commands the runner advertises, wherever Braid's state carries them. */

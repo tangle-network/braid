@@ -107,6 +107,9 @@ export async function dispatchCommandIntent(
               ...(graph.remoteEndpointEnv === undefined
                 ? {}
                 : { remoteEndpointEnv: graph.remoteEndpointEnv }),
+              ...(graph.discoveryRunId === undefined
+                ? {}
+                : { discoveryRunId: graph.discoveryRunId }),
             }
           : {}),
       },

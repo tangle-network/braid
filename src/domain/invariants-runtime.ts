@@ -204,6 +204,14 @@ export function assertSupervisorRecord(record: SupervisorRecord): void {
   if (record.runtimeId.length > 1_024) fail('supervisor.runtimeId is too long')
   nonEmpty(record.runtimeRoot, 'supervisor.runtimeRoot')
   if (record.runDir !== undefined) nonEmpty(record.runDir, 'supervisor.runDir')
+  if (record.discoveryRunId !== undefined) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u.test(record.discoveryRunId))
+      fail('supervisor.discoveryRunId is invalid')
+    if (record.remoteEndpointEnv !== undefined || record.runDir !== undefined)
+      fail('supervisor has two Runtime sources')
+  }
+  if (record.remoteControl !== undefined && record.discoveryRunId === undefined)
+    fail('supervisor.remoteControl requires a Discovery run')
   if (record.rootRunId !== undefined)
     assertEntityId('run', record.rootRunId, 'supervisor.rootRunId')
   if (record.title !== undefined) nonEmpty(record.title, 'supervisor.title')

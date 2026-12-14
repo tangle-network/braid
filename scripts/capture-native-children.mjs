@@ -17,9 +17,17 @@ import { gitValue, sourceDigest } from './package-proof-runtime.mjs'
 import { installPackedBraid } from './packed-binary.mjs'
 
 const repository = new URL('../', import.meta.url).pathname
+// `--frames` records the casts, text frames and semantic snapshots and asserts on them, as
+// `pnpm capture:frames` does. It needs no rasterizer, so a gate host without `agg` runs it.
+const framesOnly = process.argv.includes('--frames')
 const outputRoot = resolve(
   process.env.BRAID_NATIVE_CHILD_CAPTURE_ROOT ??
-    join(repository, 'artifacts/verification/native-children'),
+    join(
+      repository,
+      framesOnly
+        ? 'artifacts/verification/native-children-frames'
+        : 'artifacts/verification/native-children',
+    ),
 )
 const sizes = [
   [40, 12],
@@ -195,11 +203,11 @@ async function saveFrame(terminal, columns, rows, state, artifacts) {
   const pngPath = join(outputRoot, `${name}.png`)
   await writeFile(textPath, `${frame}\n`)
   await writeFile(castPath, castFor(columns, rows, terminal.events, name))
-  await writeRaster(castPath, pngPath, join(outputRoot, 'raw', `${name}.gif`))
+  if (!framesOnly) await writeRaster(castPath, pngPath, join(outputRoot, 'raw', `${name}.gif`))
   for (const [path, kind] of [
     [textPath, 'terminal-frame'],
     [castPath, 'asciicast'],
-    [pngPath, 'png'],
+    ...(framesOnly ? [] : [[pngPath, 'png']]),
   ]) {
     artifacts.push(await artifactFor(path, kind, columns, rows, state))
   }
@@ -215,6 +223,23 @@ async function capture(binary, columns, rows, artifacts) {
       (text) => text.includes('two native children reported'),
       'fixture completion',
     )
+    // The turn lists the child tasks its run reported, each child under its parent.
+    await terminal.waitForScreen(
+      (text) => text.includes('└ ✓ Review patch · codex └ ✓ Check tests · codex'),
+      'child tasks under their turn',
+    )
+    const childColumn = (title) =>
+      terminal
+        .screen()
+        .split('\n')
+        .find((line) => line.includes(title))
+        ?.indexOf('└') ?? -1
+    assert.equal(
+      childColumn('Check tests'),
+      childColumn('Review patch') + 2,
+      'The nested child task is not drawn under its parent',
+    )
+    await saveFrame(terminal, columns, rows, 'turn', artifacts)
     await terminal.input('/activity\r')
     await terminal.waitForScreen((text) => text.includes('activity'), 'activity browser')
     await terminal.input('\t')
@@ -252,6 +277,16 @@ async function capture(binary, columns, rows, artifacts) {
     assert.equal(checker.parentId, reviewer.id)
     assert(children.every((child) => child.status === 'complete'))
     assert.equal(snapshot.view.activity.filter((item) => item.kind === 'worker').length, 0)
+    assert.deepEqual(
+      snapshot.view.messages
+        .flatMap((message) => message.childTasks ?? [])
+        .map((task) => [task.id, task.title, task.status, task.depth, task.runner]),
+      [
+        ['native-review', 'Review patch', 'completed', 1, 'codex'],
+        ['native-check', 'Check tests', 'completed', 2, 'codex'],
+      ],
+      'The turn does not list its child tasks, parent first',
+    )
     assert.equal(snapshot.state.runs[0]?.inputTokens, 10, 'Child usage changed run totals')
     assert.equal(snapshot.state.runs[0]?.outputTokens, 6, 'Child usage changed run totals')
     const semanticPath = join(outputRoot, `${columns}x${rows}-semantic.json`)
@@ -285,9 +320,11 @@ async function capture(binary, columns, rows, artifacts) {
           'Native child keyboard inspection and control refusal',
         ),
       )
-      await writeCastGif(castPath, gifPath)
       artifacts.push(await artifactFor(castPath, 'keyboard-asciicast', columns, rows))
-      artifacts.push(await artifactFor(gifPath, 'keyboard-recording', columns, rows))
+      if (!framesOnly) {
+        await writeCastGif(castPath, gifPath)
+        artifacts.push(await artifactFor(gifPath, 'keyboard-recording', columns, rows))
+      }
     }
     await terminal.close()
   } finally {
@@ -309,7 +346,7 @@ try {
       {
         schemaVersion: 1,
         generatedAt: new Date().toISOString(),
-        command: 'node scripts/capture-native-children.mjs',
+        command: `node scripts/capture-native-children.mjs${framesOnly ? ' --frames' : ''}`,
         execution:
           'Real packed Braid binary in node-pty with deterministic ExecutionPort events. No live native runner or cloud integration claim.',
         source: { commit: gitValue('rev-parse', 'HEAD'), digest: sourceSha256 },
@@ -321,6 +358,7 @@ try {
         provenance: await captureProvenance(),
         keyboard: [
           'submit fixture turn',
+          'the turn lists its child tasks',
           '/activity',
           'Tab to workers',
           'Enter parent and inspect usage',

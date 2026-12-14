@@ -578,7 +578,8 @@ export class BraidApplication {
     operationId(input.operationId, 'send')
     if (Buffer.byteLength(input.text, 'utf8') > MAX_MESSAGE_BYTES)
       throw new AppError('MESSAGE_TOO_LARGE', 'Message must not exceed 1 MiB')
-    if (!input.text.trim()) throw new AppError('EMPTY_MESSAGE', 'Message must not be empty')
+    if (!input.text.trim() && (input.attachments?.length ?? 0) === 0)
+      throw new AppError('EMPTY_MESSAGE', 'Message must not be empty')
     const pending = this.#durableSender.pending(input.operationId)
     if (pending !== undefined)
       return this.#durableSender(snapshotRunRetry(input, this.#state, pending))
@@ -718,6 +719,7 @@ export class BraidApplication {
   queueInput(input: {
     readonly operationId: string
     readonly text: string
+    readonly attachments?: NonNullable<SendInput['attachments']>
     readonly runId?: string
   }): QueueReceipt {
     return queueRunInput(this.#portViews.queue, {
@@ -872,6 +874,7 @@ export class BraidApplication {
   async continueNative(input: {
     readonly operationId: string
     readonly text: string
+    readonly attachments?: SendInput['attachments']
     readonly runId?: string
   }): Promise<SendReceipt> {
     const source =

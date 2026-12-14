@@ -1,0 +1,30 @@
+ › Fix the parser bug
+
+ Reading the parser. Steered: look at the tokenizer first
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+› new message
+
+
+───────────────────────── type / for commands · Alt+Enter newline · paste ──────────────────────────
+Braid starter · Pi · local

@@ -4,6 +4,7 @@ import { AppError } from '../../app/errors.js'
 import { resolveConversationTarget, resolveRunTarget } from '../../app/run-targets.js'
 import { canonicalDigest } from '../../domain/canonical.js'
 import type { BraidIntent, UiDispatchResult } from '../../views/shared/intents.js'
+import { composerAttachments } from './composer-attachments.js'
 
 type RunInputIntent = Extract<BraidIntent, { type: 'send' | 'queue' }>
 const inputs = new WeakMap<BraidApplication, ConversationOperationCoordinator>()
@@ -36,11 +37,24 @@ export function dispatchRunInput(
     )
 }
 
+/** Attach the files a composer message names; a caller that sent attachments keeps its own. */
+async function withComposerAttachments<Intent extends RunInputIntent>(
+  intent: Intent,
+  app: BraidApplication,
+): Promise<Intent> {
+  // The flag is the composer's instruction to this dispatch; it never reaches the application.
+  const { composerReferences, ...input } = intent
+  if (composerReferences !== true || input.attachments !== undefined) return input as Intent
+  const attachments = await composerAttachments(input.text, app.state().workspace)
+  return (attachments.length === 0 ? input : { ...input, attachments }) as Intent
+}
+
 async function sendResolved(
-  intent: Extract<BraidIntent, { type: 'send' }>,
+  composed: Extract<BraidIntent, { type: 'send' }>,
   app: BraidApplication,
   replay: boolean,
 ): Promise<UiDispatchResult> {
+  const intent = await withComposerAttachments(composed, app)
   const continuationRunId = replay ? undefined : app.nativeContinuationRunId(intent)
   const receipt =
     continuationRunId === undefined
@@ -48,6 +62,7 @@ async function sendResolved(
       : await app.continueNative({
           operationId: intent.operationId,
           text: intent.text,
+          ...(intent.attachments === undefined ? {} : { attachments: intent.attachments }),
           runId: continuationRunId,
         })
   if (receipt.admissionReady !== undefined) await receipt.admissionReady
@@ -63,9 +78,10 @@ async function sendResolved(
 }
 
 async function queueResolved(
-  intent: Extract<BraidIntent, { type: 'queue' }>,
+  composed: Extract<BraidIntent, { type: 'queue' }>,
   app: BraidApplication,
 ): Promise<UiDispatchResult> {
+  const intent = await withComposerAttachments(composed, app)
   // A consumed queue entry is still an acknowledged operation, not a fresh enqueue.
   const original = app
     .events()
@@ -73,7 +89,10 @@ async function queueResolved(
     .find((event) => event.kind === 'run.queue.added' && event.operationId === intent.operationId)
   if (original?.kind === 'run.queue.added') {
     resolveRunTarget(app.state(), intent, original.runId)
-    if (original.text !== intent.text)
+    if (
+      original.text !== intent.text ||
+      canonicalDigest(original.attachments ?? []) !== canonicalDigest(intent.attachments ?? [])
+    )
       throw new AppError(
         'OPERATION_CONFLICT',
         'The queue operation is already bound to different input',

@@ -167,8 +167,10 @@ export function ownerFor(cell, layer = 'bridge') {
     return layer === 'braid' ? 'bp-braid-terminal' : 'bp-bridge-pty'
   }
   if (cell.place === 'sandbox') {
-    // No lane owns the Sandbox structured route; the sidecar belongs to bp-sandbox-terminal, the rest to the lead.
+    // No lane owns the Sandbox structured route; the sidecar belongs to bp-sandbox-terminal, the provider
+    // package (model ids) to bp-provider, the rest to the lead.
     if (layer === 'braid') return 'bp-braid-structured'
+    if (layer === 'provider') return 'bp-provider'
     return layer === 'sandbox' ? 'bp-sandbox-terminal' : 'lead'
   }
   return capabilityById.get(cell.capability).owners[layer] ?? 'lead'
