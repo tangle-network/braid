@@ -33,8 +33,8 @@ importers:
         specifier: 1.1.452
         version: 1.1.452(@tangle-network/agent-interface@5.10.51)
       '@tangle-network/agent-provider-cli-bridge':
-        specifier: 2.0.39
-        version: 2.0.39(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+        specifier: 2.0.40
+        version: 2.0.40(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/agent-provider-daytona':
         specifier: 0.6.1
         version: 0.6.1(@daytonaio/sdk@0.230.0(debug@4.4.3))
@@ -949,8 +949,8 @@ packages:
     peerDependencies:
       '@tangle-network/agent-interface': ^5.10.28
 
-  '@tangle-network/agent-provider-cli-bridge@2.0.39':
-    resolution: {integrity: sha512-c0KnC26meEswYf+X7rw/om2tefI4cWoy/OPVcNIN6izIhV8vA34G8z2rCxJpZpb3B9W5FNopDkv5m3p11qUoRA==}
+  '@tangle-network/agent-provider-cli-bridge@2.0.40':
+    resolution: {integrity: sha512-gj5ii9H3u/57k/7bL/cWtqAubDuTSZZ6i95VTLno3hb+NDH0mnsanNBLeR06kfdHszyfRLy3K692NENi7z2vaA==}
     engines: {node: '>=22.19.0'}
 
   '@tangle-network/agent-provider-daytona@0.6.1':
@@ -2945,7 +2945,7 @@ snapshots:
     dependencies:
       '@tangle-network/agent-interface': 5.10.51
 
-  '@tangle-network/agent-provider-cli-bridge@2.0.39(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
+  '@tangle-network/agent-provider-cli-bridge@2.0.40(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
     dependencies:
       '@tangle-network/agent-core': 1.0.5(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/agent-interface': 5.10.51
