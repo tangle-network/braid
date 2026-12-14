@@ -449,6 +449,65 @@ test('a native terminal session whose runner exits on its own releases the envir
   }
 })
 
+test('a native terminal session whose runner ended while no Braid ran is settled with its usage when Braid starts, and its environment is released', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-ended-at-start-'))
+  const server = await interactiveProviderServer()
+  const children: Awaited<ReturnType<typeof braid>>[] = []
+  const start = async () => {
+    const value = await braid(root, server.endpoint)
+    children.push(value)
+    return value
+  }
+  try {
+    const { fixture } = server
+    const owner = await start()
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+
+    // Braid dies while it follows the session, as a closed terminal window takes it, so its
+    // journal still reads the run as live. The runner then ends by itself with nobody watching.
+    await owner.kill()
+    fixture.observedUsage = { inputTokens: 1_200, outputTokens: 340, cost: 0.0425 }
+    fixture.exit(0)
+
+    const next = await start()
+    const ended = await next.journal(
+      'the run found ended at start was never settled',
+      (reply) => reply.state.runs[0]?.status === 'completed',
+    )
+    const finished = (ended.events ?? []).flatMap((entry) =>
+      entry.event.kind === 'run.finished' ? [entry.event] : [],
+    )
+    assert.equal(finished.length, 1)
+    assert.equal(
+      finished[0]?.usage.input,
+      1_200,
+      'a run found ended at start carries the tokens its provider reported',
+    )
+    assert.equal(finished[0]?.usage.costUsd, 0.0425)
+    // The release follows the settled run and holds nothing else up.
+    const deadline = Date.now() + 10_000
+    while (fixture.destroyedIds.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    assert.deepEqual(
+      fixture.destroyedIds,
+      [ended.state.runs[0]?.controlRef?.environmentId],
+      'the environment of a run found ended at start is released',
+    )
+    assert.ok(!server.calls.includes('stop'), 'the session was sent no stop')
+    assert.equal(fixture.creates, 1, 'no step created a second environment')
+    await next.request('shutdown')
+  } finally {
+    await Promise.all(children.map((value) => value.kill()))
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a native terminal session is left and attached again twice in one Braid process', {
   timeout: 60_000,
 }, async () => {

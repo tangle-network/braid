@@ -1,6 +1,8 @@
+import { isNativeTerminalRun } from '../domain/attention.js'
 import type { BraidState } from '../domain/state.js'
 import type { ExecutionPort } from '../ports/execution.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
+import { isTerminal } from './run-status.js'
 
 type CloseSessionInput = Parameters<NonNullable<ExecutionPort['closeSession']>>[0]
 
@@ -34,6 +36,40 @@ export function conversationProviderSessions(
     })
   }
   return [...last.values()].filter((session) => !elsewhere.has(session.providerSessionId))
+}
+
+/** How many ended terminal sessions a start asks the provider about: the most recent ones. */
+const ENDED_TERMINAL_SESSIONS_CHECKED = 10
+
+/**
+ * The terminal sessions whose run the journal shows ended, most recent last. Braid created an
+ * environment for each and releases it where the run ends. A run that ended where it could not
+ * be released (found ended when Braid started, or ended by a process that died first) still
+ * holds one, and nothing on Braid's screen shows it any more.
+ */
+export function endedTerminalSessions(
+  state: Pick<BraidState, 'runs' | 'workspace'>,
+): readonly CloseSessionInput[] {
+  const open = new Set<string>()
+  const ended: CloseSessionInput[] = []
+  for (const run of state.runs) {
+    const providerSessionId = run.providerSessionId
+    if (providerSessionId === undefined) continue
+    if (!isTerminal(run.status) || run.status === 'unknown') {
+      open.add(providerSessionId)
+      continue
+    }
+    if (run.controlRef === undefined || !isNativeTerminalRun(run)) continue
+    ended.push({
+      runId: run.id,
+      providerSessionId,
+      controlRef: run.controlRef,
+      ...retainedExecutionRecoveryContext(run, state.workspace),
+    })
+  }
+  return ended
+    .filter((session) => !open.has(session.providerSessionId))
+    .slice(-ENDED_TERMINAL_SESSIONS_CHECKED)
 }
 
 /**

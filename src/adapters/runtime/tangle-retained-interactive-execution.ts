@@ -98,6 +98,8 @@ interface PreparedInteractiveConnection {
   readonly prepared: PreparedTangleRetainedConnection
 }
 
+type CloseSessionInput = Parameters<NonNullable<ExecutionPort['closeSession']>>[0]
+
 type TerminalRunOutcome =
   | Exclude<NativeInteractiveRunOutcome, { readonly kind: 'detached' }>
   | ProviderExitOutcome
@@ -229,13 +231,49 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       this.#detachRequested.has(input.runId),
       this.#observers.get(input.runId)?.attention === 'waiting',
     )
-    if (status.state === 'exited') this.#forgetHandle(input.runId)
+    let usage: ReturnType<typeof stoppedSessionUsage>
+    if (status.state === 'exited') {
+      // A caller settles the run from this answer, and the environment is released after that.
+      // Where no follow of this process reads the session, its usage is read here or never.
+      if (!this.#observers.has(input.runId)) {
+        const reader = this.#usageReader(input.runId, handle)
+        await reader?.settle()
+        usage = stoppedSessionUsage(reader?.usage)
+      }
+      this.#forgetHandle(input.runId)
+    }
     return {
       runId: input.runId,
       status: mapped,
       sessionId: handle.ref.run.sessionId,
+      ...(usage === undefined ? {} : { usage }),
       ...(status.state === 'unknown' ? { error: status.message, detail: status.message } : {}),
       ...(status.state === 'exited' ? { detail: interactiveStatusDetail(status) } : {}),
+    }
+  }
+
+  /**
+   * Releases the environment Braid created for a terminal session that gets no more turns: its
+   * run ended, or its conversation is gone. The follow or the stop that ends a run releases it
+   * there; this is for a run that ended where neither could, such as one found ended when Braid
+   * started. A session this process still follows or starts is left to that path.
+   */
+  async closeSession(input: CloseSessionInput): Promise<void> {
+    if (this.#follows.has(input.runId) || this.#starting.has(input.runId)) return
+    const admission = interactiveAdmissionOrUndefined(input.retainedAdmission)
+    if (admission === undefined) return
+    if (!this.#providers.has(input.runId)) {
+      const prepared = await this.#resolveRecovery(input, admission)
+      this.#providers.set(input.runId, prepared.provider)
+    }
+    try {
+      await this.#releaseRetainedEnvironment(
+        input.runId,
+        input.controlRef.environmentId,
+        input.signal,
+      )
+    } finally {
+      this.#forgetHandle(input.runId)
     }
   }
 
