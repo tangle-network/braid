@@ -105,6 +105,7 @@ function stateResponse(
         activeRunId: state.activeRunId,
         ...(state.focusedRunId === undefined ? {} : { focusedRunId: state.focusedRunId }),
         ...(state.activeRuns === undefined ? {} : { activeRuns: state.activeRuns }),
+        ...(state.attention === undefined ? {} : { attention: state.attention }),
         lastError: state.lastError,
       },
     }

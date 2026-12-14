@@ -124,6 +124,8 @@ test('the runner commands a provider reports are listed, offered and sent as typ
     assert.equal(turns[1]?.text, '/review-pr 12')
     await waitUntil(() => completed() === 2, 'the command run')
     await waitUntil(() => /REVIEW_COMMAND_RAN/u.test(screen()), 'the command output')
+    // A session whose list is recorded is not asked again: listing can cost a runner start.
+    assert.equal(asked.length, 1)
     await recording.frame('command-ran-as-typed')
 
     // A name nobody advertised is still refused and reaches no runner.
@@ -137,6 +139,64 @@ test('the runner commands a provider reports are listed, offered and sent as typ
   } finally {
     view.stop()
     await done
+    await app.close()
+  }
+})
+
+test('reading the command list never holds the next queued turn', async () => {
+  const turns: string[] = []
+  let endFirst = (): void => undefined
+  const firstMayEnd = new Promise<void>((resolve) => {
+    endFirst = resolve
+  })
+  let answerList = (): void => undefined
+  const listMayAnswer = new Promise<void>((resolve) => {
+    answerList = resolve
+  })
+  const execution: ExecutionPort = {
+    capabilities: () => ({
+      ...DEFAULT_RUN_CAPABILITIES,
+      sessions: { continue: true, messages: false },
+    }),
+    admit: (input) => ({ providerSessionId: input.sessionId ?? 'session-slow-list' }),
+    async *streamTurn(input) {
+      turns.push(input.text)
+      if (turns.length === 1) await firstMayEnd
+      yield {
+        type: 'final',
+        status: 'completed',
+        reason: 'completed',
+        text: `Answered ${input.text}.`,
+        metadata: { tokenUsage: { input: 1, output: 1 } },
+        task: { id: input.runId, intent: input.text },
+        timestamp: '2026-12-14T00:00:00.000Z',
+      }
+    },
+    // A provider that takes its time: it answers only once the test lets it.
+    runnerCommands: async () => {
+      await listMayAnswer
+      return ADVERTISED as never
+    },
+  }
+  const app = createBraidApplication({ fixture: 'deterministic', execution })
+  app.initialize('/workspace')
+  try {
+    const first = app.send({ operationId: 'operation-slow-list-first', text: 'first' })
+    await first.admissionReady
+    await waitUntil(() => turns.length === 1, 'the first turn')
+    app.queueInput({ operationId: 'operation-slow-list-second', text: 'second' })
+    endFirst()
+    // The list for the first run is still unanswered when the queued turn runs.
+    await waitUntil(() => turns.length === 2, 'the queued turn while the list is being read')
+    assert.deepEqual(turns, ['first', 'second'])
+    answerList()
+    await waitUntil(
+      () => app.state().runs.filter((run) => run.status === 'completed').length === 2,
+      'both runs',
+    )
+  } finally {
+    endFirst()
+    answerList()
     await app.close()
   }
 })
