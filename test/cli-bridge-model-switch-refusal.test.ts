@@ -100,7 +100,9 @@ function whatHappened(app: BraidApplication, bridge: Bridge, result: unknown): s
     runs: app.state().runs.slice(-1),
     messages: app.state().messages.slice(-2),
   })
-  const at = dump.indexOf('legacy session API')
+  const at = ['legacy session API', 'does not advertise']
+    .map((marker) => dump.indexOf(marker))
+    .reduce((found, index) => (found === -1 ? index : found), -1)
   return at === -1 ? dump.slice(0, 2500) : dump.slice(Math.max(0, at - 600), at + 300)
 }
 

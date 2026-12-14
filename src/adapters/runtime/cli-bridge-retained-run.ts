@@ -163,9 +163,10 @@ async function turnEnvironmentDocument(
   if (environmentId === undefined || prepared.provider.get === undefined)
     throw new Error('The accepted context transfer names no CLI Bridge environment to attach')
   const attached = await prepared.provider.get(environmentId, { contextTransfer: transfer })
-  if (attached === null)
+  const capabilities = attached?.capabilities
+  if (capabilities === undefined)
     throw new Error('The CLI Bridge does not hold the environment of the accepted context transfer')
-  return attached.capabilities
+  return capabilities
 }
 
 export async function startCliBridgeRetainedRun(
