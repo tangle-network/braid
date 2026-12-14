@@ -415,6 +415,11 @@ process.on(
       await app.whenDurable()
       process.send?.({ id: input.id, result, state: app.state(), events: app.events() })
       if (input.command === 'shutdown') process.disconnect?.()
-    })().catch((error: unknown) => process.send?.({ id: input.id, error: String(error) }))
+    })().catch((error: unknown) =>
+      process.send?.({
+        id: input.id,
+        error: `[probe] command ${input.command}: ${error instanceof Error ? (error.stack ?? String(error)) : String(error)}`,
+      }),
+    )
   },
 )
