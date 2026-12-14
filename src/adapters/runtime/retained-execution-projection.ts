@@ -10,6 +10,16 @@ export function retainedCapabilities(
   environment: AgentEnvironmentCapabilities,
   options: {
     readonly sessionContinuation?: boolean
+    /**
+     * The provider's own statement that the running turn takes added guidance. Absent means
+     * the provider did not say so, and Braid never infers steering from a runner name.
+     */
+    readonly steer?: boolean
+    /**
+     * The input part types the provider says it carries to the runner. Absent means text only,
+     * so a file or image is refused at admission instead of being dropped on the way.
+     */
+    readonly inputParts?: RunCapabilities['inputParts']
   } = {},
 ): RunCapabilities {
   const retainedControl =
@@ -30,13 +40,15 @@ export function retainedCapabilities(
     },
     controls: {
       cancel: retainedControl,
-      steer: false,
+      // A steer names the exact running execution, so it needs the same identity cancel does.
+      steer: retainedControl && options.steer === true,
       queue: true,
       status: retainedControl,
       recreate: retainedControl,
     },
     events: { stableIdentity: true, sequence: true, cursor: true },
     usage: environment.usage,
+    ...(options.inputParts === undefined ? {} : { inputParts: [...options.inputParts] }),
     environment,
   })
 }

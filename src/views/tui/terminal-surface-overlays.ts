@@ -348,7 +348,12 @@ export class TerminalSurfaceOverlays {
               return
             }
             this.#options.modals.closeTop()
-            this.#setSupervisionStatus(`steer queued for ${selected.title}`)
+            const effect = runtimeEffect(result.data)
+            this.#setSupervisionStatus(
+              effect === undefined
+                ? `steer queued for ${selected.title}`
+                : `Runtime acknowledged the steer for ${selected.title}: ${effect}`,
+            )
           })
           .catch((error: unknown) => {
             prompt.setError(error instanceof Error ? error.message : 'Worker steering failed')
@@ -389,7 +394,12 @@ export class TerminalSurfaceOverlays {
               return
             }
             this.#options.modals.closeTop()
-            this.#setSupervisionStatus(`cancellation requested for ${selected.title}`)
+            const effect = runtimeEffect(result.data)
+            this.#setSupervisionStatus(
+              effect === undefined
+                ? `cancellation requested for ${selected.title}`
+                : `Runtime acknowledged the cancellation of ${selected.title}: ${effect}`,
+            )
           })
           .catch((error: unknown) => {
             confirmation.setError(
@@ -658,6 +668,12 @@ function comparisonActivityId(value: unknown): string | undefined {
   return isRecord(value) && typeof value.analysisId === 'string'
     ? `analysis:${value.analysisId}`
     : undefined
+}
+
+/** Runtime's own answer to a remote worker command (a Discovery run's steer or cancel), when it carried one. */
+function runtimeEffect(data: unknown): string | undefined {
+  if (typeof data !== 'object' || data === null || !('effect' in data)) return undefined
+  return typeof data.effect === 'string' ? sanitizeNotification(data.effect) : undefined
 }
 
 function cancelCommand(

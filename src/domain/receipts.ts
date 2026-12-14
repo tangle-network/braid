@@ -22,6 +22,7 @@ import type {
   RunAdmissionReceipt,
   RunCapabilities,
 } from './run-contracts.js'
+import { parseTurnAttachments, type TurnAttachment } from './turn-input.js'
 import { snapshotWorkspaceRequest, type WorkspaceRequest } from './workspace-request.js'
 
 export type {
@@ -135,6 +136,7 @@ export function createAdmissionReceipt(input: {
   readonly workspaceRoot?: string
   readonly interactions?: RequestedInteractions
   readonly text: string
+  readonly attachments?: readonly TurnAttachment[]
   readonly sessionId?: string
   readonly capabilities: RunCapabilities
   readonly provider?: string
@@ -154,6 +156,7 @@ export function createAdmissionReceipt(input: {
   const profileDigest = canonicalAgentProfileDigestHex(exactProfile)
   const profile = redactProfile(exactProfile)
   const text = redactSensitiveText(input.text)
+  const attachments = receiptAttachments(input.attachments)
   const capabilities = redactStructuredValue(input.capabilities, undefined, {
     maxDepth: 6,
     maxItems: 128,
@@ -168,6 +171,7 @@ export function createAdmissionReceipt(input: {
   const workspaceRequest = snapshotWorkspaceRequest(input.workspaceRequest)
   const requested = {
     text,
+    ...(attachments === undefined ? {} : { attachments }),
     profile: structuredClone(profile),
     ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
     ...(input.expectedConnectionDigest === undefined
@@ -202,6 +206,8 @@ export function createAdmissionReceipt(input: {
     conversationId: input.conversationId,
     branchId: input.branchId,
     text,
+    // Absent for a text-only turn, so every earlier receipt keeps its digest.
+    ...(attachments === undefined ? {} : { attachments }),
     profileDigest,
     connectionId: input.connectionId ?? null,
     ...(input.expectedConnectionDigest === undefined
@@ -281,4 +287,11 @@ export function createAdmissionReceipt(input: {
     ...(materializationDigest === undefined ? {} : { materializationDigest }),
   }
   return freezeDeep({ ...base, digest: canonicalDigest(base) })
+}
+
+function receiptAttachments(
+  attachments: readonly TurnAttachment[] | undefined,
+): readonly TurnAttachment[] | undefined {
+  if (attachments === undefined || attachments.length === 0) return undefined
+  return parseTurnAttachments(attachments, 'attachments')
 }

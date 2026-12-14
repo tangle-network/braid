@@ -1,0 +1,105 @@
+{
+  "flows": {
+    "steer": "Alt+S switches the composer to steer; the guidance reaches the running turn once and the same run uses it",
+    "runner-commands": "a command the runner advertises is offered, sent as typed, and an unadvertised name is refused",
+    "composer-attachments": "a pasted image path and an @file reference are sent as attachments; a provider that carries text only refuses with the reason"
+  },
+  "sourceCommit": "5de466f7ed8c2ee8c64c849f1de113aa37c726b3",
+  "recordedAt": "2026-12-14T07:04:42Z",
+  "recording": {
+    "gate": "beelink2-cc68f484c12d43458852f0227316faca",
+    "terminal": "100x30 virtual terminal driving the real terminal app (test/support/flow-recording.ts)",
+    "commands": [
+      "BRAID_STEER_CAPTURE_ROOT=<dir>/steer node --test <test-dist>/test/tui-steer-flow.test.js",
+      "BRAID_RUNNER_COMMANDS_CAPTURE_ROOT=<dir>/runner-commands node --test <test-dist>/test/tui-runner-commands.test.js",
+      "BRAID_COMPOSER_ATTACH_CAPTURE_ROOT=<dir>/composer-attachments node --test <test-dist>/test/tui-composer-attachments.test.js"
+    ]
+  },
+  "raster": {
+    "tool": "agg 1.9.0",
+    "arguments": "--theme github-dark --font-size 16 --idle-time-limit 1 --last-frame-duration 3 --font-family 'DejaVu Sans Mono' --speed 0.03 --no-loop",
+    "note": "each .gif is its .cast slowed about 33 times; the .cast keeps the recorded timing"
+  },
+  "files": [
+    {
+      "path": "composer-attachments/attach-01-image-pasted-and-file-referenced.txt",
+      "bytes": 817,
+      "sha256": "b4a46ebc8974b7fa4703d4e421a70fb641875cb128649b67f1f220294ac96275"
+    },
+    {
+      "path": "composer-attachments/attach-02-turn-lists-what-was-attached.txt",
+      "bytes": 876,
+      "sha256": "672d32fc1c71ec62ce8d3a8f25453ab245221d1f5285acc576d21f917028912a"
+    },
+    {
+      "path": "composer-attachments/attach.cast",
+      "bytes": 8079,
+      "sha256": "a5fe68aa77e2a6c200aab2967b15ac76694548950bb07e69e1be1743d838c241"
+    },
+    {
+      "path": "composer-attachments/attach.gif",
+      "bytes": 34330,
+      "sha256": "ed0b4248fde57c2c4d81817d7140db4955977652a4ddb7e273ac95fffbb65773"
+    },
+    {
+      "path": "composer-attachments/refused-01-attachment-refused-with-the-reason.txt",
+      "bytes": 243,
+      "sha256": "6d051aeff7fae79146cc077aced1dbd5bf1b558b66724499a79465057978ca6e"
+    },
+    {
+      "path": "composer-attachments/refused.cast",
+      "bytes": 6488,
+      "sha256": "9b1a86a72409c24f5412ce4e379304d469ecd0160a9549f4459fbbf04e3ec550"
+    },
+    {
+      "path": "composer-attachments/refused.gif",
+      "bytes": 18587,
+      "sha256": "1ed65c88d66095733e424f190653413cff29c81abda6d603b81f510667d997f8"
+    },
+    {
+      "path": "runner-commands/runner-commands-01-completion-offers-the-runner-command.txt",
+      "bytes": 771,
+      "sha256": "0784733ff12a2e9dbd946b9382c5cdbbbe08b491813bbc21a4e1494b07e51db7"
+    },
+    {
+      "path": "runner-commands/runner-commands-02-command-ran-as-typed.txt",
+      "bytes": 638,
+      "sha256": "34af13e2916bbd7c706c871582c7807e01c984f44da5c70de43c7c1abeba7135"
+    },
+    {
+      "path": "runner-commands/runner-commands-03-unadvertised-name-refused.txt",
+      "bytes": 639,
+      "sha256": "ace3a22b7257688b41bd73cd390b0ea626d2d46b97aaee480c32c90b0fd35434"
+    },
+    {
+      "path": "runner-commands/runner-commands.cast",
+      "bytes": 13388,
+      "sha256": "1870bf4ff72211034e7d76c5ba55a39c15de2202e0ca054bdff8af4d698cb6ce"
+    },
+    {
+      "path": "runner-commands/runner-commands.gif",
+      "bytes": 30161,
+      "sha256": "2051ccab2fc62b7c28a05b7a71f0bd45234d92e97f758dfd26cda74a3f87e2aa"
+    },
+    {
+      "path": "steer/steer-01-composer-in-steer-mode.txt",
+      "bytes": 806,
+      "sha256": "0706e16c24425a0a80bf5fe6699279e46098e8e61af4847c97050caf9c728b73"
+    },
+    {
+      "path": "steer/steer-02-same-run-used-the-guidance.txt",
+      "bytes": 657,
+      "sha256": "89a6347d5406d54869e929db3dc7d752d16f27d8ba6f373bb533b0bec9ad1a1b"
+    },
+    {
+      "path": "steer/steer.cast",
+      "bytes": 9779,
+      "sha256": "2dae932abc8790e2963df062794569527effd2514712b91618ed83078cd6e7d9"
+    },
+    {
+      "path": "steer/steer.gif",
+      "bytes": 24177,
+      "sha256": "0a7661326051640390f00d00096e79dca370c55cda610c4c2d9cda49870600c4"
+    }
+  ]
+}

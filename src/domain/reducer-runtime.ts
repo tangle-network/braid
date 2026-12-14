@@ -31,6 +31,7 @@ type RuntimeEventKind =
   | 'run.control.acknowledged'
   | 'run.queue.added'
   | 'run.queue.removed'
+  | 'run.commands.advertised'
   | 'run.detached'
   | 'run.reconnecting'
   | 'run.reconciled'
@@ -49,6 +50,7 @@ export function reduceRuntimeEvent(state: BraidState, envelope: BraidEventEnvelo
       case 'run.control.acknowledged':
       case 'run.queue.added':
       case 'run.queue.removed':
+      case 'run.commands.advertised':
       case 'run.detached':
       case 'run.reconnecting':
       case 'run.unknown':
@@ -206,6 +208,7 @@ export function isRuntimeEvent(event: BraidEvent): event is RuntimeEvent {
     case 'run.control.acknowledged':
     case 'run.queue.added':
     case 'run.queue.removed':
+    case 'run.commands.advertised':
     case 'run.detached':
     case 'run.reconnecting':
     case 'run.unknown':

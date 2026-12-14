@@ -22,6 +22,7 @@ import {
   MAX_VISIBLE_MESSAGES,
   messagesFor,
   queueViews,
+  runnerCommandViews,
   runViews,
   statusFor,
   workStripFor,
@@ -212,6 +213,7 @@ export function buildBraidViewModel(
     statusText,
     queueCount: state.queuedInputs.length,
     queue: Object.freeze(queueViews(state)),
+    runnerCommands: Object.freeze(runnerCommandViews(state)),
     ...(storageFailure === undefined
       ? {}
       : { storageFailure: sanitizeTerminalText(storageFailure) }),
