@@ -57,6 +57,10 @@ import {
   requireRecoveryReceipt,
   type TangleInteractiveRecoveryInput,
 } from './tangle-retained-interactive-contract.js'
+import {
+  DETACHED_READ_CLOSE_MS,
+  DetachedRunReads,
+} from './tangle-retained-interactive-detached-read.js'
 import { bounded, InteractiveSessionObserver } from './tangle-retained-interactive-observer.js'
 import {
   type InteractiveReplayPoint,
@@ -97,17 +101,6 @@ type TerminalRunOutcome =
   | Exclude<NativeInteractiveRunOutcome, { readonly kind: 'detached' }>
   | ProviderExitOutcome
 
-/**
- * What a detached read may journal: the event as observed, with what the runner does marked as
- * read while detached. Undefined for a status that would say the run itself changed, which only
- * a follow may record.
- */
-function detachedEnvelope(envelope: RuntimeEventEnvelope): RuntimeEventEnvelope | undefined {
-  if (envelope.event.type === 'status') return undefined
-  if (envelope.event.type !== 'braid.terminal.attention') return envelope
-  return { ...envelope, event: { ...envelope.event, detached: true } }
-}
-
 function terminalRunOutcome(outcome: NativeInteractiveRunOutcome): TerminalRunOutcome | undefined {
   return outcome.kind === 'detached' ? undefined : outcome
 }
@@ -124,11 +117,6 @@ export const PROVIDER_EXIT_HOLD_MS = 3_000
  * application's own bound decides.
  */
 export const INTERACTIVE_LIVENESS_MS = 10_000
-/**
- * How long a follow or a stop waits for a detached run's read to let go. The read stops reading
- * its provider at once; the wait only covers a consumer that is slow to come back for it.
- */
-export const DETACHED_READ_CLOSE_MS = 2_000
 
 /** One follow of a run: how a later follow ends it, and when it has let go of the run. */
 interface InteractiveFollow {
@@ -155,7 +143,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   /** The follow that currently holds each run's terminal rendezvous. */
   readonly #follows = new Map<string, InteractiveFollow>()
   /** The read of each detached run's stream, and the offer that lets one start. */
-  readonly #detachedReads = new Map<string, InteractiveFollow>()
+  readonly #detachedReads = new DetachedRunReads()
   readonly #detachedOffers = new Map<string, () => void>()
   readonly #livenessMs: number
   readonly workspaceBranchingProvider?: AgentWorkspaceBranchingProvider
@@ -290,7 +278,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   async cancelRun(
     input: CancelRunInput & { readonly signal?: AbortSignal },
   ): Promise<ControlAcknowledgement> {
-    await this.#endDetachedRead(input.runId)
+    await this.#detachedReads.end(input.runId)
     if (this.#cancelledRuns.has(input.runId) && !this.#activeRuns.has(input.runId)) {
       return { operationId: input.operationId, outcome: 'already-applied', detail: 'cancelled' }
     }
@@ -716,7 +704,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     >,
   ): AsyncGenerator<RuntimeEventEnvelope> {
     // A follow is the run's one reader: the read that watched it while detached ends first.
-    await this.#endDetachedRead(runId)
+    await this.#detachedReads.end(runId)
     // The application follows a run again when its stream went silent, and abandons the first
     // stream without waiting for it. That follow still waits on the terminal, so it is told to
     // end and lets go of the run before this one takes the rendezvous.
@@ -917,10 +905,8 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   }
 
   /**
-   * Reads what the provider observes beside a detached run, from the journal's own end. The run
-   * stays detached: each event is marked so, nothing here holds the terminal rendezvous, and the
-   * process's exit is left for the follow that attaches. One read per run; it ends when its
-   * caller aborts, when a follow or a stop takes the run, or when the provider closes the stream.
+   * Reads what the provider observes beside a detached run, from the journal's own end. Nothing
+   * is read while a follow holds the run, before its first event, or after its last.
    */
   async *#readDetached(
     runId: string,
@@ -933,64 +919,10 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     // The follow that was detached may still be closing; a follow that stays is the run's reader.
     const closing = this.#follows.get(runId)
     if (closing !== undefined) await bounded(closing.closed, DETACHED_READ_CLOSE_MS)
-    if (signal.aborted || this.#follows.has(runId) || this.#detachedReads.has(runId)) return
+    if (this.#follows.has(runId)) return
     const replay = replayPoint(from, runId, handle)
-    // Before the run's first event, or after its last, there is nothing a detached read adds.
     if (replay.final || replay.observerClosed === true || replay.sequence < 1) return
-    const replaced = new AbortController()
-    let release: () => void = () => undefined
-    const read: InteractiveFollow = {
-      replaced,
-      closed: new Promise<void>((resolve) => {
-        release = resolve
-      }),
-    }
-    this.#detachedReads.set(runId, read)
-    const observer = new InteractiveSessionObserver({
-      runId,
-      provider,
-      ref: handle.ref,
-      ...(replay.observer === undefined ? {} : { after: replay.observer }),
-      exited: async () => (await handle.status()).state === 'exited',
-    })
-    const ending = AbortSignal.any([signal, replaced.signal])
-    // The provider is read no further from the moment the read is told to end, whether or not
-    // its consumer comes back for the next event.
-    const stop = (): void => observer.stop()
-    ending.addEventListener('abort', stop, { once: true })
-    const ended = new Promise<void>((resolve) => {
-      if (ending.aborted) resolve()
-      else ending.addEventListener('abort', () => resolve(), { once: true })
-    })
-    try {
-      if (ending.aborted) return
-      observer.start()
-      for (;;) {
-        await Promise.race([observer.ready(), ended])
-        if (ending.aborted) return
-        for (const envelope of observer.take()) {
-          const marked = detachedEnvelope(envelope)
-          // The next follow journals it, from the journal's own end.
-          if (marked === undefined) return
-          yield marked
-          if (ending.aborted) return
-        }
-        if (observer.ended) return
-      }
-    } finally {
-      ending.removeEventListener('abort', stop)
-      observer.stop()
-      if (this.#detachedReads.get(runId) === read) this.#detachedReads.delete(runId)
-      release()
-    }
-  }
-
-  /** Ends the read of a detached run and waits, within a bound, until it has let go. */
-  async #endDetachedRead(runId: string): Promise<void> {
-    const read = this.#detachedReads.get(runId)
-    if (read === undefined) return
-    read.replaced.abort()
-    await bounded(read.closed, DETACHED_READ_CLOSE_MS)
+    yield* this.#detachedReads.read({ runId, provider, handle, after: replay.observer, signal })
   }
 
   /**
@@ -1013,7 +945,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   #forgetHandle(runId: string): void {
     this.#detachedOffers.get(runId)?.()
     this.#detachedOffers.delete(runId)
-    this.#detachedReads.get(runId)?.replaced.abort()
+    this.#detachedReads.abort(runId)
     this.#handles.delete(runId)
     this.#prepared.delete(runId)
     this.#providers.delete(runId)
