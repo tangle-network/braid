@@ -83,6 +83,10 @@ import { workspaceRequestFor } from './workspace-request.mjs'
 const scriptPath = fileURLToPath(import.meta.url)
 const repository = resolve(dirname(scriptPath), '../..')
 const DEFAULT_TIMEOUT_MS = 180_000
+/** How long a typed command may leave no file before the proof presses Enter once more. */
+const READBACK_ENTER_AGAIN_MS = 15_000
+/** Braid's footer names the connection; a runner in front of it draws its own screen. */
+const BRAID_FOOTER = / · cloud · /u
 const DEFAULT_IDLE_TTL_SECONDS = 1_800
 const DEFAULT_PROCESS_EXIT_TIMEOUT_MS = 10_000
 const DETACH = '\u001d'
@@ -239,6 +243,14 @@ export function assertInteractiveTelemetry(telemetry, spend, timing) {
   return { complete: true }
 }
 
+/**
+ * A readback that may press Enter once more: a composer that took the command but not its Enter
+ * leaves the file absent and the runner idle, while a command that ran always writes it.
+ */
+function enterAgainOnce(runtime, label) {
+  return { label, nudge: () => runtime.write('\r') }
+}
+
 export async function waitForProviderReadback(
   client,
   controlRef,
@@ -246,8 +258,11 @@ export async function waitForProviderReadback(
   path,
   expectedValue,
   timeoutMs,
-  label,
+  labelOrRetry,
 ) {
+  const { label, nudge } = typeof labelOrRetry === 'string' ? { label: labelOrRetry } : labelOrRetry
+  const startedAt = Date.now()
+  let nudged = false
   const deadline = createProviderObservationDeadline(label, timeoutMs)
   const box = await waitForProviderObservation(
     `${label} retained Sandbox`,
@@ -266,8 +281,12 @@ export async function waitForProviderReadback(
           ? { environmentId: box.id, path: relativePath, value }
           : undefined
       } catch (error) {
-        if (isMissingWorkspaceFileError(error)) return undefined
-        throw error
+        if (!isMissingWorkspaceFileError(error)) throw error
+        if (nudge && !nudged && Date.now() - startedAt >= READBACK_ENTER_AGAIN_MS) {
+          nudged = true
+          nudge()
+        }
+        return undefined
       }
     },
     timeoutMs,
@@ -503,6 +522,12 @@ async function captureStateFrame(runtime, recordPath, timeoutMs) {
 
 async function proveTuiReturned(runtime, timeoutMs, label) {
   const before = runtime.output.length
+  // A detach lands asynchronously: keys typed before Braid's footer is back reach the runner.
+  await waitForValue(
+    `${label} showed Braid's footer`,
+    () => BRAID_FOOTER.test(runtime.screen),
+    timeoutMs,
+  )
   assert.equal(
     isBraidHelpSurfaceVisible(runtime.screen),
     false,
@@ -890,7 +915,11 @@ async function deleteAfterUnprovenStop(errors, client, deleteExact) {
     errors.push(new Error('Sandbox observation client was unavailable; exact deletion was refused'))
     return undefined
   }
-  const deleted = await attemptCleanup(errors, 'exact Sandbox deletion after an unproven stop', deleteExact)
+  const deleted = await attemptCleanup(
+    errors,
+    'exact Sandbox deletion after an unproven stop',
+    deleteExact,
+  )
   return deleted.ok ? deleted.value : undefined
 }
 
@@ -1362,7 +1391,7 @@ async function runProof({
       markers.inputPath,
       `${markers.input}\n`,
       timeoutMs,
-      'interactive input',
+      enterAgainOnce(runtime, 'interactive input'),
     )
     await runtime.waitForReady(timeoutMs, inputActionRevision, inputBeforeScreen)
 
@@ -1408,7 +1437,7 @@ async function runProof({
       markers.reconnectPath,
       `${markers.reconnect}\n`,
       timeoutMs,
-      'interactive reconnect input',
+      enterAgainOnce(runtime, 'interactive reconnect input'),
     )
     await runtime.waitForReady(timeoutMs, reconnectActionRevision, reconnectBeforeScreen)
     runtime.write(detach)
