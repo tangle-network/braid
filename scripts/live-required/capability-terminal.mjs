@@ -3,7 +3,7 @@
 // journal. A terminal cell is green only when the runner's screen and Braid's journal both show the turn.
 import { join } from 'node:path'
 import { readFreshStateFrame, stateFrameVersion } from '../interface-state-frame.mjs'
-import { plantFixture } from '../live-bridge/capability-fixtures.mjs'
+import { delegationPrompt, plantFixture } from '../live-bridge/capability-fixtures.mjs'
 import {
   CellFailure,
   check,
@@ -259,8 +259,11 @@ async function withTerminalFixture(context, tui, prepared, kind, run) {
         error.reason = 'not-drivable'
         error.code = 'TERMINAL_HOME_SEEDED_LATE'
         error.layer = 'instrument'
-        error.message =
-          "the file reached the Sandbox home after the runner's terminal had started and the runner did not pick it up; a verdict needs a way to seed that home before `/interactive` starts the runner"
+        error.message = [
+          "the file reached the Sandbox home after the runner's terminal had started and the runner",
+          'did not pick it up; a verdict needs a way to seed that home before `/interactive` starts',
+          'the runner',
+        ].join(' ')
       }
     }
     throw error
@@ -377,8 +380,7 @@ const probes = {
     'subagents',
     'SUBAGENT_NOT_LOADED',
     "the user-level subagent's token never appeared in the runner's terminal",
-    (fixture) =>
-      `Delegate to the subagent named ${fixture.name} and ask it for the matrix agent token. Reply with exactly what it returns.`,
+    (fixture) => delegationPrompt(fixture),
   ),
   '04-skills': fixtureProbe(
     'skills',
@@ -392,7 +394,10 @@ const probes = {
     'MCP_SERVER_NOT_LOADED',
     "the user-level MCP server's token never appeared in the runner's terminal",
     (fixture) =>
-      `Call the MCP tool matrix_token from the server ${fixture.name} and reply with only the token it returns. Do not guess; if you have no such tool, reply NO-TOOL.`,
+      [
+        `Call the MCP tool matrix_token from the server ${fixture.name} and reply with only the token`,
+        'it returns. Do not guess; if you have no such tool, reply NO-TOOL.',
+      ].join(' '),
   ),
   async '09-permissions'(context, tui, prepared) {
     const seed = `bpm-ready-${context.nonce.toLowerCase()}`
@@ -459,7 +464,10 @@ const probes = {
     // One typed line, so no newline submits it early. The loop ends on its own after ten minutes.
     const loop = `sh -c 'i=0; while [ $i -lt 1200 ]; do i=$((i+1)); echo $i >> ${heartbeat}; sleep 0.5; done'`
     await tui.say(
-      `Start this command as a background shell (do not wait for it to finish): ${loop} Then reply with exactly the uppercase version of ${started} and nothing else.`,
+      [
+        `Start this command as a background shell (do not wait for it to finish): ${loop}`,
+        `Then reply with exactly the uppercase version of ${started} and nothing else.`,
+      ].join(' '),
       started.toUpperCase(),
     )
     const afterStart = await files.size(heartbeat)

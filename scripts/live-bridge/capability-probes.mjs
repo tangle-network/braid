@@ -3,7 +3,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { plantFixture } from './capability-fixtures.mjs'
+import { delegationPrompt, plantFixture } from './capability-fixtures.mjs'
 import { imageWord, wordImage } from './capability-image.mjs'
 import {
   CellFailure,
@@ -272,9 +272,7 @@ const probes = {
   async '03-subagents'(context, session) {
     const { rpc } = session
     return await withFixture(context, session, 'subagents', async (fixture) => {
-      const turn = await rpc.turn(
-        `Delegate to the subagent named ${fixture.name} and ask it for the matrix agent token. Reply with exactly what it returns.`,
-      )
+      const turn = await rpc.turn(delegationPrompt(fixture))
       markerCheck(
         turn.output,
         fixture.token,
@@ -284,6 +282,19 @@ const probes = {
       // The marker proves the subagent ran. "Braid shows the child task" is Braid's own child-task
       // list for this run; a tool call that names the subagent is not one.
       const evidence = childTaskEvidence(await rpc.state(), turn.runId, fixture.name)
+      // Without a named definition the token does not prove a sub-agent ran: the runner may have read
+      // the file itself. With no child task and no delegation tool call, there is nothing to judge.
+      if (
+        fixture.delegate !== undefined &&
+        evidence.childTasks.length === 0 &&
+        evidence.delegationToolParts.length === 0
+      )
+        throw new CellFailure(
+          'error',
+          'SUBAGENT_NOT_STARTED',
+          'the runner answered with no sign that it started a sub-agent; not a verdict on the harness',
+          { layer: 'instrument', observed: { toolParts: evidence.toolNames.slice(0, 12) } },
+        )
       check(
         evidence.childTasks.length > 0,
         'CHILD_TASK_NOT_SHOWN',
@@ -732,7 +743,10 @@ const probes = {
     let turn
     try {
       turn = await rpc.turn(
-        'Read the word drawn in the image attached to this message and reply with only that word in capital letters. If no image is attached to this message, reply NO-IMAGE. Do not open any file yourself.',
+        [
+          'Read the word drawn in the image attached to this message and reply with only that word in capital letters.',
+          'If no image is attached to this message, reply NO-IMAGE. Do not open any file yourself.',
+        ].join(' '),
         { parts: [{ type: 'image', path, mediaType: 'image/png' }] },
       )
     } catch (error) {
@@ -847,6 +861,7 @@ export function toolPartsNaming(response, runId, needle) {
 export function childTaskEvidence(response, runId, name) {
   const childTasks = []
   const delegationToolParts = []
+  const toolNames = []
   const brief = (task, source) => ({ source, id: task.id, title: task.title, status: task.status })
   for (const message of response?.view?.messages ?? []) {
     if (message.runId !== runId) continue
@@ -860,11 +875,12 @@ export function childTaskEvidence(response, runId, name) {
     if (message.role === 'user') continue
     for (const part of message.parts ?? []) {
       const toolName = part.toolName ?? part.name
+      if (toolName !== undefined) toolNames.push(String(toolName))
       if (DELEGATION_TOOL.test(String(toolName ?? '')) && JSON.stringify(part).includes(name))
         delegationToolParts.push({ kind: part.kind ?? part.type, toolName, status: part.status })
     }
   }
-  return { childTasks, delegationToolParts }
+  return { childTasks, delegationToolParts, toolNames }
 }
 
 /** Commands the runner advertises, wherever Braid's state carries them. */
