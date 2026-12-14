@@ -85,6 +85,11 @@ export function retainedTurnUsage(
   model: string | undefined,
   calls?: number,
 ): TurnUsage {
+  // A price the runner worked out from token rates is not a bill: a subscription seat is not
+  // billed per token. It travels as an estimate and never as `costUsd`. The provider sets
+  // `estimatedCost` only beside `costStatus: "estimated"` and never beside a billed `cost`.
+  const estimatedCostUsd =
+    usage?.cost === undefined && usage?.costStatus === 'estimated' ? usage.estimatedCost : undefined
   return {
     input: usage?.inputTokens ?? 0,
     output: usage?.outputTokens ?? 0,
@@ -93,6 +98,7 @@ export function retainedTurnUsage(
     ...(usage?.reasoningTokens === undefined ? {} : { reasoning: usage.reasoningTokens }),
     ...(usage?.cost === undefined ? {} : { costUsd: usage.cost }),
     ...(usage?.cost === undefined ? { usdKnown: false as const } : {}),
+    ...(estimatedCostUsd === undefined ? {} : { estimatedCostUsd }),
     ...(model === undefined ? {} : { model }),
   }
 }
@@ -134,6 +140,7 @@ export function finalRetainedEnvelope(
       ...(usage.tokensKnown === false ? { tokensKnown: false } : {}),
       ...(usage.costUsd === undefined ? {} : { costUsd: usage.costUsd }),
       ...(usage.usdKnown === false ? { usdKnown: false } : {}),
+      ...(usage.estimatedCostUsd === undefined ? {} : { estimatedCostUsd: usage.estimatedCostUsd }),
       ...(usage.calls === undefined ? {} : { llmCalls: usage.calls }),
     },
     ...(result.success || result.error === undefined

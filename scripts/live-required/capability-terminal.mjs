@@ -3,7 +3,7 @@
 // journal. A terminal cell is green only when the runner's screen and Braid's journal both show the turn.
 import { join } from 'node:path'
 import { readFreshStateFrame, stateFrameVersion } from '../interface-state-frame.mjs'
-import { delegationPrompt, plantFixture } from '../live-bridge/capability-fixtures.mjs'
+import { SEEDED_LATE, delegationPrompt, plantFixture } from '../live-bridge/capability-fixtures.mjs'
 import {
   CellFailure,
   check,
@@ -30,6 +30,27 @@ const PERMISSION_DIALOG =
 // What a runner prints when it compacts; the typed `/compact` itself does not match.
 const COMPACTION_SHOWN = /compact(?:ed|ion|ing)/iu
 
+// A runner's own notice that waits for Enter before it goes on (Claude Code's notice about auto mode
+// behind a gateway, for one). A person reads it and presses Enter; the cell records that it did.
+const RUNNER_NOTICE = /Enter to continue\s*·\s*Esc to cancel/iu
+
+// What the terminal wrote since `from`, without its control sequences: the screen shows where the
+// terminal ended, this shows whether a typed line was ever drawn on the way there.
+const CONTROL_SEQUENCE = new RegExp(
+  [
+    '\\u001b\\[[0-9;?<>=]*[ -/]*[@-~]',
+    '\\u001b\\][^\\u0007\\u001b]*(?:\\u0007|\\u001b\\\\)',
+    '\\u001b[()*+][0-9A-Za-z]',
+    '\\u001b[@-Z\\\\-_]',
+    '[\\u0000-\\u0008\\u000b-\\u001a\\u001c-\\u001f]',
+  ].join('|'),
+  'gu',
+)
+
+function drawnSince(runtime, from) {
+  return runtime.output.slice(from).replace(CONTROL_SEQUENCE, '').replace(/\s+/gu, ' ').slice(-700)
+}
+
 function screenTail(runtime) {
   return runtime.screen
     .split('\n')
@@ -47,14 +68,28 @@ export class TerminalCell {
     this.timeoutMs = timeoutMs
     this.recordPath = recordPath
     this.attached = false
+    this.notices = []
+    this.noticeAt = 0
   }
 
-  async #waitForMarker(what, marker, before) {
+  /** Press Enter on a runner's notice that waits for it, at most once every five seconds. */
+  continuePastNotice() {
+    const screen = this.runtime.screen
+    if (!this.attached || !RUNNER_NOTICE.test(screen) || PERMISSION_DIALOG.test(screen)) return
+    if (Date.now() - this.noticeAt < 5_000) return
+    this.noticeAt = Date.now()
+    const tail = screenTail(this.runtime)
+    this.notices.push((Array.isArray(tail) ? tail.join('\n') : String(tail)).slice(-600))
+    this.runtime.write('\r')
+  }
+
+  async #waitForMarker(what, marker, before, from = this.runtime.output.length) {
     try {
       await waitForValue(
         what,
         async () => {
           await this.runtime.answerWorkspaceTrust()
+          this.continuePastNotice()
           if (REFUSED.test(this.runtime.screen)) {
             const screen = screenTail(this.runtime)
             // Nothing was opened: close Braid's notice so the composer is back before the process ends.
@@ -90,7 +125,13 @@ export class TerminalCell {
         'assertion-failed',
         'TERMINAL_MARKER_MISSING',
         `${what}: the marker never appeared on the terminal`,
-        { observed: { expected: marker, screen: screenTail(this.runtime) } },
+        {
+          observed: {
+            expected: marker,
+            screen: screenTail(this.runtime),
+            drawnSinceTyped: drawnSince(this.runtime, from),
+          },
+        },
       )
     }
   }
@@ -98,20 +139,22 @@ export class TerminalCell {
   /** Type `/interactive <prompt>` at Braid's composer and wait until the runner's terminal writes `marker`. */
   async open(prompt, marker) {
     const before = occurrences(this.runtime.output, marker)
+    const from = this.runtime.output.length
     const revision = this.runtime.terminalOutputRevision
     // Text first, Enter once it has rendered: one write lets the slash-command menu take the Enter.
     this.runtime.write(`/interactive ${prompt}`)
     await this.runtime.waitForTerminalQuiescence(this.timeoutMs, revision)
     this.runtime.write('\r')
     this.attached = true
-    await this.#waitForMarker("the runner's first answer in its own terminal", marker, before)
+    await this.#waitForMarker("the runner's first answer in its own terminal", marker, before, from)
   }
 
   /** Type a line into the runner's terminal and wait for `marker`. */
   async say(text, marker) {
     const before = occurrences(this.runtime.output, marker)
+    const from = this.runtime.output.length
     await this.runtime.submit(text)
-    await this.#waitForMarker("the runner's answer in its own terminal", marker, before)
+    await this.#waitForMarker("the runner's answer in its own terminal", marker, before, from)
   }
 
   /** Type a line into the runner's terminal and return at once, without waiting for an answer. */
@@ -259,11 +302,7 @@ async function withTerminalFixture(context, tui, prepared, kind, run) {
         error.reason = 'not-drivable'
         error.code = 'TERMINAL_HOME_SEEDED_LATE'
         error.layer = 'instrument'
-        error.message = [
-          "the file reached the Sandbox home after the runner's terminal had started and the runner",
-          'did not pick it up; a verdict needs a way to seed that home before `/interactive` starts',
-          'the runner',
-        ].join(' ')
+        error.message = SEEDED_LATE
       }
     }
     throw error
@@ -417,6 +456,7 @@ const probes = {
     let asked
     let wrote = false
     while (Date.now() < deadline) {
+      tui.continuePastNotice()
       asked = PERMISSION_DIALOG.exec(tui.since(mark))?.[0]
       if (asked !== undefined) break
       wrote = await files.exists(target)
@@ -575,7 +615,8 @@ const probes = {
   },
 
   async '17-compaction'(context, tui) {
-    const word = `bpm-word-${context.nonce.toLowerCase()}`
+    // The remembered word shares no shape with the marker: a small model answered turn 1 with the word.
+    const word = `harbor${context.nonce.toLowerCase()}`
     const stored = `bpm-stored-${context.nonce.toLowerCase()}`
     await tui.open(
       `Remember this word for later: ${word}. Reply now with exactly the uppercase version of ${stored} and nothing else.`,
@@ -667,7 +708,12 @@ export async function runTerminalProbe(context, prepared) {
   const tui = new TerminalCell(runtime, { timeoutMs: context.timeoutMs, recordPath })
   try {
     await runtime.waitForComposer(context.timeoutMs)
-    return await probe(context, tui, prepared)
+    const outcome = await probe(context, tui, prepared)
+    return tui.notices.length > 0 ? { ...outcome, runnerNotices: tui.notices } : outcome
+  } catch (error) {
+    if (error instanceof CellFailure && tui.notices.length > 0)
+      error.observed = { ...error.observed, runnerNotices: tui.notices }
+    throw error
   } finally {
     await tui.detach().catch(() => undefined)
     await runtime.close().catch(() => runtime.forceClose().catch(() => undefined))

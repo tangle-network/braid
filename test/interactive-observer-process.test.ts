@@ -409,6 +409,67 @@ test('a native terminal session stopped by a Braid process that does not follow 
   }
 })
 
+test('a tool call whose arguments are named like secrets is journaled without those fields, and the session is followed on', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-tool-names-'))
+  const server = await interactiveProviderServer()
+  const owner = await braid(root, server.endpoint)
+  try {
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+    const { fixture } = server
+
+    // A runner's shell tool takes a token limit on every call, and other tools take arguments
+    // named token, api_key or private. The names are the tool's; none of them is Braid's field.
+    fixture.observe('status', { status: 'processing' })
+    fixture.observe(
+      'message.part.updated',
+      toolPart(sessionId, {
+        status: 'running',
+        input: {
+          cmd: 'ls',
+          max_output_tokens: 2_000,
+          token: 'CANARY_TOOL_ARGUMENT',
+          api_key: null,
+          private: true,
+          options: { password: 'CANARY_NESTED_ARGUMENT', depth: 2 },
+        },
+      }),
+    )
+    fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-answer-1', 'message-3', 'The workspace holds one README.'),
+    )
+    const followed = await owner.journal(
+      'the journal stopped at a tool call whose arguments are named like secrets',
+      (reply) => texts(reply).includes('The workspace holds one README.'),
+    )
+    const call = parts(followed).find((part) => part.kind === 'tool-call')
+    assert.deepEqual(
+      call?.input,
+      {
+        cmd: 'ls',
+        max_output_tokens: 2_000,
+        options: { depth: 2, __braidWithheldFields: 1 },
+        __braidWithheldFields: 3,
+      },
+      'the token limit is kept; fields the journal refuses by name are withheld and counted',
+    )
+    assert.doesNotMatch(JSON.stringify(followed.events ?? []), /CANARY_/u)
+    assert.equal(followed.state.runs[0]?.status, 'streaming', 'the run is still followed')
+    const cancelled = await owner.request('cancel', { runId: run.id })
+    assert.equal(cancelled.state.runs[0]?.status, 'cancelled', 'and it still takes a stop')
+    await owner.request('shutdown')
+  } finally {
+    await owner.kill()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a native terminal session whose runner exits on its own releases the environment Braid created for it, after its usage is read', {
   timeout: 60_000,
 }, async () => {
