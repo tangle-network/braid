@@ -91,10 +91,13 @@ export class TerminalChrome implements Component {
         : view.activeRunId !== undefined || status.length > 0
           ? [status, hint]
           : idleHint
+    // A notice takes the status; the count of conversations that wait elsewhere stays in view.
+    const elsewhere = state.quitArmed ? '' : waitingElsewhere(view)
+    const besideNotice = elsewhere === '' ? [] : [this.#theme.warning(elsewhere)]
     const identityRow = renderTerminalContext(
       this.#theme,
       identity,
-      noticeRow === undefined ? right : [],
+      noticeRow === undefined ? right : besideNotice,
       safeWidth,
       mode === 'narrow' || state.quitArmed ? 'right' : 'left',
     )

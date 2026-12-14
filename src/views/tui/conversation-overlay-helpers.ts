@@ -27,14 +27,17 @@ export function conversationItems(view: BraidViewModel): readonly OverlaySelectI
     .map((conversation) => ({
       value: conversation.id,
       label: conversation.title,
-      description: `${attentionPrefix(conversation.attention)}${conversation.archived ? 'archived' : 'active'} ${conversationDate(conversation.updatedAt)} branch ws:${displayWorkspace(view.workspace)} ${conversation.branchId} ${view.workspace ?? ''}`,
+      description: [
+        `${attentionPrefix(conversation.attention)}${conversation.archived ? 'archived' : 'active'}`,
+        conversationDate(conversation.updatedAt),
+        `branch ws:${displayWorkspace(view.workspace)}`,
+        conversation.branchId,
+        view.workspace ?? '',
+      ].join(' '),
     }))
 }
 
-/**
- * What a running conversation needs, first in its row so it survives truncation at 80 columns and
- * typing "waiting" filters the list to the conversations that need their user.
- */
+/** What a running conversation needs, first in its row so it survives truncation at 80 columns. */
 function attentionPrefix(attention: ConversationAttentionView | undefined): string {
   if (attention === undefined) return ''
   const label = attentionLabel(attention)

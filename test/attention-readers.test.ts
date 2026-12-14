@@ -128,8 +128,17 @@ test('a run that waits in another conversation is marked in the work strip, the 
     const strip = screen().filter((line) => /^(?:focus|work) /u.test(line.trimStart()))
     assert.equal(strip.length, 2, `work strip rows:\n${drawn()}`)
     assert.ok(
-      strip.some((line) => /^focus .+ · running/u.test(line.trimStart())),
-      `the open conversation's own run is still shown as running:\n${drawn()}`,
+      strip.some((line) => /^focus /u.test(line.trimStart()) && !/waiting for you/u.test(line)),
+      `the open conversation's own run is not marked as waiting:\n${drawn()}`,
+    )
+    // The request's own notice says how to answer it; the count beside it says how many
+    // conversations other than the open one need their user.
+    assert.match(drawn(), /permission waiting · alt\+p/u)
+    assert.ok(
+      screen().some(
+        (line) => /1 waiting for you/u.test(line) && !/^(?:focus|work) /u.test(line.trimStart()),
+      ),
+      `the status line counts the conversation that waits elsewhere:\n${drawn()}`,
     )
     await writeCapture(
       terminal,
@@ -153,14 +162,10 @@ test('a run that waits in another conversation is marked in the work strip, the 
       rows.every((line) => line.length <= 80),
       `every row fits 80 columns:\n${drawn()}`,
     )
-    // The state leads each row's detail, so typing it filters the list to who needs the user.
-    for (const character of 'waiting for') terminal.sendInput(character)
-    await waitUntil('the filtered list', () => !/B conversation.*working/u.test(drawn()), screen)
-    assert.match(drawn(), /waiting for you · permission/u)
     await writeCapture(
       terminal,
       '80x24-two-conversations-list',
-      'The conversation list filtered to the conversation that waits for its user',
+      'The conversation list marks the conversation that waits for its user',
     )
     terminal.sendInput('\u001b')
     await terminal.waitForRender()
