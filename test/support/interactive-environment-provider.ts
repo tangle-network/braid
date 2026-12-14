@@ -77,6 +77,8 @@ export class InteractiveEnvironmentFixture {
   #ref: AgentInteractiveSessionRef | undefined
   #generation = 0
   #running = true
+  /** Set once the runner ended by itself, as when its user quits it inside the terminal. */
+  #exitCode: number | undefined
   readonly #promptLedger = new Map<string, AgentInteractiveSessionPromptAcknowledgement>()
   readonly #environmentId = 'interactive-fixture-environment'
   /** What the provider observed beside the terminal, in order, each under a stable id. */
@@ -86,6 +88,16 @@ export class InteractiveEnvironmentFixture {
   observedUsage: AgentTurnResult['usage']
   /** Reads of the observer stream, by the cursor each one resumed after. */
   readonly observedReads: Array<string | undefined> = []
+  /** Reads of the observer stream open now, and the most that were ever open at once. */
+  observedOpen = 0
+  observedOpenMost = 0
+
+  /** The runner ends by itself: its user quit it inside the terminal. The stream then closes. */
+  exit(code = 0): void {
+    this.#running = false
+    this.#exitCode = code
+    for (const wake of this.#observedWaiters.splice(0)) wake()
+  }
 
   /** The provider derives one canonical event from the runner inside the terminal. */
   observe(type: string, data: Record<string, unknown>): string {
@@ -121,6 +133,10 @@ export class InteractiveEnvironmentFixture {
   observedResult(): AgentTurnResult {
     const run = this.#ref?.run
     if (run === undefined) throw new Error('the interactive process has not started')
+    // A released environment keeps nothing: usage read after the release is usage lost.
+    if (this.destroyedIds.includes(this.#environmentId)) {
+      throw new Error('the environment was released before its result was read')
+    }
     return {
       text: '',
       success: true,
@@ -225,7 +241,9 @@ export class InteractiveEnvironmentFixture {
                   state: 'exited' as const,
                   ref,
                   endedAt: '2026-10-28T00:05:00.000Z',
-                  reason: 'stopped' as const,
+                  ...(this.#exitCode === undefined
+                    ? { reason: 'stopped' as const }
+                    : { reason: 'exited' as const, exitCode: this.#exitCode }),
                 }
           },
           attach: async () => {

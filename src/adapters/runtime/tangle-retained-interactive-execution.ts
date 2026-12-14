@@ -31,7 +31,10 @@ import type {
   RunCapabilities,
 } from '../../ports/execution.js'
 import { canonicalAgentProfileDigestHex } from '../agent-interface/profile-runtime.js'
-import type { NativeInteractiveRunOutcome } from '../../ports/native-interactive-execution.js'
+import type {
+  DetachedReadFrom,
+  NativeInteractiveRunOutcome,
+} from '../../ports/native-interactive-execution.js'
 import type {
   NativeInteractiveRunBroker,
   NativeInteractiveRunLease,
@@ -54,6 +57,10 @@ import {
   requireRecoveryReceipt,
   type TangleInteractiveRecoveryInput,
 } from './tangle-retained-interactive-contract.js'
+import {
+  DETACHED_READ_CLOSE_MS,
+  DetachedRunReads,
+} from './tangle-retained-interactive-detached-read.js'
 import { bounded, InteractiveSessionObserver } from './tangle-retained-interactive-observer.js'
 import {
   type InteractiveReplayPoint,
@@ -64,6 +71,7 @@ import {
   partialInteractiveStatus,
   type ProviderExitOutcome,
   replayPoint,
+  stoppedSessionUsage,
   terminalEnvelope,
   terminalOutcome,
 } from './tangle-retained-interactive-projection.js'
@@ -71,7 +79,7 @@ import {
 export interface TangleRetainedInteractiveExecutionOptions {
   readonly resolve: (input: ExecuteTurnInput) => Promise<PreparedTerminalConnection>
   readonly recover?: (input: ExecuteTurnInput) => Promise<PreparedTerminalConnection>
-  readonly broker: Pick<NativeInteractiveRunBroker, 'open' | 'settle'>
+  readonly broker: InteractiveBroker
   readonly holderId?: string
   readonly workspaceBranchingProvider?: AgentWorkspaceBranchingProvider
   readonly confidentialAttestationVerifier?: ConfidentialAttestationVerifier
@@ -81,10 +89,16 @@ export interface TangleRetainedInteractiveExecutionOptions {
   readonly livenessMs?: number
 }
 
+/** The rendezvous with the terminal's user; a broker may also carry a detached run's reader. */
+type InteractiveBroker = Pick<NativeInteractiveRunBroker, 'open' | 'settle'> &
+  Partial<Pick<NativeInteractiveRunBroker, 'offerDetachedReader'>>
+
 interface PreparedInteractiveConnection {
   readonly key: string
   readonly prepared: PreparedTerminalConnection
 }
+
+type CloseSessionInput = Parameters<NonNullable<ExecutionPort['closeSession']>>[0]
 
 type TerminalRunOutcome =
   | Exclude<NativeInteractiveRunOutcome, { readonly kind: 'detached' }>
@@ -117,7 +131,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   readonly admissionMode = 'async' as const
   readonly #resolve: TangleRetainedInteractiveExecutionOptions['resolve']
   readonly #recover: TangleRetainedInteractiveExecutionOptions['recover']
-  readonly #broker: Pick<NativeInteractiveRunBroker, 'open' | 'settle'>
+  readonly #broker: InteractiveBroker
   readonly #holderId: string
   readonly #journalRoot: string | undefined
   readonly #prepared = new Map<string, PreparedInteractiveConnection>()
@@ -131,6 +145,9 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   readonly #observers = new Map<string, InteractiveSessionObserver>()
   /** The follow that currently holds each run's terminal rendezvous. */
   readonly #follows = new Map<string, InteractiveFollow>()
+  /** The read of each detached run's stream, and the offer that lets one start. */
+  readonly #detachedReads = new DetachedRunReads()
+  readonly #detachedOffers = new Map<string, () => void>()
   readonly #livenessMs: number
   readonly workspaceBranchingProvider?: AgentWorkspaceBranchingProvider
   readonly confidentialAttestationVerifier?: ConfidentialAttestationVerifier
@@ -214,13 +231,49 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       this.#detachRequested.has(input.runId),
       this.#observers.get(input.runId)?.attention === 'waiting',
     )
-    if (status.state === 'exited') this.#forgetHandle(input.runId)
+    let usage: ReturnType<typeof stoppedSessionUsage>
+    if (status.state === 'exited') {
+      // A caller settles the run from this answer, and the environment is released after that.
+      // Where no follow of this process reads the session, its usage is read here or never.
+      if (!this.#observers.has(input.runId)) {
+        const reader = this.#usageReader(input.runId, handle)
+        await reader?.settle()
+        usage = stoppedSessionUsage(reader?.usage)
+      }
+      this.#forgetHandle(input.runId)
+    }
     return {
       runId: input.runId,
       status: mapped,
       sessionId: handle.ref.run.sessionId,
+      ...(usage === undefined ? {} : { usage }),
       ...(status.state === 'unknown' ? { error: status.message, detail: status.message } : {}),
       ...(status.state === 'exited' ? { detail: interactiveStatusDetail(status) } : {}),
+    }
+  }
+
+  /**
+   * Releases the environment Braid created for a terminal session that gets no more turns: its
+   * run ended, or its conversation is gone. The follow or the stop that ends a run releases it
+   * there; this is for a run that ended where neither could, such as one found ended when Braid
+   * started. A session this process still follows or starts is left to that path.
+   */
+  async closeSession(input: CloseSessionInput): Promise<void> {
+    if (this.#follows.has(input.runId) || this.#starting.has(input.runId)) return
+    const admission = interactiveAdmissionOrUndefined(input.retainedAdmission)
+    if (admission === undefined) return
+    if (!this.#providers.has(input.runId)) {
+      const prepared = await this.#resolveRecovery(input, admission)
+      this.#providers.set(input.runId, prepared.provider)
+    }
+    try {
+      await this.#releaseRetainedEnvironment(
+        input.runId,
+        input.controlRef.environmentId,
+        input.signal,
+      )
+    } finally {
+      this.#forgetHandle(input.runId)
     }
   }
 
@@ -264,6 +317,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   async cancelRun(
     input: CancelRunInput & { readonly signal?: AbortSignal },
   ): Promise<ControlAcknowledgement> {
+    await this.#detachedReads.end(input.runId)
     if (this.#cancelledRuns.has(input.runId) && !this.#activeRuns.has(input.runId)) {
       return { operationId: input.operationId, outcome: 'already-applied', detail: 'cancelled' }
     }
@@ -337,8 +391,12 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       // and hold the terminal state briefly, so stop observers can read the
       // exact exited identity.
       await this.#awaitProviderExit(handle, controlSignal)
-      // The observer stream and the session's usage live in the environment released next.
-      await this.#observers.get(input.runId)?.settle()
+      // The observer stream and the session's usage live in the environment released next. A
+      // stop from a process that does not follow the run has no reader of its own, so it reads
+      // the usage once, without the stream.
+      const reader = this.#observers.get(input.runId) ?? this.#usageReader(input.runId, handle)
+      await reader?.settle()
+      const usage = stoppedSessionUsage(reader?.usage)
       const released = await this.#releaseRetainedEnvironment(
         input.runId,
         handle.ref.run.environmentId,
@@ -358,6 +416,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
         operationId: input.operationId,
         outcome: acknowledgement.status === 'replayed' ? 'already-applied' : 'accepted',
         detail: acknowledgement.effect,
+        ...(usage === undefined ? {} : { usage }),
       }
     }
     return {
@@ -370,6 +429,21 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
             : 'rejected',
       detail: acknowledgement.effect,
     }
+  }
+
+  /** Reads a session's usage for a stop that no follow of this process observes. */
+  #usageReader(
+    runId: string,
+    handle: RetainedInteractiveRunHandle,
+  ): InteractiveSessionObserver | undefined {
+    const provider = this.#providers.get(runId)
+    if (provider === undefined) return undefined
+    return new InteractiveSessionObserver({
+      runId,
+      provider,
+      ref: handle.ref,
+      exited: async () => true,
+    })
   }
 
   /**
@@ -642,6 +716,12 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       throw new Error('Interactive run recovered with a different process reference')
     }
     this.#handles.set(runId, handle)
+    if (!this.#detachedOffers.has(runId)) {
+      const withdraw = this.#broker.offerDetachedReader?.(runId, (from, signal) =>
+        this.#readDetached(runId, from, signal),
+      )
+      if (withdraw !== undefined) this.#detachedOffers.set(runId, withdraw)
+    }
   }
 
   #clearStarting(runId: string, starting: Promise<RetainedInteractiveRunHandle>): void {
@@ -685,6 +765,8 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
         }
     >,
   ): AsyncGenerator<RuntimeEventEnvelope> {
+    // A follow is the run's one reader: the read that watched it while detached ends first.
+    await this.#detachedReads.end(runId)
     // The application follows a run again when its stream went silent, and abandons the first
     // stream without waiting for it. That follow still waits on the terminal, so it is told to
     // end and lets go of the run before this one takes the rendezvous.
@@ -793,13 +875,25 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
         position.sequence += 1
         yield observerUnavailableEnvelope(runId, handle, position.sequence, failure)
       }
+      const stopped =
+        this.#cancelledRuns.has(runId) || ('stopped' in outcome && outcome.stopped === true)
+      // The run is over and its usage is read. The environment Braid created for it is released
+      // before the final event, so a run that reads as ended holds nothing its user pays for.
+      // A stop is released by the Braid process that sent it, which reads the usage first and
+      // answers for a release that failed.
+      if (!stopped) {
+        await bounded(
+          this.#releaseRetainedEnvironment(runId, handle.ref.run.environmentId, undefined),
+          PROVIDER_EXIT_WAIT_MS,
+        )
+      }
       yield terminalEnvelope(
         runId,
         handle,
         prepared,
         outcome,
         position.sequence + 1,
-        this.#cancelledRuns.has(runId) || ('stopped' in outcome && outcome.stopped === true),
+        stopped,
         observer.usage,
       )
       return true
@@ -885,6 +979,27 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   }
 
   /**
+   * Reads what the provider observes beside a detached run, from the journal's own end. Nothing
+   * is read while a follow holds the run, before its first event, or after its last.
+   */
+  async *#readDetached(
+    runId: string,
+    from: DetachedReadFrom,
+    signal: AbortSignal,
+  ): AsyncGenerator<RuntimeEventEnvelope> {
+    const handle = this.#handles.get(runId)
+    const provider = this.#providers.get(runId)
+    if (handle === undefined || provider === undefined) return
+    // The follow that was detached may still be closing; a follow that stays is the run's reader.
+    const closing = this.#follows.get(runId)
+    if (closing !== undefined) await bounded(closing.closed, DETACHED_READ_CLOSE_MS)
+    if (this.#follows.has(runId)) return
+    const replay = replayPoint(from, runId, handle)
+    if (replay.final || replay.observerClosed === true || replay.sequence < 1) return
+    yield* this.#detachedReads.read({ runId, provider, handle, after: replay.observer, signal })
+  }
+
+  /**
    * Reads whether the process has exited. Undefined means no answer: the read failed, or took
    * longer than its bound and was cancelled there, so a provider that hangs collects no reads.
    */
@@ -902,6 +1017,9 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   }
 
   #forgetHandle(runId: string): void {
+    this.#detachedOffers.get(runId)?.()
+    this.#detachedOffers.delete(runId)
+    this.#detachedReads.abort(runId)
     this.#handles.delete(runId)
     this.#prepared.delete(runId)
     this.#providers.delete(runId)
@@ -927,7 +1045,12 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       const environment = await provider.get(environmentId, options)
       if (environment === null) return true
       if (environment.destroy === undefined) return false
-      await environment.destroy(options)
+      try {
+        await environment.destroy(options)
+      } catch (error) {
+        // Another process that followed or stopped the run may have released it in between.
+        if ((await provider.get(environmentId, options)) !== null) throw error
+      }
       return true
     } catch {
       return false
