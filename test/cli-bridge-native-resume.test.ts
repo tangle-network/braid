@@ -113,3 +113,47 @@ test('a route that keeps no native session refuses to open a conversation on a r
     await home.remove()
   }
 })
+
+test('a Bridge that isolates sessions from the host user says why the session cannot continue', {
+  timeout: 120_000,
+}, async () => {
+  const { harness, model } = runners[0]
+  const home = await createBraidRpcHome('native-resume-isolated')
+  const bearer = randomBytes(24).toString('hex')
+  // The body cli-bridge answers from `admitNativeResume` when its host configuration is isolated.
+  const reason =
+    'continuing a session the runner started needs host_configuration "user": it is the host user\'s own conversation'
+  const bridge = await startRuntimeBridgeServer({
+    expectedBearer: bearer,
+    advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
+    nativeRetainedBackends: [harness],
+    nativeResumeRefusal: { status: 403, type: 'capability_denied', message: reason },
+    responseText: 'ANSWERED',
+  })
+  let rpc: BraidRpcProcess | undefined
+  try {
+    rpc = await startBraidRpc({ home, harness, model, endpoint: bridge.endpoint, bearer })
+    const opened = await rpc.request('new_conversation', {
+      operationId: 'op-native-resume-isolated-open',
+      params: { nativeSessionId: randomUUID() },
+    })
+    assert.equal(opened.type, 'ack', JSON.stringify(opened))
+    const sent = await rpc.request('send', {
+      operationId: 'op-native-resume-isolated-send',
+      params: { text: 'Continue.' },
+    })
+    const settled = await rpc.until('the send to be refused or its run to end', ({ state }) =>
+      state.runs.every((run) => ENDED.includes(run.status)),
+    )
+    // No session was made and no turn ran; the user reads the Bridge's own reason.
+    assert.equal(bridge.sessions.length, 0)
+    assert.equal(bridge.requests.length, 0)
+    const told = `${JSON.stringify(sent)}${JSON.stringify(settled.state)}`
+    assert.match(told, /needs host_configuration \\?"user\\?"/u, told.slice(0, 4_000))
+    await rpc.shutdown()
+  } finally {
+    await rpc?.kill()
+    await bridge.close()
+    await home.remove()
+  }
+})
