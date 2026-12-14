@@ -443,6 +443,9 @@ The protected live-evidence workflow passes `LIVE-06` through `LIVE-10` against 
 
 Both candidate checks and both registry checks must pass.
 
+Each of those four jobs then runs `scripts/release/first-turn.mjs`: the package installed as a new user installs it (a fresh HOME, npm prefix and cache, npm 11's default install-script policy), OpenCode as that user's one coding program, the Bridge that ships inside Braid started by Braid's own launcher, and one keyless prompt through `braid rpc` whose run must complete and echo its marker.
+A package whose `braid --version` works and whose first turn does not stops the release at the candidate, before anything is published.
+
 The registry package SHA-256 must match the approved candidate.
 
 The npm provenance must bind the package to the exact commit and release workflow.
@@ -488,11 +491,21 @@ With `--pr`, the command runs these steps in order and stops at the first failur
    Its registry check reads the identical tarball as already published, skips publishing, and finishes provenance, smoke, endorsement, finalize and the tag; the command's final line prints that rerun when npm already serves the version.
 
 `--commit` runs step 5 only.
-The router and Sandbox keys are read on the Beelink from `router.key` and `sandbox.key` in `--key-dir` (default `~/.braid-live`).
+
+A run that names no keys mints its own.
+It needs the release-proof account, passed as `--mint-account <user id>` or `BRAID_RELEASE_PROOF_ACCOUNT`; it never mints on the operator's own account, and stops before anything else when the account is missing.
+With `tangle-ops` on the operator machine it creates one Router key and one Sandbox key for this run, with the spending caps, request rate and model lists in `scripts/release/live-config.mjs` and an expiry one hour past the run's deadline (`--hours`).
+It reads the limits back from the account and refuses a key that does not carry them.
+It installs both in a folder of this run's own on the Beelink (`~/.braid-live-run/<run>`) through `ssh` standard input and sets the `release-live` secret to exactly the two keys.
+When the run ends, whether it published, failed, threw or was stopped by a signal, it unlocks main, revokes both keys, reads each revocation back from the key's own record, and removes the key files; a key it cannot confirm revoked makes the run exit nonzero and is named with its expiry.
+A driver that is killed outright cannot do this. Its ledger in `~/.local/state/braid-live-release/proof-keys/` names the run's key ids (never a value); the next minting run revokes them before it mints, and `node scripts/release/live-release.mjs revoke-stale` does the same by hand.
+A stopped driver does not stop a workflow run it dispatched: a Release Live Evidence run still in flight fails on its revoked keys.
+
+The two other key sources are for a machine without `tangle-ops`.
+With `--keys-from <dir>`, the operator passes a pair minted by hand: `router.key` and `sandbox.key`, written there with `--key-file`. The command installs them in `--key-dir` (default `~/.braid-live`) and as the secret, and revokes nothing.
+With `--key-dir <dir>` alone, it uses the pair already on the Beelink in that folder.
 Preflight refuses a key file that is not mode `600`.
-With `--keys-from <dir>`, the operator passes keys minted for this release: the minter writes `router.key` and `sandbox.key` there with `--key-file`.
-Before anything runs, the command installs both on the Beelink through `ssh` standard input and sets the `release-live` secret to exactly the two keys.
-A dry run checks the folder and installs nothing.
+A dry run mints and installs nothing; it reads the account's key list to show that this machine can mint.
 When the account observation is refused with 401, preflight says the Sandbox key expired or was revoked.
 Key values are never printed, and every line the command prints or posts is redacted.
 Progress, run logs, PR comment bodies, and the final line live in `~/.local/state/braid-live-release/<sha>/`.

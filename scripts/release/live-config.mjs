@@ -24,6 +24,25 @@ export const RELEASE_CREDENTIALS = Object.freeze({
   sandbox: 'TANGLE_API_KEY',
 })
 
+// The keys a release mints for itself (proof-keys.mjs): one pair per run on the release-proof
+// account, each with a hard spending cap and only the models its proofs call. A Sandbox key
+// passes its model list to the Router key Platform mints for each Sandbox, so a Sandbox key
+// without one leaves the runner refused (`model_not_allowed`). Widening either list is an
+// approval, not an edit.
+export const RELEASE_PROOF_KEYS = Object.freeze({
+  router: Object.freeze({
+    product: 'router',
+    capUsd: 2,
+    rpm: 60,
+    models: Object.freeze([SYNTHETIC_ROUTER_MODEL_ID]),
+  }),
+  sandbox: Object.freeze({
+    product: 'sandbox',
+    capUsd: 2,
+    models: Object.freeze(['fireworks/glm-5p3', RELEASE_SANDBOX_MODEL_ID]),
+  }),
+})
+
 /** The protected secret's two keys, refused when it holds anything else. */
 export function releaseCredentials(source) {
   let parsed

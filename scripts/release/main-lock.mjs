@@ -159,7 +159,9 @@ export class MainLock {
       startedAt: new Date().toISOString(),
     })
     if (this.installHooks) {
-      process.on('exit', () => this.release())
+      // First on the way out: main opens before any slower exit hook runs (proof-keys.mjs
+      // waits on the Platform to confirm each revoke).
+      process.prependListener('exit', () => this.release())
       for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
         process.once(signal, () => {
           this.log(`${signal}: releasing the main lock`)
