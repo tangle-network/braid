@@ -259,13 +259,14 @@ function parseSeat(value: unknown): CliBridgeSeat | undefined {
 /**
  * Reads which runners are installed and signed in from the Bridge Braid would start. The Bridge
  * runs each runner's own status command; Braid reads only its JSON answer and never a credential.
- * Undefined when no Bridge is installed or it did not answer.
+ * Only the package installed beside Braid is asked: an older `cli-bridge` on PATH may not know
+ * `--seats` and start serving instead. Undefined when that Bridge is absent or did not answer.
  */
 export async function readCliBridgeSeats(
   environment: NodeJS.ProcessEnv = process.env,
 ): Promise<readonly CliBridgeSeat[] | undefined> {
   const command = resolveCliBridgeCommand(environment)
-  if (command === undefined) return undefined
+  if (command?.source !== 'package') return undefined
   const inherited = Object.fromEntries(
     Object.entries(environment).filter(([key]) => !key.startsWith('BRAID_')),
   )
