@@ -40,7 +40,11 @@ function routerModel(runner, model) {
 }
 
 /** The endpoint, key and model for one runner's Sandbox cells; `undefined` key means the place is unreachable. */
-export function sandboxSettings(runner, environment = process.env, { releaseModelId = false } = {}) {
+export function sandboxSettings(
+  runner,
+  environment = process.env,
+  { releaseModelId = false } = {},
+) {
   const name = runner.toUpperCase().replaceAll('-', '_')
   const releaseModel =
     text(environment.BRAID_TANGLE_SANDBOX_MODEL) ?? RELEASE_LIVE_CONFIG.BRAID_TANGLE_SANDBOX_MODEL
@@ -304,7 +308,10 @@ async function plantSandboxFixture(client, runner, kind, nonce, { rpc, session, 
           'error',
           'SANDBOX_FIXTURE_NOT_WRITTEN',
           `could not write ${path} in the Sandbox home`,
-          { layer: 'instrument', observed: { stderr: String(written?.stderr ?? '').slice(0, 300) } },
+          {
+            layer: 'instrument',
+            observed: { stderr: String(written?.stderr ?? '').slice(0, 300) },
+          },
         )
     }
     return {
