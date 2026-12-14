@@ -45,6 +45,7 @@ export function bridgeTerminalConnection(
     capabilities: prepared.capabilities,
     observation: prepared.observation,
     cwd: prepared.workspace,
+    runnerOutlivesEnvironment: true,
     startProfile: bridgeTerminalProfile,
   })
 }
