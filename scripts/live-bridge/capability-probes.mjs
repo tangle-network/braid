@@ -3,7 +3,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { delegationPrompt, plantFixture } from './capability-fixtures.mjs'
+import { SEEDED_LATE, delegationPrompt, plantFixture } from './capability-fixtures.mjs'
 import { imageWord, wordImage } from './capability-image.mjs'
 import {
   CellFailure,
@@ -104,12 +104,22 @@ async function withFixture(context, session, kind, run) {
     if (error instanceof CellFailure && fixture.planted !== undefined)
       error.observed = {
         ...error.observed,
-        fixture: {
-          plantedAfterFirstTurnIn: fixture.runnerHome,
-          files: fixture.planted,
-          ...(fixture.homes === undefined ? {} : { homes: fixture.homes }),
-        },
+        fixture: { plantedAfterFirstTurnIn: fixture.runnerHome, files: fixture.planted },
       }
+    // In a Sandbox the runner is already running when the item is written, in a home of its own that
+    // the Sandbox session cannot list. An item that did not load there says nothing about the runner.
+    if (
+      error instanceof CellFailure &&
+      fixture.seededLate === true &&
+      error.reason === 'assertion-failed' &&
+      error.layer === undefined
+    ) {
+      error.observed = { ...error.observed, withoutTheLateSeed: error.code }
+      error.reason = 'not-drivable'
+      error.code = 'SANDBOX_HOME_SEEDED_LATE'
+      error.layer = 'instrument'
+      error.message = SEEDED_LATE
+    }
     // On a Bridge that offers the user's configuration, a session that did not get it explains a
     // user-level file that never loaded: the layer that creates the session is the one to act.
     if (

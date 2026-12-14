@@ -371,36 +371,7 @@ async function exactBox(client, controlRef, terminalRunId, label) {
     : await interactiveRetainedBox(client, controlRef, terminalRunId, label)
 }
 
-// The Sandbox starts a runner with a home of its own, one directory per session under
-// `cli-runtime-homes/<provider>/<64 hex digits>`; the Sandbox user's home is not the runner's.
-const RUNTIME_HOMES = [
-  'find / -maxdepth 8 -type d -regextype posix-extended',
-  "-regex '.*/cli-runtime-homes/[^/]+/[a-f0-9]{64}' -not -path '/proc/*' 2>/dev/null | head -40",
-].join(' ')
-const RUNTIME_HOME_OWNER = {
-  'claude-code': /claude/iu,
-  codex: /codex/iu,
-  opencode: /opencode/iu,
-  pi: /^pi(?:$|[-_])/iu,
-}
-
-/** The homes the Sandbox made for this runner, and every runner home it lists. */
-async function runnerHomes(box, inSession, runner) {
-  const listed = stdout(await box.exec(RUNTIME_HOMES, inSession))
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith('/'))
-  const owner = RUNTIME_HOME_OWNER[runner]
-  return {
-    listed,
-    own: listed.filter((path) => owner?.test(posix.basename(posix.dirname(path))) === true),
-  }
-}
-
-/**
- * Put one user-level fixture in the runner's home in the Sandbox a run already created: the home the
- * Sandbox made for the runner when it lists one, the Sandbox user's home otherwise.
- */
+/** Put one user-level fixture in the home of the Sandbox a run already created. */
 async function plantInSandbox(client, runner, kind, nonce, controlRef, terminalRunId) {
   if (controlRef === undefined)
     throw new CellFailure(
@@ -411,32 +382,15 @@ async function plantInSandbox(client, runner, kind, nonce, controlRef, terminalR
     )
   const box = await exactBox(client, controlRef, terminalRunId, 'Capability matrix fixture')
   const inSession = { sessionId: controlRef.sessionId }
-  const userHome = stdout(await box.exec('printf %s "$HOME"', inSession)).trim()
+  const home = stdout(await box.exec('printf %s "$HOME"', inSession)).trim()
   const node = stdout(await box.exec('command -v node || true', inSession)).trim() || 'node'
-  if (!userHome.startsWith('/'))
+  if (!home.startsWith('/'))
     throw new CellFailure(
       'error',
       'SANDBOX_HOME_UNKNOWN',
       'the Sandbox session did not report a home directory',
       { layer: 'instrument' },
     )
-  const runtime = await runnerHomes(box, inSession, runner)
-  const targets = runtime.own.length > 0 ? runtime.own : [userHome]
-  const homes = {
-    sandboxUser: userHome,
-    runnerOwn: runtime.own,
-    listedFor: [...new Set(runtime.listed.map((path) => posix.basename(posix.dirname(path))))],
-  }
-  let fixture
-  for (const home of targets) {
-    fixture = await plantInHome(box, inSession, runner, kind, nonce, { home, node })
-    if (fixture.token === undefined) return fixture
-  }
-  return { ...fixture, runnerHome: targets.join(', '), homes }
-}
-
-/** Write one fixture's files under `home` in the Sandbox, keeping what the runner already has there. */
-async function plantInHome(box, inSession, runner, kind, nonce, { home, node }) {
   const staging = await mkdtemp(join(tmpdir(), 'braid-capability-home-'))
   try {
     await writeFile(join(staging, PROOF_HOME_MARKER), '')
@@ -468,7 +422,7 @@ async function plantInHome(box, inSession, runner, kind, nonce, { home, node }) 
         throw new CellFailure(
           'error',
           'SANDBOX_FIXTURE_NOT_WRITTEN',
-          `could not write ${path} in the runner's home in the Sandbox`,
+          `could not write ${path} in the Sandbox home`,
           {
             layer: 'instrument',
             observed: { home, stderr: String(written?.stderr ?? '').slice(0, 300) },
@@ -479,6 +433,8 @@ async function plantInHome(box, inSession, runner, kind, nonce, { home, node }) 
       ...fixture,
       planted,
       runnerHome: home,
+      // The Sandbox user's home, written once the runner was already running.
+      seededLate: true,
       cleanup: async () => ({ restored: true, errors: [] }),
     }
   } finally {

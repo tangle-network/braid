@@ -3,7 +3,7 @@
 // journal. A terminal cell is green only when the runner's screen and Braid's journal both show the turn.
 import { join } from 'node:path'
 import { readFreshStateFrame, stateFrameVersion } from '../interface-state-frame.mjs'
-import { delegationPrompt, plantFixture } from '../live-bridge/capability-fixtures.mjs'
+import { SEEDED_LATE, delegationPrompt, plantFixture } from '../live-bridge/capability-fixtures.mjs'
 import {
   CellFailure,
   check,
@@ -291,7 +291,6 @@ async function withTerminalFixture(context, tui, prepared, kind, run) {
           ...error.observed,
           fixture: {
             copiedInto: fixture.runnerHome,
-            ...(fixture.homes === undefined ? {} : { homes: fixture.homes }),
             files: fixture.planted,
             when: seededLate
               ? "after the runner's terminal started"
@@ -303,13 +302,7 @@ async function withTerminalFixture(context, tui, prepared, kind, run) {
         error.reason = 'not-drivable'
         error.code = 'TERMINAL_HOME_SEEDED_LATE'
         error.layer = 'instrument'
-        error.message = [
-          (fixture.homes?.runnerOwn?.length ?? 0) > 0
-            ? "the file reached the runner's own home after the runner's terminal had started"
-            : "the file was seeded in the Sandbox user's home, outside the runner's own home,",
-          'and the runner did not pick it up; a verdict needs the item in the run before',
-          '`/interactive` starts the runner, through the profile Braid sends or the workspace',
-        ].join(' ')
+        error.message = SEEDED_LATE
       }
     }
     throw error

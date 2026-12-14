@@ -274,6 +274,13 @@ const PLANTERS = {
   },
 }
 
+/** Why an item planted in a Sandbox that did not load is no verdict, on both routes. */
+export const SEEDED_LATE = [
+  "no verdict: the item was written to the Sandbox user's home after the runner had started, and the",
+  'runner has a home of its own there; a verdict needs the item in the run before the runner starts,',
+  'through the profile Braid sends or the workspace',
+].join(' ')
+
 /** How a cell asks for the fixture's subagent: by its name, or as the fixture itself words it. */
 export function delegationPrompt(fixture) {
   return (
