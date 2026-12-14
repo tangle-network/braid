@@ -60,6 +60,7 @@ export function sendRun(context: AdmissionPort, input: RunExecutionSnapshot): Se
       signal: new AbortController().signal,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
       ...sessionEnvironmentInput(state, input.sessionId),
+      ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
       ...(input.contextPlan === undefined
         ? input.portableContextPlan === undefined
           ? {}
@@ -166,6 +167,7 @@ export async function sendRunAsync(
       signal,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
       ...sessionEnvironmentInput(state, input.sessionId),
+      ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
       ...(input.contextPlan === undefined
         ? input.portableContextPlan === undefined
           ? {}

@@ -70,6 +70,8 @@ export interface RunExecutionSnapshot {
   readonly portableContextTransferRequest?: PortableContextTransferRequest
   readonly portableContextTransferReceipt?: PortableContextTransferReceipt
   readonly nativeContextBoundaryProof?: NativeContextBoundaryProof
+  /** The runner's own session this turn's provider session resumes. */
+  readonly nativeSessionId?: string
 }
 
 export interface SendReceipt {

@@ -112,7 +112,14 @@ const INTENTS_FOR: Readonly<Record<CommandName, CommandIntentFactory>> = {
 }
 
 const DEFINITIONS: readonly CommandDefinition[] = [
-  ['new', [], 'Create an empty conversation', '/new', 'conversation.create', 'explicit'],
+  [
+    'new',
+    [],
+    'Create an empty conversation, or one that continues a runner session',
+    '/new [--session <runner session id>] [title]',
+    'conversation.create',
+    'explicit',
+  ],
   ['open', [], 'Search and open conversations', '/open [query]', 'conversation.open', 'explicit'],
   [
     'profile',
