@@ -82,15 +82,18 @@ export class TerminalChrome implements Component {
     const noticeRow =
       transientNotice === undefined ? undefined : fitTerminalAtomic(status, safeWidth)
     const idleHint = navigation.startsWith('/ commands') ? [] : [hint]
+    // What the conversation has cost stays in view. An estimate always says so, and says who
+    // is not billed for it when the row has room; the hint gives way to both.
+    const cost = mode === 'narrow' ? [] : costParts(this.#theme, view)
     const right = state.quitArmed
       ? [status]
       : mode === 'standard' && view.activeRunId !== undefined
         ? navigation === 'input unavailable'
-          ? [status, hint]
-          : [status]
+          ? [status, ...cost, hint]
+          : [status, ...cost]
         : view.activeRunId !== undefined || status.length > 0
-          ? [status, hint]
-          : idleHint
+          ? [status, ...cost, hint]
+          : [...cost, ...idleHint]
     // A notice takes the status; the count of conversations that wait elsewhere stays in view.
     const elsewhere = state.quitArmed ? '' : waitingElsewhere(view)
     const besideNotice = elsewhere === '' ? [] : [this.#theme.warning(elsewhere)]
@@ -107,6 +110,15 @@ export class TerminalChrome implements Component {
 }
 
 const WAITING_FOR_YOU = attentionLabel({ state: 'waiting' })
+
+function costParts(theme: BraidTheme, view: BraidViewModel): readonly string[] {
+  const cost = view.sessionUsage.cost
+  if (cost === undefined) return []
+  return [
+    terminalValuePart(theme, cost.label),
+    ...(cost.shortNote === undefined ? [] : [terminalValuePart(theme, cost.shortNote)]),
+  ]
+}
 
 function renderWorkStrip(
   theme: BraidTheme,

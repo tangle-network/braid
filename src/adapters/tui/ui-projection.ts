@@ -17,6 +17,7 @@ import {
   attentionViewFor,
   conversationAttentionViewFor,
 } from '../../views/shared/attention-projection.js'
+import { costWording } from '../../views/shared/cost-presentation.js'
 import { environmentView } from '../../views/shared/environment-presentation.js'
 import type { UiEvent } from '../../views/shared/intents.js'
 import type {
@@ -928,6 +929,7 @@ export function toHeadlessState(
       const replayCursor = replayCursorByRun.get(run.id)
       const durationMs = completedRunDurationMs(run)
       const outcomeDetail = runOutcomeDetail(run)
+      const cost = costWording(usageForRun(run))
       return {
         id: run.id,
         turnId: run.turnId,
@@ -949,6 +951,8 @@ export function toHeadlessState(
         ...(run.costUsd === undefined ? {} : { costUsd: run.costUsd }),
         ...(run.estimatedCostUsd === undefined ? {} : { estimatedCostUsd: run.estimatedCostUsd }),
         costStatus: usageForRun(run).costStatus ?? 'unknown',
+        ...(cost === undefined ? {} : { costLabel: cost.label }),
+        ...(cost?.note === undefined ? {} : { costNote: cost.note }),
         ...(run.promptCache === undefined ? {} : { promptCache: run.promptCache }),
         ...(run.llmCalls === undefined ? {} : { llmCalls: run.llmCalls }),
         ...(run.llmLatencyMs === undefined ? {} : { llmLatencyMs: run.llmLatencyMs }),

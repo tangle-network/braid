@@ -116,6 +116,16 @@ export interface UsageView {
   readonly elapsedMs?: number
 }
 
+/** One cost as a person reads it: the amount with its kind, and what that kind means. */
+export interface CostWording {
+  /** `$0.42` reported, `~$0.42 est.` estimated, `≥$0.42` a floor. */
+  readonly label: string
+  /** Absent for a cost the provider reported in full. */
+  readonly note?: string
+  /** A few words of the note for a status row. */
+  readonly shortNote?: string
+}
+
 export type UsageMeasurementStatus = 'complete' | 'partial' | 'unknown'
 
 export interface UsageTotalsView extends UsageView {
@@ -137,6 +147,8 @@ export interface SessionUsageView {
   readonly delegated: UsageTotalsView
   /** Separate totals prevent double counting until Runtime exports shared call identities. */
   readonly attribution: 'complete' | 'separate-totals'
+  /** The cost of the direct turns as every reader words it; absent when none is known. */
+  readonly cost?: CostWording
 }
 
 export interface EnvironmentView {
@@ -817,6 +829,10 @@ export interface HeadlessState {
     readonly costUsd?: number
     readonly estimatedCostUsd?: number
     readonly costStatus: NonNullable<UsageView['costStatus']>
+    /** The run's cost as the terminal words it, such as `~$0.42 est.`. */
+    readonly costLabel?: string
+    /** What the label's kind means, when it is not a provider's bill. */
+    readonly costNote?: string
     readonly promptCache?: Readonly<Record<string, number>>
     readonly llmCalls?: number
     readonly llmLatencyMs?: number
