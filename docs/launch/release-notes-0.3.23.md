@@ -19,7 +19,7 @@ One install now brings the CLI Bridge. On a CLI Bridge connection, Claude Code a
 - **Queued input is kept.** A message sent while the first run still awaits admission queues onto that run. Before, the second send failed with `RUN_ACTIVE` and was dropped (#367).
 - **Deleting a conversation closes its Bridge session.** Before, nothing closed it, and each deleted conversation kept one runner process and one of the Bridge's executor slots (4 by default) (#387).
 
-Checked live with Claude Code on a local CLI Bridge. Codex on a subscription sign-in was not run live for this release.
+Steering, queued input, child tasks, plan mode, attachments and resume by id were run live with Claude Code on a local CLI Bridge. Codex on a subscription sign-in was not run live for this release.
 
 ## Cost
 
