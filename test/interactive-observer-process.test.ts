@@ -327,6 +327,61 @@ test('a detached native terminal run resumes its journal after the last observed
   }
 })
 
+test('a native terminal session is left and attached again twice in one Braid process', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-attach-twice-'))
+  const server = await interactiveProviderServer()
+  const owner = await braid(root, server.endpoint)
+  try {
+    const { fixture } = server
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+
+    // Ctrl+], /attach, Ctrl+], /attach: each attach follows the run as the one before it did.
+    for (const round of [1, 2]) {
+      let detached: Awaited<ReturnType<typeof owner.request>>
+      if (round === 1) {
+        // The first Ctrl+] lands at the instant the runner says something: that event is
+        // journaled while the detach is in flight, and the attach must resume after it.
+        await owner.request('arm-detach', { runId: run.id })
+        fixture.observe('status', { status: 'processing' })
+        detached = await owner.request('armed-detach', { runId: run.id })
+        assert.equal(
+          detached.state.runs[0]?.lastProviderSequence,
+          2,
+          'the event that arrived with the detach is journaled',
+        )
+      } else detached = await owner.request('detach', { runId: run.id })
+      assert.equal(detached.state.runs[0]?.status, 'detached', `detach ${round} leaves the run`)
+      await owner.request('reconnect', { runId: run.id })
+      const answer = `Answer after attach ${round}.`
+      fixture.observe(
+        'message.part.updated',
+        textPart(sessionId, `part-answer-${round}`, `message-${round}`, answer),
+      )
+      const followed = await owner.journal(`attach ${round} did not follow the run`, (reply) =>
+        parts(reply).some((part) => part.kind === 'text' && part.text === answer),
+      )
+      assert.ok(
+        !['unknown', 'failed', 'detached'].includes(followed.state.runs[0]?.status ?? ''),
+        `attach ${round} leaves the run live, not ${followed.state.runs[0]?.status}`,
+      )
+    }
+
+    const cancelled = await owner.request('cancel', { runId: run.id })
+    assert.equal(cancelled.state.runs[0]?.status, 'cancelled')
+    assert.equal(fixture.creates, 1, 'attaching again creates no second environment')
+    await owner.request('shutdown')
+  } finally {
+    await owner.kill()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a native terminal run that stays quiet past the stream idle bound stays live and journals what follows', {
   timeout: 60_000,
 }, async () => {
