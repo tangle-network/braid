@@ -24,6 +24,29 @@ const TERMINAL_STATUSES = Object.freeze(['completed', 'failed', 'aborted', 'canc
 const ACTIVE_STATUSES = Object.freeze(['running', 'waiting', 'streaming'])
 const POLL_MS = 400
 
+const APPROVING_OPTION = /^(allow|approve|accept|once|yes)/iu
+
+/**
+ * The data that approves a request once: each select takes its approving option, each boolean is true.
+ * `undefined` when the form asks for something else, so the caller reports it instead of guessing.
+ */
+export function approvingAnswer(request) {
+  const fields = request?.answerSpec?.fields
+  if (!Array.isArray(fields)) return undefined
+  const data = {}
+  for (const field of fields) {
+    if (field.type === 'select') {
+      const option =
+        field.options?.find((candidate) => APPROVING_OPTION.test(candidate.value)) ??
+        field.options?.find((candidate) => APPROVING_OPTION.test(candidate.label))
+      if (option === undefined) return undefined
+      data[field.name] = [option.value]
+    } else if (field.type === 'boolean') data[field.name] = true
+    else if (field.required === true) return undefined
+  }
+  return data
+}
+
 /** A red cell: `reason` is one of RED_REASONS, `layer` names where the capability is lacking. */
 export class CellFailure extends Error {
   constructor(reason, code, message, { observed, layer } = {}) {
@@ -147,27 +170,50 @@ export class CellRpc {
     return { runId: response.runId, admission: response.admission }
   }
 
+  /** The run's pending interaction with its full request (kind, answer specification, allowed outcomes). */
   pendingInteraction(stateResponse, runId) {
-    const fromState = interactionFromResponse(stateResponse, runId)
-    if (fromState !== undefined) return fromState
-    const listed = (stateResponse?.state?.interactions ?? []).find(
-      (candidate) =>
-        candidate.runId === runId &&
-        (candidate.status === undefined || ['pending', 'responding'].includes(candidate.status)),
+    const open = (candidate) =>
+      candidate.status === undefined || ['pending', 'responding'].includes(candidate.status)
+    const state = stateResponse?.state
+    const fromRun = state?.runs
+      ?.find((candidate) => candidate.id === runId)
+      ?.interactions?.find((candidate) => candidate.request !== undefined && open(candidate))
+    if (fromRun !== undefined)
+      return { runId, interactionId: fromRun.request.id, request: fromRun.request }
+    const listed = (state?.interactions ?? []).find(
+      (candidate) => candidate.runId === runId && candidate.request !== undefined && open(candidate),
     )
-    if (listed === undefined) return undefined
-    const interactionId = listed.interactionId ?? listed.id ?? listed.request?.id
+    if (listed !== undefined)
+      return {
+        runId,
+        interactionId: listed.interactionId ?? listed.request.id,
+        request: listed.request,
+      }
+    // The view names a pending interaction without its request; enough to see that one is pending.
+    const viewed = interactionFromResponse(stateResponse, runId)
+    if (viewed === undefined) return undefined
+    const interactionId = viewed.interactionId ?? viewed.id ?? viewed.request?.id
     return typeof interactionId === 'string'
-      ? { runId, interactionId, request: listed.request ?? listed }
+      ? { runId, interactionId, request: viewed.request ?? viewed }
       : undefined
   }
 
-  async respond(runId, interactionId, outcome) {
+  async respond(runId, interactionId, outcome, data) {
     return await this.call('respond_interaction', {
       runId,
       interactionId,
-      response: { id: interactionId, outcome },
+      response: { id: interactionId, outcome, ...(data === undefined ? {} : { data }) },
     })
+  }
+
+  /** Accept a pending interaction the way its form asks: a permission takes its approving option. */
+  async accept(runId, interaction) {
+    return await this.respond(
+      runId,
+      interaction.interactionId,
+      'accepted',
+      approvingAnswer(interaction.request),
+    )
   }
 
   /**
@@ -182,18 +228,41 @@ export class CellRpc {
   ) {
     const deadline = Date.now() + timeoutMs
     const approved = []
+    const refusedApprovals = []
     let last
     while (Date.now() < deadline) {
       const response = await this.state()
       const run = runFromState(response.state, runId)
-      last = { run, state: response.state, response, approved }
+      last = { run, state: response.state, response, approved, refusedApprovals }
       if (await until(last)) return { ...last, matched: true }
       if (stopAtTerminal && runEnded(run)) return { ...last, matched: false }
       if (approve) {
         const interaction = this.pendingInteraction(response, runId)
         if (interaction !== undefined && !approved.includes(interaction.interactionId)) {
           approved.push(interaction.interactionId)
-          await this.respond(runId, interaction.interactionId, 'accepted')
+          const answer = await this.accept(runId, interaction)
+          if (answer.type !== 'ack') {
+            refusedApprovals.push({
+              kind: interaction.request?.kind,
+              code: answer.code,
+              message: answer.message,
+            })
+            // The run now waits on an answer this instrument cannot give; say so instead of timing out.
+            throw new CellFailure(
+              'error',
+              'APPROVAL_NOT_ACCEPTED',
+              `Braid refused the instrument's approval of a ${interaction.request?.kind ?? 'pending'} request: ${answer.message ?? answer.code}`,
+              {
+                layer: 'instrument',
+                observed: {
+                  answerSpec: evidenceValue(interaction.request?.answerSpec),
+                  allowedOutcomes: interaction.request?.allowedOutcomes,
+                  sent: evidenceValue(approvingAnswer(interaction.request)),
+                  details: evidenceValue(answer.details),
+                },
+              },
+            )
+          }
         }
       }
       await sleep(Math.min(POLL_MS, Math.max(25, deadline - Date.now())))
@@ -212,6 +281,9 @@ export class CellRpc {
           observed: {
             run: runSummary(outcome.run),
             timeoutMs: options.timeoutMs ?? this.timeoutMs,
+            approved: outcome.approved?.length ?? 0,
+            refusedApprovals: evidenceValue(outcome.refusedApprovals),
+            pendingInteraction: this.pendingInteraction(outcome.response, runId)?.request?.kind,
           },
         },
       )
@@ -301,7 +373,8 @@ export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { muta
  * the cell admitted there and remove the cell's credential. A failed probe still gets full cleanup.
  *
  * A place supplies `secret`, `targetKey`, `writeConfig(credential)`, `files({ config, session, result })`
- * and `release({ session, result, responses })`, which runs after Braid has exited.
+ * and `release({ session, result, responses })`, which runs after Braid has exited. A place whose runner
+ * home is not on this host also supplies `plantFixture(runner, kind, nonce, cellSession)`.
  */
 export async function withCellSession(context, place, execute) {
   const { binary, installRoot, timeoutMs, cell } = context
@@ -338,6 +411,7 @@ export async function withCellSession(context, place, execute) {
       workspace: config.workspace,
       result,
       files: place.files({ config, session, result }),
+      plantFixture: place.plantFixture,
     })
   } catch (error) {
     failure = error

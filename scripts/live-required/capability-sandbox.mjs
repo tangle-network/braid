@@ -1,11 +1,13 @@
 // The capability matrix's Tangle Sandbox place. Each cell gets its own retained Sandbox, created by packed
 // Braid when the cell's first turn is admitted and deleted, by its exact identity, when the cell ends.
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join, posix } from 'node:path'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, posix, relative } from 'node:path'
 
 import { Sandbox } from '@tangle-network/sandbox'
 
+import { PROOF_HOME_MARKER, plantFixture } from '../live-bridge/capability-fixtures.mjs'
 import { CellFailure } from '../live-bridge/capability-session.mjs'
 import { evidenceValue } from '../live-bridge/redaction.mjs'
 import { RELEASE_LIVE_CONFIG } from '../release/live-config.mjs'
@@ -30,6 +32,15 @@ function text(value) {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
 }
 
+// Claude Code and Codex send the profile's model id to the Router as written, and the Router knows the id
+// without Braid's `tangle-router/` prefix: with the prefix it answers `model_not_allowed` (run
+// 20261214T061802Z). OpenCode and Pi resolve the prefixed id through their provider table.
+function routerModel(runner, model) {
+  return ['claude-code', 'codex'].includes(runner)
+    ? model.replace(/^tangle-router\//u, '')
+    : model
+}
+
 /** The endpoint, key and model for one runner's Sandbox cells; `undefined` key means the place is unreachable. */
 export function sandboxSettings(runner, environment = process.env) {
   const name = runner.toUpperCase().replaceAll('-', '_')
@@ -41,8 +52,11 @@ export function sandboxSettings(runner, environment = process.env) {
     secret: text(environment.BRAID_TANGLE_SANDBOX_API_KEY) ?? text(environment.TANGLE_API_KEY),
     model:
       text(environment[`BRAID_CAPABILITY_SANDBOX_MODEL_${name}`]) ??
-      text(environment.BRAID_TANGLE_SANDBOX_MODEL) ??
-      RELEASE_LIVE_CONFIG.BRAID_TANGLE_SANDBOX_MODEL,
+      routerModel(
+        runner,
+        text(environment.BRAID_TANGLE_SANDBOX_MODEL) ??
+          RELEASE_LIVE_CONFIG.BRAID_TANGLE_SANDBOX_MODEL,
+      ),
     modelProvider: text(environment.BRAID_TANGLE_SANDBOX_MODEL_PROVIDER) ?? 'tangle-router',
     workspaceRequest: workspaceRequestFor(environment),
   }
@@ -213,11 +227,97 @@ async function releaseSandboxes(client, result, responses) {
   return { sandboxes: evidenceValue(sandboxes) }
 }
 
-/** User-level fixtures live in the Sandbox user's home, which exists only after the first turn. */
-export async function plantSandboxFixture() {
-  return {
-    unknown:
-      'the instrument cannot yet plant a user-level file in the Sandbox home before the runner starts',
+// Files a fixture edits in place; the Sandbox's own copy is fetched first so the edit keeps what is there.
+const EDITED_IN_PLACE = Object.freeze({
+  'claude-code': ['.claude/settings.json', '.claude.json', '.claude/CLAUDE.md'],
+  codex: ['.codex/config.toml', '.codex/AGENTS.md'],
+  pi: ['.pi/agent/AGENTS.md'],
+  opencode: ['.config/opencode/opencode.json', '.config/opencode/AGENTS.md'],
+})
+
+async function stagedFiles(directory, root = directory) {
+  const files = []
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) files.push(...(await stagedFiles(path, root)))
+    else if (entry.name !== PROOF_HOME_MARKER) files.push(relative(root, path))
+  }
+  return files
+}
+
+function stdout(observed) {
+  return typeof observed?.stdout === 'string' ? observed.stdout : ''
+}
+
+/**
+ * Plant a user-level fixture in the Sandbox user's home. The home exists only once Braid's first turn has
+ * created the Sandbox, so the cell spends one turn first; the probe's turn then runs in the same Sandbox.
+ * The Sandbox is deleted with the cell, so nothing is undone.
+ */
+async function plantSandboxFixture(client, runner, kind, nonce, { rpc, session, result }) {
+  await rpc.turn(`Output only this token, with no punctuation or explanation: BPM-WARM-${nonce}`)
+  const [controlRef] = controlRefs(session.responses, result.runIds)
+  if (controlRef === undefined)
+    throw new CellFailure(
+      'error',
+      'SANDBOX_WORKSPACE_UNREADABLE',
+      'the first turn exposed no Sandbox identity, so no fixture could be planted',
+      { layer: 'instrument' },
+    )
+  const box = await retainedBox(client, controlRef, 'Capability matrix fixture')
+  const inSession = { sessionId: controlRef.sessionId }
+  const home = stdout(await box.exec('printf %s "$HOME"', inSession)).trim()
+  const node = stdout(await box.exec('command -v node || true', inSession)).trim() || 'node'
+  if (!home.startsWith('/'))
+    throw new CellFailure(
+      'error',
+      'SANDBOX_HOME_UNKNOWN',
+      'the Sandbox session did not report a home directory',
+      { layer: 'instrument' },
+    )
+  const staging = await mkdtemp(join(tmpdir(), 'braid-capability-home-'))
+  try {
+    await writeFile(join(staging, PROOF_HOME_MARKER), '')
+    for (const path of EDITED_IN_PLACE[runner] ?? []) {
+      const current = stdout(
+        await box.exec(`base64 -w0 ${shellQuote(posix.join(home, path))} 2>/dev/null || true`),
+      ).trim()
+      if (current.length === 0) continue
+      await mkdir(dirname(join(staging, path)), { recursive: true })
+      await writeFile(join(staging, path), Buffer.from(current, 'base64'))
+    }
+    const fixture = await plantFixture(
+      runner,
+      kind,
+      nonce,
+      { BRAID_CAPABILITY_RUNNER_HOME: staging },
+      { runnerHome: home, node },
+    )
+    if (fixture.token === undefined) return fixture
+    const planted = await stagedFiles(staging)
+    for (const path of planted) {
+      const target = posix.join(home, path.split('\\').join('/'))
+      const encoded = (await readFile(join(staging, path))).toString('base64')
+      const written = await box.exec(
+        `mkdir -p ${shellQuote(posix.dirname(target))} && printf %s ${shellQuote(encoded)} | base64 -d > ${shellQuote(target)}`,
+        inSession,
+      )
+      if ((written?.exitCode ?? written?.code) !== 0)
+        throw new CellFailure(
+          'error',
+          'SANDBOX_FIXTURE_NOT_WRITTEN',
+          `could not write ${path} in the Sandbox home`,
+          { layer: 'instrument', observed: { stderr: String(written?.stderr ?? '').slice(0, 300) } },
+        )
+    }
+    return {
+      ...fixture,
+      planted,
+      runnerHome: home,
+      cleanup: async () => ({ restored: true, errors: [] }),
+    }
+  } finally {
+    await rm(staging, { recursive: true, force: true })
   }
 }
 
@@ -237,6 +337,8 @@ export function sandboxPlace({ root, cell }, environment = process.env) {
     targetKey: `cap-sandbox-${cell.runner}`,
     writeConfig: (credential) => writeSandboxConfig(root, settings, credential),
     files: ({ session, result }) => sandboxFiles(client, session, result),
+    plantFixture: (runner, kind, nonce, cellSession) =>
+      plantSandboxFixture(client, runner, kind, nonce, cellSession),
     release: ({ result, responses }) => releaseSandboxes(client, result, responses),
   }
 }

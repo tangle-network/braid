@@ -255,10 +255,7 @@ async function runStructuredCell(cell, shared) {
       // Loaded on demand: the Sandbox proofs' module graph is not needed to run Bridge cells.
       const sandbox = await import('../live-required/capability-sandbox.mjs')
       const settings = sandbox.sandboxSettings(cell.runner)
-      Object.assign(context, {
-        runnerModels: [settings.model],
-        plantFixture: sandbox.plantSandboxFixture,
-      })
+      context.runnerModels = [settings.model]
       place = sandbox.sandboxPlace(context)
     }
     const { observed, cleanup } = await withCellSession(context, place, async (session) => {
@@ -449,6 +446,9 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const tempPaths = []
   const blocked = blockedGroups(process.env.BRAID_CAPABILITY_BLOCKED)
+  // Groups the operator could not make reachable for this run, in the same `runner/place=reason` form:
+  // their cells are red `unavailable` against the instrument, not a verdict on the capability.
+  const unreachable = blockedGroups(process.env.BRAID_CAPABILITY_UNAVAILABLE)
   const timeoutMs = Number(
     process.env.BRAID_CAPABILITY_TIMEOUT_MS ?? Math.max(defaultTimeoutMs, 180_000),
   )
@@ -474,15 +474,29 @@ export async function main(argv = process.argv.slice(2)) {
   let bridgeCleanup
   try {
     const live = cells.filter(
-      (cell) => cell.route === 'structured' && !blocked.has(`${cell.runner}/${cell.place}`),
+      (cell) =>
+        cell.route === 'structured' &&
+        !blocked.has(`${cell.runner}/${cell.place}`) &&
+        !unreachable.has(`${cell.runner}/${cell.place}`),
     )
     const bridgeRunners = new Set(
       live.filter((cell) => cell.place === 'bridge').map((cell) => cell.runner),
     )
     for (const cell of cells) {
       const reason = blocked.get(`${cell.runner}/${cell.place}`)
+      const unreached = unreachable.get(`${cell.runner}/${cell.place}`)
       if (reason !== undefined)
         results.set(cell.id, { ...cell, status: 'blocked', reason, owner: 'lead' })
+      else if (cell.route === 'structured' && unreached !== undefined)
+        results.set(
+          cell.id,
+          redCell(
+            cell,
+            'unavailable',
+            { code: 'RUNNER_NOT_REACHABLE', message: unreached },
+            { layer: 'instrument' },
+          ),
+        )
       else if (!live.includes(cell)) results.set(cell.id, notDrivableElsewhere(cell))
     }
     if (live.length > 0) {

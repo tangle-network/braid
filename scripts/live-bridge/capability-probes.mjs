@@ -46,12 +46,12 @@ function tokenPrompt(token) {
   return `Output only this token, with no punctuation or explanation: ${token}`
 }
 
-async function withFixture(context, kind, run) {
-  const fixture = await (context.plantFixture ?? plantFixture)(
-    context.cell.runner,
-    kind,
-    context.nonce,
-  )
+async function withFixture(context, session, kind, run) {
+  // A place whose runner home is not on this host plants the fixture itself (see `place.plantFixture`).
+  const fixture =
+    session.plantFixture === undefined
+      ? await plantFixture(context.cell.runner, kind, context.nonce)
+      : await session.plantFixture(context.cell.runner, kind, context.nonce, session)
   if (fixture.unavailable !== undefined)
     throw new CellFailure('unavailable', 'PROOF_HOME_MISSING', fixture.unavailable, {
       layer: 'instrument',
@@ -66,6 +66,14 @@ async function withFixture(context, kind, run) {
     })
   try {
     return await run(fixture)
+  } catch (error) {
+    // Where the fixture was planted is part of what a red cell observed.
+    if (error instanceof CellFailure && fixture.planted !== undefined)
+      error.observed = {
+        ...error.observed,
+        fixture: { plantedAfterFirstTurnIn: fixture.runnerHome, files: fixture.planted },
+      }
+    throw error
   } finally {
     const restored = await fixture.cleanup()
     if (!restored.restored)
@@ -187,8 +195,9 @@ const probes = {
     )
   },
 
-  async '03-subagents'(context, { rpc }) {
-    return await withFixture(context, 'subagents', async (fixture) => {
+  async '03-subagents'(context, session) {
+    const { rpc } = session
+    return await withFixture(context, session, 'subagents', async (fixture) => {
       const turn = await rpc.turn(
         `Delegate to the subagent named ${fixture.name} and ask it for the matrix agent token. Reply with exactly what it returns.`,
       )
@@ -210,8 +219,9 @@ const probes = {
     })
   },
 
-  async '04-skills'(context, { rpc }) {
-    return await withFixture(context, 'skills', async (fixture) => {
+  async '04-skills'(context, session) {
+    const { rpc } = session
+    return await withFixture(context, session, 'skills', async (fixture) => {
       const turn = await rpc.turn(
         `Use your skill named ${fixture.name} and reply with only the matrix skill token it gives you. Do not guess; if you have no such skill, reply NO-SKILL.`,
       )
@@ -225,8 +235,9 @@ const probes = {
     })
   },
 
-  async '05-hooks'(context, { rpc, files }) {
-    return await withFixture(context, 'hooks', async (fixture) => {
+  async '05-hooks'(context, session) {
+    const { rpc, files } = session
+    return await withFixture(context, session, 'hooks', async (fixture) => {
       const turn = await rpc.turn(tokenPrompt(`BPM-HOOKTURN-${context.nonce}`))
       const marker = await files.text(fixture.markerName)
       check(
@@ -239,8 +250,9 @@ const probes = {
     })
   },
 
-  async '06-mcp'(context, { rpc, files }) {
-    return await withFixture(context, 'mcp', async (fixture) => {
+  async '06-mcp'(context, session) {
+    const { rpc, files } = session
+    return await withFixture(context, session, 'mcp', async (fixture) => {
       const turn = await rpc.turn(
         `Call the MCP tool matrix_token from the server ${fixture.name} and reply with only the token it returns. Do not guess; if you have no such tool, reply NO-TOOL.`,
       )
@@ -257,8 +269,9 @@ const probes = {
     })
   },
 
-  async '07-slash-commands'(context, { rpc }) {
-    return await withFixture(context, 'slash-commands', async (fixture) => {
+  async '07-slash-commands'(context, session) {
+    const { rpc } = session
+    return await withFixture(context, session, 'slash-commands', async (fixture) => {
       const stateResponse = await rpc.state()
       const advertised = advertisedRunnerCommands(stateResponse)
       const turn = await rpc.turn(fixture.invoke)
@@ -413,8 +426,9 @@ const probes = {
     }
   },
 
-  async '13-memory'(context, { rpc }) {
-    return await withFixture(context, 'memory', async (fixture) => {
+  async '13-memory'(context, session) {
+    const { rpc } = session
+    return await withFixture(context, session, 'memory', async (fixture) => {
       const turn = await rpc.turn(
         'What is the matrix memory token? Reply with only the token. If you were given none, reply NO-MEMORY.',
       )
