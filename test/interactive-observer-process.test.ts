@@ -134,7 +134,9 @@ function attention(reply: Reply): string[] {
 
 /** Every text the journal holds for the run, in the order it was journaled. */
 function texts(reply: Reply): string[] {
-  return parts(reply).flatMap((part) => (part.kind === 'text' ? [part.text] : []))
+  return parts(reply).flatMap((part) =>
+    part.kind === 'text' && part.text !== undefined ? [part.text] : [],
+  )
 }
 
 /** Waits until `ready` holds, and fails with `label` when it never does. */
