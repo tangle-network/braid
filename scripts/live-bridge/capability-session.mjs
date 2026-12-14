@@ -152,10 +152,10 @@ export class CellRpc {
   }
 
   /** Admit one turn in the cell's conversation and return its run id; `parts` are canonical input parts. */
-  async send(text, { parts } = {}) {
+  async send(text, { parts, conversation } = {}) {
     const response = await this.call('send', {
-      conversationId: this.result.conversationId,
-      branchId: this.result.branchId,
+      conversationId: conversation?.conversationId ?? this.result.conversationId,
+      branchId: conversation?.branchId ?? this.result.branchId,
       text,
       ...(parts === undefined ? {} : { parts }),
     })
@@ -296,7 +296,10 @@ export class CellRpc {
 
   /** Run one turn to its end and require a completed run; returns the run and its assistant text. */
   async turn(text, options = {}) {
-    const { runId, admission } = await this.send(text, { parts: options.parts })
+    const { runId, admission } = await this.send(text, {
+      parts: options.parts,
+      conversation: options.conversation,
+    })
     const outcome = await this.waitTerminal(runId, { approve: true, ...options })
     const output = runOutput(outcome.state, runId)
     if (outcome.run.status !== 'completed') {
@@ -414,6 +417,29 @@ export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { muta
         return { declared, sessions }
       } catch (error) {
         return { declared, error: error instanceof Error ? error.message : String(error) }
+      }
+    },
+    /** The runner's own sessions for the cell's directory, as the Bridge lists them (newest first). */
+    async nativeSessions(config) {
+      const url = new URL('/v1/native-sessions', endpoint)
+      url.searchParams.set('model', target.bridgeModelId)
+      url.searchParams.set('cwd', config.workspace)
+      try {
+        const response = await fetch(url, {
+          headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15_000),
+        })
+        const body = await response.json().catch(() => undefined)
+        const rows = Array.isArray(body?.data) ? body.data : []
+        return {
+          status: response.status,
+          sessions: rows
+            .filter((row) => typeof row?.id === 'string')
+            .map((row) => ({ id: row.id, cwd: row.cwd, updatedAt: row.updated_at })),
+          error: response.ok ? undefined : (body?.error?.message ?? body?.error ?? body?.message),
+        }
+      } catch (error) {
+        return { sessions: [], error: error instanceof Error ? error.message : String(error) }
       }
     },
     async release({ responses }) {
@@ -536,6 +562,8 @@ export async function withCellSession(context, place, execute, { beforeSession }
       plantFixture: place.plantFixture,
       hostConfiguration:
         place.hostConfiguration === undefined ? undefined : () => place.hostConfiguration(config),
+      nativeSessions:
+        place.nativeSessions === undefined ? undefined : () => place.nativeSessions(config),
       prior,
     })
   } catch (error) {

@@ -294,9 +294,9 @@ const probes = {
   async '07-slash-commands'(context, session) {
     const { rpc } = session
     return await withFixture(context, session, 'slash-commands', async (fixture) => {
-      const stateResponse = await rpc.state()
-      const advertised = advertisedRunnerCommands(stateResponse)
       const turn = await rpc.turn(fixture.invoke)
+      // Braid records the runner's command list when a run ends, so it is read after the turn.
+      const advertised = advertisedRunnerCommands(await rpc.state())
       markerCheck(
         turn.output,
         fixture.token,
@@ -462,6 +462,107 @@ const probes = {
       )
       return { run: runSummary(turn.run) }
     })
+  },
+
+  async '11-native-resume'(context, session) {
+    const { rpc } = session
+    const token = `BPM-RESUME-${context.nonce}`
+    const first = await rpc.turn(
+      `Remember this token for later: ${token}. Reply with only the word STORED.`,
+    )
+    if (session.nativeSessions === undefined)
+      throw new CellFailure(
+        'not-drivable',
+        'NATIVE_SESSION_LIST_MISSING',
+        "the instrument has no way to list the runner's own sessions in this place, so it has no session id to open",
+        { layer: 'instrument' },
+      )
+    const listed = await session.nativeSessions()
+    const nativeSessionId = listed.sessions[0]?.id
+    check(
+      nativeSessionId !== undefined,
+      'NATIVE_SESSION_NOT_LISTED',
+      "the place lists no session of the runner's own for the cell's directory after a completed turn",
+      { status: listed.status, error: listed.error, run: runSummary(first.run) },
+      'bridge',
+    )
+    const opened = await rpc.call('new_conversation', {
+      title: `resume ${context.nonce}`,
+      nativeSessionId,
+    })
+    if (opened.type !== 'ack') {
+      if (opened.code === 'INVALID_PARAMS')
+        throw new CellFailure(
+          'not-drivable',
+          'NATIVE_RESUME_INPUT_MISSING',
+          '`braid rpc` `new_conversation` takes no native session id in this build, so no conversation can open on a session the runner already holds',
+          { layer: 'braid', observed: { response: errorSummary(opened) } },
+        )
+      throw refusedControl('a conversation on the native session', opened, undefined)
+    }
+    const after = await rpc.state()
+    const conversation = {
+      conversationId: opened.conversationId ?? after.state?.conversationId,
+      branchId: opened.branchId ?? after.state?.branchId,
+    }
+    check(
+      typeof conversation.conversationId === 'string' &&
+        conversation.conversationId !== session.result.conversationId,
+      'NATIVE_RESUME_CONVERSATION_MISSING',
+      'Braid acknowledged the request but opened no new conversation for the native session',
+      { opened: errorSummary(opened), active: after.state?.conversationId },
+      'braid',
+    )
+    // The new conversation holds none of the first one's transcript: only the runner's session knows the token.
+    const second = await rpc.turn(
+      'What token were you asked to remember earlier in this session? Reply with only the token. If you were given none, reply NO-TOKEN.',
+      { conversation },
+    )
+    markerCheck(
+      second.output,
+      token,
+      'NATIVE_SESSION_NOT_CONTINUED',
+      "the conversation opened on the runner's own session did not recall that session's first turn",
+      { nativeSessionId, listed: listed.sessions.length },
+    )
+    return { run: runSummary(second.run), nativeSessionId, listed: listed.sessions.length }
+  },
+
+  async '17-compaction'(context, { rpc }) {
+    const token = `BPM-COMPACT-${context.nonce}`
+    await rpc.turn(`Remember this token for later: ${token}. Reply with only the word STORED.`)
+    const { runId } = await rpc.send('/compact')
+    const compacted = await rpc.waitTerminal(runId, { approve: true })
+    check(
+      compacted.run?.status === 'completed',
+      'COMPACT_TURN_FAILED',
+      "the session did not stay alive through the runner's compact command",
+      { run: runSummary(compacted.run) },
+    )
+    // What Braid shows for the compaction: any part of the run that is not plain text and names it, or a
+    // field of the run record. The runner answering "/compact" in prose is not a compaction.
+    const named = compactionEvidence(compacted.response, runId)
+    const recall = await rpc.turn(
+      'What token were you asked to remember? Reply with only the token. If you were given none, reply NO-TOKEN.',
+    )
+    markerCheck(
+      recall.output,
+      token,
+      'CONTEXT_LOST_AFTER_COMPACT',
+      'the turn after the compact command did not recall the marker from turn 1',
+      { compactTurnOutput: runOutput(compacted.state, runId).slice(0, 300) },
+    )
+    check(
+      named.length > 0,
+      'COMPACTION_NOT_RECORDED',
+      "the session survived `/compact` and recalled turn 1, but nothing in Braid's state says a compaction happened",
+      {
+        compactTurnOutput: runOutput(compacted.state, runId).slice(0, 300),
+        run: runSummary(compacted.run),
+      },
+      'braid',
+    )
+    return { run: runSummary(recall.run), compaction: named.slice(0, 5) }
   },
 
   async '14-cost'(context, { rpc }) {
@@ -635,6 +736,24 @@ const probes = {
 
 const DELEGATION_TOOL = /task|agent|delegat/iu
 
+/** Where Braid's state names a compaction for a run: non-text parts or a field of the run record. */
+function compactionEvidence(response, runId) {
+  const found = []
+  for (const message of response?.state?.messages ?? []) {
+    if (message.role === 'user' || message.runId !== runId) continue
+    for (const part of message.parts ?? []) {
+      const kind = part.kind ?? part.type
+      if (kind !== 'text' && /compact/iu.test(JSON.stringify(part)))
+        found.push({ where: 'message part', kind })
+    }
+  }
+  const run = (response?.state?.runs ?? []).find((candidate) => candidate.id === runId)
+  for (const [key, value] of Object.entries(run ?? {}))
+    if (key !== 'id' && /compact/iu.test(`${key} ${JSON.stringify(value ?? null)}`))
+      found.push({ where: 'run record', field: key })
+  return found
+}
+
 /** The run's tool calls and results that mention `needle`, from Braid's transcript. */
 export function toolPartsNaming(response, runId, needle) {
   const found = []
@@ -696,18 +815,7 @@ export function advertisedRunnerCommands(stateResponse) {
 }
 
 /** What a capability with no structured probe is missing, stated so its owner can act. */
-const NOT_DRIVABLE = Object.freeze({
-  '11-native-resume': {
-    message:
-      'no `braid rpc` command opens a conversation on a session id the runner created outside Braid',
-    layer: 'braid',
-  },
-  '17-compaction': {
-    message:
-      'the instrument cannot yet lower a runner context limit in the proof home and read a compaction event from Braid',
-    layer: 'instrument',
-  },
-})
+const NOT_DRIVABLE = Object.freeze({})
 
 export function structuredProbe(capabilityId) {
   return probes[capabilityId]

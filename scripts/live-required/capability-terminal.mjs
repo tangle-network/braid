@@ -58,7 +58,8 @@ export class TerminalCell {
           }
           // The raw stream can split a word with cursor moves; the rendered screen cannot.
           return (
-            occurrences(this.runtime.output, marker) > before || this.runtime.screen.includes(marker)
+            occurrences(this.runtime.output, marker) > before ||
+            this.runtime.screen.includes(marker)
           )
         },
         Math.min(this.timeoutMs, MARKER_WAIT_MS),
@@ -158,8 +159,7 @@ export class TerminalCell {
   }
 }
 
-const seedPrompt = (seed) =>
-  `Reply with exactly the uppercase version of ${seed} and nothing else.`
+const seedPrompt = (seed) => `Reply with exactly the uppercase version of ${seed} and nothing else.`
 
 function fixtureGap(fixture) {
   if (fixture.unavailable !== undefined)
@@ -213,7 +213,9 @@ async function withTerminalFixture(context, tui, prepared, kind, run) {
           fixture: {
             copiedInto: fixture.runnerHome,
             files: fixture.planted,
-            when: seededLate ? "after the runner's terminal started" : 'before the terminal started',
+            when: seededLate
+              ? "after the runner's terminal started"
+              : 'before the terminal started',
           },
         }
       if (seededLate && error.reason === 'assertion-failed' && error.layer === undefined) {
@@ -280,12 +282,15 @@ const probes = {
         { layer: 'braid', observed: { code: answer.code, message: answer.message } },
       )
     try {
-      await tui.expect("the answer to a message Braid sent into the runner's terminal", marker, before)
+      await tui.expect(
+        "the answer to a message Braid sent into the runner's terminal",
+        marker,
+        before,
+      )
     } catch (error) {
       if (error instanceof CellFailure && error.code === 'TERMINAL_MARKER_MISSING') {
         error.code = 'STEER_NOT_APPLIED'
-        error.message =
-          "Braid accepted the message, but the runner's terminal never answered it"
+        error.message = "Braid accepted the message, but the runner's terminal never answered it"
       }
       throw error
     }
