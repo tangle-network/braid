@@ -27,6 +27,16 @@ import {
 import type { WorkspaceRequestForm } from './workspace-request-form.js'
 import { mountWorkspaceRequestForm } from './workspace-request-workflow.js'
 
+/** Text a person types, not a key sequence: no escape or control characters. */
+function printable(data: string): boolean {
+  if (data.length === 0) return false
+  for (const character of data) {
+    const code = character.codePointAt(0) ?? 0
+    if (code < 0x20 || code === 0x7f) return false
+  }
+  return true
+}
+
 /** Keyboard-first profile, destination, credential, and review flow. */
 export class ConfigurationWizard extends Container implements Focusable {
   readonly #theme: ConfigurationWizardOptions['theme']
@@ -34,6 +44,7 @@ export class ConfigurationWizard extends Container implements Focusable {
   readonly #onCommit: ConfigurationWizardOptions['onCommit']
   readonly #onComplete: ConfigurationWizardOptions['onComplete']
   readonly #onCancel: ConfigurationWizardOptions['onCancel']
+  readonly #onTypeThrough: ConfigurationWizardOptions['onTypeThrough']
   readonly #confirmation: ConfigurationWizardOptions['confirmation']
   #diagnostics: readonly string[]
   readonly #requestRender: (() => void) | undefined
@@ -56,6 +67,7 @@ export class ConfigurationWizard extends Container implements Focusable {
     this.#onCommit = options.onCommit
     this.#onComplete = options.onComplete
     this.#onCancel = options.onCancel
+    this.#onTypeThrough = options.onTypeThrough
     this.#confirmation = options.confirmation
     this.#diagnostics = Object.freeze([...(current.diagnostics ?? [])])
     this.#requestRender = options.requestRender
@@ -86,6 +98,15 @@ export class ConfigurationWizard extends Container implements Focusable {
   }
 
   handleInput(data: string): void {
+    const applied =
+      this.#session.state.step === 'complete' && !this.#busy && this.#commitError === undefined
+    if (applied && this.#onTypeThrough !== undefined && printable(data)) {
+      // Typing on the applied screen closes it as Close does and keeps the keystroke.
+      const typeThrough = this.#onTypeThrough
+      this.#cancel()
+      typeThrough(data)
+      return
+    }
     this.#selector.handleInput(data)
   }
 

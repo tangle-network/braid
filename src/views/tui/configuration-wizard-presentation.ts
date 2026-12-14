@@ -101,7 +101,13 @@ export function configurationItems(
   }
   if (state.step === 'confirm' || state.step === 'complete') {
     if (state.step === 'complete' && !busy && commitError === undefined) {
-      return [{ value: CANCEL_CONFIGURATION, label: 'Close', description: '←/esc close' }]
+      return [
+        {
+          value: CANCEL_CONFIGURATION,
+          label: 'Close',
+          description: 'or type your first task · ←/esc close',
+        },
+      ]
     }
     return [
       {
@@ -230,8 +236,14 @@ export function configurationReviewSummaries(
   credentialPrepared: boolean,
   credentialCommitted = false,
 ): { readonly summary: readonly string[]; readonly compactSummary: readonly string[] } {
-  // Agents that cannot run yet stay visible on review, each with the command that fixes it.
-  const agents = state.step === 'confirm' ? state.agentNotices : []
+  // Review states what applying will write, then agents that cannot run yet with their fixes.
+  const agents =
+    state.step === 'confirm'
+      ? [
+          ...(state.databaseKeyNotice === undefined ? [] : [state.databaseKeyNotice]),
+          ...state.agentNotices,
+        ]
+      : []
   return {
     summary: [
       ...reviewSummary(session, state, confirmation, credentialPrepared, credentialCommitted),

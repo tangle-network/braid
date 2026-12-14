@@ -38,8 +38,16 @@ export interface RuntimeBridgeServerOptions {
   readonly advertisedModels?: ReadonlyArray<{
     readonly id: string
     readonly backend: string
+    /** Sign-in facts the real Bridge reports per route; setup preselects authenticated ones. */
+    readonly authentication?: { readonly status: string; readonly authMode?: string }
   }>
   readonly expectedBearer?: string
+  /**
+   * Answer a non-streaming chat request without a run id as one plain completion, as the real
+   * Bridge answers setup's bounded model validation. Off by default: other suites assert that
+   * every turn carries run coordinates.
+   */
+  readonly answerValidation?: boolean
   readonly responseText?: string | ((body: Readonly<Record<string, unknown>>) => string)
   readonly estimatedCostUsd?: number
   readonly usage?: {
@@ -1170,6 +1178,21 @@ export async function startRuntimeBridgeServer(
     const rawBody = await readBody(request)
     const body = JSON.parse(rawBody) as Record<string, unknown>
     const requestedRunId = body.run_id ?? request.headers['x-run-id']
+    const unbound = typeof requestedRunId !== 'string' || requestedRunId.length === 0
+    if (unbound && options.answerValidation === true && body.stream === false) {
+      writeJson(response, 200, {
+        object: 'chat.completion',
+        model: body.model,
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: responseText(options.responseText, body) },
+            finish_reason: 'stop',
+          },
+        ],
+      })
+      return
+    }
     if (typeof requestedRunId !== 'string' || requestedRunId.length === 0) {
       writeJson(response, 400, { error: { type: 'missing_run_id' } })
       return

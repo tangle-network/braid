@@ -25,6 +25,8 @@ import {
 } from './production-bridge-client.js'
 import { type BridgeDiscoveryResult, discoverBridge } from './production-bridge-discovery.js'
 import { recoverPendingConnectionCredentialRemoval } from './production-connection-credential-cleanup.js'
+import { configuredDatabaseKeyFile } from './production-credential-context.js'
+import { databaseKeyNotice, plannedDatabaseKeyFile } from './production-database-key.js'
 import { productionConfigPath, resolveProductionDatabaseKeyFile } from './production-key-path.js'
 import { projectSetupProfiles, trustedProfileSources } from './production-profile-projection.js'
 import { recoverPendingProductionCredential } from './production-setup-credentials.js'
@@ -67,13 +69,25 @@ function canonicalBridgeEndpoint(options: ProductionStartupLoadOptions): string 
 }
 
 /**
- * Reads the bridge catalog, first starting `cli-bridge` from PATH when nothing accepted a
- * connection at a loopback endpoint. Without one on PATH, the only diagnostic is the setup notice.
+ * A loopback Bridge answers /v1/models only after probing each runner's sign-in and catalog:
+ * 8.5 to 11.4 s per call in a fresh Tangle Sandbox with Bridge 0.4.1 (2026-12-14), past the 10 s
+ * default that guards remote endpoints. A refused connection still fails at once.
+ */
+const LOCAL_BRIDGE_DISCOVERY_TIMEOUT_MS = 30_000
+
+/**
+ * Reads the bridge catalog, first starting the installed Bridge (or `cli-bridge` on PATH) when
+ * nothing accepted a connection at a loopback endpoint. Without either, the only diagnostic is the
+ * setup notice.
  */
 async function discoverLocalBridge(
-  options: ProductionStartupLoadOptions,
+  startup: ProductionStartupLoadOptions,
   endpoint: string,
 ): Promise<BridgeDiscoveryResult> {
+  const options = {
+    ...startup,
+    discoveryTimeoutMs: startup.discoveryTimeoutMs ?? LOCAL_BRIDGE_DISCOVERY_TIMEOUT_MS,
+  }
   const first = await discoverBridge(options, endpoint)
   if (first.unreachable !== true) return first
   const launch = await startLocalCliBridge(endpoint, {
@@ -208,7 +222,7 @@ export async function loadProductionSetup(
       : { credentialRefResolver: options.credentialRefResolver }),
   })
   const endpoint = canonicalBridgeEndpoint(options)
-  const [bridge, discovered, seats] = await Promise.all([
+  const [bridge, discovered, seats, keyFile] = await Promise.all([
     discoverLocalBridge(options, endpoint),
     discoverProfiles({
       explicit: trustedProfileSources(options),
@@ -216,6 +230,7 @@ export async function loadProductionSetup(
     }),
     // Seats describe this machine's runners, so they apply only to a loopback Bridge.
     isLoopbackEndpoint(endpoint) ? readCliBridgeSeats() : Promise.resolve(undefined),
+    plannedDatabaseKeyFile(options, configuredDatabaseKeyFile(configPath)),
   ])
   const profiles = projectSetupProfiles(options, endpoint, bridge.models, discovered)
   const now = new Date().toISOString()
@@ -237,6 +252,9 @@ export async function loadProductionSetup(
       : { initialProfileId: profiles.initialProfileId }),
     ...(reviewFirst ? { initialConnectionId: local.id, startAt: 'confirm' as const } : {}),
     ...(notices.length === 0 ? {} : { agentNotices: notices }),
+    ...(keyFile === undefined
+      ? {}
+      : { plannedDatabaseKeyFile: keyFile, databaseKeyNotice: databaseKeyNotice(keyFile) }),
     ...(workspaceRequest === undefined ? {} : { workspaceRequest }),
     verification: {
       status: 'unverified',
