@@ -200,6 +200,19 @@ jobs:
           BRAID_SMOKE_OUTPUT: ${{ runner.temp }}/smoke/${{ matrix.id }}.json
         run: node scripts/release/smoke-package.mjs
 
+      # A new user's npm is 11, whose default policy runs no dependency's install script.
+      - name: Install the npm client a new user has
+        run: |
+          npm install --global npm@11.19.1
+          test "$(npm --version)" = 11.19.1
+
+      # `braid --version` passes on a package whose first turn cannot run, so a packaging break
+      # that only a turn meets stops here, before anything is published.
+      - name: Run a new user's first turn on the exact candidate
+        env:
+          ARCHIVE: ${{ needs.candidate.outputs.archive }}
+        run: node scripts/release/first-turn.mjs --tarball "$RUNNER_TEMP/braid-release/candidate/$ARCHIVE"
+
       - name: Upload the candidate smoke result
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -411,6 +424,14 @@ jobs:
           BRAID_RELEASE_REGISTRY_SPEC: '@tangle-network/braid@${{ needs.candidate.outputs.version }}'
           BRAID_SMOKE_OUTPUT: ${{ runner.temp }}/smoke/${{ matrix.id }}.json
         run: node scripts/release/smoke-package.mjs
+
+      - name: Install the npm client a new user has
+        run: |
+          npm install --global npm@11.19.1
+          test "$(npm --version)" = 11.19.1
+
+      - name: Run a new user's first turn on the registry package
+        run: node scripts/release/first-turn.mjs --registry '@tangle-network/braid@${{ needs.candidate.outputs.version }}'
 
       - name: Upload the registry smoke result
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
