@@ -65,6 +65,17 @@ export interface RuntimeBridgeServerOptions {
    * Bridge reports for a runner it keeps in one process across turns.
    */
   readonly nativeRetainedBackends?: readonly string[]
+  /**
+   * What `GET /v1/sessions/:id/commands` lists for a native session, as cli-bridge reports the
+   * runner's own slash commands. Absent, the route answers 501 as for a backend that cannot list.
+   */
+  readonly runnerCommands?: ReadonlyArray<{
+    readonly name: string
+    readonly description?: string
+    readonly argumentHint?: string
+    readonly aliases?: readonly string[]
+    readonly source?: string
+  }>
   /** Interaction kinds every route document advertises; the default is permission alone. */
   readonly interactionKinds?: ReadonlyArray<
     NonNullable<AgentEnvironmentCapabilities['interactions']>['kinds'][number]
@@ -1026,6 +1037,24 @@ export async function startRuntimeBridgeServer(
         return
       }
       writeJson(response, 200, sessionView(session))
+      return
+    }
+    const commandsMatch = /^\/v1\/sessions\/([^/]+)\/commands$/u.exec(path)
+    if (request.method === 'GET' && commandsMatch !== null) {
+      const session = nativeSessions.get(decodeURIComponent(commandsMatch[1] ?? ''))
+      if (session === undefined) {
+        writeJson(response, 404, { error: { type: 'not_found_error' } })
+        return
+      }
+      if (closedSessions.includes(session.id)) {
+        writeJson(response, 409, { error: { type: 'session_closed' } })
+        return
+      }
+      if (options.runnerCommands === undefined) {
+        writeJson(response, 501, { error: { type: 'capability_denied' } })
+        return
+      }
+      writeJson(response, 200, { object: 'list', data: options.runnerCommands })
       return
     }
     const closeSessionMatch = /^\/v1\/sessions\/([^/]+)\/close$/u.exec(path)
