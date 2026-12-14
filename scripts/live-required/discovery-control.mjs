@@ -4,7 +4,9 @@
 // is Braid's acknowledgement carrying Runtime's own result. Needs only Node and an installed packed Braid.
 //
 //   node scripts/live-required/discovery-control.mjs --binary <install>/dist/bin/braid.js --out DIR
-//     (--run RUN | --play plays/<id>/play.md [--seat provider/model] [--needs COMMIT]) [--actor LANE] [--pid-file F]
+//     (--run RUN | --play plays/<id>/play.md [--seat provider/model] [--needs COMMIT] [--set key=value]...)
+//     [--actor LANE] [--pid-file F]
+// A repeat press of a play needs --set change=<what this press changes>; disco refuses it otherwise.
 //
 // Writes DIR/session.cast (asciicast v2 of this transcript), DIR/rpc.jsonl (requests and replies) and
 // DIR/summary.json. Neither the read nor the control handle reaches any of them; the run asserts that.
@@ -26,6 +28,7 @@ const { values } = parseArgs({
     play: { type: 'string' },
     seat: { type: 'string' },
     needs: { type: 'string' },
+    set: { type: 'string', multiple: true, default: [] },
     actor: { type: 'string', default: 'bp-disco' },
     out: { type: 'string' },
     'pid-file': { type: 'string' },
@@ -83,6 +86,7 @@ if (!runId) {
   const args = ['run', values.play]
   if (values.seat) args.push('--seat', values.seat)
   if (values.needs) args.push('--needs', values.needs)
+  for (const setting of values.set) args.push('--set', setting)
   const press = await disco(args)
   assert.equal(press.code, 0, 'The press failed')
   runId = jsonLines(press.stdout).find((row) => typeof row?.runId === 'string')?.runId
@@ -216,7 +220,12 @@ const call = (command, params = {}, mutating = false) => {
   braid.stdin.write(`${JSON.stringify(request)}\n`)
   return reply
 }
-const state = async () => (await call('get_state')).state
+// refresh_supervision answers with the attached projection ({supervisors, workers, ...}); get_state carries neither.
+const refreshSupervision = async () => {
+  const reply = await call('refresh_supervision', { discoveryRunId: runId }, true)
+  if (reply.type === 'error') say(`  ← error ${JSON.stringify(answer(reply))}`)
+  return reply.type === 'ack' ? reply.result : { supervisors: [], workers: [] }
+}
 const discoveryOf = (current) =>
   current.supervisors.find((supervisor) => supervisor.discoveryRunId === runId)
 const workersOf = (current, supervisor) =>
@@ -226,6 +235,9 @@ const workersOf = (current, supervisor) =>
         (worker) => worker.supervisorId === supervisor.id && worker.role !== 'manager',
       )
 const label = (worker) => worker.title ?? worker.runtimeId
+// An ack carries the command's result; an error carries Braid's code and Runtime's reason at the top level.
+const answer = (reply) =>
+  reply.type === 'error' ? { code: reply.code, message: reply.message } : reply.result
 
 const summary = { runId }
 try {
@@ -237,9 +249,7 @@ try {
   let live = []
   const deadline = Date.now() + Number(values['worker-wait-seconds']) * 1_000
   for (let poll = 0; ; poll += 1) {
-    const refreshed = await call('refresh_supervision', { discoveryRunId: runId }, true)
-    if (refreshed.type === 'error') say(`  ← error ${refreshed.error?.message ?? ''}`)
-    const current = await state()
+    const current = await refreshSupervision()
     supervisor = discoveryOf(current)
     const workers = workersOf(current, supervisor)
     live = workers.filter((worker) => worker.status === 'running')
@@ -267,12 +277,8 @@ try {
     { supervisorId: supervisor.id, workerId: steered.id, text },
     true,
   )
-  say(`  ← ${steer.type} ${JSON.stringify(steer.result ?? steer.error)}`)
-  summary.steer = {
-    worker: steered.runtimeId,
-    reply: steer.type,
-    result: steer.result ?? steer.error,
-  }
+  say(`  ← ${steer.type} ${JSON.stringify(answer(steer))}`)
+  summary.steer = { worker: steered.runtimeId, reply: steer.type, result: answer(steer) }
 
   say(`\n[${stamp()}] → cancel_worker ${label(cancelled)}`)
   const cancel = await call(
@@ -284,16 +290,11 @@ try {
     },
     true,
   )
-  say(`  ← ${cancel.type} ${JSON.stringify(cancel.result ?? cancel.error)}`)
-  summary.cancel = {
-    worker: cancelled.runtimeId,
-    reply: cancel.type,
-    result: cancel.result ?? cancel.error,
-  }
+  say(`  ← ${cancel.type} ${JSON.stringify(answer(cancel))}`)
+  summary.cancel = { worker: cancelled.runtimeId, reply: cancel.type, result: answer(cancel) }
 
   await sleep(5_000)
-  await call('refresh_supervision', { discoveryRunId: runId }, true)
-  const after = await state()
+  const after = await refreshSupervision()
   say(`\n[${stamp()}] workers after:`)
   summary.after = workersOf(after, discoveryOf(after)).map((worker) => {
     say(`  ${label(worker)}  [${worker.status}]`)
