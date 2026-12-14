@@ -777,7 +777,7 @@ test('a native terminal session left while its runner works is journaled on, rea
     assert.equal(waits.state.runs[0]?.status, 'detached', 'the run is still detached')
     assert.equal(attention(waits).at(-1), 'detached:TERMINAL_TURN_COMPLETED')
     assert.ok(
-      waits.result?.reports?.some((report) => report.includes('state=blocked:app=braid')),
+      waits.result?.reports?.some((report) => report.state === 'blocked'),
       'the terminal hears that the session waits',
     )
 
