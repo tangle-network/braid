@@ -10,6 +10,18 @@ export function bridgeRouteRunner(model: string): HarnessType | undefined {
   return parsed.success ? parsed.data : undefined
 }
 
+/**
+ * Runners whose catalog serves models under a provider named like the runner: OpenCode's own
+ * keyless provider is `opencode`, so its Bridge route is `opencode/opencode/<model>`. For other
+ * runners a provider equal to the runner names the runner itself, as schema-v1 profiles wrote it
+ * (`codex/default` with provider `codex` routes as `codex/default`).
+ */
+const SELF_NAMED_PROVIDER_RUNNERS: ReadonlySet<HarnessType> = new Set<HarnessType>(['opencode'])
+
+function selfNamedProvider(runner: HarnessType, provider: string | undefined): boolean {
+  return provider?.trim() === runner && SELF_NAMED_PROVIDER_RUNNERS.has(runner)
+}
+
 /** Validates a portable model id against a runner. */
 export function bridgeRunnerSupportsModel(runner: HarnessType, model: string): boolean {
   return harnessSupportsModel(runner, portableBridgeModel(runner, model))
@@ -26,9 +38,9 @@ export function qualifyBridgeProfileModel(model: string, provider?: string): str
 
 /** Accept a pre-portability Bridge route without preserving its transport-only runner prefix. */
 export function portableBridgeModel(runner: HarnessType, model: string, provider?: string): string {
-  // OpenCode names its own keyless provider `opencode`: with that provider, `opencode/big-pickle`
-  // is already portable, and only `opencode/opencode/big-pickle` carries the runner prefix.
-  if (provider?.trim() === runner && model.startsWith(`${runner}/`)) {
+  // With OpenCode's own provider, `opencode/big-pickle` is already portable, and only
+  // `opencode/opencode/big-pickle` carries the runner prefix.
+  if (selfNamedProvider(runner, provider) && model.startsWith(`${runner}/`)) {
     return model.startsWith(`${runner}/${runner}/`) ? model.slice(runner.length + 1) : model
   }
   const portable = bridgeRouteRunner(model) === runner ? model.slice(runner.length + 1) : model
@@ -42,8 +54,7 @@ export function materializeBridgeModelRoute(
   provider?: string,
 ): string {
   const portable = portableBridgeModel(runner, model, provider)
-  // A provider that shares the runner's name still needs the runner prefix in front of it.
-  if (provider?.trim() === runner) return `${runner}/${portable}`
+  if (selfNamedProvider(runner, provider)) return `${runner}/${portable}`
   return bridgeRouteRunner(portable) === runner ? portable : `${runner}/${portable}`
 }
 
