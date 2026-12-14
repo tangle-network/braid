@@ -54,6 +54,7 @@ try {
       'scripts/release/registry-collision.test.mjs',
       'scripts/release/release-collector.test.mjs',
       'scripts/release/main-lock.test.mjs',
+      'scripts/release/proof-keys.test.mjs',
       'scripts/release/publish-dispatch.test.mjs',
       'scripts/release/workflow-run-binding.test.mjs',
       'scripts/first-run/packed-first-run.test.mjs',
