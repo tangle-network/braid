@@ -1,0 +1,24 @@
+opencode terminal 120x36
+asked: Say hello
+opencode terminal 80x24
+heard: first
+opencode terminal 80x23
+opencode terminal 80x24
+heard: second
+opencode terminal 80x23
+opencode terminal 80x24
+heard: third
+
+
+
+
+
+
+
+
+
+
+
+
+
+
