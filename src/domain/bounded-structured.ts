@@ -33,6 +33,12 @@ const SAFE_NUMERIC_FIELDS = new Set([
   'tokenestimate',
 ])
 const SAFE_BOOLEAN_FIELDS = new Set(['tokensknown'])
+const JOURNAL_SECRET_NAME =
+  /(secret|password|passphrase|token|bearer|authorization|credential|private(?:[_-]?key)?|api[-_]?key)/iu
+const JOURNAL_SAFE_REFERENCE_SUFFIX = /(ref|name|kind)$/iu
+const SECRET_MARKER_FIELDS = ['containsSecret', 'secretDesignated', 'isSecret']
+/** Says how many fields `redactToolValue` withheld from one object of a tool's data. */
+export const WITHHELD_FIELDS_KEY = '__braidWithheldFields'
 const SAFE_NAME_LIST_FIELDS = new Set(['secretnames'])
 
 export function isSafeNumericTelemetryField(key: string, value: unknown): value is number {
@@ -357,6 +363,52 @@ export function redactStructuredValue(
   limits: StructuredRedactionLimits = {},
 ): unknown {
   return sanitize(value, key, 0, createContext(limits, false))
+}
+
+/**
+ * True for a field name the journal refuses to persist whatever its value, outside the counters
+ * it knows. The journal's guard and the code that prepares a tool's own data for the journal
+ * share this one rule.
+ */
+export function isJournalSecretFieldName(key: string): boolean {
+  return JOURNAL_SECRET_NAME.test(key) && !JOURNAL_SAFE_REFERENCE_SUFFIX.test(key)
+}
+
+/**
+ * A tool's arguments and results are the tool's own data, and their names are chosen by a tool
+ * schema or a model: `token`, `private`, `max_output_tokens`. The journal refuses a whole event
+ * that holds such a name outside its known counters, so each of those fields is withheld here,
+ * name and value, and the object says how many were. An object that marks itself secret is
+ * withheld whole.
+ */
+export function redactToolValue(value: unknown, limits: StructuredRedactionLimits = {}): unknown {
+  return withoutJournalSecretFields(
+    redactStructuredValueWithNumericTelemetry(value, undefined, limits),
+  )
+}
+
+function withoutJournalSecretFields(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutJournalSecretFields)
+  if (!isRecord(value)) return value
+  if (SECRET_MARKER_FIELDS.some((field) => value[field] === true)) {
+    return STRUCTURED_REDACTION_MARKER
+  }
+  const output: Record<string, unknown> = {}
+  let withheld = 0
+  for (const [key, child] of Object.entries(value)) {
+    if (
+      isJournalSecretFieldName(key) &&
+      !isSafeNumericTelemetryField(key, child) &&
+      !isSafeBooleanTelemetryField(key, child) &&
+      !isSafeTokenUsageRecord(key, child)
+    ) {
+      withheld += 1
+      continue
+    }
+    setOwn(output, key, withoutJournalSecretFields(child))
+  }
+  if (withheld > 0) setOwn(output, WITHHELD_FIELDS_KEY, withheld)
+  return output
 }
 
 /** Preserve non-secret numeric usage/configuration while still masking string tokens. */
