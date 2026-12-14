@@ -19,6 +19,7 @@ import { createBraidTheme } from '../../src/views/tui/theme.js'
 import { FileCredentialStore } from './file-credentials.js'
 import { networkInteractiveProvider } from './interactive-provider-network.js'
 import { RecordingTerminal } from './recording-terminal.js'
+import { type CitedClaim, SessionCitingAnalyst } from './session-citing-analyst.js'
 
 const root = process.env.STEER_TEST_ROOT ?? ''
 const profile = defineAgentProfile({
@@ -76,6 +77,16 @@ const { app } = await createDurableBraidApplication({
   profile,
   execution: bounded,
   credentialStore: new FileCredentialStore(join(root, 'credentials')),
+  // A review of this process's runs answers with these claims, each quoting the run's journal.
+  ...(process.env.STEER_TEST_CLAIMS === undefined
+    ? {}
+    : {
+        intelligence: {
+          analyst: new SessionCitingAnalyst(
+            JSON.parse(process.env.STEER_TEST_CLAIMS) as CitedClaim[],
+          ),
+        },
+      }),
   ...(Number(process.env.STEER_TEST_CANCEL_TIMEOUT ?? 0) > 0
     ? { cancelTimeoutMs: Number(process.env.STEER_TEST_CANCEL_TIMEOUT) }
     : Number(process.env.STEER_TEST_TIMEOUT ?? 5_000) < 1_000

@@ -863,3 +863,109 @@ test('quitting Braid ends its read of a detached native terminal session and lea
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('a review of a native terminal session that ended quotes what Braid journaled beside the terminal', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-review-'))
+  const server = await interactiveProviderServer()
+  const claims = [
+    { claim: 'The session ran the test suite.', quote: 'npm test' },
+    { claim: 'It said that all 14 tests pass.', quote: 'All 14 tests pass.' },
+  ]
+  const owner = await braid(root, server.endpoint, { STEER_TEST_CLAIMS: JSON.stringify(claims) })
+  try {
+    const { fixture } = server
+    const started = await owner.request('send', { text: 'Run the tests.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+    // Everything the review can quote happens inside the runner's own terminal.
+    fixture.observe('status', { status: 'processing' })
+    fixture.observe(
+      'message.part.updated',
+      toolPart(sessionId, { status: 'running', input: { command: 'npm test' } }),
+    )
+    fixture.observe(
+      'message.part.updated',
+      toolPart(sessionId, {
+        status: 'completed',
+        input: { command: 'npm test' },
+        output: '14 passing',
+        title: 'npm test',
+        metadata: {},
+        time: { start: 1, end: 2 },
+      }),
+    )
+    fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-answer-1', 'message-3', 'All 14 tests pass.'),
+    )
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+    await owner.journal(
+      'the run never showed that its runner waits for the user',
+      (reply) => reply.state.runs[0]?.status === 'waiting',
+    )
+
+    // The user quits the runner inside its terminal; the session ends by itself.
+    fixture.exit(0)
+    const ended = await owner.journal(
+      'the session that ended by itself was never journaled as completed',
+      (reply) => reply.state.runs[0]?.status === 'completed' && reply.state.runs[0]?.complete,
+    )
+    const observedParts = new Map(
+      (ended.events ?? []).flatMap((entry) =>
+        entry.event.kind === 'run.part.updated' &&
+        entry.event.runId === run.id &&
+        entry.event.provider?.eventId.startsWith('observed-') === true
+          ? [[String(entry.eventId), entry.event.part] as const]
+          : [],
+      ),
+    )
+    assert.equal(observedParts.size, 3, 'the journal holds each part the provider observed')
+
+    const asked = await owner.request('screen', {
+      steps: [
+        {
+          keys: ['/ask What did the terminal session do?', '\r'],
+          until: '2 findings, all quoted',
+          capture: '80x24-review-quotes-a-terminal-session',
+        },
+        { keys: ['\u001b'] },
+      ],
+    })
+    const review = asked.result?.frames?.[0] ?? []
+    assert.ok(
+      review.some((line) => /Review · What did the terminal session do\?/u.test(line)),
+      `the review answers the question:\n${review.join('\n')}`,
+    )
+    for (const { claim } of claims)
+      assert.ok(
+        review.some((line) => line.includes(claim)),
+        `the review shows "${claim}":\n${review.join('\n')}`,
+      )
+    const analysis = asked.state.analyses.at(-1)
+    assert.equal(analysis?.status, 'completed')
+    const cited = (analysis?.findings ?? []).map((finding) => ({
+      text: finding.text,
+      quoted: finding.quoted,
+      parts: finding.citations.map((citation) => {
+        const part = observedParts.get(String(citation.eventId))
+        return part === undefined ? 'not an observed part' : `${part.kind}: ${citation.quote}`
+      }),
+    }))
+    assert.deepEqual(
+      cited,
+      [
+        { text: claims[0]?.claim, quoted: true, parts: ['tool: npm test'] },
+        { text: claims[1]?.claim, quoted: true, parts: ['text: All 14 tests pass.'] },
+      ],
+      'each finding quotes a part Braid journaled from the provider beside the terminal',
+    )
+    await owner.request('shutdown')
+  } finally {
+    await owner.kill()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
