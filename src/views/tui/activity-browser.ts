@@ -1,4 +1,5 @@
 import { matchesKey } from '@earendil-works/pi-tui'
+import { ESTIMATE_NOTE } from '../shared/cost-presentation.js'
 import { effectiveElapsedMs, formatDuration } from '../shared/duration.js'
 import type { BraidViewModel, EntityDetailView, RunView } from '../shared/models.js'
 import { sanitizeTerminalText } from '../shared/sanitize.js'
@@ -276,7 +277,9 @@ function runContext(
     ...measurementValue('model calls', usage?.llmCalls),
     ...measurementValue('model latency', usage?.llmLatencyMs, (value) => `${Math.round(value)}ms`),
     ...measurementStatus('token measurement', usage?.tokenStatus),
-    ...measurementStatus('cost measurement', usage?.costStatus),
+    ...(usage?.costStatus === 'estimated' && cost !== undefined
+      ? [`cost: ${ESTIMATE_NOTE}`]
+      : measurementStatus('cost measurement', usage?.costStatus)),
     `history: ${sanitizeTerminalText(run.completeness)}`,
     ...(run.error === undefined ? [] : [`! ${sanitizeTerminalText(run.error)}`]),
   ]
@@ -308,7 +311,7 @@ function costLabel(usage: RunView['usage']): string | undefined {
     usage.estimatedCostUsd !== undefined &&
     usage.estimatedCostUsd >= 0
   )
-    return `~$${usage.estimatedCostUsd.toFixed(4)}`
+    return `~$${usage.estimatedCostUsd.toFixed(4)} est.`
   return undefined
 }
 

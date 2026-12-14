@@ -1,0 +1,24 @@
+ runs › run run-000005                 Enter opens details and focuses controls
+────────────────────────────────────────────────────────────────────────────────
+ time: 2026-08-01T00:00:00.000Z
+ elapsed: 0.0s
+ run: run-000005
+ AgentProfile: Braid starter
+ profile digest:
+ 44ed91c937fd4079fe01c49f6bc76413656886e5aa8b2351590d3a888cfa0a14
+ runner: pi
+ connection: deterministic fixture
+ model: fixture/deterministic
+ thinking: none
+ usage: 1200 in · 340 out · ~$0.1000 est. · 0ms
+ token measurement: complete
+ cost: estimate, not a bill; a subscription seat is not billed per token
+ history: unavailable
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ ↑↓ previous/next · PgUp/PgDn page · ←/esc back · tab filter · r refresh

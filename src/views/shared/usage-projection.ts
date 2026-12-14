@@ -1,4 +1,5 @@
 import type { BraidState } from '../../domain/state.js'
+import { totalCostWording } from './cost-presentation.js'
 import {
   freezeView,
   type SessionUsageView,
@@ -26,11 +27,13 @@ export function sessionUsageFor(state: BraidState): SessionUsageView {
   )
   const supervisorIds = new Set(supervisors.map((supervisor) => String(supervisor.id)))
   const workers = state.workers.filter((worker) => supervisorIds.has(String(worker.supervisorId)))
+  const cost = totalCostWording(runs.map((run) => usageForRun(run)))
   const usage = freezeView({
     turns: totalsForRuns(runs),
     analyses: totalsForAnalyses(analyses),
     delegated: totalsForWorkers(workers),
     attribution: supervisors.length === 0 && analyses.length === 0 ? 'complete' : 'separate-totals',
+    ...(cost === undefined ? {} : { cost }),
   } satisfies SessionUsageView)
   sessionUsageCache.set(state, usage)
   return usage
