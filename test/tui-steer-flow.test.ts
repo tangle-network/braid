@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import { createBraidApplication } from '../src/app/composition.js'
+import type { BraidRuntimeEvent } from '../src/domain/runtime-events.js'
 import type { ExecutionPort } from '../src/ports/execution.js'
 import { DEFAULT_RUN_CAPABILITIES } from '../src/ports/execution.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
@@ -32,8 +33,8 @@ test('Alt+S steers the running turn: the provider gets the text once and the sam
       ...DEFAULT_RUN_CAPABILITIES,
       controls: { ...DEFAULT_RUN_CAPABILITIES.controls, queue: true, steer: true },
     }),
-    async *streamTurn(input) {
-      yield { type: 'text', text: 'Reading the parser. ', timestamp: '2026-12-14T00:00:00.000Z' }
+    async *streamTurn(input): AsyncIterable<BraidRuntimeEvent> {
+      yield { type: 'text_delta', text: 'Reading the parser. ' }
       const text = await guidance
       yield {
         type: 'final',
