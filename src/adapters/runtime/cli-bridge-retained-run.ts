@@ -120,6 +120,8 @@ export async function createCliBridgeRetainedPlan(
     discover: (braidRunId, signal) => discoverCliBridgeControlRef(plan, braidRunId, signal),
     observe: () => prepared.observation.snapshot(),
     ...(runnerCommands === undefined ? {} : { runnerCommands }),
+    ...(prepared.closeSession === undefined ? {} : { closeSession: prepared.closeSession }),
+    turnOptions: cliBridgeTurnOptions,
     projectStatus: ({ status, detached }) => retainedStatus(status, detached),
     isTerminalStatus: isTerminalRetainedStatus,
     projectResult: (result): RetainedResultProjection => ({
@@ -156,11 +158,13 @@ export async function startCliBridgeRetainedRun(
       backend: plan.prepared.runner,
       workspace: cliBridgeWorkspace(plan),
       idempotencyKey: plan.environmentIdempotencyKey,
+      ...nativeSessionOptions(plan),
     },
     turn: {
       ...providerTurnContent(input.text, input.attachments),
       turnId: exactTurnId(input),
       interactions: input.interactions ?? {},
+      ...turnProviderOptions(input.interactions),
       signal: input.signal,
       ...(input.contextTransfer === undefined ? {} : { contextTransfer: input.contextTransfer }),
     },
@@ -203,11 +207,13 @@ async function recoverCliBridgeRetainedRun(
           backend: plan.prepared.runner,
           workspace: cliBridgeWorkspace(plan),
           idempotencyKey: admission.idempotencyKey,
+          ...nativeSessionOptions(plan),
         },
         turn: {
           ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
           turnId: admission.turnId,
           interactions: input.receipt.requested.interactions ?? {},
+          ...turnProviderOptions(input.receipt.requested.interactions),
           ...(input.signal === undefined ? {} : { signal: input.signal }),
           ...(plan.prepared.contextTransfer === undefined
             ? {}
@@ -269,6 +275,34 @@ function runnerCommandReader(
     parseRunnerCommands(
       await read.call(provider, { sessionId, ...(signal === undefined ? {} : { signal }) }),
     )
+}
+
+/**
+ * A turn that asks for the plan interaction runs in the runner's own plan mode. Braid asks for
+ * that interaction only on a plan turn of a route whose document advertises it, and the Bridge
+ * returns the runner to its earlier mode on the next ordinary turn.
+ */
+function turnProviderOptions(interactions: ExecuteTurnInput['interactions']): {
+  readonly providerOptions?: { readonly permissionMode: 'plan' }
+} {
+  return interactions?.plan === true ? { providerOptions: { permissionMode: 'plan' } } : {}
+}
+
+function cliBridgeTurnOptions(
+  input: Pick<ExecuteTurnInput, 'interactions'>,
+): { readonly permissionMode: 'plan' } | undefined {
+  return turnProviderOptions(input.interactions).providerOptions
+}
+
+/**
+ * The Bridge reads the runner's own session id from the create's provider options and makes it
+ * part of the session's identity, so every create of the session sends the same value.
+ */
+function nativeSessionOptions(plan: CliBridgeRetainedPlan): {
+  readonly providerOptions?: { readonly nativeSessionId: string }
+} {
+  const nativeSessionId = plan.prepared.nativeSessionId
+  return nativeSessionId === undefined ? {} : { providerOptions: { nativeSessionId } }
 }
 
 /** One provider session keeps one Bridge environment across every retained turn. */

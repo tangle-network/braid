@@ -47,7 +47,12 @@ export async function continueRetainedNative(
     throw new Error('Native continuation recovered another provider run')
   }
 
-  const turn = { ...providerTurnContent(input.text, input.attachments), model: plan.model }
+  const providerOptions = plan.turnOptions?.(input)
+  const turn = {
+    ...providerTurnContent(input.text, input.attachments),
+    model: plan.model,
+    ...(providerOptions === undefined ? {} : { providerOptions }),
+  }
   const turnDigest = nativeContextContinuationTurnDigest(turn)
   const material = {
     operationId: input.operationId,

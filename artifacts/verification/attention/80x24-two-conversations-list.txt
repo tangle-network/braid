@@ -1,0 +1,24 @@
+
+
+
+
+
+
+
+
+    conversations
+   ─────────────────────────────────────────────────────────────────────────
+   >
+   → B conversation                  working · active 2026-08-01 branch ws
+     New conversation                waiting for you · permission · active
+   ─────────────────────────────────────────────────────────────────────────
+    type to filter · enter to choose · ←/esc close · ^R rename · ^A archive
+    · ^D delete
+
+
+
+
+
+
+
+

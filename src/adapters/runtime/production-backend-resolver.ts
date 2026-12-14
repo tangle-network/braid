@@ -1,3 +1,5 @@
+import { ConnectionError } from '../../app/connection-errors.js'
+import type { ConnectionRecord } from '../../domain/entities.js'
 import type { ExecuteTurnInput } from '../../ports/execution.js'
 import { connectionEndpoint } from '../connections/production-connection-endpoints.js'
 import type { PreparedExecution } from './prepared-execution.js'
@@ -49,6 +51,7 @@ export async function resolveProductionBackend(
   if (record.kind === 'cli-bridge') {
     throw new Error('CLI Bridge execution is owned by CliBridgeRetainedExecutionPort')
   }
+  refuseRunnerSessionResume(input, record)
 
   switch (record.kind) {
     case 'agent-provider':
@@ -103,6 +106,7 @@ export async function resolveProductionTangleRetainedConnection(
   if (record.kind !== 'tangle-sandbox') {
     throw new Error('The retained Tangle port received another connection kind')
   }
+  refuseRunnerSessionResume(input, record)
   return resolveTangleSandboxRetainedConnection(options, input, selection, record.id)
 }
 
@@ -118,5 +122,23 @@ export async function resolveProductionRegisteredRetainedConnection(
   const record = options.connections.select(selection.connection).record
   if (record.kind !== 'agent-provider')
     throw new Error('The registered provider port received another connection kind')
+  refuseRunnerSessionResume(input, record)
   return resolveRegisteredProviderRetainedConnection(options, input, selection, record.id)
+}
+
+/**
+ * Only a CLI Bridge route continues a session the runner started outside Braid. Every other
+ * connection refuses the turn: running it would start a new session where the user asked for
+ * an existing one.
+ */
+function refuseRunnerSessionResume(
+  input: Pick<ExecuteTurnInput, 'nativeSessionId'>,
+  record: Pick<ConnectionRecord, 'id' | 'name'>,
+): void {
+  if (input.nativeSessionId === undefined) return
+  throw new ConnectionError(
+    'CONNECTION_UNSUPPORTED',
+    `${record.name} cannot resume a runner session; open it on a CLI Bridge connection`,
+    { connectionId: record.id },
+  )
 }

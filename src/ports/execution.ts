@@ -55,6 +55,11 @@ export interface ExecuteTurnInput {
    * route it began on.
    */
   readonly sessionEnvironment?: AgentEnvironmentCapabilities
+  /**
+   * The runner's own session the provider session of this turn resumes. It is part of how that
+   * provider session is created, so every turn of the session carries the same value.
+   */
+  readonly nativeSessionId?: string
   readonly after?: string
   readonly afterSequence?: number
   readonly contextBoundary?: string
@@ -213,6 +218,20 @@ export interface ExecutionPort {
       readonly signal?: AbortSignal
     } & RetainedExecutionRecoveryContext,
   ): Promise<readonly RunnerCommand[]>
+  /**
+   * Release what the provider keeps between turns for a session that will get no more turns,
+   * such as the runner process and executor slot a CLI Bridge holds for a native session.
+   * `runId` names the session's last run, which has ended. A provider that keeps nothing between
+   * turns has no close.
+   */
+  closeSession?(
+    input: {
+      readonly runId: string
+      readonly providerSessionId: string
+      readonly controlRef: AgentExactRunControlRef
+      readonly signal?: AbortSignal
+    } & RetainedExecutionRecoveryContext,
+  ): Promise<void>
   respondInteraction?(input: {
     readonly command: InteractionResponseCommand
     readonly signal?: AbortSignal

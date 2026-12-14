@@ -93,7 +93,13 @@ export function renderConfigurationStage(
           title: applied ? 'selection applied' : configurationTitle(state, busy, commitError),
           ...(commitError === undefined ? {} : { error: commitError }),
           items: applied
-            ? [{ value: CANCEL_CONFIGURATION, label: 'Close', description: '←/esc close' }]
+            ? [
+                {
+                  value: CANCEL_CONFIGURATION,
+                  label: 'Close',
+                  description: 'or type your first task · ←/esc close',
+                },
+              ]
             : configurationItems(state, busy, commitError),
           onSelect: (item) => onSelect(item.value),
           onCancel,

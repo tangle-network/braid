@@ -56,6 +56,10 @@ const scopeFiles = {
     'analysis-model-call-roundtrip.test.js',
     'cli-bridge-attachments.test.js',
     'cli-bridge-context-transfer.test.js',
+    'cli-bridge-native-resume.test.js',
+    'cli-bridge-plan-mode.test.js',
+    'native-resume-unsupported-route.test.js',
+    'cli-bridge-session-close.test.js',
     'cli-bridge-profile-contract.test.js',
     'cli-bridge-retained-restart.test.js',
     'cli-bridge-session-route.test.js',
@@ -67,6 +71,7 @@ const scopeFiles = {
   coordination: ['cli-bridge-retained-restart.test.js', 'effect-admission.test.js'],
   'virtual-terminal': [
     'tui-composer-attachments.test.js',
+    'tui-native-resume.test.js',
     'tui-runner-commands.test.js',
     'tui-steer-flow.test.js',
     'tui.test.js',

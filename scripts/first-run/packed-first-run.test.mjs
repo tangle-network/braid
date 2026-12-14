@@ -1,10 +1,7 @@
-// First run as a stranger gets it: the packed Braid tarball installed with npm into a fresh
-// directory, a fresh HOME, an empty project, no `cli-bridge` on PATH, and `braid` with no
-// arguments in a real terminal. The real CLI Bridge package is installed beside Braid, as its
-// dependency will be; nothing on this path is a stand-in.
-//
-// Until `@tangle-network/cli-bridge` is on the registry, the Bridge comes from
-// BRAID_FIRST_RUN_BRIDGE (a tarball path or URL), else the pinned source below.
+// First run as a stranger gets it: the packed Braid tarball installed with one npm command into a
+// fresh directory, a fresh HOME, an empty project, no `cli-bridge` on PATH, and `braid` with no
+// arguments in a real terminal. The CLI Bridge arrives as Braid's own dependency; nothing on this
+// path is a stand-in.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
@@ -22,8 +19,6 @@ import { npmInvocation, pnpmInvocation } from '../release/platform.mjs'
 
 const run = promisify(execFile)
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const PINNED_BRIDGE =
-  'https://codeload.github.com/drewstone/cli-bridge/tar.gz/be4777157500769abaa77dee324ae1076d247030'
 const COLUMNS = 100
 const ROWS = 32
 
@@ -37,7 +32,7 @@ async function freePort() {
   return port
 }
 
-/** Pack this checkout and install it, with the Bridge, the way npm would for a user. */
+/** Pack this checkout and install it the way a user would; its dependencies bring the Bridge. */
 async function installPacked(root) {
   const packDirectory = join(root, 'pack')
   const installDirectory = join(root, 'install')
@@ -57,7 +52,6 @@ async function installPacked(root) {
     '--no-fund',
     '--package-lock=false',
     join(packDirectory, tarball),
-    process.env.BRAID_FIRST_RUN_BRIDGE?.trim() || PINNED_BRIDGE,
   ])
   await run(npm.file, npm.args, {
     cwd: installDirectory,
@@ -77,6 +71,26 @@ async function processesUnder(root) {
     if (command.includes(root)) pids.push(Number(entry))
   }
   return pids
+}
+
+/** A stranger's shell: a fresh HOME, Node and system tools, and any extra bin directories first. */
+function strangerEnvironment(home, port, binDirectories = []) {
+  return {
+    HOME: home,
+    // No npm bin directory unless given, so no cli-bridge on PATH.
+    PATH: [...binDirectories, dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
+    TERM: 'xterm-256color',
+    LANG: 'C.UTF-8',
+    NO_COLOR: '1',
+    NODE_NO_WARNINGS: '1',
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_DATA_HOME: join(home, '.local', 'share'),
+    XDG_STATE_HOME: join(home, '.local', 'state'),
+    XDG_CACHE_HOME: join(home, '.cache'),
+    // A free loopback port instead of 3344, so a Bridge another check runs is never reused.
+    BRAID_CLI_BRIDGE_ENDPOINT: `http://127.0.0.1:${port}`,
+    ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
+  }
 }
 
 function startTerminal(binary, workspace, environment, args = []) {
@@ -131,22 +145,7 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     await mkdir(home)
     await mkdir(workspace)
     const port = await freePort()
-    const environment = {
-      HOME: home,
-      // Node, and the system tools a shell has; no npm bin directory, so no cli-bridge on PATH.
-      PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
-      TERM: 'xterm-256color',
-      LANG: 'C.UTF-8',
-      NO_COLOR: '1',
-      NODE_NO_WARNINGS: '1',
-      XDG_CONFIG_HOME: join(home, '.config'),
-      XDG_DATA_HOME: join(home, '.local', 'share'),
-      XDG_STATE_HOME: join(home, '.local', 'state'),
-      XDG_CACHE_HOME: join(home, '.cache'),
-      // A free loopback port instead of 3344, so a Bridge another check runs is never reused.
-      BRAID_CLI_BRIDGE_ENDPOINT: `http://127.0.0.1:${port}`,
-      ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
-    }
+    const environment = strangerEnvironment(home, port)
     const started = performance.now()
     terminal = startTerminal(binary, workspace, environment)
     const setupScreens = [
@@ -203,6 +202,56 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       () => terminal.screen().includes('Tangle Sandbox'),
       'the connection choices for the bundled profile',
     )
+    terminal.close()
+
+    // A stranger whose one coding CLI is OpenCode with no account: the Bridge marks a keyless model
+    // as OpenCode's default, and setup opens on review with that route chosen, so Enter is the one
+    // confirm. OpenCode's own provider is named `opencode`, the same as its runner.
+    const runnerPrefix = join(root, 'runner')
+    const opencode = npmInvocation([
+      'install',
+      '--global',
+      '--no-audit',
+      '--no-fund',
+      '--prefix',
+      runnerPrefix,
+      'opencode-ai@1.19.6',
+    ])
+    await run(opencode.file, opencode.args, {
+      env: nativeInstallEnvironment(),
+      maxBuffer: 64 * 1024 * 1024,
+    })
+    const keylessHome = join(root, 'home-keyless')
+    const keylessWorkspace = join(root, 'project-keyless')
+    await mkdir(keylessHome)
+    await mkdir(keylessWorkspace)
+    const keylessPort = await freePort()
+    const keylessStarted = performance.now()
+    terminal = startTerminal(
+      binary,
+      keylessWorkspace,
+      strangerEnvironment(keylessHome, keylessPort, [join(runnerPrefix, 'bin')]),
+    )
+    const keylessSetup = /review and start|choose an AgentProfile|Connect a coding agent/u
+    await terminal.waitFor(
+      () => keylessSetup.test(terminal.screen()),
+      'setup with keyless OpenCode',
+      180_000,
+    )
+    const review = terminal.screen()
+    const keylessSeconds = (performance.now() - keylessStarted) / 1_000
+    assert.match(review, /review and start/u, `setup did not preselect a ready route\n${review}`)
+    const catalog = await (await fetch(`http://127.0.0.1:${keylessPort}/v1/models`)).json()
+    const keylessDefault = catalog.data.find(
+      (row) => row.backend === 'opencode' && row.default === true,
+    )
+    assert.ok(keylessDefault, `the Bridge marked no OpenCode default\n${JSON.stringify(catalog)}`)
+    const chosen = keylessDefault.id.slice('opencode/'.length)
+    assert.ok(
+      review.replace(/\s+/gu, ' ').includes(chosen),
+      `setup did not choose the Bridge's keyless default ${chosen}\n${review}`,
+    )
+    process.stdout.write(`FIRST_RUN_KEYLESS ${JSON.stringify({ keylessSeconds, chosen })}\n`)
   } finally {
     terminal?.close()
     // Braid never stops the Bridge it starts; this check does.

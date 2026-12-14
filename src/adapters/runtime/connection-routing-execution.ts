@@ -18,6 +18,7 @@ type ReconnectInput = Parameters<NonNullable<ExecutionPort['reconnect']>>[0]
 type SteerInput = Parameters<NonNullable<ExecutionPort['steerRun']>>[0]
 type ResponseInput = Parameters<NonNullable<ExecutionPort['respondInteraction']>>[0]
 type BoundaryInput = Parameters<NonNullable<ExecutionPort['nativeBoundary']>>[0]
+type CloseSessionInput = Parameters<NonNullable<ExecutionPort['closeSession']>>[0]
 type Route = {
   readonly record: ConnectionRecord
   readonly digest: string
@@ -176,6 +177,10 @@ export class ConnectionRoutingExecutionPort implements ExecutionPort {
 
   async runnerCommands(input: StatusInput) {
     return (await this.#forRecovery(input).port.runnerCommands?.(input)) ?? []
+  }
+
+  async closeSession(input: CloseSessionInput) {
+    await this.#forRecovery(input).port.closeSession?.(input)
   }
 
   async respondInteraction(input: ResponseInput) {

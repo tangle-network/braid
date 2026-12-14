@@ -1,0 +1,24 @@
+ › run B
+
+ working…
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+› queue #1
+
+
+─────────────────── type / for commands · Alt+Enter · paste ────────────────────
+Braid starter · Pi · local                                     1 waiting for you
+permission waiting · alt+p
+work New conversation · waiting for you                    1 waiting interaction
+focus B conversation · running · Pi · deterministic        actions switch/cancel
