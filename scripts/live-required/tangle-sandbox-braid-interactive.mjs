@@ -681,7 +681,27 @@ export async function waitForInteractiveIdentityFrame({ captureFrame, timeoutMs 
   }
 }
 
-export function assertInteractiveRecord(record) {
+/**
+ * What Braid journaled from the Sandbox's observer stream for this run (C1): the transcript and
+ * tool parts and the waiting state, read from the TUI record's semantic events. A Sandbox that
+ * serves no observer stream leaves every count at zero.
+ */
+export function observerEvidence(events, runId) {
+  const own = events.filter((event) => eventRunId(event) === runId)
+  const parts = own
+    .filter((event) => eventKind(event) === 'run.part.updated')
+    .map((event) => event.payload?.part ?? {})
+  const statuses = own
+    .filter((event) => eventKind(event) === 'run.status.changed')
+    .map((event) => event.payload?.value?.status ?? event.payload?.status)
+  return {
+    textParts: parts.filter((part) => part.kind === 'text').length,
+    toolParts: parts.filter((part) => part.kind === 'tool').length,
+    waiting: statuses.includes('waiting'),
+  }
+}
+
+export function assertInteractiveRecord(record, environment = {}) {
   const runs = Array.isArray(record?.state?.runs) ? record.state.runs : []
   assert.equal(runs.length, 1, 'interactive proof must retain exactly one local run')
   const run = runs[0]
@@ -701,7 +721,13 @@ export function assertInteractiveRecord(record) {
     'run.detached',
   ])
   assert.equal(run.status, 'detached', 'TUI must leave the retained run detached before stop')
-  return { run, controlRef, eventKinds: kinds }
+  const observer = observerEvidence(events, run.id)
+  if (environment.BRAID_TANGLE_SANDBOX_REQUIRE_OBSERVER === '1')
+    assert.ok(
+      observer.textParts > 0 && observer.waiting,
+      `Braid journaled no observer transcript and waiting state: ${JSON.stringify(observer)}`,
+    )
+  return { run, controlRef, eventKinds: kinds, journal: { eventKinds: kinds, observer } }
 }
 
 export function assertStoppedTerminal(terminal) {
@@ -1391,7 +1417,7 @@ async function runProof({
     assert.equal(exit.exitCode, 0, 'packed Braid TUI exited with a non-zero status')
 
     const record = JSON.parse(await readFile(recordPath, 'utf8'))
-    identity = assertInteractiveRecord(record)
+    identity = assertInteractiveRecord(record, environment)
     assert.equal(
       identity.run.id,
       initialIdentity.run.id,
@@ -1635,7 +1661,7 @@ async function runProof({
     run: {
       localRunId: proofData.stop.run.id,
       controlRef: identity.controlRef,
-      eventKinds: identity.eventKinds,
+      ...identity.journal,
       stoppedStatus: proofData.stop.run.status,
     },
     sandbox: {
