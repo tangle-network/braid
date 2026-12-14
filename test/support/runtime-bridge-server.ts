@@ -66,6 +66,12 @@ export interface RuntimeBridgeServerOptions {
    */
   readonly nativeRetainedBackends?: readonly string[]
   /**
+   * As cli-bridge does: a session a context transfer creates belongs to the API of one process
+   * per turn, so the live session API refuses its id (409). Off, a transferred session may run
+   * on either API.
+   */
+  readonly importedSessionsAreOneShot?: boolean
+  /**
    * What `GET /v1/sessions/:id/commands` lists for a native session, as cli-bridge reports the
    * runner's own slash commands. Absent, the route answers 501 as for a backend that cannot list.
    */
@@ -153,6 +159,8 @@ export interface RuntimeBridgeServer {
   readonly steers: RuntimeBridgeSteerRequest[]
   /** Session ids refused a native session because their earlier turns ran one process per turn. */
   readonly identityConflicts: string[]
+  /** The operation id of each context transfer the Bridge admitted, in arrival order. */
+  readonly contextTransfers: string[]
   /** Each read of the runner's own session list, as the query asked it. */
   readonly sessionLists: Array<{
     readonly model: string | null
@@ -565,6 +573,7 @@ export async function startRuntimeBridgeServer(
   const replays: RuntimeBridgeReplayRequest[] = []
   const steers: RuntimeBridgeSteerRequest[] = []
   const identityConflicts: string[] = []
+  const admittedContextTransfers: string[] = []
   // cli-bridge binds a session id to the API that first used it (`sessions/store.ts`).
   const oneShotSessionIds = new Set<string>()
   const steerOperations = new Map<string, { readonly digest: string; readonly status: number }>()
@@ -838,6 +847,9 @@ export async function startRuntimeBridgeServer(
         admittedAt,
       })
       contextTransfers.set(transfer.operationId, receipt)
+      admittedContextTransfers.push(transfer.operationId)
+      if (options.importedSessionsAreOneShot === true)
+        oneShotSessionIds.add(transfer.plan.destination.sessionId)
       writeJson(response, 200, receipt)
       return
     }
@@ -1358,6 +1370,7 @@ export async function startRuntimeBridgeServer(
     replays,
     steers,
     identityConflicts,
+    contextTransfers: admittedContextTransfers,
     sessionLists,
     complete: (runId) => {
       if (runId !== undefined) {
