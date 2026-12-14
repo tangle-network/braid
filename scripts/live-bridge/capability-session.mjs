@@ -648,6 +648,21 @@ export async function withCellSession(context, place, execute, { beforeSession }
       }
     }
   }
+  // A terminal run that has ended must not leave its Sandbox running: the place waited its bound for
+  // the Sandbox to read deleted and then deleted it itself. That is a verdict of its own on a cell that
+  // otherwise passed, and part of the record on a cell that failed for another reason.
+  const leftRunning = (cleanup.sandboxes ?? []).filter((entry) => entry.leftAfterStop === true)
+  if (leftRunning.length > 0) {
+    if (failure === undefined)
+      failure = new CellFailure(
+        'assertion-failed',
+        'TERMINAL_SANDBOX_LEFT_RUNNING',
+        "the runner's terminal run ended, but its Sandbox was still running when the wait ended; the matrix deleted it by id",
+        { layer: 'place', observed: { sandboxes: leftRunning, probe: evidenceValue(outcome) } },
+      )
+    else if (failure instanceof CellFailure)
+      failure.observed = { ...failure.observed, sandboxLeftRunning: leftRunning }
+  }
   if (failure !== undefined) {
     failure.cleanup = cleanup
     if (session !== undefined && !(failure instanceof CellFailure))
@@ -682,7 +697,16 @@ export async function stopTerminalRuns({ rpc, result, prior }) {
     result.runIds.push(run.id)
     // A detached terminal run can read `unknown` while its runner still lives, so only a settled status
     // is left alone.
-    if (SETTLED_STATUSES.includes(run.status)) continue
+    if (SETTLED_STATUSES.includes(run.status)) {
+      // Recorded too: whether a stop was sent decides who owns a Sandbox that outlives the run.
+      stopped.push({
+        runId: run.id,
+        statusBefore: run.status,
+        cancel: 'not sent: the run had already ended',
+        statusAfter: run.status,
+      })
+      continue
+    }
     const answer = await rpc.call('cancel_run', {
       runId: run.id,
       reason: 'capability matrix terminal cell complete',
