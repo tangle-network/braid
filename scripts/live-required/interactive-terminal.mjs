@@ -23,7 +23,16 @@ import {
 
 const SUBMIT_PAUSE_MS = 250
 // Each harness's own composer prefix for a shell command without a model turn; Pi's is `!!`.
-const SHELL_PREFIX = Object.freeze({ pi: '!!', 'claude-code': '!' })
+const SHELL_PREFIX = Object.freeze({ pi: '!!', 'claude-code': '!', codex: '!', opencode: '!' })
+// A runner's first-open folder trust dialog and the keys that accept it. Claude Code lists trust
+// second; Codex selects "Trust and continue" first. Sandbox pre-trusts neither workspace yet.
+const WORKSPACE_TRUST = Object.freeze([
+  { prompt: /Yes,\s*I\s*trust\s*this\s*folder/u, keys: ['\u001b[B', '\r'] },
+  {
+    prompt: /Trust this folder\?|Trust and continue|Do you trust the (?:files|contents) of/iu,
+    keys: ['\r'],
+  },
+])
 
 /** Rewrites the Pi-form `!!` shell command of the frozen LIVE-08 sequence for the runner. */
 export function harnessCommand(command, runner) {
@@ -156,14 +165,18 @@ export function createPty(binary, config, statePath, exitTimeoutMs, runner) {
     get workspaceTrustAnswered() {
       return workspaceTrustAnswered
     },
-    // Sandbox does not yet pre-trust the interactive workspace for claude-code, so its trust
-    // dialog opens first; the proof answers it through the native terminal as a user would.
+    // The runner's trust dialog opens first in a fresh Sandbox workspace; the proof answers it
+    // through the native terminal as a user would.
     async answerWorkspaceTrust() {
-      if (workspaceTrustAnswered || !/Yes,\s*I\s*trust\s*this\s*folder/u.test(this.screen)) return
+      if (workspaceTrustAnswered) return
+      const screen = this.screen
+      const dialog = WORKSPACE_TRUST.find(({ prompt }) => prompt.test(screen))
+      if (dialog === undefined) return
       workspaceTrustAnswered = true
-      this.write('\u001b[B')
-      await sleep(SUBMIT_PAUSE_MS)
-      this.write('\r')
+      for (const [index, key] of dialog.keys.entries()) {
+        if (index > 0) await sleep(SUBMIT_PAUSE_MS)
+        this.write(key)
+      }
     },
     // Braid's composer footer is on screen whatever the profile is named.
     waitForComposer(timeoutMs) {

@@ -279,6 +279,24 @@ export async function waitForProviderReadback(
   )
 }
 
+/** Waits for the runner's answer, accepting its folder trust dialog on the way. */
+function waitForNativeAnswer(runtime, marker, rawCountBefore, timeoutMs) {
+  return waitForValue(
+    'native interactive output',
+    async () => {
+      await runtime.answerWorkspaceTrust()
+      if (/This action is unavailable with the selected connection/iu.test(runtime.screen))
+        throw new Error(
+          `native interactive command was unavailable: ${terminalDiagnostic(runtime)}`,
+        )
+      // Codex and OpenCode redraw only the cells that changed, so a streamed answer can reach
+      // the raw output in pieces; the rendered screen holds it whole.
+      return occurrences(runtime.output, marker) > rawCountBefore || runtime.screen.includes(marker)
+    },
+    timeoutMs,
+  )
+}
+
 function terminalDiagnostic(runtime) {
   if (runtime === undefined) return 'terminal unavailable'
   const rows = runtime.screen
@@ -1269,18 +1287,7 @@ async function runProof({
     const interactiveActionRevision = runtime.terminalOutputRevision
     proofWindow?.assertAdmission()
     await runtime.submit(interactiveCommand)
-    await waitForValue(
-      'native interactive output',
-      async () => {
-        await runtime.answerWorkspaceTrust()
-        if (/This action is unavailable with the selected connection/iu.test(runtime.screen))
-          throw new Error(
-            `native interactive command was unavailable: ${terminalDiagnostic(runtime)}`,
-          )
-        return occurrences(runtime.output, markers.output) > promptCount
-      },
-      timeoutMs,
-    )
+    await waitForNativeAnswer(runtime, markers.output, promptCount, timeoutMs)
     await runtime.waitForReady(timeoutMs, interactiveActionRevision, interactiveBeforeScreen)
     const { frame: initialFrame, identity: initialIdentity } =
       await waitForInteractiveIdentityFrame({
@@ -1738,38 +1745,84 @@ export async function runInteractiveProof({
   }
 }
 
+/** The runners one invocation proves: `--runner pi,codex`, else the profile harness, else Pi. */
+export function proofRunners(value, profile) {
+  const runners = (value ?? profile?.harness ?? 'pi')
+    .split(',')
+    .map((runner) => runner.trim())
+    .filter((runner) => runner.length > 0)
+  assert.ok(runners.length > 0, 'LIVE-08 --runner names no runner')
+  assert.equal(new Set(runners).size, runners.length, 'LIVE-08 --runner repeats a runner')
+  if (profile !== undefined)
+    assert.deepEqual(runners, [profile.harness], 'LIVE-08 --profile harness must match --runner')
+  return runners
+}
+
+/** One runner's file beside the named one when several runners share an invocation. */
+export function runnerPath(path, runner, runnerCount) {
+  if (path === undefined || runnerCount === 1) return path
+  const dot = path.lastIndexOf('.')
+  return dot > path.lastIndexOf('/')
+    ? `${path.slice(0, dot)}-${runner}${path.slice(dot)}`
+    : `${path}-${runner}`
+}
+
+function failureResult(error, environment) {
+  const status = error?.unavailable === true ? 'unavailable' : 'failed'
+  const messages = interactiveFailureMessages(error, environment)
+  return { status, error: messages[0], causes: messages.slice(1) }
+}
+
 export async function main(argv = process.argv, environment = process.env) {
   const outputPath = argument('output', argv)
   // --profile is an AgentProfile file; --provider-options is a tangle-sandbox connection's
   // providerOptions, such as the retained recipe in docs/05-profiles-and-connections.md.
   const jsonFile = async (name) =>
     argument(name, argv) && JSON.parse(await readFile(argument(name, argv), 'utf8'))
+  let runners
+  const results = {}
   try {
     if (outputPath) await rm(outputPath, { force: true })
     const profile = (await jsonFile('profile')) || undefined
-    const runner = argument('runner', argv) ?? profile?.harness ?? 'pi'
-    if (profile !== undefined)
-      assert.equal(profile.harness, runner, 'LIVE-08 --profile harness must match --runner')
-    const result = await runProof({
-      environment,
-      runner,
-      profile,
-      requireZeroActiveResourceDelta: false,
-      providerOptions: (await jsonFile('provider-options')) || undefined,
-      castPath: argument('cast', argv),
-      steer: argv.includes('--steer'),
-    })
-    if (outputPath) await writeFile(outputPath, `${safeJson(result, environment)}\n`)
-    process.stdout.write(`${safeJson(result, environment)}\n`)
-    return EXIT_CODES.passed
+    runners = proofRunners(argument('runner', argv), profile)
+    const providerOptions = (await jsonFile('provider-options')) || undefined
+    // Runners run one after another: each proof owns one retained Sandbox and its cleanup.
+    for (const runner of runners) {
+      try {
+        results[runner] = await runProof({
+          environment,
+          runner,
+          profile,
+          requireZeroActiveResourceDelta: false,
+          providerOptions,
+          castPath: runnerPath(argument('cast', argv), runner, runners.length),
+          steer: argv.includes('--steer'),
+        })
+      } catch (error) {
+        if (runners.length === 1) throw error
+        results[runner] = failureResult(error, environment)
+      }
+    }
   } catch (error) {
-    const status = error?.unavailable === true ? 'unavailable' : 'failed'
-    const messages = interactiveFailureMessages(error, environment)
-    process.stderr.write(
-      `${safeJson({ status, error: messages[0], causes: messages.slice(1) }, environment)}\n`,
-    )
-    return status === 'unavailable' ? EXIT_CODES.unavailable : EXIT_CODES.failed
+    const failure = failureResult(error, environment)
+    process.stderr.write(`${safeJson(failure, environment)}\n`)
+    return failure.status === 'unavailable' ? EXIT_CODES.unavailable : EXIT_CODES.failed
   }
+  const statuses = runners.map((runner) => results[runner].status)
+  const result =
+    runners.length === 1
+      ? results[runners[0]]
+      : {
+          status: statuses.every((status) => status === 'passed') ? 'passed' : 'failed',
+          proof: 'braid-packed-binary-native-interactive-runners',
+          runners: results,
+        }
+  if (outputPath) await writeFile(outputPath, `${safeJson(result, environment)}\n`)
+  process.stdout.write(`${safeJson(result, environment)}\n`)
+  if (result.status === 'passed') return EXIT_CODES.passed
+  return statuses.every((status) => status === 'unavailable')
+    ? EXIT_CODES.unavailable
+    : EXIT_CODES.failed
 }
 
 if (process.argv[1] === scriptPath) process.exitCode = await main()
