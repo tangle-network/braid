@@ -116,15 +116,17 @@ async function withFixture(context, session, kind, run) {
     ) {
       const host = await session.hostConfiguration()
       error.observed = { ...error.observed, bridgeSessions: host }
-      // Only a session the Bridge itself reports as not `user` moves the layer; no matching row is no evidence.
+      // Only a session the Bridge itself reports as not `user` moves the layer; no matching row is no
+      // evidence. The layer is the Bridge: it decides what a create that asks for nothing gets, per
+      // runner, and its capability document has no key that says which runners get the user's setup.
       if (
         host.declared === 'user' &&
         Array.isArray(host.sessions) &&
         host.sessions.length > 0 &&
         host.sessions.every((entry) => entry.hostConfiguration === 'isolated')
       ) {
-        error.layer = 'provider'
-        error.message = `${error.message}; the Bridge offers the user's configuration, but the session Braid created did not get it`
+        error.layer = 'bridge'
+        error.message = `${error.message}; the Bridge was started with the user's configuration, but it reports the session Braid created as isolated`
       }
     }
     throw error
