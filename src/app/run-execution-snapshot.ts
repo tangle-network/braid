@@ -7,6 +7,7 @@ import {
   branchHistoryBlocked,
   branchHistoryRefusal,
   continuationSessionFor,
+  nativeSessionInput,
   reportedPortableContext,
 } from './run-continuation.js'
 import { firstTurnHandoffContext } from './run-handoff-context.js'
@@ -55,18 +56,8 @@ export function snapshotRunExecution(
   const selectedMode = input.mode ?? (original === undefined ? mode : original.requested.mode)
   const nativeProof = input.nativeContextBoundaryProof ?? original?.nativeContextBoundaryProof
   const attachments = input.attachments ?? original?.requested.attachments
-  const snapshot = {
-    operationId: input.operationId,
-    text: turnTextWithSentFindings(state, target.branchId, input.text, original?.requested.text),
-    ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
-    ...target,
-    profile: snapshotAgentProfile(profile),
-    ...(selectedMode === undefined ? {} : { mode: selectedMode }),
-    ...(selectedConnection === undefined ? {} : { connectionId: selectedConnection }),
-    ...(expectedConnectionDigest === undefined ? {} : { expectedConnectionDigest }),
-    ...(workspaceSnapshot === undefined ? {} : { workspaceRequest: workspaceSnapshot }),
-    ...(workspaceRoot == null ? {} : { workspaceRoot }),
-    ...(input.sessionId === undefined
+  const session =
+    input.sessionId === undefined
       ? (() => {
           const sessionId =
             transferReceipt?.sessionId ??
@@ -82,7 +73,27 @@ export function snapshotRunExecution(
             ? {}
             : { sessionId, sessionSource: 'continuation' as const }
         })()
-      : { sessionId: input.sessionId, sessionSource: 'caller' as const }),
+      : { sessionId: input.sessionId, sessionSource: 'caller' as const }
+  // A replayed operation keeps what its receipt asked for; a new one asks the journal.
+  const nativeSession =
+    original === undefined
+      ? nativeSessionInput(state, target, 'sessionId' in session ? session.sessionId : undefined)
+      : original.requested.nativeSessionId === undefined
+        ? {}
+        : { nativeSessionId: original.requested.nativeSessionId }
+  const snapshot = {
+    operationId: input.operationId,
+    text: turnTextWithSentFindings(state, target.branchId, input.text, original?.requested.text),
+    ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
+    ...target,
+    profile: snapshotAgentProfile(profile),
+    ...(selectedMode === undefined ? {} : { mode: selectedMode }),
+    ...(selectedConnection === undefined ? {} : { connectionId: selectedConnection }),
+    ...(expectedConnectionDigest === undefined ? {} : { expectedConnectionDigest }),
+    ...(workspaceSnapshot === undefined ? {} : { workspaceRequest: workspaceSnapshot }),
+    ...(workspaceRoot == null ? {} : { workspaceRoot }),
+    ...session,
+    ...nativeSession,
     ...(input.contextPlan === undefined ? {} : { contextPlan: input.contextPlan }),
     ...(input.contextTransfer === undefined ? {} : { contextTransfer: input.contextTransfer }),
     ...(input.portableContextPlan === undefined

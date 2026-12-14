@@ -156,6 +156,7 @@ export async function startCliBridgeRetainedRun(
       backend: plan.prepared.runner,
       workspace: cliBridgeWorkspace(plan),
       idempotencyKey: plan.environmentIdempotencyKey,
+      ...nativeSessionOptions(plan),
     },
     turn: {
       ...providerTurnContent(input.text, input.attachments),
@@ -203,6 +204,7 @@ async function recoverCliBridgeRetainedRun(
           backend: plan.prepared.runner,
           workspace: cliBridgeWorkspace(plan),
           idempotencyKey: admission.idempotencyKey,
+          ...nativeSessionOptions(plan),
         },
         turn: {
           ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
@@ -272,6 +274,17 @@ function runnerCommandReader(
 }
 
 /** One provider session keeps one Bridge environment across every retained turn. */
+/**
+ * The Bridge reads the runner's own session id from the create's provider options and makes it
+ * part of the session's identity, so every create of the session sends the same value.
+ */
+function nativeSessionOptions(plan: CliBridgeRetainedPlan): {
+  readonly providerOptions?: { readonly nativeSessionId: string }
+} {
+  const nativeSessionId = plan.prepared.nativeSessionId
+  return nativeSessionId === undefined ? {} : { providerOptions: { nativeSessionId } }
+}
+
 function retainedEnvironmentIdempotencyKey(providerSessionId: string): string {
   return stableProviderId('environment-braid-', providerSessionId)
 }

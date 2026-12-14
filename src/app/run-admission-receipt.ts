@@ -59,6 +59,7 @@ export function admitRun(
     interactions,
     text: input.text,
     ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
+    ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
     ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
     capabilities,
     ...(resolved.provider === undefined ? {} : { provider: resolved.provider }),
@@ -124,6 +125,7 @@ export async function admitRunAsync(
     interactions,
     text: input.text,
     ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
+    ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
     ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
     capabilities,
     ...(resolved?.provider === undefined ? {} : { provider: resolved.provider }),
@@ -178,6 +180,7 @@ export function pendingAdmissionReceipt(
     interactions: {},
     text: input.text,
     ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
+    ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
     capabilities: UNKNOWN_RUN_CAPABILITIES,
     admissionStatus: 'pending',
   })

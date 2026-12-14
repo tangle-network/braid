@@ -45,6 +45,11 @@ export interface CreateConversationInput {
   readonly title?: string
   readonly profileId?: string
   readonly connectionId?: string
+  /**
+   * A session the runner itself already holds, by the id the runner prints for it. The
+   * conversation's first turn continues that session instead of starting an empty one.
+   */
+  readonly nativeSessionId?: string
 }
 
 export interface OpenConversationInput {

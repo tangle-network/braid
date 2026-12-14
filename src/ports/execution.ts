@@ -55,6 +55,11 @@ export interface ExecuteTurnInput {
    * route it began on.
    */
   readonly sessionEnvironment?: AgentEnvironmentCapabilities
+  /**
+   * The runner's own session the provider session of this turn resumes. It is part of how that
+   * provider session is created, so every turn of the session carries the same value.
+   */
+  readonly nativeSessionId?: string
   readonly after?: string
   readonly afterSequence?: number
   readonly contextBoundary?: string

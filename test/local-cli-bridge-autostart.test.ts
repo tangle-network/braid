@@ -6,11 +6,28 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 import xterm from '@xterm/headless'
 import * as pty from 'node-pty'
 
 // Real executable and terminal at 90x24. The only stand-in is `cli-bridge` on PATH: a small
 // HTTP server that answers /health and /v1/models where Braid asks it to listen.
+//
+// Braid prefers the Bridge package installed beside it, so the PATH cases hide that package with a
+// Node resolve hook, as on a machine where only a global `cli-bridge` exists.
+const HIDE_BRIDGE_PACKAGE = `
+import { registerHooks } from 'node:module'
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === '@tangle-network/cli-bridge') {
+      throw Object.assign(new Error('Cannot find package ' + specifier), {
+        code: 'ERR_MODULE_NOT_FOUND',
+      })
+    }
+    return next(specifier, context)
+  },
+})
+`
 
 const COLUMNS = 90
 const ROWS = 24
@@ -75,6 +92,8 @@ function alive(pid: number): boolean {
 }
 
 interface Scenario {
+  /** Node arguments that hide the installed Bridge package from Braid. */
+  readonly hideBridgePackage: readonly string[]
   readonly root: string
   readonly endpoint: string
   readonly record: string
@@ -88,6 +107,8 @@ async function scenario(withFakeBridge: boolean): Promise<Scenario> {
   await mkdir(bin)
   await mkdir(join(root, 'workspace'))
   const record = join(root, 'fake-bridge.json')
+  const hook = join(root, 'hide-bridge-package.mjs')
+  await writeFile(hook, HIDE_BRIDGE_PACKAGE)
   if (withFakeBridge) {
     const script = join(root, 'fake-bridge.mjs')
     await writeFile(script, FAKE_BRIDGE)
@@ -96,6 +117,7 @@ async function scenario(withFakeBridge: boolean): Promise<Scenario> {
     await chmod(launcher, 0o755)
   }
   return {
+    hideBridgePackage: ['--import', pathToFileURL(hook).href],
     root,
     endpoint: `http://127.0.0.1:${await freePort()}`,
     record,
@@ -105,7 +127,7 @@ async function scenario(withFakeBridge: boolean): Promise<Scenario> {
   }
 }
 
-function startBraid(setup: Scenario) {
+function startBraid(setup: Scenario, nodeArguments: readonly string[] = []) {
   const workspace = join(setup.root, 'workspace')
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -126,6 +148,7 @@ function startBraid(setup: Scenario) {
   const child = pty.spawn(
     process.execPath,
     [
+      ...nodeArguments,
       resolve('dist/bin/braid.js'),
       '--workspace',
       workspace,
@@ -165,11 +188,11 @@ function startBraid(setup: Scenario) {
   }
 }
 
-test('selecting Local CLI Bridge with nothing listening starts cli-bridge from PATH', {
+test('without the Bridge package, Local CLI Bridge starts cli-bridge from PATH', {
   timeout: 90_000,
 }, async () => {
   const setup = await scenario(true)
-  const braid = startBraid(setup)
+  const braid = startBraid(setup, setup.hideBridgePackage)
   let bridgePid: number | undefined
   try {
     await braid.waitFor(() => braid.screen().includes('choose an AgentProfile'), 'profile step')
@@ -213,11 +236,11 @@ test('selecting Local CLI Bridge with nothing listening starts cli-bridge from P
   await rm(setup.root, { recursive: true, force: true })
 })
 
-test('with no cli-bridge on PATH, setup says a bridge is needed and links the guide', {
+test('with no Bridge package or cli-bridge on PATH, setup says a bridge is needed', {
   timeout: 60_000,
 }, async () => {
   const setup = await scenario(false)
-  const braid = startBraid(setup)
+  const braid = startBraid(setup, setup.hideBridgePackage)
   try {
     await braid.waitFor(
       () => braid.screen().includes('A CLI Bridge must be installed or running.'),

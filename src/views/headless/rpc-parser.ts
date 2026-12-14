@@ -60,7 +60,12 @@ const PARAMETER_TYPES: Readonly<
     mode: 'string',
     clear: 'boolean',
   },
-  new_conversation: { title: 'string', profileRef: 'string', connectionId: 'string' },
+  new_conversation: {
+    title: 'string',
+    profileRef: 'string',
+    connectionId: 'string',
+    nativeSessionId: 'string',
+  },
   list_conversations: { query: 'string', workspace: 'string', status: 'string' },
   open_conversation: { conversationId: 'string', branchId: 'string' },
   rename_conversation: { conversationId: 'string', title: 'string' },
