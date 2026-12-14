@@ -2,7 +2,8 @@
   "flows": {
     "steer": "Alt+S switches the composer to steer; the guidance reaches the running turn once and the same run uses it",
     "runner-commands": "a command the runner advertises is offered, sent as typed, and an unadvertised name is refused",
-    "composer-attachments": "a pasted image path and an @file reference are sent as attachments; a provider that carries text only refuses with the reason"
+    "composer-attachments": "a pasted image path and an @file reference are sent as attachments; a provider that carries text only refuses with the reason",
+    "native-resume": "/new --session <id> opens a conversation whose first turn continues a session the runner already holds; text that is not a session id is refused"
   },
   "sourceCommit": "5de466f7ed8c2ee8c64c849f1de113aa37c726b3",
   "recordedAt": "2026-12-14T07:04:42Z",
@@ -57,6 +58,31 @@
       "sha256": "1ed65c88d66095733e424f190653413cff29c81abda6d603b81f510667d997f8"
     },
     {
+      "path": "native-resume/native-resume-01-conversation-opened-on-the-runner-session.txt",
+      "bytes": 701,
+      "sha256": "1b1be7bbcd24f9917e9f99582688fdf352feece131481bf3e0e4edbd99d4d228"
+    },
+    {
+      "path": "native-resume/native-resume-02-first-turn-continued-the-runner-session.txt",
+      "bytes": 640,
+      "sha256": "05860e59bf15d759ef05b95ba00677c2976a6507e0ee5836bb7c7db02b8cfacb"
+    },
+    {
+      "path": "native-resume/native-resume-03-text-that-is-no-session-id-refused.txt",
+      "bytes": 237,
+      "sha256": "ece0411bb6701add11ccf238191db8edd846602d46cb7666a3e5dda8b8e838ea"
+    },
+    {
+      "path": "native-resume/native-resume.cast",
+      "bytes": 20845,
+      "sha256": "669f50b042ccde34adcb39933ee985b0fa2a64c317f33f4d5a564b3da5b753bd"
+    },
+    {
+      "path": "native-resume/native-resume.gif",
+      "bytes": 57251,
+      "sha256": "a7a98cf063eeb7a60e9684292fbc9c60095ba864b42c757603c1ba67708390ee"
+    },
+    {
       "path": "runner-commands/runner-commands-01-completion-offers-the-runner-command.txt",
       "bytes": 771,
       "sha256": "0784733ff12a2e9dbd946b9382c5cdbbbe08b491813bbc21a4e1494b07e51db7"
@@ -100,6 +126,15 @@
       "path": "steer/steer.gif",
       "bytes": 24177,
       "sha256": "0a7661326051640390f00d00096e79dca370c55cda610c4c2d9cda49870600c4"
+    }
+  ],
+  "laterRecordings": [
+    {
+      "flow": "native-resume",
+      "sourceCommit": "224b28732dfbfc238e19645a9dd53145f60160ad",
+      "recordedAt": "2026-12-14T07:35:14Z",
+      "gate": "beelink1-c956b71f7a8ea8d938e353fdfd2674dc",
+      "command": "BRAID_NATIVE_RESUME_CAPTURE_ROOT=<dir>/native-resume node --test <test-dist>/test/tui-native-resume.test.js"
     }
   ]
 }

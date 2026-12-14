@@ -107,6 +107,7 @@ export function conversationBundle(input: {
   readonly sourceEdgeKind?: GraphEdgeKind
   readonly overrides?: RunOverrides
   readonly environmentId?: BranchRecord['environmentId']
+  readonly nativeSessionId?: string
 }): BuiltConversation {
   const conversation: ConversationRecord = {
     id: input.conversationId,
@@ -130,6 +131,7 @@ export function conversationBundle(input: {
     ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
     overrides: input.overrides ?? {},
     ...(input.environmentId === undefined ? {} : { environmentId: input.environmentId }),
+    ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
     draftId: input.draftId,
     queueId: input.queueId,
     status: 'active',

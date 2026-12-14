@@ -22,6 +22,24 @@ import { messagesVisibleOnBranch } from '../../app/conversation-visibility.js'
 import { branchLabel, nextBranchLabel } from './ui-projection.js'
 
 type RunCommandIntent = Extract<BraidIntent, { readonly type: 'run-command' }>
+
+/** `/new [--session <runner session id>] [title]`. */
+function newConversationArguments(args: readonly string[]): {
+  readonly title?: string
+  readonly nativeSessionId?: string
+} {
+  if (args[0] !== '--session') return args.length === 0 ? {} : { title: args.join(' ') }
+  const nativeSessionId = args[1]
+  if (nativeSessionId === undefined)
+    throw new AppError('INVALID_NATIVE_SESSION', '/new --session requires the runner session id')
+  return { nativeSessionId, ...(args.length > 2 ? { title: args.slice(2).join(' ') } : {}) }
+}
+
+function openedNotice(title: string, nativeSessionId: string | undefined): string {
+  return nativeSessionId === undefined
+    ? `Opened ${title}`
+    : `Opened ${title}; its first turn continues runner session ${nativeSessionId}`
+}
 type HeadlessCommandIntent = Extract<BraidIntent, { readonly type: 'headless-command' }>
 
 export interface ConversationDispatchContext {
@@ -44,11 +62,18 @@ export async function dispatchConversationRunCommand(
   const operationId = requiredOperationId(intent.operationId, intent.command)
   switch (intent.command) {
     case 'new': {
+      const { title, nativeSessionId } = newConversationArguments(intent.args)
       const conversation = await context.app.conversations.lifecycle.create({
         operationId,
-        ...(intent.args.length === 0 ? {} : { title: intent.args.join(' ') }),
+        ...(title === undefined ? {} : { title }),
+        ...(nativeSessionId === undefined ? {} : { nativeSessionId }),
       })
-      return accepted(context, operationId, conversation, `Opened ${conversation.title}`)
+      return accepted(
+        context,
+        operationId,
+        conversation,
+        openedNotice(conversation.title, nativeSessionId),
+      )
     }
     case 'open': {
       const query = intent.args.join(' ').trim()
@@ -188,13 +213,20 @@ export async function dispatchConversationHeadlessCommand(
     }
     case 'new_conversation': {
       const operationId = requiredOperationId(intent.operationId, intent.command)
+      const nativeSession = optionalString(params, 'nativeSessionId')
       const conversation = await context.app.conversations.lifecycle.create({
         operationId,
         ...optionalString(params, 'title'),
         ...renamedOptionalString(params, 'profileRef', 'profileId'),
         ...optionalString(params, 'connectionId'),
+        ...nativeSession,
       })
-      return accepted(context, operationId, conversation, `Opened ${conversation.title}`)
+      return accepted(
+        context,
+        operationId,
+        conversation,
+        openedNotice(conversation.title, nativeSession.nativeSessionId),
+      )
     }
     case 'list_conversations': {
       const status = optionalStatus(params.status)

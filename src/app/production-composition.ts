@@ -462,6 +462,9 @@ function retainedRecoveryInput(
       ? {}
       : { expectedConnectionDigest: requested.expectedConnectionDigest }),
     ...(sessionId === undefined ? {} : { sessionId }),
+    ...(requested?.nativeSessionId === undefined
+      ? {}
+      : { nativeSessionId: requested.nativeSessionId }),
     // The run's own recorded document: recovery rebuilds the route the run was admitted on.
     ...(recovery.receipt?.capabilities.environment === undefined
       ? {}
