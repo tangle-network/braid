@@ -155,8 +155,12 @@ for (const { harness, model } of runners) {
         params: { text: 'Work until released.' },
       })
       assert.equal(sent.type, 'ack', JSON.stringify(sent))
-      await rpc.until('a streaming run', ({ state }) =>
-        state.runs.some((candidate) => candidate.status === 'streaming'),
+      // The first turn is at the Bridge and still open when the next input arrives.
+      await rpc.until(
+        'the first turn at the Bridge',
+        ({ state }) =>
+          bridge.requests.length === 1 &&
+          state.runs.some((candidate) => candidate.status === 'streaming'),
       )
 
       const queued = await rpc.request('queue', {

@@ -45,8 +45,11 @@ for (const { harness, model } of runners) {
       assert.equal(sent.type, 'ack', JSON.stringify(sent))
 
       // The turn runs in the runner's retained session, and Braid reports steering from the provider.
-      const running = await rpc.until('a streaming run', ({ state }) =>
-        state.runs.some((candidate) => candidate.status === 'streaming'),
+      const running = await rpc.until(
+        'a streaming run whose turn reached the Bridge',
+        ({ state }) =>
+          bridge.requests.length === 1 &&
+          state.runs.some((candidate) => candidate.status === 'streaming'),
       )
       assert.equal(bridge.sessions.length, 1, 'the turn did not open a retained Bridge session')
       assert.deepEqual(
