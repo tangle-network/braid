@@ -362,11 +362,22 @@ test('a native terminal session is left and attached again twice in one Braid pr
     const run = started.state.runs[0]
     assert.ok(run?.providerSessionId)
     const sessionId = run.providerSessionId
-    fixture.observe('status', { status: 'processing' })
 
     // Ctrl+], /attach, Ctrl+], /attach: each attach follows the run as the one before it did.
     for (const round of [1, 2]) {
-      const detached = await owner.request('detach', { runId: run.id })
+      let detached: Awaited<ReturnType<typeof owner.request>>
+      if (round === 1) {
+        // The first Ctrl+] lands at the instant the runner says something: that event is
+        // journaled while the detach is in flight, and the attach must resume after it.
+        await owner.request('arm-detach', { runId: run.id })
+        fixture.observe('status', { status: 'processing' })
+        detached = await owner.request('armed-detach', { runId: run.id })
+        assert.equal(
+          detached.state.runs[0]?.lastProviderSequence,
+          2,
+          'the event that arrived with the detach is journaled',
+        )
+      } else detached = await owner.request('detach', { runId: run.id })
       assert.equal(detached.state.runs[0]?.status, 'detached', `detach ${round} leaves the run`)
       await owner.request('reconnect', { runId: run.id })
       const answer = `Answer after attach ${round}.`

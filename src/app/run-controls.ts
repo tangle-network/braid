@@ -298,10 +298,14 @@ async function control(
         await applyAcceptedCancellation(context, request, run, cancelStatus ?? 'cancelled', ack)
       } else if (controlKind === 'detach') {
         context.ledger.getAbort(request.runId)?.abort(new Error('Detached by user'))
+        // An event journaled while the request was in flight moved the run past the request's
+        // cursor. The run is left at the last journaled cursor: an earlier one would make the
+        // next follow read from the wrong place, or not read at all.
+        const cursor = context.findRun(request.runId).lastCursor ?? request.cursor
         const detached = context.commitAndWait({
           kind: 'run.detached',
           runId: request.runId,
-          ...(request.cursor === undefined ? {} : { cursor: request.cursor }),
+          ...(cursor === undefined ? {} : { cursor }),
           ...(ack.detail === undefined ? {} : { detail: ack.detail }),
         })
         if (detached !== undefined) await detached
