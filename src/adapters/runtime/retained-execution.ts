@@ -1,5 +1,6 @@
 import type {
   AgentExactRunControlRef,
+  AgentRunSteerAcknowledgement,
   InteractionAcknowledgementStatus,
   InteractionResponseCommand,
 } from '@tangle-network/agent-interface'
@@ -370,6 +371,49 @@ export class RetainedExecutionPort implements ExecutionPort {
       outcome: result.status === 'replayed' ? 'already-applied' : 'accepted',
       detail: effect,
     }
+  }
+
+  /**
+   * Add guidance to the running execution and return only after the provider acknowledges it.
+   * The runtime handle carries `steer` only when the run's own session implements it, so a
+   * provider that stops advertising steering after admission is refused here, never guessed.
+   */
+  async steerRun(
+    input: Parameters<NonNullable<ExecutionPort['steerRun']>>[0],
+  ): Promise<ControlAcknowledgement> {
+    const resolved = await this.#handleFor(
+      input.runId,
+      input.providerSessionId,
+      input.controlRef,
+      input.signal,
+      input,
+    )
+    if (!resolved) {
+      return {
+        operationId: input.operationId,
+        outcome: 'unknown',
+        detail: 'Retained run was not found',
+      }
+    }
+    if (resolved.handle.steer === undefined) {
+      return { operationId: input.operationId, outcome: 'rejected', detail: 'STEER_UNSUPPORTED' }
+    }
+    const acknowledgement = await resolved.handle.steer(
+      { operationId: input.operationId, message: input.text, interrupt: false },
+      { ...(input.signal === undefined ? {} : { signal: input.signal }) },
+    )
+    if (
+      acknowledgement.operationId !== input.operationId ||
+      canonicalDigest(acknowledgement.run) !== canonicalDigest(resolved.handle.controlRef)
+    ) {
+      // An answer about another operation or run proves nothing about this steer.
+      return {
+        operationId: input.operationId,
+        outcome: 'unknown',
+        detail: 'STEER_ACKNOWLEDGEMENT_MISMATCH',
+      }
+    }
+    return steerAcknowledgement(input.operationId, acknowledgement.status)
   }
 
   async status(
@@ -774,5 +818,24 @@ function interactionAcknowledgement(
     case 'unknown_interaction':
     case 'unknown_run':
       return { operationId, outcome: 'unknown', detail: `INTERACTION_${status.toUpperCase()}` }
+  }
+}
+
+/** Queued means the native session accepted the input; its later output shows the use. */
+function steerAcknowledgement(
+  operationId: string,
+  status: AgentRunSteerAcknowledgement['status'],
+): ControlAcknowledgement {
+  switch (status) {
+    case 'queued':
+      return { operationId, outcome: 'accepted', detail: 'STEER_QUEUED' }
+    case 'replayed':
+      return { operationId, outcome: 'already-applied', detail: 'STEER_REPLAYED' }
+    case 'not_live':
+    case 'unsupported':
+    case 'conflict':
+      return { operationId, outcome: 'rejected', detail: `STEER_${status.toUpperCase()}` }
+    case 'unknown':
+      return { operationId, outcome: 'unknown', detail: 'STEER_UNKNOWN' }
   }
 }

@@ -10,6 +10,11 @@ export function retainedCapabilities(
   environment: AgentEnvironmentCapabilities,
   options: {
     readonly sessionContinuation?: boolean
+    /**
+     * The provider's own statement that the running turn takes added guidance. Absent means
+     * the provider did not say so, and Braid never infers steering from a runner name.
+     */
+    readonly steer?: boolean
   } = {},
 ): RunCapabilities {
   const retainedControl =
@@ -30,7 +35,8 @@ export function retainedCapabilities(
     },
     controls: {
       cancel: retainedControl,
-      steer: false,
+      // A steer names the exact running execution, so it needs the same identity cancel does.
+      steer: retainedControl && options.steer === true,
       queue: true,
       status: retainedControl,
       recreate: retainedControl,
