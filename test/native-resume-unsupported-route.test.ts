@@ -78,9 +78,7 @@ async function turnOnRunnerSession(config: ProductionCompositionConfig): Promise
     const told: string[] = []
     try {
       const receipt = app.send({ operationId: 'op-turn-on-runner-session', text: 'Continue.' })
-      const settled = await within(
-        Promise.allSettled([receipt.admissionReady, receipt.completion]),
-      )
+      const settled = await within(Promise.allSettled([receipt.admissionReady, receipt.completion]))
       if (settled === undefined) told.push('the turn was admitted and is still running')
       for (const outcome of settled ?? []) {
         if (outcome.status === 'rejected') told.push(String(outcome.reason))
