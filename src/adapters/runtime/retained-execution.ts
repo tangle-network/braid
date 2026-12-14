@@ -428,6 +428,20 @@ export class RetainedExecutionPort implements ExecutionPort {
     return read === undefined ? [] : read(input.signal)
   }
 
+  /** Rebuilds the session's plan from its last run's receipt, so it works after a restart. */
+  async closeSession(
+    input: Parameters<NonNullable<ExecutionPort['closeSession']>>[0],
+  ): Promise<void> {
+    const plan = await this.#planFor(
+      input.runId,
+      input.providerSessionId,
+      input.controlRef,
+      input,
+      input.signal,
+    )
+    await plan.closeSession?.(input.controlRef, input.signal)
+  }
+
   async status(
     input: {
       readonly runId: string
