@@ -66,6 +66,18 @@ export interface TranscriptPartView {
   readonly truncated?: boolean
 }
 
+/** One child task a provider reported for a turn's run. Read only: the runner owns it. */
+export interface ChildTaskView {
+  /** The provider's child identifier, local to the run that reported it. */
+  readonly id: string
+  readonly title: string
+  readonly status: 'started' | 'running' | 'completed' | 'failed' | 'cancelled'
+  /** 1 under the turn itself, deeper under another child, 0 when the reported parent is unknown. */
+  readonly depth: number
+  readonly runner?: string
+  readonly model?: string
+}
+
 export interface MessageView {
   readonly id: string
   readonly role: 'user' | 'assistant' | 'system'
@@ -80,6 +92,8 @@ export interface MessageView {
   readonly continuedOn?: string
   /** Review findings sent into this conversation about this turn's run. */
   readonly reviewFindings?: readonly string[]
+  /** Child tasks the provider reported for this turn's run, each parent before its children. */
+  readonly childTasks?: readonly ChildTaskView[]
   /**
    * A user turn that carried sent review findings: the findings and what the person typed.
    * `text` stays the exact message the agent received.
@@ -642,6 +656,13 @@ export interface HelpView {
   readonly concepts: readonly { readonly title: string; readonly text: string }[]
 }
 
+export interface RunnerCommandView {
+  readonly name: string
+  readonly description?: string
+  readonly argumentHint?: string
+  readonly source?: string
+}
+
 export interface BraidViewModel {
   readonly revision: number
   readonly workspace: string | null
@@ -711,6 +732,11 @@ export interface BraidViewModel {
     readonly position: number
     readonly status: 'queued' | 'blocked' | 'unknown'
   }[]
+  /**
+   * Slash commands the runner advertises for this conversation's provider session, by name
+   * without the slash. Sending `/name` runs one; an empty list means the runner reported none.
+   */
+  readonly runnerCommands?: readonly RunnerCommandView[]
   readonly storageFailure?: string
   readonly cleanupUncertain?: string
   readonly notice?: string
@@ -828,6 +854,8 @@ export interface HeadlessState {
     readonly position: number
     readonly status: 'queued' | 'blocked' | 'unknown'
   }[]
+  /** Slash commands the runner advertises for this conversation's provider session. */
+  readonly runnerCommands: readonly RunnerCommandView[]
   readonly activeRunId: string | null
   readonly focusedRunId?: string | null
   readonly activeRuns?: readonly {

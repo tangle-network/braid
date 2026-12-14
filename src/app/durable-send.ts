@@ -37,6 +37,7 @@ export interface DurableSendRuntime {
   readonly queueInput: (input: {
     readonly operationId: string
     readonly text: string
+    readonly attachments?: NonNullable<RunExecutionSnapshot['attachments']>
     readonly runId: string
   }) => QueueReceipt
 }
@@ -119,6 +120,7 @@ export function queueAfterAwaitingAdmission(
     const queued = runtime.queueInput({
       operationId: input.operationId,
       text: input.text,
+      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
       runId,
     })
     admission = {

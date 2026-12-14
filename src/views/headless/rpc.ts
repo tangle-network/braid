@@ -1,4 +1,5 @@
 import { boundedDrain } from '../../app/application-lifecycle.js'
+import { turnInputFrom } from '../../domain/turn-input.js'
 import { canonicalRequestIdentity } from '../shared/canonical.js'
 import type { BraidUiController, UiEvent } from '../shared/intents.js'
 import { redactSensitiveText, sanitizeTerminalText } from '../shared/sanitize.js'
@@ -328,15 +329,7 @@ export async function runRpc(
         case 'send': {
           const priorDispatches = [...pendingDispatches]
           const priorCompletions = [...pendingCompletions]
-          const intent = {
-            type: 'send' as const,
-            operationId: request.operationId,
-            text: request.params.text,
-            ...(request.params.conversationId !== undefined
-              ? { conversationId: request.params.conversationId }
-              : {}),
-            ...(request.params.branchId !== undefined ? { branchId: request.params.branchId } : {}),
-          }
+          const intent = sendIntentFor(request)
           let result = await controller.dispatch(intent)
           if (
             result.kind === 'error' &&
@@ -575,6 +568,21 @@ export async function runRpc(
       // The outer application close barrier records any unresolved run state.
     }
     unsubscribe()
+  }
+}
+
+/** The send a request names: its text, its attachments and the conversation it targets. */
+function sendIntentFor(request: Extract<BraidRequest, { readonly command: 'send' }>) {
+  const turn = turnInputFrom(request.params, 'send.params')
+  return {
+    type: 'send' as const,
+    operationId: request.operationId,
+    text: turn.text,
+    ...(turn.attachments.length === 0 ? {} : { attachments: turn.attachments }),
+    ...(request.params.conversationId !== undefined
+      ? { conversationId: request.params.conversationId }
+      : {}),
+    ...(request.params.branchId !== undefined ? { branchId: request.params.branchId } : {}),
   }
 }
 

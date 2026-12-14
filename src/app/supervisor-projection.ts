@@ -24,6 +24,8 @@ export interface SupervisorSnapshotRequest {
   readonly rootDir: string
   readonly runDir?: string
   readonly remoteEndpointEnv?: string
+  /** A Discovery run on this device; its supervisor hands over Runtime's read and control handles. */
+  readonly discoveryRunId?: string
   readonly workerId?: string
   /** Binds only named runtime supervisors. An omitted binding never implies ownership. */
   readonly bindings?: readonly SupervisorRunBinding[]
@@ -52,6 +54,36 @@ export interface RuntimeWorkerReference {
 }
 
 /** Resolve one projected worker back to the opaque Runtime identifiers that own its controls. */
+/** A tree Braid reads through Runtime's remote reader: an environment reference or a Discovery run. */
+export function isRemoteSupervisor(record: SupervisorRecord): boolean {
+  return record.remoteEndpointEnv !== undefined || record.discoveryRunId !== undefined
+}
+
+export interface DiscoveryWorkerReference {
+  readonly discoveryRunId: string
+  readonly runtimeWorkerId: string
+}
+
+/** A worker of a Discovery run attached to the current conversation with its control handle. */
+export function discoveryWorkerReference(
+  state: BraidState,
+  supervisorId: string,
+  workerId: string,
+): DiscoveryWorkerReference | undefined {
+  const supervisor = state.supervisors.find((candidate) => String(candidate.id) === supervisorId)
+  if (
+    supervisor?.discoveryRunId === undefined ||
+    supervisor.remoteControl !== true ||
+    supervisor.conversationId !== state.conversationId
+  )
+    return undefined
+  const worker = state.workers.find(
+    (candidate) => String(candidate.id) === workerId && candidate.supervisorId === supervisor.id,
+  )
+  if (worker === undefined) return undefined
+  return { discoveryRunId: supervisor.discoveryRunId, runtimeWorkerId: worker.runtimeId }
+}
+
 export function runtimeWorkerReference(
   state: BraidState,
   supervisorId: string,
@@ -60,7 +92,7 @@ export function runtimeWorkerReference(
   const supervisor = state.supervisors.find((candidate) => String(candidate.id) === supervisorId)
   if (
     supervisor === undefined ||
-    supervisor.remoteEndpointEnv !== undefined ||
+    isRemoteSupervisor(supervisor) ||
     supervisor.runDir !== undefined ||
     state.workspace !== supervisor.runtimeRoot
   )
@@ -396,7 +428,7 @@ function reconcileSupervisors(
       observedIds.has(String(record.id))
     )
       continue
-    if (record.remoteEndpointEnv !== undefined) {
+    if (isRemoteSupervisor(record)) {
       output.push(record)
       continue
     }
@@ -487,7 +519,7 @@ export async function commitSupervisorProjection(
   const supervisors = reconcileSupervisors(state, input, observed.supervisors, at)
   const workers = reconcileWorkers(
     state,
-    supervisors.filter((record) => record.remoteEndpointEnv === undefined),
+    supervisors.filter((record) => !isRemoteSupervisor(record)),
     observed.workers,
     at,
   )

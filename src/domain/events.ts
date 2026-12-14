@@ -291,6 +291,7 @@ export function eventRunId(event: BraidEvent): RunId | undefined {
     case 'run.control.acknowledged':
     case 'run.queue.added':
     case 'run.queue.removed':
+    case 'run.commands.advertised':
     case 'run.detached':
     case 'run.reconnecting':
     case 'run.unknown':

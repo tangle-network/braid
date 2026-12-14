@@ -1,0 +1,477 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-14T06:31:56.031Z",
+  "command": "node scripts/capture-native-children.mjs --frames",
+  "execution": "Real packed Braid binary in node-pty with deterministic ExecutionPort events. No live native runner or cloud integration claim.",
+  "source": {
+    "commit": "d51a9056f0afbbfca25055e3551e8e552100007f",
+    "digest": "bef8930ba88dfc026d168bf7a08118c2cddfec1e99e63c1dac3a13cc520a4a68"
+  },
+  "package": {
+    "tarball": "tangle-network-braid-0.3.22.tgz",
+    "sha256": "6258135699fb88abafd016f105565953799ea54f40fd28c177d28664016063f3",
+    "binarySha256": "0bf62d9a94513b8f2f7bd642ce5e3abdfa4a919e74645a7700af619624bba235"
+  },
+  "provenance": {
+    "renderer": {
+      "package": "@earendil-works/pi-tui@1.1.0",
+      "pty": "node-pty@1.1.0-beta34",
+      "emulator": "@xterm/headless@6.0.0",
+      "node": "v24.22.1",
+      "terminal": "xterm-256color"
+    },
+    "raster": {
+      "agg": "unavailable: spawn agg ENOENT",
+      "imagemagick": "unavailable: spawn convert ENOENT",
+      "fontFamily": "DejaVu Sans Mono",
+      "font": "DejaVu Sans Mono | Book | /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+      "colorMode": "sRGB 8-bit"
+    }
+  },
+  "keyboard": [
+    "submit fixture turn",
+    "the turn lists its child tasks",
+    "/activity",
+    "Tab to workers",
+    "Enter parent and inspect usage",
+    "Down to nested child",
+    "PageDown through parent identity",
+    "x refuses Runtime worker controls",
+    "Escape",
+    "Ctrl+C twice"
+  ],
+  "assertions": [
+    "two native children",
+    "parent identity retained",
+    "completed lifecycle retained after duplicate",
+    "zero Runtime worker activities",
+    "child usage does not change run totals",
+    "bounded frame widths",
+    "read-only controls"
+  ],
+  "artifacts": [
+    {
+      "path": "40x12-turn.txt",
+      "sha256": "99b58bee05d835f660bc9b633479a79fd60d2b3ef69eb6fc231bed6905359723",
+      "kind": "terminal-frame",
+      "state": "turn",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "raw/40x12-turn.cast",
+      "sha256": "f641561750b0c02d72e7b550760899f46dabb7d5f0533a0d2a41f43e6d6d13b3",
+      "kind": "asciicast",
+      "state": "turn",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "40x12-activity.txt",
+      "sha256": "18ae327d1a8b165f88d1c973a7ecc5c61e868655f2701cc4a90499d5135b6212",
+      "kind": "terminal-frame",
+      "state": "activity",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "raw/40x12-activity.cast",
+      "sha256": "453269c5154c0f402d75199723fd0d9c214965c45b916fd040defc949fafd026",
+      "kind": "asciicast",
+      "state": "activity",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "40x12-parent-detail.txt",
+      "sha256": "b5664672a667d88834b4bc40027347ce5097236b8a4d3d375101d1c7cc28cc9f",
+      "kind": "terminal-frame",
+      "state": "parent-detail",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "raw/40x12-parent-detail.cast",
+      "sha256": "be32498424472d3dd230d836c04da3692ee0e9ea4141a7543655c1bfba777d27",
+      "kind": "asciicast",
+      "state": "parent-detail",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "40x12-parent-usage.txt",
+      "sha256": "489fa3a6add717831ce98b9559fbcea6a040de4107dfc3ec66e9a1996405a39d",
+      "kind": "terminal-frame",
+      "state": "parent-usage",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "raw/40x12-parent-usage.cast",
+      "sha256": "f2bb5f4a126b1fe30d0b1aced2d0bee06d6d5f01183ba151bc64b67d2e1af2bc",
+      "kind": "asciicast",
+      "state": "parent-usage",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "40x12-nested-detail.txt",
+      "sha256": "ee797ed52b2fc9d5f341fe4d118c18beb8da50129ea0fb0ab8f94c107f962d8b",
+      "kind": "terminal-frame",
+      "state": "nested-detail",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "raw/40x12-nested-detail.cast",
+      "sha256": "2663242f9fc2c6f829774de2e3306e84f70eda66d039d879b4add7cf8acac712",
+      "kind": "asciicast",
+      "state": "nested-detail",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "40x12-semantic.json",
+      "sha256": "3c0638c583b4a442e96e1cbe36716f80e6cc6b67e47371b4ab45fafd51859c8e",
+      "kind": "semantic-state",
+      "state": "nested-detail",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "40x12-nested-parent.txt",
+      "sha256": "a5be5d736ad80cfdfeba918159f56511b214e3ceac71d64f8d17586cd0fcb8dc",
+      "kind": "terminal-frame",
+      "state": "nested-parent",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "raw/40x12-nested-parent.cast",
+      "sha256": "0c878841bd6f7cb5c08315ecae7f2d95b7add17aee873e189e3533ad5af73e3a",
+      "kind": "asciicast",
+      "state": "nested-parent",
+      "columns": 40,
+      "rows": 12
+    },
+    {
+      "path": "80x24-turn.txt",
+      "sha256": "59ae37a04a9e89a0646e26336df1450df6c886fe339e7e552e312e56f3c832d7",
+      "kind": "terminal-frame",
+      "state": "turn",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "raw/80x24-turn.cast",
+      "sha256": "1b312864b8d2483b3614120c8b6d2a6e1f89bb3a019ec1c4645503cfbe5772ec",
+      "kind": "asciicast",
+      "state": "turn",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "80x24-activity.txt",
+      "sha256": "66707c4c881444d0bd46bc8b0643cb1d71e81d60a0caec6c7c2d691b3c5fc600",
+      "kind": "terminal-frame",
+      "state": "activity",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "raw/80x24-activity.cast",
+      "sha256": "6efec02bedd512fcb433c5f5379f5f63ed6bb7f1ab8e9472742f3bb39575f454",
+      "kind": "asciicast",
+      "state": "activity",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "80x24-parent-detail.txt",
+      "sha256": "8472651782c9b5032780c9f00b8f35f2541dec52d93d54731c842b25da52e543",
+      "kind": "terminal-frame",
+      "state": "parent-detail",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "raw/80x24-parent-detail.cast",
+      "sha256": "26a16594b5bf2dcf65aa0197ce086664c6ee936e679c1777c9408c3538fa038c",
+      "kind": "asciicast",
+      "state": "parent-detail",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "80x24-parent-usage.txt",
+      "sha256": "8472651782c9b5032780c9f00b8f35f2541dec52d93d54731c842b25da52e543",
+      "kind": "terminal-frame",
+      "state": "parent-usage",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "raw/80x24-parent-usage.cast",
+      "sha256": "3ffa635a32628658728918cc0410f6185744489b5d5062fd25c40b52ef0d6d9d",
+      "kind": "asciicast",
+      "state": "parent-usage",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "80x24-nested-detail.txt",
+      "sha256": "88342b6353ee8ec060c2ee70d51c55348ed0a98f9a17528e787528d668f82dd5",
+      "kind": "terminal-frame",
+      "state": "nested-detail",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "raw/80x24-nested-detail.cast",
+      "sha256": "348dd488c861eac50d2276112d803c6848b131d38727f468cc55667d5f4be2b6",
+      "kind": "asciicast",
+      "state": "nested-detail",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "80x24-semantic.json",
+      "sha256": "fc7a47cfc267c15ce81474f45fdd7ca9292f5b200bd991b0f825d27427d94c0c",
+      "kind": "semantic-state",
+      "state": "nested-detail",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "80x24-nested-parent.txt",
+      "sha256": "88342b6353ee8ec060c2ee70d51c55348ed0a98f9a17528e787528d668f82dd5",
+      "kind": "terminal-frame",
+      "state": "nested-parent",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "raw/80x24-nested-parent.cast",
+      "sha256": "9acb2ec6f61b77b05d8c496be53719eddd6c230c340258072f17e493edefbc14",
+      "kind": "asciicast",
+      "state": "nested-parent",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "native-children-keyboard.cast",
+      "sha256": "1b1ad45a35cb7f85d115b1a813f45fda7a02df69ed2908702df148b6b9f0f17e",
+      "kind": "keyboard-asciicast",
+      "columns": 80,
+      "rows": 24
+    },
+    {
+      "path": "120x40-turn.txt",
+      "sha256": "1132ef031162fea5b26c942897f7da9f73302452128c750ec27532ea3cbff468",
+      "kind": "terminal-frame",
+      "state": "turn",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "raw/120x40-turn.cast",
+      "sha256": "924ac7930079f6a3d556529fdef699e931c40306fba7d5884d9079a4e6769b06",
+      "kind": "asciicast",
+      "state": "turn",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "120x40-activity.txt",
+      "sha256": "a69a57cb4a53547e20ee5daaa1e0d89abc8f38380791de0d8108b9df1449b90f",
+      "kind": "terminal-frame",
+      "state": "activity",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "raw/120x40-activity.cast",
+      "sha256": "1479ca082e7ffc0cd4f5b1ffec87f496bb4a6a8a8be31f90649d6f8680b29ec9",
+      "kind": "asciicast",
+      "state": "activity",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "120x40-parent-detail.txt",
+      "sha256": "a69a57cb4a53547e20ee5daaa1e0d89abc8f38380791de0d8108b9df1449b90f",
+      "kind": "terminal-frame",
+      "state": "parent-detail",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "raw/120x40-parent-detail.cast",
+      "sha256": "8eb480a64342bfa613fd7ab0513dbec984eb6f8aea169fb6abb563875178553f",
+      "kind": "asciicast",
+      "state": "parent-detail",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "120x40-parent-usage.txt",
+      "sha256": "a69a57cb4a53547e20ee5daaa1e0d89abc8f38380791de0d8108b9df1449b90f",
+      "kind": "terminal-frame",
+      "state": "parent-usage",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "raw/120x40-parent-usage.cast",
+      "sha256": "a20e303baa9f5305823df21169281c9c66acefd0e7230830082256e4be40e9e8",
+      "kind": "asciicast",
+      "state": "parent-usage",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "120x40-nested-detail.txt",
+      "sha256": "77c73ff605dd5929c720ab70fd7b526db152e5ebaea49d80c3a37d3e2ee7d707",
+      "kind": "terminal-frame",
+      "state": "nested-detail",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "raw/120x40-nested-detail.cast",
+      "sha256": "89e326d15a4873c9163c3282fced64b869e421e5585eea2b3e5b03b4e8aedaaf",
+      "kind": "asciicast",
+      "state": "nested-detail",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "120x40-semantic.json",
+      "sha256": "9d27cab5f840cbc834bbdaa076bfb2e965a7dc53b76401395a221c2ccb804d15",
+      "kind": "semantic-state",
+      "state": "nested-detail",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "120x40-nested-parent.txt",
+      "sha256": "77c73ff605dd5929c720ab70fd7b526db152e5ebaea49d80c3a37d3e2ee7d707",
+      "kind": "terminal-frame",
+      "state": "nested-parent",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "raw/120x40-nested-parent.cast",
+      "sha256": "1546e7366dcf684e421fb42646f0b1d43785b26618b22b248786a41758ed9f65",
+      "kind": "asciicast",
+      "state": "nested-parent",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "path": "200x60-turn.txt",
+      "sha256": "336427b38aecab7f8bff5d92079233630da15bd5457357a04d68309093356f3a",
+      "kind": "terminal-frame",
+      "state": "turn",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "raw/200x60-turn.cast",
+      "sha256": "776aa31b9cd5fd724d8e478c0aee4800ec9fca346c3a940bb6989305575f83fc",
+      "kind": "asciicast",
+      "state": "turn",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "200x60-activity.txt",
+      "sha256": "e7051e51ce2378a1e6ee14c7758b6c6dcc5424dd21a090507a9be7b9f41387e3",
+      "kind": "terminal-frame",
+      "state": "activity",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "raw/200x60-activity.cast",
+      "sha256": "b73d6da1c277260be12f4f8a4aa60219259bb0b0d633fd648ce4c3bf035b0c84",
+      "kind": "asciicast",
+      "state": "activity",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "200x60-parent-detail.txt",
+      "sha256": "e7051e51ce2378a1e6ee14c7758b6c6dcc5424dd21a090507a9be7b9f41387e3",
+      "kind": "terminal-frame",
+      "state": "parent-detail",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "raw/200x60-parent-detail.cast",
+      "sha256": "9f4b337efab77683691f628413d42c745ddc345b4cc221b5e9534051c3993b93",
+      "kind": "asciicast",
+      "state": "parent-detail",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "200x60-parent-usage.txt",
+      "sha256": "e7051e51ce2378a1e6ee14c7758b6c6dcc5424dd21a090507a9be7b9f41387e3",
+      "kind": "terminal-frame",
+      "state": "parent-usage",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "raw/200x60-parent-usage.cast",
+      "sha256": "4ca3f4f8af390370db8c16e11f20faf840570526483ab50f9f6bb9bf1ff4d7aa",
+      "kind": "asciicast",
+      "state": "parent-usage",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "200x60-nested-detail.txt",
+      "sha256": "f61286ad518059be33cfffcdeeda4f69d85ca4e8aaa11ace263daf03656c9a87",
+      "kind": "terminal-frame",
+      "state": "nested-detail",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "raw/200x60-nested-detail.cast",
+      "sha256": "d4b287d5a1248c205fdb2be22732115cac7b178baffad3828aeb972572e3a151",
+      "kind": "asciicast",
+      "state": "nested-detail",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "200x60-semantic.json",
+      "sha256": "34a59cd1020358702de749408dd32a0af36d7a9e260e2ee41213d07591b24e57",
+      "kind": "semantic-state",
+      "state": "nested-detail",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "200x60-nested-parent.txt",
+      "sha256": "f61286ad518059be33cfffcdeeda4f69d85ca4e8aaa11ace263daf03656c9a87",
+      "kind": "terminal-frame",
+      "state": "nested-parent",
+      "columns": 200,
+      "rows": 60
+    },
+    {
+      "path": "raw/200x60-nested-parent.cast",
+      "sha256": "21bbb5cdfd85f03e2fa584bd676b3d688ee8f075a312e8cd60b8f5b5f022ff62",
+      "kind": "asciicast",
+      "state": "nested-parent",
+      "columns": 200,
+      "rows": 60
+    }
+  ]
+}

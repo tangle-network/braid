@@ -7,7 +7,7 @@ import {
 } from './command-table.js'
 import type { HeadlessCommandName } from './headless-commands.js'
 import type { BraidIntent } from './intents.js'
-import type { CapabilityMap } from './models.js'
+import type { CapabilityMap, RunnerCommandView } from './models.js'
 
 export const COMMAND_NAMES = SHARED_COMMAND_NAMES
 
@@ -71,9 +71,14 @@ const INTENTS_FOR: Readonly<Record<CommandName, CommandIntentFactory>> = {
           remoteEndpointEnv: args[1] ?? '',
           ...(args.length > 2 ? { query: args.slice(2).join(' ') } : {}),
         }
-      : args.length === 0
-        ? {}
-        : { query: args.join(' ') }),
+      : args[0] === '--discovery'
+        ? {
+            discoveryRunId: args[1] ?? '',
+            ...(args.length > 2 ? { query: args.slice(2).join(' ') } : {}),
+          }
+        : args.length === 0
+          ? {}
+          : { query: args.join(' ') }),
   }),
   ask: runCommandIntent('ask'),
   analyze: runCommandIntent('analyze'),
@@ -380,6 +385,31 @@ export function commandItems(
         : `unavailable — ${availability.reason ?? 'capability not reported'}`,
     }
   })
+}
+
+/** The palette value of a runner command, kept apart from Braid's own command names. */
+export const RUNNER_COMMAND_VALUE_PREFIX = 'runner:'
+
+/**
+ * Menu rows for the commands the runner itself advertises. A name Braid already owns is left
+ * out: `/name` runs Braid's command, and `//name` still sends the text to the runner.
+ */
+export function runnerCommandItems(commands: readonly RunnerCommandView[]): SelectItem[] {
+  return commands.flatMap((command) =>
+    commandDefinition(command.name) !== undefined
+      ? []
+      : {
+          value: `${RUNNER_COMMAND_VALUE_PREFIX}${command.name}`,
+          label: `/${command.name}`,
+          description: [
+            command.argumentHint,
+            command.description ?? 'runner command',
+            'from the runner',
+          ]
+            .filter((part) => part !== undefined)
+            .join(' · '),
+        },
+  )
 }
 
 export type ParsedCommand =
