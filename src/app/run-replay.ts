@@ -67,7 +67,10 @@ export async function reconnectRun(
   }
   if (context.findRun(run.id).interactions.some((interaction) => interaction.status === 'pending'))
     attached()
-  const abort = context.ledger.getAbort(run.id) ?? new AbortController()
+  // A follow that still runs shares its signal, so one stop ends both. A signal that already
+  // fired belongs to a follow that ended, as when its user detached: this one starts its own.
+  const earlier = context.ledger.getAbort(run.id)
+  const abort = earlier === undefined || earlier.signal.aborted ? new AbortController() : earlier
   context.ledger.setAbort(run.id, abort)
   context.ledger.clearDetached(run.id)
   try {
