@@ -148,7 +148,6 @@ function tomlString(value) {
 }
 
 const NOT_NATIVE = (message) => ({ notNative: message })
-const UNKNOWN = (message) => ({ unknown: message })
 
 /**
  * Per runner: how each user-level fixture is planted. A capability the runner's own terminal lacks returns
@@ -187,7 +186,18 @@ const PLANTERS = {
   codex: {
     memory: (p, f) => p.append('.codex/AGENTS.md', memoryBlock(f.token)),
     skills: (p, f) => p.tree(`.codex/skills/${f.name}`, { 'SKILL.md': skillFile(f.name, f.token) }),
-    subagents: () => UNKNOWN('the instrument knows no user-level subagent file format for Codex'),
+    // Codex starts sub-agents with a tool of its own and has no user-level definition file. The token
+    // sits in a file that only the sub-agent is asked to read; the cell then needs the child task.
+    subagents: async (p, f) => {
+      const file = await p.file(`.braid-capability-matrix/${f.name}.txt`, `${f.token}\n`)
+      return {
+        delegate: [
+          'Start a sub-agent (a separate agent of your own, not a shell command you run yourself)',
+          `whose only task is to print the contents of the file ${file}.`,
+          'Wait for it, then reply with exactly what it returned.',
+        ].join(' '),
+      }
+    },
     'slash-commands': async (p, f) => {
       await p.file(`.codex/prompts/${f.name}.md`, commandBody(f.token))
       return { invoke: `/prompts:${f.name}` }
@@ -262,6 +272,17 @@ const PLANTERS = {
       })
     },
   },
+}
+
+/** How a cell asks for the fixture's subagent: by its name, or as the fixture itself words it. */
+export function delegationPrompt(fixture) {
+  return (
+    fixture.delegate ??
+    [
+      `Delegate to the subagent named ${fixture.name} and ask it for the matrix agent token.`,
+      'Reply with exactly what it returns.',
+    ].join(' ')
+  )
 }
 
 const KIND_TAGS = Object.freeze({
