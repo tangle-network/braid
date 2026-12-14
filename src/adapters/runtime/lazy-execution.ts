@@ -25,6 +25,7 @@ type ReconnectEvent =
 type DetachInput = Parameters<NonNullable<ExecutionPort['detachRun']>>[0]
 type SteerInput = Parameters<NonNullable<ExecutionPort['steerRun']>>[0]
 type NativeBoundaryInput = Parameters<NonNullable<ExecutionPort['nativeBoundary']>>[0]
+type CloseSessionInput = Parameters<NonNullable<ExecutionPort['closeSession']>>[0]
 
 export interface LazyExecutionOptions {
   readonly load: () => Promise<ExecutionPort>
@@ -103,6 +104,10 @@ export class LazyExecutionPort implements ExecutionPort {
 
   async runnerCommands(input: StatusInput): Promise<readonly RunnerCommand[]> {
     return (await (await this.#load()).runnerCommands?.(input)) ?? []
+  }
+
+  async closeSession(input: CloseSessionInput): Promise<void> {
+    await (await this.#load()).closeSession?.(input)
   }
 
   async respondInteraction(input: {
