@@ -154,7 +154,12 @@ function sandboxFiles(client, controlRefOf, terminalRunId) {
     if (located !== undefined) return located
     const controlRef = controlRefOf()
     if (controlRef === undefined) return undefined
-    const box = await exactBox(client, controlRef, terminalRunId, 'Capability matrix workspace read')
+    const box = await exactBox(
+      client,
+      controlRef,
+      terminalRunId,
+      'Capability matrix workspace read',
+    )
     const probe = await sessionWorkspaceFilePath(box, controlRef, 'capability-matrix-probe')
     located = { box, cwd: posix.dirname(probe) }
     return located
