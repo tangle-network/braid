@@ -47,8 +47,8 @@ const execution = new TangleRetainedInteractiveExecutionPort({
     }) as unknown as PreparedTangleRetainedConnection,
   broker,
   journalRoot: join(root, 'runtime-journal'),
-  // The same third of the idle bound that production keeps between 15 s and 45 s.
-  ...(idleMs > 0 ? { livenessMs: Math.floor(idleMs / 3) } : {}),
+  // The same share of the idle bound that production keeps between 10 s and 45 s.
+  ...(idleMs > 0 ? { livenessMs: Math.floor(idleMs / 4.5) } : {}),
 })
 /** The production port with the short stream idle bound the application reads from it. */
 const bounded =

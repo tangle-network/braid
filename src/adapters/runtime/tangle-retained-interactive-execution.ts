@@ -101,11 +101,11 @@ export const PROVIDER_EXIT_HOLD_MS = 3_000
 /**
  * A runner at its prompt sends nothing until its user types, and the application reads 45 s
  * without an event as a lost stream. A quiet follow therefore reads the process status at this
- * interval and says so. One read is bounded at a third of it, so a slow or failed read still
- * leaves a second inside the 45 s bound; a read that hangs says nothing and the application's
- * bound decides.
+ * interval and says so. A read may take as long as the interval. One that fails or takes longer
+ * says nothing, and the read after it still answers inside the 45 s bound; after two, the
+ * application's own bound decides.
  */
-export const INTERACTIVE_LIVENESS_MS = 15_000
+export const INTERACTIVE_LIVENESS_MS = 10_000
 
 /** One follow of a run: how a later follow ends it, and when it has let go of the run. */
 interface InteractiveFollow {
@@ -132,7 +132,6 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   /** The follow that currently holds each run's terminal rendezvous. */
   readonly #follows = new Map<string, InteractiveFollow>()
   readonly #livenessMs: number
-  readonly #livenessReadMs: number
   readonly workspaceBranchingProvider?: AgentWorkspaceBranchingProvider
   readonly confidentialAttestationVerifier?: ConfidentialAttestationVerifier
 
@@ -143,7 +142,6 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     this.#holderId = options.holderId ?? 'braid'
     this.#journalRoot = options.journalRoot
     this.#livenessMs = options.livenessMs ?? INTERACTIVE_LIVENESS_MS
-    this.#livenessReadMs = Math.max(1, Math.ceil(this.#livenessMs / 3))
     if (options.workspaceBranchingProvider !== undefined)
       this.workspaceBranchingProvider = options.workspaceBranchingProvider
     if (options.confidentialAttestationVerifier !== undefined)
@@ -891,10 +889,13 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     handle: RetainedInteractiveRunHandle,
     signal: AbortSignal | undefined,
   ): Promise<{ readonly exited: ProviderExitOutcome | undefined } | undefined> {
-    const limit = AbortSignal.timeout(this.#livenessReadMs)
+    const limit = AbortSignal.timeout(this.#livenessMs)
     const within = signal === undefined ? limit : AbortSignal.any([signal, limit])
     const answer = terminalOutcome(handle, within).then((exited) => ({ exited }))
-    return bounded(answer.catch(() => undefined), this.#livenessReadMs)
+    return bounded(
+      answer.catch(() => undefined),
+      this.#livenessMs,
+    )
   }
 
   #forgetHandle(runId: string): void {

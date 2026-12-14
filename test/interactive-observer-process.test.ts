@@ -311,7 +311,7 @@ test('a native terminal run that stays quiet past the stream idle bound stays li
   const root = await mkdtemp(join(tmpdir(), 'braid-terminal-quiet-'))
   const server = await interactiveProviderServer()
   // A runner at its prompt sends nothing until its user types: silence is its normal state.
-  const idleMs = 400
+  const idleMs = 900
   const owner = await braid(root, server.endpoint, { STEER_TEST_STREAM_IDLE: String(idleMs) })
   try {
     const started = await owner.request('send', { text: 'Wait for me.' })
@@ -369,15 +369,26 @@ test('a native terminal run that stays quiet past the stream idle bound stays li
     )
 
     await new Promise((resolve) => setTimeout(resolve, idleMs * 3))
+    const settled = await owner.request('state')
+    assert.equal(settled.state.runs[0]?.status, 'waiting')
+    assert.deepEqual(
+      (settled.events ?? [])
+        .map((entry) => entry.event.kind)
+        .filter((kind) => kind === 'run.unknown' || kind === 'run.reconnecting'),
+      [],
+      'a live quiet terminal is never recorded as lost or reconnecting',
+    )
+    // The stop below takes longer than this test's shortened idle bound, so what the journal
+    // says about the stream while Braid stops the run is not part of this claim.
     fixture.observedUsage = { inputTokens: 10, outputTokens: 4, cost: 0.001 }
     const cancelled = await owner.request('cancel', { runId: run.id })
     assert.equal(cancelled.state.runs[0]?.status, 'cancelled')
     const kinds = (cancelled.events ?? []).map((entry) => entry.event.kind)
     assert.equal(kinds.filter((kind) => kind === 'run.finished').length, 1)
     assert.deepEqual(
-      kinds.filter((kind) => kind === 'run.unknown' || kind === 'run.reconnecting'),
+      kinds.filter((kind) => kind === 'run.unknown'),
       [],
-      'a live quiet terminal is never recorded as lost or reconnecting',
+      'the run is never recorded as lost',
     )
     assert.equal(fixture.creates, 1, 'the quiet never starts a second process')
     await owner.request('shutdown')
@@ -393,7 +404,7 @@ test('a native terminal run whose provider answers too slowly for a while is fol
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'braid-terminal-slow-'))
   const server = await interactiveProviderServer()
-  const idleMs = 400
+  const idleMs = 900
   const owner = await braid(root, server.endpoint, { STEER_TEST_STREAM_IDLE: String(idleMs) })
   try {
     const started = await owner.request('send', { text: 'Wait for me.' })
@@ -418,7 +429,7 @@ test('a native terminal run whose provider answers too slowly for a while is fol
     // follows the run again while the first follow is open.
     const follows = () => server.calls.filter((call) => call === 'get').length
     const followsBefore = follows()
-    server.delay('status', 300)
+    server.delay('status', 500)
     await owner.journal(
       'a follow that could not prove its process alive was not noticed',
       (reply) => reply.state.runs[0]?.status === 'reconnecting',
