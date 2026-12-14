@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -17,6 +17,8 @@ interface Reply {
     readonly acknowledgement?: { readonly outcome: string }
     /** What the process's own screen showed at each wait of a `screen` request. */
     readonly frames?: readonly (readonly string[])[]
+    /** The Program Status Protocol reports the process wrote to that screen's terminal. */
+    readonly reports?: readonly string[]
     /** What the process's rpc session answered a `rpc` request. */
     readonly responses?: readonly {
       readonly type: string
@@ -559,6 +561,35 @@ test('a native terminal session left at its prompt is marked waiting for its use
       list?.every((line) => line.length <= 80),
       'the conversation list fits 80 columns',
     )
+
+    // The terminal Braid runs in and a supervisor hear the same thing, without the screen.
+    const reported = (seen.result?.reports ?? []).map((report) => report.slice(7, -2))
+    assert.ok(
+      reported.some((report) => report.startsWith('state=blocked:app=braid:msg=')),
+      `the terminal is told that Braid waits for its user: ${reported.join(' | ')}`,
+    )
+    assert.ok(
+      reported.some(
+        (report) => report.startsWith('state=blocked:id=c/') && !report.includes(':kind='),
+      ),
+      'a runner at its own prompt names no kind of answer: the terminal cannot give one',
+    )
+    assert.equal(reported.at(-1), 'state=clear', 'leaving the screen removes every record it set')
+    const lane = JSON.parse(await readFile(join(root, 'braid-state.json'), 'utf8')) as {
+      conversation: string
+      run: { id: string; status: string; error: string | null } | null
+      attention: { kind: string; since: string } | null
+    }
+    assert.deepEqual(
+      { run: lane.run, kind: lane.attention?.kind, conversation: lane.conversation },
+      {
+        run: { id: String(run.id), status: 'running', error: null },
+        kind: 'input',
+        conversation: String(run.conversationId),
+      },
+      'the state file names the session that waits, from whichever conversation is open',
+    )
+    assert.ok(!Number.isNaN(Date.parse(lane.attention?.since ?? '')), 'and since when')
 
     // A program that cannot see the screen asks rpc; the session ends when its input does.
     const asked = await owner.request('rpc')

@@ -15,6 +15,7 @@ import { runRpc } from '../views/headless/rpc.js'
 import { type CommandName, commandIntent } from '../views/shared/command-registry.js'
 import type { BraidIntent } from '../views/shared/intents.js'
 import type { CliOptions } from './args.js'
+import { type AttentionReporters, laneStatePath, reportAttention } from './attention-reporters.js'
 import { holdConsoleWhileRendering } from './console-hold.js'
 import { createInterfaceSignalLifecycle } from './interface-signal-lifecycle.js'
 import { recordInterfaceState } from './interface-state-recorder.js'
@@ -43,6 +44,19 @@ interface InterfaceRunnerInput {
 }
 
 export async function runInterface(input: InterfaceRunnerInput): Promise<number> {
+  const reports: { current?: AttentionReporters } = {}
+  try {
+    return await runReportedInterface(input, reports)
+  } finally {
+    // After the interface has settled, so the state a supervisor reads is the one Braid left.
+    await reports.current?.dispose()
+  }
+}
+
+async function runReportedInterface(
+  input: InterfaceRunnerInput,
+  reports: { current?: AttentionReporters },
+): Promise<number> {
   const { options, workspace, active, setup, startupOptions } = input
   const fallbackCatalog = new ConnectionRegistry(
     setup?.connections ?? input.profileConnectionOptions?.connections ?? [],
@@ -85,6 +99,17 @@ export async function runInterface(input: InterfaceRunnerInput): Promise<number>
     options.uiFixture,
     profileConnectionOptions,
   )
+  // A supervisor reads the state beside the configuration it started Braid with.
+  const stateConfig =
+    setup?.configPath ??
+    (startupOptions !== undefined || options.config !== undefined
+      ? productionConfigPath(workspace, startupOptions?.configPath ?? options.config)
+      : undefined)
+  const attention = reportAttention({
+    controller,
+    ...(stateConfig === undefined ? {} : { statePath: laneStatePath(stateConfig) }),
+  })
+  reports.current = attention
 
   let operation = 0
   const nextOperationId = options.fixture
@@ -201,8 +226,14 @@ export async function runInterface(input: InterfaceRunnerInput): Promise<number>
         throw new Error('Terminal signal ownership is not initialized')
       return nativeLifecycle.signals
     },
-    suspend: () => nativeLifecycle.view?.suspend(),
-    resume: (input) => nativeLifecycle.view?.resume(input),
+    suspend: () => {
+      attention.pause()
+      nativeLifecycle.view?.suspend()
+    },
+    resume: (input) => {
+      nativeLifecycle.view?.resume(input)
+      attention.resume()
+    },
     nextOperationId,
     holderId: `braid-terminal-${randomUUID()}`,
   })
@@ -235,6 +266,9 @@ export async function runInterface(input: InterfaceRunnerInput): Promise<number>
     ...(input.startupPreview === undefined ? {} : { startupPreview: input.startupPreview }),
   })
   nativeLifecycle.signals = signals
+  if (process.env.BRAID_PROGRAM_STATUS !== '0') {
+    attention.attachTerminal((report) => tui.terminal.write(report))
+  }
   const storageExit = watchStorageFailure(active.current.app, () => view.stop())
   const restoreConsole = holdConsoleWhileRendering()
   try {

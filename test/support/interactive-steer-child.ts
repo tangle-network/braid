@@ -7,6 +7,7 @@ import { NativeInteractiveRunBroker } from '../../src/adapters/runtime/native-in
 import type { PreparedTangleRetainedConnection } from '../../src/adapters/runtime/production-tangle-sandbox-backend.js'
 import { TangleRetainedInteractiveExecutionPort } from '../../src/adapters/runtime/tangle-retained-interactive-execution.js'
 import { createApplicationUiController } from '../../src/adapters/tui/application-ui-controller.js'
+import { laneStatePath, reportAttention } from '../../src/bin/attention-reporters.js'
 import { canonicalDigest } from '../../src/domain/canonical.js'
 import { createOperationId, parseDigestValue } from '../../src/domain/ids.js'
 import type { RuntimeEventEnvelope } from '../../src/domain/runtime-events.js'
@@ -95,19 +96,34 @@ interface ScreenStep {
 
 /**
  * Draws this process's application at 80x24, types what a user would, and returns the frame at
- * each wait, so a test reads the same screen a person does across a real process boundary.
+ * each wait, so a test reads the same screen a person does across a real process boundary. The
+ * session reports its state as the interface runner does: to the terminal it draws on, and to the
+ * state file beside a configuration at `<root>/braid.json`.
  */
-async function drawn(steps: readonly ScreenStep[], operationId: string): Promise<string[][]> {
+async function drawn(
+  steps: readonly ScreenStep[],
+  operationId: string,
+): Promise<{ frames: string[][]; reports: string[] }> {
   app.initialize(root)
   await app.whenDurable()
   const terminal = new RecordingTerminal(80, 24)
   let operation = 0
+  const controller = createApplicationUiController(app)
+  const reports: string[] = []
+  const attention = reportAttention({
+    controller,
+    statePath: laneStatePath(join(root, 'braid.json')),
+  })
   const view = new BraidTerminalApp({
-    controller: createApplicationUiController(app),
+    controller,
     tui: new TuiMainScreen(terminal),
     theme: createBraidTheme(false),
     workspace: root,
     nextOperationId: () => `${operationId}-screen-${++operation}`,
+  })
+  attention.attachTerminal((report) => {
+    reports.push(report)
+    terminal.write(report)
   })
   const done = view.start()
   const frames: string[][] = []
@@ -140,8 +156,9 @@ async function drawn(steps: readonly ScreenStep[], operationId: string): Promise
   } finally {
     view.stop()
     await done
+    await attention.dispose()
   }
-  return frames
+  return { frames, reports }
 }
 
 /** What `braid rpc` answers a program that asks for this application's state, then leaves. */
@@ -322,7 +339,7 @@ process.on(
           },
         })
       } else if (input.command === 'screen') {
-        result = { frames: await drawn(input.steps ?? [], input.operationId) }
+        result = await drawn(input.steps ?? [], input.operationId)
       } else if (input.command === 'state') result = app.state()
       else throw new Error(`Unknown command: ${input.command}`)
       await app.whenDurable()
