@@ -16,8 +16,10 @@ import {
 
 /**
  * Proves the provider ran exactly the one interactive process Braid started, and that Braid's stop
- * ended it. Interactive sessions use the interactive-control API, so `session.runs()` (the headless
- * execution list) must stay empty; the interactive status tombstone carries the exact identity,
+ * ended it. Interactive sessions use the interactive-control API, so `session.runs()` may list only
+ * the interactive run's own execution, where the Sandbox journals the terminal's events
+ * (agent-container #26312); any other execution id is a headless run beside it. The interactive
+ * status tombstone carries the exact identity,
  * and when the platform no longer serves a tombstone after release, the stop receipt's own
  * provider-observed exit (captured while the session existed) carries it instead.
  */
@@ -44,11 +46,16 @@ export async function interactiveStopProviderEvidence({
   // releases the environment, so both reads complete before the sandbox is gone.
   const observe = observeProviderExit(handle, sessionRef, controlRef, timeoutMs, label, pause, now)
   const headless = session.runs().catch((error) => error)
+  const result = readSessionResult(session, controlRef.executionId, now)
   const stop = await dispatchStop()
+  result.stopped()
   const exited = await observe
-  const headlessExecutions = await headless
-  if (headlessExecutions instanceof Error) throw headlessExecutions
-  assert.ok(Array.isArray(headlessExecutions), `${label} did not return the execution list`)
+  const executions = await headless
+  if (executions instanceof Error) throw executions
+  assert.ok(Array.isArray(executions), `${label} did not return the execution list`)
+  const headlessExecutions = executions.filter(
+    (execution) => execution?.executionId !== controlRef.executionId,
+  )
   assert.equal(
     headlessExecutions.length,
     0,
@@ -67,6 +74,30 @@ export async function interactiveStopProviderEvidence({
       executionId: exited.ref.run.executionId,
       incarnationId: exited.ref.incarnationId,
       headlessExecutionCount: 0,
+      journalExecutionCount: executions.length,
+      sessionResult: await result.settled,
+    },
+  }
+}
+
+/**
+ * Reads the run's session result, the read Braid makes for the terminal's cost, beside the stop:
+ * what it returned (or why it failed) and how long after the stop it answered.
+ */
+function readSessionResult(session, executionId, now, boundMs = 20_000) {
+  let stoppedAt
+  const after = () => (stoppedAt === undefined ? null : Math.round(now() - stoppedAt))
+  // async: a session without result(), or one that throws before returning a promise, becomes a
+  // failed read in the evidence instead of failing the stop observation it sits beside.
+  const read = async () => session.result({ executionId, signal: AbortSignal.timeout(boundMs) })
+  const settled = read().then(
+    (value) => ({ read: true, afterStopMs: after(), status: value?.status, usage: value?.usage }),
+    (error) => ({ read: false, afterStopMs: after(), error: safeMessage(error) }),
+  )
+  return {
+    settled,
+    stopped() {
+      stoppedAt = now()
     },
   }
 }

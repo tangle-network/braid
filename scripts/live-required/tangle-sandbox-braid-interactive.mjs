@@ -83,6 +83,10 @@ import { workspaceRequestFor } from './workspace-request.mjs'
 const scriptPath = fileURLToPath(import.meta.url)
 const repository = resolve(dirname(scriptPath), '../..')
 const DEFAULT_TIMEOUT_MS = 180_000
+/** How long a typed command may leave no file before the proof presses Enter once more. */
+const READBACK_ENTER_AGAIN_MS = 15_000
+/** Braid's footer names the connection; a runner in front of it draws its own screen. */
+const BRAID_FOOTER = / · cloud · /u
 const DEFAULT_IDLE_TTL_SECONDS = 1_800
 const DEFAULT_PROCESS_EXIT_TIMEOUT_MS = 10_000
 const DETACH = '\u001d'
@@ -212,7 +216,13 @@ export function assertProviderBoundEvidence(evidence, label = 'provider-bound mu
   return evidence
 }
 
-export function assertInteractiveTelemetry(telemetry, spend, timing) {
+export function assertInteractiveTelemetry(
+  telemetry,
+  spend,
+  timing,
+  environment = {},
+  providerExecution = undefined,
+) {
   assert.equal(
     telemetry?.completeDisclosure,
     true,
@@ -236,7 +246,23 @@ export function assertInteractiveTelemetry(telemetry, spend, timing) {
     Number.isFinite(timing?.milliseconds) && timing.milliseconds >= 0,
     'interactive latency is not a finite measurement',
   )
+  // The Sandbox observer's session result is where Braid reads the terminal's cost at stop.
+  if (environment.BRAID_TANGLE_SANDBOX_REQUIRE_OBSERVER === '1') {
+    assert.equal(
+      fields.tokens?.status,
+      'observed',
+      `Braid recorded no tokens for the terminal; the session result read beside the stop: ${JSON.stringify(providerExecution?.sessionResult ?? null)}`,
+    )
+  }
   return { complete: true }
+}
+
+/**
+ * A readback that may press Enter once more: a composer that took the command but not its Enter
+ * leaves the file absent and the runner idle, while a command that ran always writes it.
+ */
+function enterAgainOnce(runtime, label) {
+  return { label, nudge: () => runtime.write('\r') }
 }
 
 export async function waitForProviderReadback(
@@ -246,8 +272,11 @@ export async function waitForProviderReadback(
   path,
   expectedValue,
   timeoutMs,
-  label,
+  labelOrRetry,
 ) {
+  const { label, nudge } = typeof labelOrRetry === 'string' ? { label: labelOrRetry } : labelOrRetry
+  const startedAt = Date.now()
+  let nudged = false
   const deadline = createProviderObservationDeadline(label, timeoutMs)
   const box = await waitForProviderObservation(
     `${label} retained Sandbox`,
@@ -266,8 +295,12 @@ export async function waitForProviderReadback(
           ? { environmentId: box.id, path: relativePath, value }
           : undefined
       } catch (error) {
-        if (isMissingWorkspaceFileError(error)) return undefined
-        throw error
+        if (!isMissingWorkspaceFileError(error)) throw error
+        if (nudge && !nudged && Date.now() - startedAt >= READBACK_ENTER_AGAIN_MS) {
+          nudged = true
+          nudge()
+        }
+        return undefined
       }
     },
     timeoutMs,
@@ -276,6 +309,24 @@ export async function waitForProviderReadback(
   return assertProviderBoundEvidence(
     providerWorkspaceReadbackEvidence(observation, expectedValue, `provider-bound ${label}`),
     label,
+  )
+}
+
+/** Waits for the runner's answer, accepting its folder trust dialog on the way. */
+function waitForNativeAnswer(runtime, marker, rawCountBefore, timeoutMs) {
+  return waitForValue(
+    'native interactive output',
+    async () => {
+      await runtime.answerWorkspaceTrust()
+      if (/This action is unavailable with the selected connection/iu.test(runtime.screen))
+        throw new Error(
+          `native interactive command was unavailable: ${terminalDiagnostic(runtime)}`,
+        )
+      // Codex and OpenCode redraw only the cells that changed, so a streamed answer can reach
+      // the raw output in pieces; the rendered screen holds it whole.
+      return occurrences(runtime.output, marker) > rawCountBefore || runtime.screen.includes(marker)
+    },
+    timeoutMs,
   )
 }
 
@@ -485,6 +536,12 @@ async function captureStateFrame(runtime, recordPath, timeoutMs) {
 
 async function proveTuiReturned(runtime, timeoutMs, label) {
   const before = runtime.output.length
+  // A detach lands asynchronously: keys typed before Braid's footer is back reach the runner.
+  await waitForValue(
+    `${label} showed Braid's footer`,
+    () => BRAID_FOOTER.test(runtime.screen),
+    timeoutMs,
+  )
   assert.equal(
     isBraidHelpSurfaceVisible(runtime.screen),
     false,
@@ -663,7 +720,27 @@ export async function waitForInteractiveIdentityFrame({ captureFrame, timeoutMs 
   }
 }
 
-export function assertInteractiveRecord(record) {
+/**
+ * What Braid journaled from the Sandbox's observer stream for this run (C1): the transcript and
+ * tool parts and the waiting state, read from the TUI record's semantic events. A Sandbox that
+ * serves no observer stream leaves every count at zero.
+ */
+export function observerEvidence(events, runId) {
+  const own = events.filter((event) => eventRunId(event) === runId)
+  const parts = own
+    .filter((event) => eventKind(event) === 'run.part.updated')
+    .map((event) => event.payload?.part ?? {})
+  const statuses = own
+    .filter((event) => eventKind(event) === 'run.status.changed')
+    .map((event) => event.payload?.value?.status ?? event.payload?.status)
+  return {
+    textParts: parts.filter((part) => part.kind === 'text').length,
+    toolParts: parts.filter((part) => part.kind === 'tool').length,
+    waiting: statuses.includes('waiting'),
+  }
+}
+
+export function assertInteractiveRecord(record, environment = {}) {
   const runs = Array.isArray(record?.state?.runs) ? record.state.runs : []
   assert.equal(runs.length, 1, 'interactive proof must retain exactly one local run')
   const run = runs[0]
@@ -683,7 +760,13 @@ export function assertInteractiveRecord(record) {
     'run.detached',
   ])
   assert.equal(run.status, 'detached', 'TUI must leave the retained run detached before stop')
-  return { run, controlRef, eventKinds: kinds }
+  const observer = observerEvidence(events, run.id)
+  if (environment.BRAID_TANGLE_SANDBOX_REQUIRE_OBSERVER === '1')
+    assert.ok(
+      observer.textParts > 0 && observer.waiting,
+      `Braid journaled no observer transcript and waiting state: ${JSON.stringify(observer)}`,
+    )
+  return { run, controlRef, eventKinds: kinds, journal: { eventKinds: kinds, observer } }
 }
 
 export function assertStoppedTerminal(terminal) {
@@ -834,6 +917,24 @@ function assertStopResultMatchesIdentity(stopResult, identity) {
     'Braid stop result returned a different local run',
   )
   return controlRef
+}
+
+/**
+ * A failed proof still returns its Sandbox. When Braid's stop is unproven the proof fails, and the
+ * retained Sandbox is deleted by its exact id anyway: on 2026-12-14 three runs whose first model
+ * call was refused left three running Sandboxes (gate beelink2-edb1b0eca1c2424e87188fa292a97234).
+ */
+async function deleteAfterUnprovenStop(errors, client, deleteExact) {
+  if (client === undefined) {
+    errors.push(new Error('Sandbox observation client was unavailable; exact deletion was refused'))
+    return undefined
+  }
+  const deleted = await attemptCleanup(
+    errors,
+    'exact Sandbox deletion after an unproven stop',
+    deleteExact,
+  )
+  return deleted.ok ? deleted.value : undefined
 }
 
 export async function finalizeInteractiveProof({
@@ -1014,7 +1115,10 @@ export async function finalizeInteractiveProof({
   } else if (resolvedIdentity !== undefined && didStop) {
     errors.push(new Error('PTY process group did not exit; exact cloud deletion was refused'))
   } else if (resolvedIdentity !== undefined) {
-    errors.push(new Error('Braid stop was not proven; exact cloud cleanup was refused'))
+    errors.push(new Error('Braid stop was not proven'))
+    cleanup = await deleteAfterUnprovenStop(errors, client, () =>
+      cleanupSandbox(client, resolvedIdentity, timeoutMs),
+    )
   }
 
   if (config !== undefined) {
@@ -1269,18 +1373,7 @@ async function runProof({
     const interactiveActionRevision = runtime.terminalOutputRevision
     proofWindow?.assertAdmission()
     await runtime.submit(interactiveCommand)
-    await waitForValue(
-      'native interactive output',
-      async () => {
-        await runtime.answerWorkspaceTrust()
-        if (/This action is unavailable with the selected connection/iu.test(runtime.screen))
-          throw new Error(
-            `native interactive command was unavailable: ${terminalDiagnostic(runtime)}`,
-          )
-        return occurrences(runtime.output, markers.output) > promptCount
-      },
-      timeoutMs,
-    )
+    await waitForNativeAnswer(runtime, markers.output, promptCount, timeoutMs)
     await runtime.waitForReady(timeoutMs, interactiveActionRevision, interactiveBeforeScreen)
     const { frame: initialFrame, identity: initialIdentity } =
       await waitForInteractiveIdentityFrame({
@@ -1312,7 +1405,7 @@ async function runProof({
       markers.inputPath,
       `${markers.input}\n`,
       timeoutMs,
-      'interactive input',
+      enterAgainOnce(runtime, 'interactive input'),
     )
     await runtime.waitForReady(timeoutMs, inputActionRevision, inputBeforeScreen)
 
@@ -1358,7 +1451,7 @@ async function runProof({
       markers.reconnectPath,
       `${markers.reconnect}\n`,
       timeoutMs,
-      'interactive reconnect input',
+      enterAgainOnce(runtime, 'interactive reconnect input'),
     )
     await runtime.waitForReady(timeoutMs, reconnectActionRevision, reconnectBeforeScreen)
     runtime.write(detach)
@@ -1367,7 +1460,7 @@ async function runProof({
     assert.equal(exit.exitCode, 0, 'packed Braid TUI exited with a non-zero status')
 
     const record = JSON.parse(await readFile(recordPath, 'utf8'))
-    identity = assertInteractiveRecord(record)
+    identity = assertInteractiveRecord(record, environment)
     assert.equal(
       identity.run.id,
       initialIdentity.run.id,
@@ -1521,7 +1614,7 @@ async function runProof({
         status: 'observed',
         milliseconds: performance.now() - proofStartedAt,
       }
-      assertInteractiveTelemetry(telemetry, spend, timing)
+      assertInteractiveTelemetry(telemetry, spend, timing, environment, proofData.providerExecution)
       metrics = {
         usage: usageRecords.map((entry) => ({
           phase: entry.phase,
@@ -1611,7 +1704,7 @@ async function runProof({
     run: {
       localRunId: proofData.stop.run.id,
       controlRef: identity.controlRef,
-      eventKinds: identity.eventKinds,
+      ...identity.journal,
       stoppedStatus: proofData.stop.run.status,
     },
     sandbox: {
@@ -1738,38 +1831,84 @@ export async function runInteractiveProof({
   }
 }
 
+/** The runners one invocation proves: `--runner pi,codex`, else the profile harness, else Pi. */
+export function proofRunners(value, profile) {
+  const runners = (value ?? profile?.harness ?? 'pi')
+    .split(',')
+    .map((runner) => runner.trim())
+    .filter((runner) => runner.length > 0)
+  assert.ok(runners.length > 0, 'LIVE-08 --runner names no runner')
+  assert.equal(new Set(runners).size, runners.length, 'LIVE-08 --runner repeats a runner')
+  if (profile !== undefined)
+    assert.deepEqual(runners, [profile.harness], 'LIVE-08 --profile harness must match --runner')
+  return runners
+}
+
+/** One runner's file beside the named one when several runners share an invocation. */
+export function runnerPath(path, runner, runnerCount) {
+  if (path === undefined || runnerCount === 1) return path
+  const dot = path.lastIndexOf('.')
+  return dot > path.lastIndexOf('/')
+    ? `${path.slice(0, dot)}-${runner}${path.slice(dot)}`
+    : `${path}-${runner}`
+}
+
+function failureResult(error, environment) {
+  const status = error?.unavailable === true ? 'unavailable' : 'failed'
+  const messages = interactiveFailureMessages(error, environment)
+  return { status, error: messages[0], causes: messages.slice(1) }
+}
+
 export async function main(argv = process.argv, environment = process.env) {
   const outputPath = argument('output', argv)
   // --profile is an AgentProfile file; --provider-options is a tangle-sandbox connection's
   // providerOptions, such as the retained recipe in docs/05-profiles-and-connections.md.
   const jsonFile = async (name) =>
     argument(name, argv) && JSON.parse(await readFile(argument(name, argv), 'utf8'))
+  let runners
+  const results = {}
   try {
     if (outputPath) await rm(outputPath, { force: true })
     const profile = (await jsonFile('profile')) || undefined
-    const runner = argument('runner', argv) ?? profile?.harness ?? 'pi'
-    if (profile !== undefined)
-      assert.equal(profile.harness, runner, 'LIVE-08 --profile harness must match --runner')
-    const result = await runProof({
-      environment,
-      runner,
-      profile,
-      requireZeroActiveResourceDelta: false,
-      providerOptions: (await jsonFile('provider-options')) || undefined,
-      castPath: argument('cast', argv),
-      steer: argv.includes('--steer'),
-    })
-    if (outputPath) await writeFile(outputPath, `${safeJson(result, environment)}\n`)
-    process.stdout.write(`${safeJson(result, environment)}\n`)
-    return EXIT_CODES.passed
+    runners = proofRunners(argument('runner', argv), profile)
+    const providerOptions = (await jsonFile('provider-options')) || undefined
+    // Runners run one after another: each proof owns one retained Sandbox and its cleanup.
+    for (const runner of runners) {
+      try {
+        results[runner] = await runProof({
+          environment,
+          runner,
+          profile,
+          requireZeroActiveResourceDelta: false,
+          providerOptions,
+          castPath: runnerPath(argument('cast', argv), runner, runners.length),
+          steer: argv.includes('--steer'),
+        })
+      } catch (error) {
+        if (runners.length === 1) throw error
+        results[runner] = failureResult(error, environment)
+      }
+    }
   } catch (error) {
-    const status = error?.unavailable === true ? 'unavailable' : 'failed'
-    const messages = interactiveFailureMessages(error, environment)
-    process.stderr.write(
-      `${safeJson({ status, error: messages[0], causes: messages.slice(1) }, environment)}\n`,
-    )
-    return status === 'unavailable' ? EXIT_CODES.unavailable : EXIT_CODES.failed
+    const failure = failureResult(error, environment)
+    process.stderr.write(`${safeJson(failure, environment)}\n`)
+    return failure.status === 'unavailable' ? EXIT_CODES.unavailable : EXIT_CODES.failed
   }
+  const statuses = runners.map((runner) => results[runner].status)
+  const result =
+    runners.length === 1
+      ? results[runners[0]]
+      : {
+          status: statuses.every((status) => status === 'passed') ? 'passed' : 'failed',
+          proof: 'braid-packed-binary-native-interactive-runners',
+          runners: results,
+        }
+  if (outputPath) await writeFile(outputPath, `${safeJson(result, environment)}\n`)
+  process.stdout.write(`${safeJson(result, environment)}\n`)
+  if (result.status === 'passed') return EXIT_CODES.passed
+  return statuses.every((status) => status === 'unavailable')
+    ? EXIT_CODES.unavailable
+    : EXIT_CODES.failed
 }
 
 if (process.argv[1] === scriptPath) process.exitCode = await main()
