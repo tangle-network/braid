@@ -1,8 +1,38 @@
 #!/usr/bin/env node
 
-import { enableCompileCache } from 'node:module'
-import { CliUsageError, HELP, parseArgs } from './args.js'
-import { EXIT_STORAGE_FAILURE } from './storage-failure-exit.js'
+// Static imports link before any code runs, so this entry imports nothing that only a newer Node
+// provides: an older Node reaches the version check below instead of a link-time SyntaxError.
+import { readFileSync } from 'node:fs'
+
+const FALLBACK_NODE_FLOOR = '22.19.0'
+
+/** The installed package's `engines.node` floor, so the check never drifts from package.json. */
+function nodeFloor(): string {
+  try {
+    const manifest = JSON.parse(
+      readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+    ) as { readonly engines?: { readonly node?: unknown } }
+    const floor = /\d+\.\d+\.\d+/u.exec(String(manifest.engines?.node ?? ''))?.[0]
+    return floor ?? FALLBACK_NODE_FLOOR
+  } catch {
+    return FALLBACK_NODE_FLOOR
+  }
+}
+
+/** The message for a Node older than the floor, naming the fix; undefined otherwise. */
+function nodeTooOld(): string | undefined {
+  const floor = nodeFloor()
+  const wanted = floor.split('.').map(Number)
+  const running = process.versions.node.split('.').map(Number)
+  for (let index = 0; index < 3; index += 1) {
+    const have = running[index] ?? 0
+    const need = wanted[index] ?? 0
+    if (have > need) return undefined
+    if (have < need)
+      return `Braid needs Node.js ${floor} or newer; this is Node.js ${process.versions.node}. Install a current Node.js (https://nodejs.org/en/download), then run braid again.`
+  }
+  return undefined
+}
 
 async function launch(): Promise<number> {
   const command = process.argv[2]
@@ -10,6 +40,7 @@ async function launch(): Promise<number> {
     const { runCanaryCommand } = await import('./canary-command.js')
     return runCanaryCommand(process.argv.slice(2))
   }
+  const { CliUsageError, HELP, parseArgs } = await import('./args.js')
   let options: ReturnType<typeof parseArgs>
   try {
     options = parseArgs(process.argv.slice(2), process.cwd())
@@ -32,18 +63,28 @@ async function launch(): Promise<number> {
     process.stdout.write(`${BRAID_VERSION}\n`)
     return 0
   }
+  const { enableCompileCache } = await import('node:module')
   enableCompileCache()
   const { runBraid } = await import('./braid-runtime.js')
   return runBraid(options)
 }
 
-launch()
-  .then((exitCode) => {
-    process.exitCode = exitCode
-  })
-  .catch(async (error: unknown) => {
-    const { formatProductionStartupError } = await import('./production-startup.js')
-    process.stderr.write(`${formatProductionStartupError(error)}\n`)
-    // A latched store already set its exit; an error while closing must not replace it.
-    if (process.exitCode !== EXIT_STORAGE_FAILURE) process.exitCode = 1
-  })
+const tooOld = nodeTooOld()
+if (tooOld !== undefined) {
+  process.stderr.write(`${tooOld}\n`)
+  process.exitCode = 1
+} else {
+  launch()
+    .then((exitCode) => {
+      process.exitCode = exitCode
+    })
+    .catch(async (error: unknown) => {
+      const [{ formatProductionStartupError }, { EXIT_STORAGE_FAILURE }] = await Promise.all([
+        import('./production-startup.js'),
+        import('./storage-failure-exit.js'),
+      ])
+      process.stderr.write(`${formatProductionStartupError(error)}\n`)
+      // A latched store already set its exit; an error while closing must not replace it.
+      if (process.exitCode !== EXIT_STORAGE_FAILURE) process.exitCode = 1
+    })
+}

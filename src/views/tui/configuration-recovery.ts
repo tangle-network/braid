@@ -14,9 +14,14 @@ import {
 import { sanitizeTerminalText } from '../shared/sanitize.js'
 import type { BraidTheme } from './theme.js'
 
+/** With no local agent, the bundled coding profile runs in a Tangle Sandbox instead. */
+const CLOUD_PROFILE_HINT = 'Or use a Tangle Sandbox: braid --profile coding-agent'
+
 export interface ConfigurationRecoveryOptions {
   readonly theme: BraidTheme
   readonly diagnostics: readonly string[]
+  /** One line per local agent with the command that makes it usable; replaces generic advice. */
+  readonly agentNotices?: readonly string[]
   readonly busy: boolean
   readonly canRetry: boolean
   readonly error?: string
@@ -140,24 +145,36 @@ export class ConfigurationRecovery extends Container implements Focusable {
       ]
     }
     const bridgeMissing = this.#options.diagnostics.includes(CLI_BRIDGE_MISSING_NOTICE)
+    const agents = bridgeMissing ? [] : (this.#options.agentNotices ?? [])
     const summary = bridgeMissing
-      ? [CLI_BRIDGE_MISSING_SENTENCE, 'Or save .braid/profile.json, then retry.']
+      ? [CLI_BRIDGE_MISSING_SENTENCE, CLOUD_PROFILE_HINT]
       : width <= 44
         ? ['Start CLI Bridge or add a profile.', 'Then choose Retry discovery.']
-        : ['Start CLI Bridge in another terminal.', 'Or save .braid/profile.json, then retry.']
+        : ['Start CLI Bridge in another terminal.', CLOUD_PROFILE_HINT]
     return [
       line(theme.brand('Connect a coding agent to start')),
-      ...summary.flatMap((text, index) => [
-        line(
-          theme.muted(
-            index === 1 && !this.#options.canRetry ? 'See setup instructions to continue.' : text,
-          ),
-        ),
-        // The link wraps instead of truncating, so it stays whole at any width.
-        ...(bridgeMissing && index === 0
-          ? new Text(theme.muted(CLI_BRIDGE_SETUP_URL), 0, 0).render(width)
-          : []),
-      ]),
+      ...(agents.length > 0
+        ? [
+            line(theme.muted('Sign in to one agent, then choose Retry discovery:')),
+            // Each fix command wraps instead of truncating, so it can be typed as shown.
+            ...agents.flatMap((agent) =>
+              new Text(theme.muted(sanitizeTerminalText(agent)), 1, 0).render(width),
+            ),
+            ...new Text(theme.muted(CLOUD_PROFILE_HINT), 0, 0).render(width),
+          ]
+        : summary.flatMap((text, index) => [
+            line(
+              theme.muted(
+                index === 1 && !this.#options.canRetry
+                  ? 'See setup instructions to continue.'
+                  : text,
+              ),
+            ),
+            // The link wraps instead of truncating, so it stays whole at any width.
+            ...(bridgeMissing && index === 0
+              ? new Text(theme.muted(CLI_BRIDGE_SETUP_URL), 0, 0).render(width)
+              : []),
+          ])),
       ...(this.#options.error === undefined
         ? []
         : [line(theme.danger(sanitizeTerminalText(this.#options.error)))]),

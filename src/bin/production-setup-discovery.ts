@@ -1,10 +1,15 @@
+import { harnessDisplayName } from '@tangle-network/agent-interface/harness'
 import {
   DEFAULT_TANGLE_INFERENCE_ENDPOINT,
   isLoopbackEndpoint,
   stripCliBridgeVersion,
 } from '../adapters/connections/production-connection-endpoints.js'
 import { DEFAULT_TANGLE_SANDBOX_ENDPOINT } from '../adapters/connections/production-connection-types.js'
-import { startLocalCliBridge } from '../adapters/connections/local-cli-bridge-launcher.js'
+import {
+  type CliBridgeSeat,
+  readCliBridgeSeats,
+  startLocalCliBridge,
+} from '../adapters/connections/local-cli-bridge-launcher.js'
 import { readConnectionCredential } from '../adapters/connections/production-connections.js'
 import type { ProductionCompositionConfig } from '../app/production-composition.js'
 import type { ProfileRecord } from '../app/profile-types.js'
@@ -95,6 +100,44 @@ async function discoverLocalBridge(
   }
 }
 
+/** The runners Braid runs through the Bridge; other Bridge seats are not offered in setup. */
+const BRAID_RUNNERS = new Set(['claude-code', 'codex', 'opencode', 'pi'])
+
+function seatProblem(seat: CliBridgeSeat): string | undefined {
+  switch (seat.status) {
+    case 'authenticated':
+    case 'configured':
+      return undefined
+    case 'signed_out':
+      return 'signed out'
+    case 'missing':
+      return 'not installed'
+    default:
+      return 'sign-in state unknown'
+  }
+}
+
+/**
+ * One line per Braid runner that cannot run yet, naming the Bridge's fix command when it gives one
+ * (the Bridge owns each runner's sign-in and install commands). A runner with any usable seat
+ * (OpenCode reports one row per provider) gets no line.
+ */
+export function agentNotices(seats: readonly CliBridgeSeat[] | undefined): readonly string[] {
+  if (seats === undefined) return []
+  const usable = new Set(
+    seats.filter((seat) => seatProblem(seat) === undefined).map((seat) => seat.harness),
+  )
+  const notices = new Map<string, string>()
+  for (const seat of seats) {
+    const problem = seatProblem(seat)
+    if (problem === undefined || usable.has(seat.harness) || notices.has(seat.harness)) continue
+    if (!BRAID_RUNNERS.has(seat.harness)) continue
+    const name = harnessDisplayName(seat.harness)
+    notices.set(seat.harness, `${name}: ${problem}${seat.fix ? ` · run: ${seat.fix}` : ''}`)
+  }
+  return [...notices.values()]
+}
+
 function cliBridgeConnection(
   endpoint: string,
   health: ConnectionRecord['lastHealth'],
@@ -165,21 +208,26 @@ export async function loadProductionSetup(
       : { credentialRefResolver: options.credentialRefResolver }),
   })
   const endpoint = canonicalBridgeEndpoint(options)
-  const [bridge, discovered] = await Promise.all([
+  const [bridge, discovered, seats] = await Promise.all([
     discoverLocalBridge(options, endpoint),
     discoverProfiles({
       explicit: trustedProfileSources(options),
       resolverContext: { workspaceRoot: options.workspace },
     }),
+    // Seats describe this machine's runners, so they apply only to a loopback Bridge.
+    isLoopbackEndpoint(endpoint) ? readCliBridgeSeats() : Promise.resolve(undefined),
   ])
   const profiles = projectSetupProfiles(options, endpoint, bridge.models, discovered)
   const now = new Date().toISOString()
   const workspaceRequest = snapshotWorkspaceRequest(options.workspaceRequest)
+  const local = cliBridgeConnection(endpoint, bridge.health)
+  const notices = agentNotices(seats)
+  const reviewFirst = profiles.initialReady === true && bridge.health.status === 'healthy'
   return {
     configPath,
     profiles: profiles.profiles,
     connections: [
-      cliBridgeConnection(endpoint, bridge.health),
+      local,
       tangleConnection('tangle-inference', now),
       tangleConnection('tangle-sandbox', now),
     ],
@@ -187,6 +235,8 @@ export async function loadProductionSetup(
     ...(profiles.initialProfileId === undefined
       ? {}
       : { initialProfileId: profiles.initialProfileId }),
+    ...(reviewFirst ? { initialConnectionId: local.id, startAt: 'confirm' as const } : {}),
+    ...(notices.length === 0 ? {} : { agentNotices: notices }),
     ...(workspaceRequest === undefined ? {} : { workspaceRequest }),
     verification: {
       status: 'unverified',

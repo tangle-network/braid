@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // One-command Braid live release, run from the operator machine:
 //
-//   node scripts/release/live-release.mjs --pr <n> [--runs 3] [--merge-only] [--host beelink1] [--gh gh-drew] [--dry-run]
+//   node scripts/release/live-release.mjs --pr <n> [--runs 1] [--merge-only] [--host beelink1] [--gh gh-drew] [--dry-run]
 //   node scripts/release/live-release.mjs --commit <main-sha> [--host beelink1] [--gh gh-drew] [--dry-run]
 //   add --keys-from <dir> to install keys minted for this release before anything runs
 //
-// With --pr: full code gate at the PR head on the pinned Beelink, then --runs consecutive LIVE-07 runs, each
-// started only once the shared Sandbox account has settled; results go to the PR as comments. At N/N with an
-// unchanged head and no unread human review, the PR is merged with --match-head-commit. Then, for the merge
+// With --pr: full code gate at the PR head on the pinned Beelink; it blocks the merge, and its pnpm test
+// includes the fresh-workspace first-run check on the packed tarball (scripts/first-run). Then --runs
+// LIVE-07 runs (default 1), each started only once the shared Sandbox account has settled. They are
+// advisory: their result goes to the PR as a comment and never stops the merge (owner, 2026-12-14; the
+// post-merge protected evidence is unchanged). With an unchanged head and no unread human review, the PR
+// is merged with --match-head-commit. Then, for the merge
 // commit (or --commit): lock main (a no-bypass ruleset, released at the publish dispatch and on any exit),
 // Release candidate (publish=false), Release Live Evidence (retried once), Release publish=true.
 // --merge-only stops after the merge and prints the --commit call, so a lane can qualify and merge a
@@ -93,7 +96,8 @@ const readJson = (file) => {
 
 function parseArgs(argv) {
   const o = {
-    runs: 3,
+    // Advisory pre-merge LIVE-07 runs; the code gate's first-run check is the blocking pre-merge check.
+    runs: 1,
     host: 'beelink1',
     gh: 'gh',
     keyDir: '~/.braid-live',
@@ -683,9 +687,9 @@ class Driver {
         ...(pr
           ? [
               `code gate: beelink-gate --pin-host ${o.host} ${REPO_URL} ${sha} -- bash -c '<format, lint, typecheck, boundaries, live-required imports, pnpm test, test:property>'`,
-              `${o.runs} LIVE-07 runs, each after a settled account: beelink-gate --pin-host ${o.host} ... ${sha} -- node scripts/release/live-release.mjs live-run <n> --key-dir ${o.keyDir}; stop at the first failure`,
+              `${o.runs} advisory LIVE-07 run(s), each after a settled account: beelink-gate --pin-host ${o.host} ... ${sha} -- node scripts/release/live-release.mjs live-run <n> --key-dir ${o.keyDir}; stop at the first failure, never block the merge`,
               `comment the gate receipt and LIVE-07 results on PR #${o.pr}`,
-              `at ${o.runs}/${o.runs}, head unchanged and no unread human review: ready, wait 5 min, re-check, ${o.gh} pr merge ${o.pr} --squash --match-head-commit ${sha}`,
+              `head unchanged and no unread human review: ready, wait 5 min, re-check, ${o.gh} pr merge ${o.pr} --squash --match-head-commit ${sha}`,
             ]
           : []),
         ...(o.mergeOnly
@@ -717,7 +721,7 @@ class Driver {
     if (pr) commit = await this.verifyAndMerge(o.pr, sha)
     if (o.mergeOnly)
       this.finish(
-        `merged at ${o.runs}/${o.runs}; not released. Release call: node scripts/release/live-release.mjs --commit ${commit} --gh ${o.gh} --host ${o.host}`,
+        `merged; not released. Release call: node scripts/release/live-release.mjs --commit ${commit} --gh ${o.gh} --host ${o.host}`,
         0,
       )
     await this.release(commit)
@@ -779,7 +783,7 @@ class Driver {
       number,
       'live-comment.md',
       [
-        `LIVE-07 consecutive runs at \`${sha}\` on ${this.o.host} (\`node scripts/live-required.mjs live-tangle\`, protected config, via \`scripts/release/live-release.mjs\`), each started only after the shared Sandbox account settled: **${passes}/${this.o.runs} passed** (${runs.length} attempted; stops at the first LIVE-07 failure).`,
+        `Advisory LIVE-07 runs at \`${sha}\` on ${this.o.host} (\`node scripts/live-required.mjs live-tangle\`, protected config, via \`scripts/release/live-release.mjs\`), each started only after the shared Sandbox account settled: **${passes}/${this.o.runs} passed** (${runs.length} attempted; stops at the first LIVE-07 failure). They do not block this merge; the blocking pre-merge check is the code gate's first-run check on the packed tarball, and the post-merge protected evidence still gates the release.`,
         ...(settledOut
           ? [
               '',
@@ -799,7 +803,8 @@ class Driver {
         ]),
       ].join('\n'),
     )
-    if (passes < this.o.runs) this.finish(`LIVE-07 ${passes}/${this.o.runs} at ${sha}; not merged`)
+    if (passes < this.o.runs)
+      this.log(`advisory LIVE-07 ${passes}/${this.o.runs} at ${sha}; merging`)
 
     const head = await this.gh([
       'pr',
@@ -813,7 +818,7 @@ class Driver {
       '.headRefOid',
     ])
     if (head !== sha)
-      this.finish(`head moved to ${head} after LIVE-07 passed at ${sha}; not merged`)
+      this.finish(`head moved to ${head} after the gate passed at ${sha}; not merged`)
     let unread = await this.unreadReviews(number)
     if (unread > 0)
       this.finish(
