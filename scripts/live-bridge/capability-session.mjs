@@ -629,6 +629,8 @@ export async function withCellSession(context, place, execute, { beforeSession }
         error: closed.error,
       })
     }
+    if (result.terminalStops !== undefined)
+      cleanup.terminalRuns = evidenceValue(result.terminalStops)
     try {
       Object.assign(cleanup, await place.release({ session, result, responses }))
     } catch (error) {
@@ -658,7 +660,14 @@ export async function withCellSession(context, place, execute, { beforeSession }
         'assertion-failed',
         'TERMINAL_SANDBOX_LEFT_RUNNING',
         "the runner's terminal run ended, but its Sandbox was still running when the wait ended; the matrix deleted it by id",
-        { layer: 'place', observed: { sandboxes: leftRunning, probe: evidenceValue(outcome) } },
+        {
+          layer: 'place',
+          observed: {
+            sandboxes: leftRunning,
+            stopped: cleanup.terminalRuns,
+            probe: evidenceValue(outcome),
+          },
+        },
       )
     else if (failure instanceof CellFailure)
       failure.observed = { ...failure.observed, sandboxLeftRunning: leftRunning }
@@ -693,6 +702,9 @@ export async function withCellSession(context, place, execute, { beforeSession }
 export async function stopTerminalRuns({ rpc, result, prior }) {
   const before = await rpc.state()
   const stopped = []
+  // Kept on the cell's cleanup record whatever the probe's outcome: what each stop was asked and
+  // answered decides who owns a Sandbox that outlives its run.
+  result.terminalStops = stopped
   for (const run of before.state?.runs ?? []) {
     result.runIds.push(run.id)
     // A detached terminal run can read `unknown` while its runner still lives, so only a settled status

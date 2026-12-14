@@ -103,6 +103,15 @@ function redCell(cell, reason, failure, { layer, observed, durationMs, cleanup }
   }
 }
 
+/** The frames of an error's stack that lie in this repository's scripts, as repository paths. */
+function scriptFrames(error) {
+  return String(error?.stack ?? '')
+    .split('\n')
+    .map((line) => /\/(scripts\/[^)\s]+)/u.exec(line)?.[1])
+    .filter((frame) => frame !== undefined)
+    .slice(0, 6)
+}
+
 function cellFromFailure(cell, error, durationMs) {
   if (error instanceof CellFailure) {
     return redCell(
@@ -119,13 +128,19 @@ function cellFromFailure(cell, error, durationMs) {
     )
   }
   const evidence = errorEvidence(error)
+  // A request that ran into its own time limit carries a number as its code; name it instead.
+  const timedOut = error?.name === 'TimeoutError'
   return redCell(
     cell,
     evidence.exitCode === exitCodes.unavailable ? 'unavailable' : 'error',
-    { code: evidence.code, message: evidence.message },
+    { code: timedOut ? 'REQUEST_TIMED_OUT' : evidence.code, message: evidence.message },
     {
       layer: 'instrument',
-      observed: { details: evidence.details, stderrTail: error?.stderrTail },
+      observed: {
+        details: evidence.details,
+        stderrTail: error?.stderrTail,
+        ...(timedOut ? { at: scriptFrames(error) } : {}),
+      },
       durationMs,
       cleanup: error?.cleanup,
     },
