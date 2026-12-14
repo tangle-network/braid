@@ -3,7 +3,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { delegationPrompt, plantFixture } from './capability-fixtures.mjs'
+import { SEEDED_LATE, delegationPrompt, plantFixture } from './capability-fixtures.mjs'
 import { imageWord, wordImage } from './capability-image.mjs'
 import {
   CellFailure,
@@ -106,6 +106,20 @@ async function withFixture(context, session, kind, run) {
         ...error.observed,
         fixture: { plantedAfterFirstTurnIn: fixture.runnerHome, files: fixture.planted },
       }
+    // In a Sandbox the runner is already running when the item is written. An item that did not load
+    // then says nothing about the runner; one that did load keeps its verdict.
+    if (
+      error instanceof CellFailure &&
+      fixture.seededLate === true &&
+      error.reason === 'assertion-failed' &&
+      error.layer === undefined
+    ) {
+      error.observed = { ...error.observed, withoutTheLateSeed: error.code }
+      error.reason = 'not-drivable'
+      error.code = 'SANDBOX_HOME_SEEDED_LATE'
+      error.layer = 'instrument'
+      error.message = SEEDED_LATE
+    }
     // On a Bridge that offers the user's configuration, a session that did not get it explains a
     // user-level file that never loaded: the layer that creates the session is the one to act.
     if (
@@ -138,6 +152,33 @@ async function withFixture(context, session, kind, run) {
         `fixture cleanup failed for ${context.cell.id}: ${restored.errors.join('; ')}\n`,
       )
   }
+}
+
+/**
+ * How long Braid may take to record the runner's command list after a run ends: it asks the provider
+ * beside the queue and allows it 15 s.
+ */
+const RUNNER_COMMANDS_WAIT_MS = 25_000
+/** How long the reply of a subagent the runner started in the background may take to reach Braid. */
+const BACKGROUND_REPLY_WAIT_MS = 60_000
+
+/** Read Braid's state once a second until `found` returns a value or the time is up. */
+async function waitForState(rpc, timeoutMs, found) {
+  const started = Date.now()
+  for (;;) {
+    const response = await rpc.state()
+    const value = found(response)
+    const waitedMs = Date.now() - started
+    if (value !== undefined || waitedMs >= timeoutMs) return { value, response, waitedMs }
+    await sleep(1_000)
+  }
+}
+
+/** Everything Braid's conversation holds that the user did not type: answers and tool results. */
+function repliedText(response) {
+  return JSON.stringify(
+    (response?.state?.messages ?? []).filter((message) => message.role !== 'user'),
+  )
 }
 
 function markerCheck(output, token, code, what, extra = {}) {
@@ -273,12 +314,35 @@ const probes = {
     const { rpc } = session
     return await withFixture(context, session, 'subagents', async (fixture) => {
       const turn = await rpc.turn(delegationPrompt(fixture))
-      markerCheck(
-        turn.output,
-        fixture.token,
-        'SUBAGENT_NOT_LOADED',
-        'the user-level subagent was not used',
-      )
+      // A runner may start the subagent in the background and end its turn; the reply then reaches
+      // the conversation after the run. That is a started subagent, not a missing one.
+      let late
+      if (!turn.output.includes(fixture.token)) {
+        late = await waitForState(rpc, BACKGROUND_REPLY_WAIT_MS, (response) =>
+          repliedText(response).includes(fixture.token) ? true : undefined,
+        )
+        if (late.value === undefined) {
+          const started = childTaskEvidence(late.response, turn.runId, fixture.name)
+          if (started.childTasks.length > 0 || started.delegationToolParts.length > 0)
+            throw assertionFailed(
+              'SUBAGENT_REPLY_NOT_DELIVERED',
+              "the runner started the subagent and ended its turn; the subagent's reply did not reach Braid's conversation",
+              {
+                expected: fixture.token,
+                output: turn.output.slice(0, 600),
+                waitedMs: late.waitedMs,
+                childTasks: started.childTasks.slice(0, 4),
+                delegationToolParts: started.delegationToolParts,
+              },
+            )
+          markerCheck(
+            turn.output,
+            fixture.token,
+            'SUBAGENT_NOT_LOADED',
+            'the user-level subagent was not used',
+          )
+        }
+      }
       // The marker proves the subagent ran. "Braid shows the child task" is Braid's own child-task
       // list for this run; a tool call that names the subagent is not one.
       const evidence = childTaskEvidence(await rpc.state(), turn.runId, fixture.name)
@@ -302,7 +366,11 @@ const probes = {
         { subagent: fixture.name, delegationToolParts: evidence.delegationToolParts },
         'braid',
       )
-      return { run: runSummary(turn.run), childTasks: evidence.childTasks.slice(0, 4) }
+      return {
+        run: runSummary(turn.run),
+        childTasks: evidence.childTasks.slice(0, 4),
+        ...(late === undefined ? {} : { replyArrivedAfterTheTurnMs: late.waitedMs }),
+      }
     })
   },
 
@@ -360,22 +428,30 @@ const probes = {
     const { rpc } = session
     return await withFixture(context, session, 'slash-commands', async (fixture) => {
       const turn = await rpc.turn(fixture.invoke)
-      // Braid records the runner's command list when a run ends, so it is read after the turn.
-      const advertised = advertisedRunnerCommands(await rpc.state())
       markerCheck(
         turn.output,
         fixture.token,
         'SLASH_COMMAND_NOT_RUN',
         `${fixture.invoke} was answered as text, not run as the runner's command`,
       )
+      // Braid asks the provider for the runner's command list after the run ends, beside the queue,
+      // and allows it 15 s. A read right after the turn raced that and found nothing.
+      const listed = await waitForState(rpc, RUNNER_COMMANDS_WAIT_MS, (response) => {
+        const advertised = advertisedRunnerCommands(response)
+        return advertised.length > 0 ? advertised : undefined
+      })
       check(
-        advertised.length > 0,
+        listed.value !== undefined,
         'RUNNER_COMMANDS_NOT_LISTED',
         "the command ran, but Braid's state lists no commands advertised by the runner",
-        { invoked: fixture.invoke },
+        { invoked: fixture.invoke, waitedMs: listed.waitedMs },
         'braid',
       )
-      return { run: runSummary(turn.run), advertised: advertised.slice(0, 40) }
+      return {
+        run: runSummary(turn.run),
+        advertised: listed.value.slice(0, 40),
+        listedAfterMs: listed.waitedMs,
+      }
     })
   },
 
@@ -782,7 +858,7 @@ const probes = {
     return { run: runSummary(turn.run), word }
   },
 
-  async '16-switch'(context, { rpc }) {
+  async '16-switch'(context, { rpc, placeOffers }) {
     const alternate = context.alternateTarget
     // The first turn runs before the alternate is looked for: a place that refuses the model it was
     // given says so here, which is a finding about model choice in its own right.
@@ -799,7 +875,28 @@ const probes = {
     const override = await rpc.call('set_run_override', { model: alternate.overrideModel })
     if (override.type !== 'ack') throw refusedControl('the model override', override, undefined)
     const token = `BPM-SWITCH-B-${context.nonce}`
-    const second = await rpc.turn(tokenPrompt(token))
+    let second
+    try {
+      second = await rpc.turn(tokenPrompt(token))
+    } catch (error) {
+      // Braid plans a model switch as a context transfer into a fresh session and refuses it unless
+      // the destination reports the whole set. A Bridge that reports none is the layer to act.
+      if (
+        error instanceof CellFailure &&
+        error.code === 'CONTEXT_TRANSFER_UNKNOWN' &&
+        placeOffers !== undefined
+      ) {
+        const place = await placeOffers()
+        error.observed = {
+          ...error.observed,
+          placeContextTransfer: place.contextTransfer ?? null,
+          placeError: place.error,
+        }
+        if (place.error === undefined && place.contextTransfer?.freshSession !== true)
+          error.layer = 'bridge'
+      }
+      throw error
+    }
     markerCheck(
       second.output,
       token,

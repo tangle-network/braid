@@ -164,16 +164,21 @@ export class CellRpc {
       text,
       ...(parts === undefined ? {} : { parts }),
     })
-    if (response.type !== 'ack' || typeof response.runId !== 'string')
+    if (response.type !== 'ack' || typeof response.runId !== 'string') {
+      // Braid reports that it could not reach the place's API at all: nothing was tried, so no verdict.
+      const unreachable = response.code === 'NETWORK_ERROR'
       throw new CellFailure(
         'error',
         response.code ?? 'SEND_REJECTED',
-        'Braid did not admit the turn',
+        unreachable
+          ? "no verdict: Braid could not reach the place's API when the turn was sent"
+          : 'Braid did not admit the turn',
         {
           observed: { response: evidenceValue(response) },
-          layer: 'braid',
+          layer: unreachable ? 'instrument' : 'braid',
         },
       )
+    }
     this.result.runIds.push(response.runId)
     return { runId: response.runId, admission: response.admission }
   }
@@ -457,6 +462,7 @@ export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { muta
           interactionKinds: Array.isArray(offered?.interactions?.kinds)
             ? offered.interactions.kinds
             : [],
+          contextTransfer: offered?.contextTransfer ?? offered?.environment?.contextTransfer,
         }
       } catch (error) {
         return { error: error instanceof Error ? error.message : String(error) }
@@ -655,22 +661,33 @@ export async function withCellSession(context, place, execute, { beforeSession }
   // otherwise passed, and part of the record on a cell that failed for another reason.
   const leftRunning = (cleanup.sandboxes ?? []).filter((entry) => entry.leftAfterStop === true)
   if (leftRunning.length > 0) {
-    if (failure === undefined)
+    // An accepted stop that leaves the run unsettled is Braid's; a settled run whose Sandbox stays is
+    // the place's. The leftover outranks a failure that is no verdict (the instrument's own, or a
+    // plain error): a Sandbox someone keeps paying for is the more important thing the cell found.
+    const unsettled = (cleanup.terminalRuns ?? []).some(
+      (stop) => !SETTLED_STATUSES.includes(stop.statusAfter),
+    )
+    const noVerdictYet =
+      failure === undefined || !(failure instanceof CellFailure) || failure.layer === 'instrument'
+    if (noVerdictYet) {
+      const earlier = failure
       failure = new CellFailure(
         'assertion-failed',
         'TERMINAL_SANDBOX_LEFT_RUNNING',
-        "the runner's terminal run ended, but its Sandbox was still running when the wait ended; the matrix deleted it by id",
+        "the runner's terminal run was stopped, but its Sandbox was still running when the wait ended; the matrix deleted it by id",
         {
-          layer: 'place',
+          layer: unsettled ? 'braid' : 'place',
           observed: {
             sandboxes: leftRunning,
             stopped: cleanup.terminalRuns,
             probe: evidenceValue(outcome),
+            ...(earlier === undefined
+              ? {}
+              : { otherFailure: { code: earlier.code ?? earlier.name, message: earlier.message } }),
           },
         },
       )
-    else if (failure instanceof CellFailure)
-      failure.observed = { ...failure.observed, sandboxLeftRunning: leftRunning }
+    } else failure.observed = { ...failure.observed, sandboxLeftRunning: leftRunning }
   }
   if (failure !== undefined) {
     failure.cleanup = cleanup
@@ -732,6 +749,14 @@ export async function stopTerminalRuns({ rpc, result, prior }) {
       runId: run.id,
       statusBefore: run.status,
       cancel: answer.type === 'ack' ? 'accepted' : (answer.code ?? answer.type),
+      // `cancel` says only that Braid answered. The outcome it gave the stop (accepted, already
+      // applied, rejected or unknown) says why a run did or did not settle.
+      acknowledgement: evidenceValue({
+        outcome: answer.outcome,
+        control: answer.control,
+        replayed: answer.replayed,
+        result: answer.result,
+      }),
       statusAfter: ended.run?.status,
     })
   }

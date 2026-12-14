@@ -425,7 +425,7 @@ async function plantInSandbox(client, runner, kind, nonce, controlRef, terminalR
           `could not write ${path} in the Sandbox home`,
           {
             layer: 'instrument',
-            observed: { stderr: String(written?.stderr ?? '').slice(0, 300) },
+            observed: { home, stderr: String(written?.stderr ?? '').slice(0, 300) },
           },
         )
     }
@@ -433,6 +433,8 @@ async function plantInSandbox(client, runner, kind, nonce, controlRef, terminalR
       ...fixture,
       planted,
       runnerHome: home,
+      // The Sandbox user's home, written once the runner was already running.
+      seededLate: true,
       cleanup: async () => ({ restored: true, errors: [] }),
     }
   } finally {

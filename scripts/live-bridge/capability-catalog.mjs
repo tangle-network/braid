@@ -162,9 +162,10 @@ export function ownerFor(cell, layer = 'bridge') {
   if (layer === 'instrument') return 'bp-matrix'
   if (layer === 'runner') return 'lead'
   if (cell.route === 'terminal') {
-    if (cell.place === 'sandbox') return 'bp-sandbox-terminal'
+    // Braid's terminal client and the provider package sit in front of both places.
     if (layer === 'provider') return 'bp-provider'
-    return layer === 'braid' ? 'bp-braid-terminal' : 'bp-bridge-pty'
+    if (layer === 'braid') return 'bp-braid-terminal'
+    return cell.place === 'sandbox' ? 'bp-sandbox-terminal' : 'bp-bridge-pty'
   }
   if (cell.place === 'sandbox') {
     // No lane owns the Sandbox structured route; the sidecar belongs to bp-sandbox-terminal, the provider
