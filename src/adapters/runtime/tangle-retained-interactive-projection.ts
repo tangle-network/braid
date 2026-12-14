@@ -85,7 +85,7 @@ export interface InteractiveReplayPoint {
  * only the first and the last, so a saved provider cursor resumes the observer stream after it.
  */
 export function replayPoint(
-  input: TangleInteractiveRecoveryInput,
+  input: Pick<TangleInteractiveRecoveryInput, 'after' | 'afterSequence'>,
   runId: string,
   handle: RetainedInteractiveRunHandle,
 ): InteractiveReplayPoint {

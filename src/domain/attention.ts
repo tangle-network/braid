@@ -1,5 +1,6 @@
 import type { BraidRun } from './entities-messages.js'
 import type { BraidState } from './state.js'
+import { terminalDetailWaits } from './terminal-attention.js'
 
 /**
  * What a running conversation needs from its user.
@@ -85,11 +86,13 @@ function attentionOf(
       return { state: 'waiting', need: needOf(run) }
     case 'detached':
       return leftAtPrompt(run) ? { state: 'waiting', need: 'input' } : { state: 'detached' }
+    case 'reconnecting':
+      // An attached session says nothing new until its runner does: what it last said holds.
+      return leftAtPrompt(run) ? { state: 'waiting', need: 'input' } : { state: 'working' }
     case 'prepared':
     case 'starting':
     case 'running':
     case 'streaming':
-    case 'reconnecting':
     case 'cancelling':
       return { state: 'working' }
     default:
@@ -98,16 +101,17 @@ function attentionOf(
 }
 
 /**
- * A native terminal session Braid stopped following while its runner sat at its own prompt. The
- * runner stays there until its user attaches and types, so the run still waits. A session left
- * while its runner worked is not observed until it is attached again, and reads as detached.
+ * A native terminal session whose runner was last seen at its own prompt, or exited. The runner
+ * stays there until its user attaches and types, so the run still waits. Braid keeps reading a
+ * session it detached in this process, so a turn that ends after the user left is seen; a session
+ * no process reads says what its journal last recorded.
  */
 function leftAtPrompt(run: BraidRun): boolean {
   if (!isNativeTerminalRun(run)) return false
   const observed = run.activity.findLast(
     (item) => item.type === 'status' && item.detail?.startsWith('TERMINAL_') === true,
   )
-  return observed?.label === 'waiting'
+  return terminalDetailWaits(observed?.detail, true)
 }
 
 function needOf(run: BraidRun): AttentionNeed {

@@ -17,6 +17,7 @@ import type { BraidIntent } from '../views/shared/intents.js'
 import type { CliOptions } from './args.js'
 import { type AttentionReporters, laneStatePath, reportAttention } from './attention-reporters.js'
 import { holdConsoleWhileRendering } from './console-hold.js'
+import { watchDetachedTerminalRuns } from './detached-terminal-watch.js'
 import { createInterfaceSignalLifecycle } from './interface-signal-lifecycle.js'
 import { recordInterfaceState } from './interface-state-recorder.js'
 import { EXIT_STORAGE_FAILURE, watchStorageFailure } from './storage-failure-exit.js'
@@ -270,6 +271,11 @@ async function runReportedInterface(
     attention.attachTerminal((report) => tui.terminal.write(report))
   }
   const storageExit = watchStorageFailure(active.current.app, () => view.stop())
+  // A terminal session left with Ctrl+] is still journaled while this process holds it.
+  const detachedTerminals = watchDetachedTerminalRuns({
+    current: () => active.current,
+    onReplaced: (listener) => controller.subscribe(() => listener()),
+  })
   const restoreConsole = holdConsoleWhileRendering()
   try {
     if (!signals.interrupted()) {
@@ -280,6 +286,7 @@ async function runReportedInterface(
     }
   } finally {
     storageExit.dispose()
+    await detachedTerminals.dispose()
     await signals.settle()
     signals.dispose()
     view.stop()

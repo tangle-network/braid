@@ -53,7 +53,25 @@ export async function interactiveProviderServer() {
       } else if (method === 'attach') result = fixture.noteAttach()
       else if (method === 'observedAfter') {
         fixture.observedReads.push(args[0] as string | undefined)
-        result = await fixture.observedAfter((args[0] as string | null) ?? undefined)
+        // One reader keeps one read open. A read whose client went away is closed at once, as a
+        // provider closes a stream nobody reads.
+        fixture.observedOpen += 1
+        fixture.observedOpenMost = Math.max(fixture.observedOpenMost, fixture.observedOpen)
+        let open = true
+        const closed = new Promise<undefined>((resolve) => {
+          response.once('close', () => {
+            if (open) fixture.observedOpen -= 1
+            open = false
+            resolve(undefined)
+          })
+        })
+        try {
+          const read = fixture.observedAfter((args[0] as string | null) ?? undefined)
+          result = (await Promise.race([read, closed])) ?? { events: [], ended: false }
+        } finally {
+          if (open) fixture.observedOpen -= 1
+          open = false
+        }
       } else if (method === 'observedResult') result = fixture.observedResult()
       else {
         if (environment === undefined) throw new Error('No environment')

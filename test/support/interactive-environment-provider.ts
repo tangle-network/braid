@@ -86,6 +86,9 @@ export class InteractiveEnvironmentFixture {
   observedUsage: AgentTurnResult['usage']
   /** Reads of the observer stream, by the cursor each one resumed after. */
   readonly observedReads: Array<string | undefined> = []
+  /** Reads of the observer stream open now, and the most that were ever open at once. */
+  observedOpen = 0
+  observedOpenMost = 0
 
   /** The provider derives one canonical event from the runner inside the terminal. */
   observe(type: string, data: Record<string, unknown>): string {

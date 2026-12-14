@@ -132,6 +132,20 @@ function attention(reply: Reply): string[] {
   )
 }
 
+/** Every text the journal holds for the run, in the order it was journaled. */
+function texts(reply: Reply): string[] {
+  return parts(reply).flatMap((part) => (part.kind === 'text' ? [part.text] : []))
+}
+
+/** Waits until `ready` holds, and fails with `label` when it never does. */
+async function settled(ready: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + 5_000
+  while (!ready()) {
+    if (Date.now() > deadline) assert.fail(label)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+}
+
 function textPart(sessionId: string, id: string, messageId: string, text: string) {
   return { part: { id, sessionID: sessionId, messageID: messageId, type: 'text', text } }
 }
@@ -633,6 +647,216 @@ test('a native terminal session left at its prompt is marked waiting for its use
       'a new process reads the same state from the journal',
     )
     assert.equal(fixture.creates, 1, 'reading the state starts no second process')
+  } finally {
+    await Promise.all(children.map((value) => value.kill()))
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a native terminal session left while its runner works is journaled on, reads waiting once its turn ends, and a killed Braid leaves no reader and loses no event', {
+  timeout: 120_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-detached-read-'))
+  const server = await interactiveProviderServer()
+  const children: Awaited<ReturnType<typeof braid>>[] = []
+  const open = async () => {
+    const value = await braid(root, server.endpoint)
+    children.push(value)
+    return value
+  }
+  /** No read of the session opens for longer than an open read is held. */
+  const nobodyReads = async (label: string): Promise<void> => {
+    await settled(() => server.fixture.observedOpen === 0, `${label}: a read stayed open`)
+    const reads = server.fixture.observedReads.length
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    assert.equal(server.fixture.observedReads.length, reads, `${label}: the session was read again`)
+    assert.equal(server.fixture.observedOpen, 0, `${label}: a read is open`)
+  }
+  try {
+    const { fixture } = server
+    const owner = await open()
+    const started = await owner.request('send', { text: 'Refactor the parser.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+    const say = (id: string, text: string): string =>
+      fixture.observe(
+        'message.part.updated',
+        textPart(sessionId, `part-answer-${id}`, `message-${id}`, text),
+      )
+    fixture.observe('status', { status: 'processing' })
+    say('1', 'Reading the parser.')
+    await owner.journal('the first answer was never journaled', (reply) =>
+      texts(reply).includes('Reading the parser.'),
+    )
+
+    // The user presses Ctrl+] while the runner works, and stays in Braid.
+    const detached = await owner.request('detach', { runId: run.id })
+    assert.equal(detached.state.runs[0]?.status, 'detached')
+    const left = await owner.request('screen', {
+      steps: [{ until: 'running remotely', capture: '80x24-terminal-left-while-it-works' }],
+    })
+    assert.ok(
+      left.result?.frames?.[0]?.every((line) => !/waiting for you/u.test(line)),
+      `a session whose runner works does not wait:\n${left.result?.frames?.[0]?.join('\n')}`,
+    )
+
+    // The runner goes on. Nothing follows the run, and Braid still journals what it does.
+    say('2', 'Rewrote the tokenizer while you were away.')
+    const away = await owner.journal(
+      'what the runner did after the user left was never journaled',
+      (reply) => texts(reply).includes('Rewrote the tokenizer while you were away.'),
+    )
+    assert.equal(away.state.runs[0]?.status, 'detached', 'reading a session does not attach it')
+
+    // Its turn ends while a screen is up: the screen turns to "waiting for you" by itself.
+    const shown = owner.request('screen', {
+      steps: [
+        { until: 'waiting for you · /attach', capture: '80x24-terminal-left-working-now-waits' },
+      ],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 1_000))
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+    const waits = await shown
+    assert.ok(
+      waits.result?.frames?.[0]?.some((line) => /waiting for you · \/attach/u.test(line)),
+      `the session waits for its user once its turn ended:\n${waits.result?.frames?.[0]?.join('\n')}`,
+    )
+    assert.equal(waits.state.runs[0]?.status, 'detached', 'the run is still detached')
+    assert.equal(attention(waits).at(-1), 'detached:TERMINAL_TURN_COMPLETED')
+    assert.ok(
+      waits.result?.reports?.some((report) => report.includes('state=blocked:app=braid')),
+      'the terminal hears that the session waits',
+    )
+
+    // Braid is killed with a read open and an event on its way to the journal.
+    fixture.observe('status', { status: 'processing' })
+    say('3', 'Started on the tests.')
+    assert.equal(fixture.observedOpenMost, 1, 'one reader at a time reads the session')
+    await owner.kill()
+    await nobodyReads('after Braid was killed')
+    say('4', 'Wrote the tests while nobody ran Braid.')
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+
+    // A new process reads no session it never held. Attaching resumes after its journal's end.
+    const recovered = await open()
+    await nobodyReads('before the user attaches in the new process')
+    const before = await recovered.request('state')
+    assert.equal(before.state.runs[0]?.status, 'detached')
+    const journaledBefore = (before.events ?? []).flatMap((entry) =>
+      'provider' in entry.event && entry.event.provider?.cursor !== undefined
+        ? [entry.event.provider.cursor]
+        : [],
+    )
+    const readsBefore = fixture.observedReads.length
+    await recovered.request('reconnect', { runId: run.id })
+    const resumed = await recovered.journal(
+      'the attached run never caught up with what happened while no Braid ran',
+      (reply) => reply.state.runs[0]?.status === 'waiting',
+    )
+    assert.equal(
+      fixture.observedReads[readsBefore],
+      journaledBefore.at(-1),
+      'attaching resumes the stream after the last event the killed process journaled',
+    )
+    assert.deepEqual(
+      texts(resumed),
+      [
+        'Reading the parser.',
+        'Rewrote the tokenizer while you were away.',
+        'Started on the tests.',
+        'Wrote the tests while nobody ran Braid.',
+      ],
+      'nothing is journaled twice and nothing is lost across the kill',
+    )
+    const keys = (resumed.events ?? []).flatMap((entry) =>
+      'provider' in entry.event && entry.event.provider !== undefined
+        ? [entry.event.provider.eventId]
+        : [],
+    )
+    assert.equal(new Set(keys).size, keys.length, 'each provider event is journaled once')
+
+    // Left again in this process and attached again: the read ends before the follow starts.
+    const again = await recovered.request('detach', { runId: run.id })
+    assert.equal(again.state.runs[0]?.status, 'detached')
+    fixture.observe('status', { status: 'processing' })
+    say('5', 'Ran the tests.')
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+    await recovered.journal(
+      'the session left a second time was not read',
+      (reply) =>
+        texts(reply).includes('Ran the tests.') &&
+        attention(reply).at(-1) === 'detached:TERMINAL_TURN_COMPLETED',
+    )
+    await recovered.request('reconnect', { runId: run.id })
+    const attached = await recovered.request('screen', {
+      steps: [
+        { keys: [...'/open', '\r'], until: 'waiting for you · /attach · ' },
+        { keys: ['\u001b'] },
+      ],
+    })
+    assert.notEqual(attached.state.runs[0]?.status, 'detached', 'attaching ends the detached state')
+    assert.deepEqual(
+      texts(attached).slice(-2),
+      ['Wrote the tests while nobody ran Braid.', 'Ran the tests.'],
+      'what was read while detached is not journaled again by the follow',
+    )
+    say('6', 'All green.')
+    await recovered.journal('the follow that attached journaled nothing', (reply) =>
+      texts(reply).includes('All green.'),
+    )
+    assert.equal(fixture.observedOpenMost, 1, 'the read and the follow never read at once')
+
+    // Left a third time and stopped: the read ends with the run.
+    await recovered.request('detach', { runId: run.id })
+    await settled(() => fixture.observedOpen === 1, 'the detached session was not read')
+    const cancelled = await recovered.request('cancel', { runId: run.id })
+    assert.equal(cancelled.state.runs[0]?.status, 'cancelled')
+    await nobodyReads('after the session was stopped')
+    const final = await recovered.request('state')
+    assert.equal(final.state.runs[0]?.status, 'cancelled', 'no late read changes a stopped run')
+    assert.equal(fixture.creates, 1, 'no step created a second environment')
+    await recovered.request('shutdown')
+  } finally {
+    await Promise.all(children.map((value) => value.kill()))
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('quitting Braid ends its read of a detached native terminal session and leaves the session running', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-detached-quit-'))
+  const server = await interactiveProviderServer()
+  const children: Awaited<ReturnType<typeof braid>>[] = []
+  const open = async () => {
+    const value = await braid(root, server.endpoint)
+    children.push(value)
+    return value
+  }
+  try {
+    const { fixture } = server
+    const owner = await open()
+    const started = await owner.request('send', { text: 'Refactor the parser.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    fixture.observe('status', { status: 'processing' })
+    await owner.request('detach', { runId: run.id })
+    await settled(() => fixture.observedOpen === 1, 'the detached session was not read')
+
+    // The reply arrives once every read has let go, from a process that still runs.
+    const quit = await owner.request('shutdown')
+    assert.equal(quit.state.runs[0]?.status, 'detached', 'quitting stops no detached session')
+    await settled(() => fixture.observedOpen === 0, 'a read stayed open after Braid quit')
+    assert.ok(!server.calls.includes('stop'), 'quitting sends the session no stop')
+    assert.equal(fixture.observedOpenMost, 1)
+
+    const next = await open()
+    const later = await next.request('state')
+    assert.equal(later.state.runs[0]?.status, 'detached')
+    await next.request('shutdown')
   } finally {
     await Promise.all(children.map((value) => value.kill()))
     await server.close()

@@ -207,13 +207,16 @@ export function reduceInteractionEvent(
     }
     case 'run.status.changed': {
       const current = findRun(state, event.runId)
-      assertTerminalTransition(current.status, event.status)
+      // A status read beside a detached run records what its runner did. Only `run.detached`
+      // detaches a run, so one that was attached, stopped or settled since keeps its status.
+      const status = event.status === 'detached' ? current.status : event.status
+      assertTerminalTransition(current.status, status)
       return {
         ...state,
         ...base,
         runs: updateRun(state, event.runId, (run) =>
           addActivity(
-            { ...withProviderProgress({ ...run, status: event.status }, event.provider) },
+            { ...withProviderProgress({ ...run, status }, event.provider) },
             activity(event, 'status', event.status, event.detail),
           ),
         ),

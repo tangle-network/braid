@@ -8,6 +8,7 @@ import type { PreparedTangleRetainedConnection } from '../../src/adapters/runtim
 import { TangleRetainedInteractiveExecutionPort } from '../../src/adapters/runtime/tangle-retained-interactive-execution.js'
 import { createApplicationUiController } from '../../src/adapters/tui/application-ui-controller.js'
 import { laneStatePath, reportAttention } from '../../src/bin/attention-reporters.js'
+import { watchDetachedTerminalRuns } from '../../src/bin/detached-terminal-watch.js'
 import { canonicalDigest } from '../../src/domain/canonical.js'
 import { createOperationId, parseDigestValue } from '../../src/domain/ids.js'
 import type { RuntimeEventEnvelope } from '../../src/domain/runtime-events.js'
@@ -83,6 +84,10 @@ const { app } = await createDurableBraidApplication({
   ...{ steerTimeoutMs: Number(process.env.STEER_TEST_TIMEOUT ?? 5_000) },
 })
 await app.whenDurable()
+// As the interface runner does: a session this process detaches is still read while it runs.
+const detachedTerminals = watchDetachedTerminalRuns({
+  current: () => ({ app, nativeInteractive: broker }),
+})
 
 /** What a user types, and what must be on screen before the next step. */
 interface ScreenStep {
@@ -207,6 +212,7 @@ process.on(
       let result: unknown
       if (input.command === 'rpc') {
         // The rpc session closes the application when its input ends, as `braid rpc` does.
+        await detachedTerminals.dispose()
         const events = app.events()
         const responses = await rpcState()
         process.send?.({ id: input.id, result: { responses }, state: app.state(), events })
@@ -323,6 +329,8 @@ process.on(
         ])
         void completion.catch(() => undefined)
       } else if (input.command === 'shutdown') {
+        // The interface runner ends every read of a detached session before it lets Braid quit.
+        await detachedTerminals.dispose()
         await app.shutdown({ operationId: input.operationId }).completion
         await app.close()
       } else if (input.command === 'conditional') {
