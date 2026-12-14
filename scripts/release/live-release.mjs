@@ -3,7 +3,14 @@
 //
 //   node scripts/release/live-release.mjs --pr <n> [--runs 1] [--merge-only] [--host beelink1] [--gh gh-drew] [--dry-run]
 //   node scripts/release/live-release.mjs --commit <main-sha> [--host beelink1] [--gh gh-drew] [--dry-run]
-//   add --keys-from <dir> to install keys minted for this release before anything runs
+//   node scripts/release/live-release.mjs revoke-stale [--tangle-ops tangle-ops]
+//
+// A run that names no keys mints its own: one Router key and one Sandbox key on the release-proof
+// account (--mint-account <user id>, or BRAID_RELEASE_PROOF_ACCOUNT), with the limits in
+// live-config.mjs and an expiry one hour past the run's deadline. It installs them in a folder of
+// their own on the Beelink and as the release-live secret, and revokes both when the run ends,
+// whether it passes, fails or is stopped (proof-keys.mjs). --keys-from <dir> installs a pair
+// minted by hand instead, and --key-dir <dir> alone uses the pair already on the Beelink.
 //
 // With --pr: full code gate at the PR head on the pinned Beelink; it blocks the merge, and its pnpm test
 // includes the fresh-workspace first-run check on the packed tarball (scripts/first-run). Then --runs
@@ -21,8 +28,9 @@
 //   observe          one account observation using the installed Sandbox SDK; exit 0 when settled
 //   live-run <n>     one live-tangle run in a beelink-gate checkout; exit 0 only when the LIVE-07 row passed
 // Credential values are read from owner-only files in --key-dir on the Beelink and never printed.
-// With --keys-from, the operator's freshly minted router.key and sandbox.key replace those files
-// and the release-live secret first, so a release never depends on keys placed by hand earlier.
+// With --keys-from, the operator's own router.key and sandbox.key replace those files and the
+// release-live secret first. revoke-stale revokes the keys of a run whose driver was killed
+// before it could; every minting run does the same before it mints.
 
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -31,6 +39,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { RELEASE_CREDENTIALS, RELEASE_LIVE_CONFIG, releaseCredentialsJson } from './live-config.mjs'
 import { MainLock } from './main-lock.mjs'
+import { ProofKeys } from './proof-keys.mjs'
 
 const REPO = 'tangle-network/braid'
 const REPO_URL = `git@github.com:${REPO}.git`
@@ -206,6 +215,8 @@ function parseArgs(argv) {
     hours: 10,
     dryRun: false,
     mergeOnly: false,
+    tangleOps: 'tangle-ops',
+    mintAccount: process.env.BRAID_RELEASE_PROOF_ACCOUNT,
   }
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i]
@@ -216,8 +227,12 @@ function parseArgs(argv) {
     else if (flag === '--host') o.host = value()
     else if (flag === '--ssh') o.ssh = value()
     else if (flag === '--gh') o.gh = value()
-    else if (flag === '--key-dir') o.keyDir = value()
-    else if (flag === '--keys-from') o.keysFrom = value()
+    else if (flag === '--key-dir') {
+      o.keyDir = value()
+      o.keyDirGiven = true
+    } else if (flag === '--keys-from') o.keysFrom = value()
+    else if (flag === '--mint-account') o.mintAccount = value()
+    else if (flag === '--tangle-ops') o.tangleOps = value()
     else if (flag === '--hours') o.hours = Number(value())
     else if (flag === '--dry-run') o.dryRun = true
     else if (flag === '--merge-only') o.mergeOnly = true
@@ -227,6 +242,8 @@ function parseArgs(argv) {
   if (o.mergeOnly && o.pr === undefined) fail('--merge-only needs --pr')
   if (o.commit !== undefined && !/^[0-9a-f]{40}$/.test(o.commit)) fail('--commit needs a full SHA')
   o.ssh ??= `${o.host}-wsl`
+  // Keys handed over or already placed are used as they are; any other run mints its own.
+  o.mint = o.keysFrom === undefined && !o.keyDirGiven
   return o
 }
 
@@ -518,7 +535,8 @@ class Driver {
       this.o.keyDir,
     ])
     const lines = result.out.trim().split('\n')
-    const warns = lines.filter((line) => line.startsWith('KEY_WARN '))
+    // A minted key expires an hour after this run's deadline by design.
+    const warns = this.proofKeys ? [] : lines.filter((line) => line.startsWith('KEY_WARN '))
     const observed = lines.findLast((line) => /^(?:SETTLED|BUSY) ids=/.test(line))
     if (observed && result.code === (observed.startsWith('SETTLED') ? 0 : 1))
       return [observed, ...warns].join('\n')
@@ -670,8 +688,7 @@ class Driver {
   }
 
   // Replace the host's key files and the protected secret before any proof or workflow starts.
-  async installKeys() {
-    const { keys, secret } = this.readMintedKeys()
+  async installKeys({ keys, secret }) {
     for (const [role, file] of Object.entries(KEY_FILES)) {
       const target = `${this.o.keyDir}/${file}`
       const r = await run(
@@ -713,6 +730,12 @@ class Driver {
   // the account, so a host that still lacks them is ready, and its account read waits for that run.
   async preflight({ installsKeys = false } = {}) {
     if (this.o.keysFrom) this.warnKeyExpiryFromDir(this.o.keysFrom, '--keys-from')
+    if (this.proofKeys && installsKeys) {
+      this.log(
+        `the real run mints its keys, installs them in ${this.o.keyDir} on ${this.o.ssh}, then reads the account`,
+      )
+      return true
+    }
     const files = Object.values(KEY_FILES)
       .map((f) => `${this.o.keyDir}/${f}`)
       .join(' ')
@@ -791,6 +814,24 @@ class Driver {
     fs.mkdirSync(this.dir, { recursive: true })
     const target = pr ? `PR #${o.pr} head ${sha}` : `main commit ${sha}`
     this.log(`live release for ${target}; host ${o.host} (ssh ${o.ssh}); state ${this.dir}`)
+    const stateRoot = path.dirname(this.dir)
+    if (o.mint) {
+      try {
+        this.proofKeys = new ProofKeys({
+          tangleOps: o.tangleOps,
+          account: o.mintAccount,
+          commit: sha,
+          expiresAt: new Date(this.deadline + 60 * MINUTE).toISOString(),
+          stateRoot,
+          host: o.ssh,
+          log: (m) => this.log(m),
+        })
+      } catch (error) {
+        this.finish(`${error.message}; nothing minted or dispatched`, 2)
+      }
+      // A folder of this run's own, so a pair someone placed by hand is never replaced.
+      o.keyDir = this.proofKeys.hostKeyDir
+    }
 
     if (o.dryRun) {
       if (o.keysFrom) {
@@ -799,7 +840,22 @@ class Driver {
           `keys in ${o.keysFrom} are owner-only and well formed; a real run installs them first`,
         )
       }
-      let ok = await this.preflight({ installsKeys: o.keysFrom !== undefined })
+      let ok = await this.preflight({ installsKeys: o.keysFrom !== undefined || o.mint })
+      if (o.mint) {
+        try {
+          const rows = this.proofKeys.inventory()
+          this.log(
+            `${o.tangleOps} reads the release-proof account (${rows.length} active keys); a real run mints two more and revokes them`,
+          )
+        } catch (error) {
+          this.log(`cannot mint: ${error.message}`)
+          ok = false
+        }
+        for (const record of ProofKeys.open(stateRoot))
+          this.log(
+            `run ${record.run} never confirmed its keys revoked; a real run revokes them first`,
+          )
+      }
       if (pr && !(await this.hasLiveRun(sha))) {
         this.log(`PR head ${sha} lacks scripts/release/live-release.mjs; merge main into it first`)
         ok = false
@@ -833,6 +889,12 @@ class Driver {
         }
       }
       const steps = [
+        ...(o.mint
+          ? [
+              `mint this run's Router key and Sandbox key on the release-proof account with ${o.tangleOps} (limits in scripts/release/live-config.mjs, expiry one hour past the ${o.hours} h deadline)`,
+              `install them in ${o.keyDir} on ${o.ssh} (mode 600) and as the release-live secret; revoke both and remove the files when this run ends, however it ends`,
+            ]
+          : []),
         ...(o.keysFrom
           ? [
               `install router.key and sandbox.key from ${o.keysFrom} on ${o.ssh} (mode 600) and as the release-live secret`,
@@ -864,7 +926,17 @@ class Driver {
         ok ? 0 : 1,
       )
     }
-    if (o.keysFrom) await this.installKeys()
+    if (o.mint) {
+      // A driver that was killed could not revoke; its ledger names what it left.
+      ProofKeys.sweep({ stateRoot, tangleOps: o.tangleOps, log: (m) => this.log(m) })
+      let keys
+      try {
+        keys = this.proofKeys.mint()
+      } catch (error) {
+        this.finish(`could not mint this run's proof keys: ${error.message}; nothing dispatched`)
+      }
+      await this.installKeys({ keys, secret: releaseCredentialsJson(keys) })
+    } else if (o.keysFrom) await this.installKeys(this.readMintedKeys())
     if (!(await this.preflight())) this.finish(`preflight failed: ${this.preflightFailure}`)
 
     let commit = sha
@@ -1122,5 +1194,19 @@ if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === scriptPat
   const [mode, ...rest] = process.argv.slice(2)
   if (mode === 'observe') await observe(keyDirArg(rest))
   else if (mode === 'live-run') await liveRun(Number(rest[0]) || 1, keyDirArg(rest))
-  else await new Driver(parseArgs(process.argv.slice(2))).main()
+  else if (mode === 'revoke-stale') {
+    const left = ProofKeys.sweep({
+      stateRoot: path.join(os.homedir(), '.local/state/braid-live-release'),
+      tangleOps: rest.includes('--tangle-ops')
+        ? rest[rest.indexOf('--tangle-ops') + 1]
+        : 'tangle-ops',
+      log: (m) => console.log(`${now()} ${m}`),
+    })
+    console.log(
+      left.length === 0
+        ? 'no release run holds an unrevoked proof key'
+        : `still unrevoked: ${left.join(', ')}`,
+    )
+    process.exit(left.length === 0 ? 0 : 1)
+  } else await new Driver(parseArgs(process.argv.slice(2))).main()
 }
