@@ -106,8 +106,8 @@ async function withFixture(context, session, kind, run) {
         ...error.observed,
         fixture: { plantedAfterFirstTurnIn: fixture.runnerHome, files: fixture.planted },
       }
-    // In a Sandbox the runner is already running when the item is written, in a home of its own that
-    // the Sandbox session cannot list. An item that did not load there says nothing about the runner.
+    // In a Sandbox the runner is already running when the item is written. An item that did not load
+    // then says nothing about the runner; one that did load keeps its verdict.
     if (
       error instanceof CellFailure &&
       fixture.seededLate === true &&
