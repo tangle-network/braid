@@ -82,7 +82,11 @@ export async function interactiveProviderServer() {
     calls,
     callsFrom,
     endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    delay: (method: 'sendPrompt' | 'stop', ms: number) => delays.set(method, ms),
+    /** Holds each call of one session method for `ms`; zero answers at once again. */
+    delay: (method: 'sendPrompt' | 'stop' | 'status', ms: number) => {
+      if (ms > 0) delays.set(method, ms)
+      else delays.delete(method)
+    },
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.closeAllConnections()
