@@ -292,7 +292,10 @@ export class ProofKeys {
       ],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 },
     )
-    if (result.status === 0) return true
+    if (result.status === 0) {
+      this.log(`removed this run's key files from ${keyDir} on ${ssh}`)
+      return true
+    }
     this.log(
       `could not remove this run's key files in ${keyDir} on ${ssh} (exit ${result.status}); they hold revoked keys`,
     )
