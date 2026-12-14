@@ -47,7 +47,9 @@ function parse(text) {
 
 const stamp = (date) => date.toISOString().replace(/\.\d+Z$/u, 'Z')
 const sameSet = (a, b) =>
-  Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())
+  Array.isArray(a) &&
+  Array.isArray(b) &&
+  JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())
 
 export function ledgerDirectory(stateRoot) {
   return path.join(stateRoot, 'proof-keys')
@@ -224,11 +226,12 @@ export class ProofKeys {
       else {
         if (row.product !== spec.product) problems.push(`product ${row.product}`)
         if (Number(row.budget_usd) !== spec.capUsd) problems.push(`cap ${row.budget_usd}`)
-        if (spec.rpm !== undefined && row.rpm_limit !== spec.rpm) problems.push(`rpm ${row.rpm_limit}`)
+        if (spec.rpm !== undefined && row.rpm_limit !== spec.rpm)
+          problems.push(`rpm ${row.rpm_limit}`)
         if (!sameSet(row.allowed_models, spec.models))
           problems.push(`models ${JSON.stringify(row.allowed_models)}`)
         if (Date.parse(row.expires_at) !== Date.parse(this.record.expiresAt))
-          problems.push(`expiry ${row.expires_at}`)
+          problems.push(`expiry ${row.expires_at}, asked ${this.record.expiresAt}`)
       }
       if (problems.length > 0)
         throw new Error(

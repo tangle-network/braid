@@ -54,7 +54,9 @@ function run(file, args, { env, cwd, timeoutMs = 120_000, label = file } = {}) {
       if (code === 0) resolvePromise(output)
       else
         reject(
-          new Error(`${label} ended with code ${code} and signal ${signal}\n${output.slice(-6000)}`),
+          new Error(
+            `${label} ended with code ${code} and signal ${signal}\n${output.slice(-6000)}`,
+          ),
         )
     })
   })

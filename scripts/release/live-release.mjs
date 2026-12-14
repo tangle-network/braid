@@ -821,7 +821,10 @@ class Driver {
           tangleOps: o.tangleOps,
           account: o.mintAccount,
           commit: sha,
-          expiresAt: new Date(this.deadline + 60 * MINUTE).toISOString(),
+          // Whole seconds, so the Platform's row reads back as the instant that was asked for.
+          expiresAt: new Date(Math.ceil((this.deadline + 60 * MINUTE) / 1000) * 1000)
+            .toISOString()
+            .replace(/\.\d+Z$/, 'Z'),
           stateRoot,
           host: o.ssh,
           log: (m) => this.log(m),

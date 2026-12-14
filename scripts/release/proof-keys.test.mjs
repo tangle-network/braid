@@ -217,7 +217,14 @@ async function world({ conclusions = {}, platform = {} } = {}) {
   await writeFile(join(root, 'platform.json'), JSON.stringify({ keys: [], ...platform }))
   await writeFile(
     join(root, 'github.json'),
-    JSON.stringify({ main: COMMIT, rulesets: [], deleted: [], runs: [], secret: null, conclusions }),
+    JSON.stringify({
+      main: COMMIT,
+      rulesets: [],
+      deleted: [],
+      runs: [],
+      secret: null,
+      conclusions,
+    }),
   )
   const env = {
     HOME: join(root, 'operator'),
@@ -229,7 +236,16 @@ async function world({ conclusions = {}, platform = {} } = {}) {
   return {
     root,
     env,
-    args: ['--commit', COMMIT, '--host', 'beelink1', '--gh', join(root, 'bin', 'gh'), '--hours', '1'],
+    args: [
+      '--commit',
+      COMMIT,
+      '--host',
+      'beelink1',
+      '--gh',
+      join(root, 'bin', 'gh'),
+      '--hours',
+      '1',
+    ],
     keys: async () => (await json('platform.json')).keys,
     github: () => json('github.json'),
     calls: async () =>
@@ -333,14 +349,18 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
     const calls = await w.calls()
     const observed = calls.filter((entry) => entry.tool === 'beelink-gate')
     assert.ok(observed.length >= 2, 'the account was not observed')
-    for (const entry of observed) assert.deepEqual(entry, { ...entry, observedKey: sandbox.id, active: true })
+    for (const entry of observed)
+      assert.deepEqual(entry, { ...entry, observedKey: sandbox.id, active: true })
 
     // Minted before anything is dispatched; revoked only after the publish run ended.
     const index = (match) => calls.findIndex(match)
     const firstDispatch = index((entry) => entry.dispatch)
     const lastDispatch = calls.findLastIndex((entry) => entry.dispatch)
     assert.equal(calls[lastDispatch].publish, 'true')
-    assert.ok(index((entry) => entry.secret) < firstDispatch, 'a workflow ran before the secret was set')
+    assert.ok(
+      index((entry) => entry.secret) < firstDispatch,
+      'a workflow ran before the secret was set',
+    )
     assert.ok(index((entry) => entry.command === 'revoke-key') > lastDispatch)
 
     assert.deepEqual(await w.hostKeyFiles(), [], 'key files stayed on the host')
@@ -383,7 +403,10 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
     const calls = await w.calls()
     const unlocked = calls.findIndex((entry) => entry.api?.startsWith('DELETE /rulesets/'))
     const revoked = calls.findIndex((entry) => entry.command === 'revoke-key')
-    assert.ok(unlocked !== -1 && unlocked < revoked, 'main was still locked while keys were revoked')
+    assert.ok(
+      unlocked !== -1 && unlocked < revoked,
+      'main was still locked while keys were revoked',
+    )
     assert.equal((await w.github()).rulesets.length, 0)
   })
 
@@ -399,7 +422,10 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
     assert.equal((await w.keys()).filter((key) => !key.revoked_at).length, 2, 'nothing to recover')
     assert.equal((await w.hostKeyFiles()).length, 2)
 
-    const sweep = spawnSync(process.execPath, [driver, 'revoke-stale'], { env: w.env, encoding: 'utf8' })
+    const sweep = spawnSync(process.execPath, [driver, 'revoke-stale'], {
+      env: w.env,
+      encoding: 'utf8',
+    })
     assert.equal(sweep.status, 0, `${sweep.stdout}${sweep.stderr}`)
     assert.match(sweep.stdout, /no release run holds an unrevoked proof key/u)
     for (const key of await w.keys()) assert.ok(key.revoked_at, `${key.name} was left active`)
