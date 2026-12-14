@@ -65,6 +65,20 @@ export interface RuntimeBridgeServerOptions {
    * Bridge reports for a runner it keeps in one process across turns.
    */
   readonly nativeRetainedBackends?: readonly string[]
+  /**
+   * How the Bridge answers a session create that asks to continue a runner's own session
+   * (`provider_options.nativeSessionId`). Absent, it accepts as a Bridge that shares the host
+   * user's setup does; cli-bridge refuses with 403 when it isolates sessions from that user.
+   */
+  readonly nativeResumeRefusal?: {
+    readonly status: number
+    readonly type: string
+    readonly message: string
+  }
+  /** Interaction kinds every route document advertises; the default is permission alone. */
+  readonly interactionKinds?: ReadonlyArray<
+    NonNullable<AgentEnvironmentCapabilities['interactions']>['kinds'][number]
+  >
   readonly statusFailureStatus?: number
   /** Never answer a run status read, as a provider whose control plane hangs; close ends them. */
   readonly holdStatus?: boolean
@@ -741,8 +755,15 @@ export async function startRuntimeBridgeServer(
         )
         return
       }
+      const advertised =
+        options.interactionKinds === undefined || document.interactions === undefined
+          ? document
+          : {
+              ...document,
+              interactions: { ...document.interactions, kinds: [...options.interactionKinds] },
+            }
       response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify(document))
+      response.end(JSON.stringify(advertised))
       return
     }
     if (request.method === 'POST' && path === '/v1/context-transfers') {
@@ -994,6 +1015,15 @@ export async function startRuntimeBridgeServer(
             type: 'not_found_error',
           },
         })
+        return
+      }
+      const providerOptions = body.provider_options as Record<string, unknown> | undefined
+      if (
+        options.nativeResumeRefusal !== undefined &&
+        providerOptions?.nativeSessionId !== undefined
+      ) {
+        const { status, type, message } = options.nativeResumeRefusal
+        writeJson(response, status, { error: { message, type } })
         return
       }
       const session: RuntimeBridgeSession = {
