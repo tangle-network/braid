@@ -162,7 +162,9 @@ test('a CLI Bridge turn whose runner names an estimate shows it as an estimate a
       terminal.sendInput('\u001b')
       terminal.sendInput('\u001b')
       await terminal.waitForRender()
-      await recording.finish('Cost on a CLI Bridge: the runner estimate on the status line at 80x24')
+      await recording.finish(
+        'Cost on a CLI Bridge: the runner estimate on the status line at 80x24',
+      )
     } finally {
       view.stop()
       await done
