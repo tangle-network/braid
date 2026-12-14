@@ -1,0 +1,301 @@
+import assert from 'node:assert/strict'
+import { fork } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import type { BraidEventEnvelope } from '../src/domain/events.js'
+import type { BraidState } from '../src/domain/state.js'
+import { interactiveProviderServer } from './support/interactive-provider-network.js'
+
+interface Reply {
+  readonly id?: number
+  readonly ready?: boolean
+  readonly error?: string
+  readonly result?: { readonly acknowledgement?: { readonly outcome: string } }
+  readonly state: BraidState
+  readonly events?: readonly BraidEventEnvelope[]
+}
+
+/** One real Braid process over durable storage, reaching the provider across HTTP. */
+async function braid(root: string, endpoint: string) {
+  const process = fork(new URL('./support/interactive-steer-child.js', import.meta.url), [], {
+    env: { ...globalThis.process.env, STEER_TEST_ROOT: root, STEER_TEST_ENDPOINT: endpoint },
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+  })
+  let stderr = ''
+  process.stderr?.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString()
+  })
+  const pending = new Map<
+    number,
+    { resolve: (reply: Reply) => void; reject: (error: Error) => void }
+  >()
+  let nextId = 0
+  let started!: (reply: Reply) => void
+  let refused!: (error: Error) => void
+  const ready = new Promise<Reply>((resolve, reject) => {
+    started = resolve
+    refused = reject
+  })
+  process.on('message', (reply: Reply) => {
+    if (reply.ready) {
+      started(reply)
+      return
+    }
+    const waiter = pending.get(reply.id ?? -1)
+    if (waiter === undefined) return
+    pending.delete(reply.id ?? -1)
+    if (reply.error) waiter.reject(new Error(`${reply.error}\n${stderr}`))
+    else waiter.resolve(reply)
+  })
+  const exit = once(process, 'exit')
+  process.on('exit', () => {
+    const error = new Error(`Braid child exited: ${stderr}`)
+    refused(error)
+    for (const waiter of pending.values()) waiter.reject(error)
+    pending.clear()
+  })
+  await ready
+  const request = (command: string, params: Record<string, unknown> = {}) =>
+    new Promise<Reply>((resolve, reject) => {
+      const id = ++nextId
+      pending.set(id, { resolve, reject })
+      process.send({ id, command, operationId: `op-${command}-${id}`, ...params })
+    })
+  return {
+    request,
+    /** Reads the journal until it satisfies `ready`, and fails with what it holds otherwise. */
+    journal: async (label: string, ready: (reply: Reply) => boolean): Promise<Reply> => {
+      const deadline = Date.now() + 10_000
+      for (;;) {
+        const reply = await request('state')
+        if (ready(reply)) return reply
+        if (Date.now() > deadline) {
+          assert.fail(
+            `${label}; run ${JSON.stringify(reply.state.runs[0]?.status)}, journal kinds ` +
+              JSON.stringify((reply.events ?? []).map((entry) => entry.event.kind)),
+          )
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+    },
+    kill: async () => {
+      if (process.exitCode === null && process.signalCode === null) process.kill('SIGKILL')
+      await exit
+    },
+  }
+}
+
+function parts(reply: Reply) {
+  return (reply.events ?? []).flatMap((entry) =>
+    entry.event.kind === 'run.part.updated' ? [entry.event.part] : [],
+  )
+}
+
+/** The run status changes Braid journaled from the provider's reports beside the terminal. */
+function attention(reply: Reply): string[] {
+  return (reply.events ?? []).flatMap((entry) =>
+    entry.event.kind === 'run.status.changed' && entry.event.detail?.startsWith('TERMINAL_')
+      ? [`${entry.event.status}:${entry.event.detail}`]
+      : [],
+  )
+}
+
+function textPart(sessionId: string, id: string, messageId: string, text: string) {
+  return { part: { id, sessionID: sessionId, messageID: messageId, type: 'text', text } }
+}
+
+function toolPart(sessionId: string, state: Record<string, unknown>) {
+  return {
+    part: {
+      id: 'part-tool-1',
+      sessionID: sessionId,
+      messageID: 'message-2',
+      type: 'tool',
+      tool: 'bash',
+      callID: 'call-1',
+      state,
+    },
+  }
+}
+
+test('a native terminal run journals what its provider observed, shows when the runner waits, and reports usage at exit', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-observer-'))
+  const server = await interactiveProviderServer()
+  const owner = await braid(root, server.endpoint)
+  try {
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+    const { fixture } = server
+
+    // The runner works inside its own terminal; the provider reports the turn beside the bytes.
+    fixture.observe('status', { status: 'processing' })
+    fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-user-1', 'message-1', 'Inspect the workspace.'),
+    )
+    fixture.observe(
+      'message.part.updated',
+      toolPart(sessionId, { status: 'running', input: { command: 'ls' } }),
+    )
+    fixture.observe(
+      'message.part.updated',
+      toolPart(sessionId, {
+        status: 'completed',
+        input: { command: 'ls' },
+        output: 'README.md',
+        title: 'ls',
+        metadata: {},
+        time: { start: 1, end: 2 },
+      }),
+    )
+    fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-answer-1', 'message-2', 'The workspace holds one README.'),
+    )
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+
+    const waiting = await owner.journal(
+      'the run never showed that its runner waits for the user',
+      (reply) => reply.state.runs[0]?.status === 'waiting',
+    )
+    const journaled = parts(waiting)
+    assert.deepEqual(
+      journaled.flatMap((part) => (part.kind === 'text' ? [part.text] : [])),
+      ['Inspect the workspace.', 'The workspace holds one README.'],
+      'the transcript the provider observed is journaled in order',
+    )
+    assert.deepEqual(
+      journaled.flatMap((part) =>
+        part.kind === 'tool-call' || part.kind === 'tool-result'
+          ? [`${part.toolName}:${part.status}`]
+          : [],
+      ),
+      ['bash:running', 'bash:complete'],
+      'the tool call the provider observed is journaled from start to result',
+    )
+
+    // A prompt inside a turn waits for the user too; answering it resumes the turn.
+    fixture.observe('status', { status: 'processing' })
+    await owner.journal(
+      'the run stayed waiting after the runner resumed',
+      (reply) => reply.state.runs[0]?.status === 'streaming',
+    )
+    fixture.observe('status', { status: 'processing', detail: 'waiting-for-input' })
+    await owner.journal(
+      'a prompt shown inside a turn did not mark the run waiting',
+      (reply) => reply.state.runs[0]?.status === 'waiting',
+    )
+
+    fixture.observedUsage = { inputTokens: 1_200, outputTokens: 340, cost: 0.0425 }
+    const cancelled = await owner.request('cancel', { runId: run.id })
+    assert.equal(cancelled.result?.acknowledgement?.outcome, 'accepted')
+    assert.equal(cancelled.state.runs[0]?.status, 'cancelled')
+    assert.deepEqual(
+      attention(cancelled),
+      [
+        'streaming:TERMINAL_TURN_STARTED',
+        'waiting:TERMINAL_TURN_COMPLETED',
+        'streaming:TERMINAL_TURN_STARTED',
+        'waiting:TERMINAL_PROMPT_SHOWN',
+      ],
+      'each change the provider reported is journaled once, in order',
+    )
+    const journal = cancelled.events ?? []
+    const finished = journal.flatMap((entry) =>
+      entry.event.kind === 'run.finished' ? [entry.event] : [],
+    )
+    assert.equal(finished.length, 1)
+    assert.equal(finished[0]?.usage.input, 1_200)
+    assert.equal(finished[0]?.usage.output, 340)
+    assert.equal(finished[0]?.usage.costUsd, 0.0425)
+    assert.ok(
+      journal.findIndex((entry) => entry.event.kind === 'run.finished') >
+        journal.findLastIndex((entry) => entry.event.kind === 'run.part.updated'),
+      'the final event follows every observed part',
+    )
+    assert.deepEqual(
+      fixture.destroyedIds,
+      [cancelled.state.runs[0]?.controlRef?.environmentId],
+      'the environment is released once, after the reader settled',
+    )
+    await owner.request('shutdown')
+  } finally {
+    await owner.kill()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a detached native terminal run resumes its journal after the last observed event in a new process', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-observer-resume-'))
+  const server = await interactiveProviderServer()
+  const children: Awaited<ReturnType<typeof braid>>[] = []
+  const open = async () => {
+    const value = await braid(root, server.endpoint)
+    children.push(value)
+    return value
+  }
+  try {
+    const { fixture } = server
+    const owner = await open()
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+
+    fixture.observe('status', { status: 'processing' })
+    const seen = fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-answer-1', 'message-1', 'First answer.'),
+    )
+    await owner.journal('the first answer was never journaled', (reply) =>
+      parts(reply).some((part) => part.kind === 'text' && part.text === 'First answer.'),
+    )
+
+    // The user leaves the terminal and quits Braid; the runner keeps working without a reader.
+    const detached = await owner.request('detach', { runId: run.id })
+    assert.equal(detached.state.runs[0]?.status, 'detached')
+    await owner.kill()
+    fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-answer-2', 'message-2', 'Second answer, written while away.'),
+    )
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+
+    const recovered = await open()
+    const readsBefore = fixture.observedReads.length
+    await recovered.request('reconnect', { runId: run.id })
+    const resumed = await recovered.journal(
+      'the reconnected run never caught up with what happened while away',
+      (reply) => reply.state.runs[0]?.status === 'waiting',
+    )
+    assert.deepEqual(
+      parts(resumed).flatMap((part) => (part.kind === 'text' ? [part.text] : [])),
+      ['First answer.', 'Second answer, written while away.'],
+      'nothing is journaled twice and nothing written while away is lost',
+    )
+    assert.equal(
+      fixture.observedReads[readsBefore],
+      seen,
+      'the new process resumes the stream after the last event it had journaled',
+    )
+
+    const cancelled = await recovered.request('cancel', { runId: run.id })
+    assert.equal(cancelled.state.runs[0]?.status, 'cancelled')
+    assert.equal(fixture.creates, 1, 'reconnecting creates no second environment')
+    await recovered.request('shutdown')
+  } finally {
+    await Promise.all(children.map((value) => value.kill()))
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})

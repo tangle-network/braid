@@ -81,6 +81,7 @@
     "test:live:bridge:release": "node scripts/live-bridge-release.mjs",
     "test:live:bridge:continuation": "node scripts/live-bridge/native-continuation.mjs",
     "test:live:bridge:matrix": "node scripts/live-bridge/matrix.mjs",
+    "test:live:capabilities": "node scripts/live-bridge/capability-matrix.mjs",
     "test:live:tangle": "node scripts/live-required.mjs live-tangle",
     "test:live:tangle:sandbox:stress": "pnpm run build && node scripts/live-required/tangle-sandbox-braid-soak.mjs",
     "test:live:tangle:sandbox:multirun": "pnpm run build && node scripts/live-required/tangle-sandbox-braid-multirun.mjs",

@@ -201,7 +201,8 @@ async function present(
         runId,
       })
       const run = state.runs.find((candidate) => candidate.id === runId)
-      if (run?.status !== 'streaming') {
+      // A runner that waits for its user is live too, and is the session most worth attaching to.
+      if (run?.status !== 'streaming' && run?.status !== 'waiting') {
         execution.settle(runId, { kind: 'detached' })
         await runCompletion.catch(() => undefined)
         return {

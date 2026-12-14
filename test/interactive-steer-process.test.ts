@@ -75,6 +75,7 @@ async function child(root: string, endpoint: string, timeout = 5_000, cancelTime
   const initial = await ready
   return {
     initial,
+    pid: process.pid ?? 0,
     request: (command: string, params: Record<string, unknown> = {}) =>
       new Promise<Reply>((resolve, reject) => {
         const id = ++nextId
@@ -119,12 +120,12 @@ test('live owner survives a second process steer, replay, duplicate event, disco
     const run = started.state.runs[0]
     assert.ok(run?.providerSessionId)
     const initialEvents = started.events ?? []
-    const controlCalls = server.calls.length
     const steering = await open()
     assert.equal(steering.initial.state.runs[0]?.status, run.status)
-    assert.equal(
-      server.calls.length,
-      controlCalls,
+    // The owner reads its own run's observer stream; the second process must make no call at all.
+    assert.deepEqual(
+      server.callsFrom(steering.pid),
+      [],
       'reading a live owner must not contact its provider',
     )
     await assert.rejects(

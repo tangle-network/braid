@@ -1,0 +1,341 @@
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import {
+  createLiveCredentialReference,
+  installPackedTargetCredential,
+  writeTargetConfig,
+} from './config.mjs'
+import { RpcSession, sleep } from './process.mjs'
+import {
+  classifyPackedStartup,
+  interactionFromResponse,
+  requestBase,
+  responseForRequest,
+  runFromState,
+  stateForRequest,
+} from './protocol.mjs'
+import { closeOwnedProviderSessions } from './provider-session-cleanup.mjs'
+import { evidenceValue, withoutBraidLiveSecrets, withoutBridgeSecrets } from './redaction.mjs'
+import { initializeTarget } from './target-actions.mjs'
+
+const TERMINAL_STATUSES = Object.freeze(['completed', 'failed', 'aborted', 'cancelled', 'unknown'])
+const ACTIVE_STATUSES = Object.freeze(['running', 'waiting', 'streaming'])
+const POLL_MS = 400
+
+/** A red cell: `reason` is one of RED_REASONS, `layer` names where the capability is lacking. */
+export class CellFailure extends Error {
+  constructor(reason, code, message, { observed, layer } = {}) {
+    super(message)
+    this.name = 'CellFailure'
+    this.reason = reason
+    this.code = code
+    this.observed = observed
+    this.layer = layer
+  }
+}
+
+export function assertionFailed(code, message, observed, layer) {
+  return new CellFailure('assertion-failed', code, message, { observed, layer })
+}
+
+export function check(condition, code, message, observed, layer) {
+  if (!condition) throw assertionFailed(code, message, observed, layer)
+}
+
+export function runEnded(run) {
+  return run !== undefined && TERMINAL_STATUSES.includes(run.status)
+}
+
+export function runInFlight(run) {
+  return run !== undefined && ACTIVE_STATUSES.includes(run.status)
+}
+
+/** Every assistant text Braid recorded for one run, in order. */
+export function runOutput(state, runId) {
+  return (state?.messages ?? [])
+    .filter((message) => message.runId === runId && message.role === 'assistant')
+    .map((message) => message.text ?? '')
+    .join('\n')
+}
+
+export function runSummary(run) {
+  if (run === undefined) return undefined
+  return {
+    id: run.id,
+    status: run.status,
+    runner: run.runner,
+    model: run.model,
+    provider: run.provider,
+    inputTokens: run.inputTokens,
+    outputTokens: run.outputTokens,
+    tokensKnown: run.tokensKnown,
+    tokenStatus: run.tokenStatus,
+    costUsd: run.costUsd,
+    estimatedCostUsd: run.estimatedCostUsd,
+    costStatus: run.costStatus,
+    usdKnown: run.usdKnown,
+    error: run.error,
+    outcomeDetail: run.outcomeDetail,
+  }
+}
+
+/**
+ * One packed `braid rpc` process for one cell. Request and operation ids are unique per call, so a cell can
+ * send several turns and read state repeatedly without an earlier response answering a later wait.
+ */
+export class CellRpc {
+  #counter = 0
+
+  constructor(session, result, prefix, timeoutMs) {
+    this.session = session
+    this.result = result
+    this.prefix = prefix
+    this.timeoutMs = timeoutMs
+  }
+
+  #request(command, params, mutating) {
+    this.#counter += 1
+    const stem = `${this.prefix}-${this.result.operationNamespace}-${command}-${this.#counter}`
+    return {
+      ...requestBase(stem, command, mutating ? `op-${stem}` : undefined),
+      ...(params === undefined ? {} : { params }),
+    }
+  }
+
+  /** Send one command and return its ack or error response. */
+  async call(command, params, { timeoutMs = 30_000, mutating = true } = {}) {
+    const request = this.#request(command, params, mutating)
+    this.result.requests.push(evidenceValue(request))
+    this.session.send(request)
+    return await this.session.waitFor(
+      `${command} response`,
+      responseForRequest(request.requestId),
+      timeoutMs,
+    )
+  }
+
+  async state() {
+    const request = this.#request('get_state', { projection: 'full' }, false)
+    this.session.send(request)
+    return await this.session.waitFor(
+      'state response',
+      stateForRequest(request.requestId),
+      Math.min(this.timeoutMs, 20_000),
+    )
+  }
+
+  /** Admit one turn in the cell's conversation and return its run id. */
+  async send(text) {
+    const response = await this.call('send', {
+      conversationId: this.result.conversationId,
+      branchId: this.result.branchId,
+      text,
+    })
+    if (response.type !== 'ack' || typeof response.runId !== 'string')
+      throw new CellFailure(
+        'error',
+        response.code ?? 'SEND_REJECTED',
+        'Braid did not admit the turn',
+        {
+          observed: { response: evidenceValue(response) },
+          layer: 'braid',
+        },
+      )
+    return { runId: response.runId, admission: response.admission }
+  }
+
+  pendingInteraction(stateResponse, runId) {
+    const fromState = interactionFromResponse(stateResponse, runId)
+    if (fromState !== undefined) return fromState
+    const listed = (stateResponse?.state?.interactions ?? []).find(
+      (candidate) =>
+        candidate.runId === runId &&
+        (candidate.status === undefined || ['pending', 'responding'].includes(candidate.status)),
+    )
+    if (listed === undefined) return undefined
+    const interactionId = listed.interactionId ?? listed.id ?? listed.request?.id
+    return typeof interactionId === 'string'
+      ? { runId, interactionId, request: listed.request ?? listed }
+      : undefined
+  }
+
+  async respond(runId, interactionId, outcome) {
+    return await this.call('respond_interaction', {
+      runId,
+      interactionId,
+      response: { id: interactionId, outcome },
+    })
+  }
+
+  /**
+   * Poll state until `until({ run, state, response })` holds, the run ends, or the deadline passes.
+   * With `approve`, pending interactions on the run are accepted so a probe about something else is not
+   * stopped by a permission prompt; the answered ids are returned.
+   */
+  async poll(
+    runId,
+    until,
+    { timeoutMs = this.timeoutMs, approve = false, stopAtTerminal = true } = {},
+  ) {
+    const deadline = Date.now() + timeoutMs
+    const approved = []
+    let last
+    while (Date.now() < deadline) {
+      const response = await this.state()
+      const run = runFromState(response.state, runId)
+      last = { run, state: response.state, response, approved }
+      if (await until(last)) return { ...last, matched: true }
+      if (stopAtTerminal && runEnded(run)) return { ...last, matched: false }
+      if (approve) {
+        const interaction = this.pendingInteraction(response, runId)
+        if (interaction !== undefined && !approved.includes(interaction.interactionId)) {
+          approved.push(interaction.interactionId)
+          await this.respond(runId, interaction.interactionId, 'accepted')
+        }
+      }
+      await sleep(Math.min(POLL_MS, Math.max(25, deadline - Date.now())))
+    }
+    return { ...(last ?? { approved }), matched: false, timedOut: true }
+  }
+
+  async waitTerminal(runId, options = {}) {
+    const outcome = await this.poll(runId, ({ run }) => runEnded(run), options)
+    if (!runEnded(outcome.run))
+      throw new CellFailure(
+        'error',
+        'RUN_NOT_TERMINAL',
+        'the run did not reach a terminal state in time',
+        {
+          observed: {
+            run: runSummary(outcome.run),
+            timeoutMs: options.timeoutMs ?? this.timeoutMs,
+          },
+        },
+      )
+    return outcome
+  }
+
+  /** Run one turn to its end and require a completed run; returns the run and its assistant text. */
+  async turn(text, options = {}) {
+    const { runId, admission } = await this.send(text)
+    const outcome = await this.waitTerminal(runId, { approve: true, ...options })
+    const output = runOutput(outcome.state, runId)
+    if (outcome.run.status !== 'completed')
+      throw new CellFailure('error', 'RUN_NOT_COMPLETED', `the turn ended ${outcome.run.status}`, {
+        observed: { run: runSummary(outcome.run), lastError: outcome.state?.lastError ?? null },
+      })
+    return { runId, admission, run: outcome.run, state: outcome.state, output }
+  }
+}
+
+function cellEnvironment(config, extra = {}) {
+  return {
+    ...withoutBridgeSecrets(withoutBraidLiveSecrets()),
+    NO_COLOR: '1',
+    NODE_NO_WARNINGS: '1',
+    BRAID_STATE_PATH: join(config.workspace, 'braid.sqlite'),
+    XDG_DATA_HOME: join(config.workspace, '.xdg-data'),
+    XDG_CONFIG_HOME: join(config.workspace, '.xdg-config'),
+    ...extra,
+  }
+}
+
+/**
+ * Start packed Braid for one cell against a CLI Bridge connection, run `execute`, then stop Braid, release
+ * the provider sessions it admitted and remove its credential. A failed probe still gets full cleanup.
+ */
+export async function withBridgeCellSession(context, execute, { mutateProfile } = {}) {
+  const { binary, installRoot, root, endpoint, token, target, timeoutMs, cell } = context
+  const credential = token === undefined ? undefined : createLiveCredentialReference()
+  const config = await writeTargetConfig(root, endpoint, target, credential)
+  if (mutateProfile !== undefined) {
+    const profile = mutateProfile(structuredClone(config.profile)) ?? config.profile
+    await writeFile(config.profilePath, `${JSON.stringify(profile, null, 2)}\n`, { mode: 0o600 })
+    config.profile = profile
+  }
+  const result = {
+    operationNamespace: config.operationNamespace,
+    targetKey: target.key,
+    workspace: config.workspace,
+    requests: [],
+  }
+  const prefix = `cap-${cell.capability}`
+  let session
+  let credentialInstallation
+  let outcome
+  let failure
+  const cleanup = {}
+  try {
+    if (credential !== undefined)
+      credentialInstallation = await installPackedTargetCredential(
+        installRoot,
+        config,
+        credential,
+        token,
+      )
+    session = await RpcSession.create(binary, config.workspace, cellEnvironment(config), timeoutMs)
+    await initializeTarget(session, result, classifyPackedStartup, { operationPrefix: prefix })
+    const rpc = new CellRpc(session, result, prefix, timeoutMs)
+    outcome = await execute({ rpc, session, config, workspace: config.workspace, result })
+  } catch (error) {
+    failure = error
+  } finally {
+    const responses = session?.responses ?? []
+    if (session !== undefined) {
+      try {
+        // Ask Braid to cancel whatever the probe left running, then let the process exit on its own.
+        const shutdown = {
+          ...requestBase(
+            `${prefix}-${result.operationNamespace}-shutdown`,
+            'shutdown',
+            `op-${prefix}-${result.operationNamespace}-shutdown`,
+          ),
+          params: { mode: 'cancel' },
+        }
+        session.send(shutdown)
+        await session
+          .waitFor('shutdown acknowledgement', responseForRequest(shutdown.requestId), 30_000)
+          .catch(() => undefined)
+      } catch {
+        // The process already closed its input; close() below records how it ended.
+      }
+      const closed = await session.close().catch((error) => ({
+        error: error instanceof Error ? error.message : String(error),
+      }))
+      cleanup.braid = evidenceValue({
+        cleanupStatus: closed.termination?.cleanupStatus,
+        exited: closed.termination?.exited,
+        descendantsExited: closed.termination?.descendantsExited,
+        error: closed.error,
+      })
+    }
+    try {
+      cleanup.providerSessions = evidenceValue(
+        await closeOwnedProviderSessions({ endpoint, responses, token, timeoutMs }),
+      )
+    } catch (error) {
+      cleanup.providerSessions = {
+        complete: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+    if (credentialInstallation !== undefined) {
+      try {
+        cleanup.credential = evidenceValue(await credentialInstallation.cleanup())
+      } catch (error) {
+        cleanup.credential = {
+          removed: false,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      }
+    }
+  }
+  if (failure !== undefined) {
+    failure.cleanup = cleanup
+    if (session !== undefined && !(failure instanceof CellFailure))
+      failure.stderrTail = String(session.stderr ?? '').slice(-2_000)
+    throw failure
+  }
+  return { observed: outcome, cleanup }
+}
