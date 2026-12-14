@@ -32,13 +32,11 @@ function text(value) {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
 }
 
-// Claude Code and Codex send the profile's model id to the Router as written, and the Router knows the id
-// without Braid's `tangle-router/` prefix: with the prefix it answers `model_not_allowed` (run
-// 20261214T061802Z). OpenCode and Pi resolve the prefixed id through their provider table.
+// Claude Code, Codex and Pi send the profile's model id to the Router as written, and the Router knows the
+// id without Braid's `tangle-router/` prefix: with the prefix it answers `model_not_allowed` (runs
+// 20261214T061802Z and 20261214T062756Z). OpenCode resolves the prefixed id through its provider table.
 function routerModel(runner, model) {
-  return ['claude-code', 'codex'].includes(runner)
-    ? model.replace(/^tangle-router\//u, '')
-    : model
+  return runner === 'opencode' ? model : model.replace(/^tangle-router\//u, '')
 }
 
 /** The endpoint, key and model for one runner's Sandbox cells; `undefined` key means the place is unreachable. */
