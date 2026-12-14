@@ -107,6 +107,8 @@ export interface RuntimeBridgeServer {
   readonly replays: RuntimeBridgeReplayRequest[]
   /** Steers the Bridge accepted, in arrival order; a replayed operation is recorded once. */
   readonly steers: RuntimeBridgeSteerRequest[]
+  /** Session ids refused a native session because their earlier turns ran one process per turn. */
+  readonly identityConflicts: string[]
   complete(runId?: string): void
   /** Streams one more content frame mid-turn, before the held terminal frame. */
   progress(text: string, runId?: string): void
@@ -511,6 +513,9 @@ export async function startRuntimeBridgeServer(
   const cancellations: RuntimeBridgeCancellationRequest[] = []
   const replays: RuntimeBridgeReplayRequest[] = []
   const steers: RuntimeBridgeSteerRequest[] = []
+  const identityConflicts: string[] = []
+  // cli-bridge binds a session id to the API that first used it (`sessions/store.ts`).
+  const oneShotSessionIds = new Set<string>()
   const steerOperations = new Map<string, { readonly digest: string; readonly status: number }>()
   const heldStatusReads = new Set<ServerResponse>()
   interface RunCoordinates {
@@ -961,6 +966,16 @@ export async function startRuntimeBridgeServer(
         })
         return
       }
+      if (oneShotSessionIds.has(id)) {
+        identityConflicts.push(id)
+        writeJson(response, 409, {
+          error: {
+            message: `session id ${JSON.stringify(id)} is already owned by the legacy session API`,
+            type: 'session_identity_conflict',
+          },
+        })
+        return
+      }
       if (
         capabilityDocument(model, options.advertisedModels, options.nativeRetainedBackends) ===
         undefined
@@ -1165,6 +1180,7 @@ export async function startRuntimeBridgeServer(
       return
     }
     const runId = requestedRunId
+    if (typeof body.session_id === 'string') oneShotSessionIds.add(body.session_id)
     const existing = runs.get(runId)
     const digest = existing?.digest ?? sha256(rawBody)
     requests.push({
@@ -1223,6 +1239,7 @@ export async function startRuntimeBridgeServer(
     cancellations,
     replays,
     steers,
+    identityConflicts,
     complete: (runId) => {
       if (runId !== undefined) {
         const run = runs.get(runId)

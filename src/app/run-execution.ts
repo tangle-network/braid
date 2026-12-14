@@ -4,6 +4,7 @@ import { activeRunForBranch } from '../domain/state.js'
 import type { ExecuteTurnInput } from '../ports/execution.js'
 import type { ExecutionRunPort, SendAccess } from './application-ports.js'
 import { type RuntimeFailure, runtimeFailure } from './provider-values.js'
+import { sessionEnvironmentInput } from './run-continuation.js'
 import { eventIdFor, providerMeta } from './run-event-mapper.js'
 import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
 import { continuesTerminal, recoverPendingFinal } from './run-final-recovery.js'
@@ -46,6 +47,7 @@ export async function executeRun(
         : { workspaceRoot: admission.requested.workspaceRoot }),
       signal: abort.signal,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+      ...sessionEnvironmentInput(context.currentState(), input.sessionId),
       ...(currentRun?.lastCursor === undefined ? {} : { after: currentRun.lastCursor }),
       ...(currentRun === undefined ? {} : { afterSequence: currentRun.lastProviderSequence }),
       ...(input.contextPlan === undefined

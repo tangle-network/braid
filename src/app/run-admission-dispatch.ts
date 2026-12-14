@@ -6,6 +6,7 @@ import { AppError } from './errors.js'
 import { admitRun, admitRunAsync } from './run-admission-receipt.js'
 import { RUN_EFFECT_KIND, runEffectRequest } from './run-admission-request.js'
 import { validateContextPlan, validateNativeProof } from './run-admission-validation.js'
+import { sessionEnvironmentInput } from './run-continuation.js'
 import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
 
 export function sendRun(context: AdmissionPort, input: RunExecutionSnapshot): SendReceipt {
@@ -58,6 +59,7 @@ export function sendRun(context: AdmissionPort, input: RunExecutionSnapshot): Se
       ...(input.workspaceRequest === undefined ? {} : { workspaceRequest: input.workspaceRequest }),
       signal: new AbortController().signal,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+      ...sessionEnvironmentInput(state, input.sessionId),
       ...(input.contextPlan === undefined
         ? input.portableContextPlan === undefined
           ? {}
@@ -163,6 +165,7 @@ export async function sendRunAsync(
       ...(input.workspaceRequest === undefined ? {} : { workspaceRequest: input.workspaceRequest }),
       signal,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+      ...sessionEnvironmentInput(state, input.sessionId),
       ...(input.contextPlan === undefined
         ? input.portableContextPlan === undefined
           ? {}

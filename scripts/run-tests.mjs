@@ -58,6 +58,7 @@ const scopeFiles = {
     'cli-bridge-context-transfer.test.js',
     'cli-bridge-profile-contract.test.js',
     'cli-bridge-retained-restart.test.js',
+    'cli-bridge-session-route.test.js',
     'cli-bridge-steer.test.js',
     'conversations.test.js',
     'grok-runner.test.js',

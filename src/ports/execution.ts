@@ -49,6 +49,12 @@ export interface ExecuteTurnInput {
   readonly workspaceRoot?: string
   readonly signal: AbortSignal
   readonly sessionId?: string
+  /**
+   * The provider document the session named by `sessionId` last ran under, when a run recorded
+   * one. A provider whose route for new sessions changed reads it to keep this session on the
+   * route it began on.
+   */
+  readonly sessionEnvironment?: AgentEnvironmentCapabilities
   readonly after?: string
   readonly afterSequence?: number
   readonly contextBoundary?: string
