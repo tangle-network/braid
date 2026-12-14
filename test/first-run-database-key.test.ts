@@ -157,6 +157,7 @@ async function startBridge() {
       },
     ],
     // Setup's bounded validation asks for exactly OK; the typed task gets the reply.
+    answerValidation: true,
     responseText: (body) =>
       JSON.stringify(body).includes('Braid model validation') ? 'OK' : 'KEY_FILE_FIRST_REPLY',
   })
