@@ -1189,3 +1189,91 @@ test('a review of a native terminal session that ended quotes what Braid journal
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('PROBE: a terminal session whose provider reports token-shaped fields', {
+  timeout: 280_000,
+}, async () => {
+  const outcomes: string[] = []
+  const attempt = async (
+    label: string,
+    body: (
+      owner: Awaited<ReturnType<typeof braid>>,
+      server: Awaited<ReturnType<typeof interactiveProviderServer>>,
+      sessionId: string,
+      runId: string,
+    ) => Promise<void>,
+  ) => {
+    const root = await mkdtemp(join(tmpdir(), 'braid-terminal-probe-'))
+    const server = await interactiveProviderServer()
+    const owner = await braid(root, server.endpoint)
+    try {
+      const started = await owner.request('send', { text: 'Inspect the workspace.' })
+      const run = started.state.runs[0]
+      assert.ok(run?.providerSessionId)
+      await body(owner, server, run.providerSessionId, run.id)
+      outcomes.push(`${label}: ok`)
+    } catch (error) {
+      const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
+      outcomes.push(`${label}: FAILED ${text.slice(0, 2600)}`)
+    } finally {
+      await owner.kill()
+      await server.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+  const usage = { inputTokens: 1_200, outputTokens: 340, reasoningTokens: 64, cost: 0.0425 }
+  await attempt('runner exits, usage has reasoning tokens', async (owner, server) => {
+    server.fixture.observedUsage = usage
+    server.fixture.exit(0)
+    const ended = await owner.journal(
+      'the run never completed',
+      (reply) => reply.state.runs[0]?.status === 'completed',
+    )
+    const finished = (ended.events ?? []).flatMap((entry) =>
+      entry.event.kind === 'run.finished' ? [entry.event] : [],
+    )
+    assert.equal(finished[0]?.usage.reasoning, 64)
+    assert.equal(finished[0]?.usage.input, 1_200)
+  })
+  await attempt('stop, usage has reasoning tokens', async (owner, server, _session, runId) => {
+    server.fixture.observedUsage = usage
+    const cancelled = await owner.request('cancel', { runId })
+    assert.equal(cancelled.result?.acknowledgement?.outcome, 'accepted')
+    assert.equal(cancelled.state.runs[0]?.status, 'cancelled')
+    const finished = (cancelled.events ?? []).flatMap((entry) =>
+      entry.event.kind === 'run.finished' ? [entry.event] : [],
+    )
+    assert.equal(finished[0]?.usage.input, 1_200)
+  })
+  const inputs: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+    ['plain', { command: 'ls' }],
+    ['number under max_output_tokens', { cmd: 'ls', max_output_tokens: 2000 }],
+    ['string under max_output_tokens', { cmd: 'ls', max_output_tokens: '2000' }],
+    ['string under token', { cmd: 'ls', token: 'abc' }],
+    ['number under token_budget', { cmd: 'ls', token_budget: 5 }],
+    ['object under tokens', { cmd: 'ls', tokens: { limit: 5 } }],
+    ['null under api_key', { cmd: 'ls', api_key: null }],
+    ['boolean under password', { cmd: 'ls', password: true }],
+  ]
+  for (const [label, input] of inputs) {
+    await attempt(`tool input: ${label}`, async (owner, server, sessionId) => {
+      server.fixture.observe('status', { status: 'processing' })
+      server.fixture.observe(
+        'message.part.updated',
+        toolPart(sessionId, { status: 'running', input }),
+      )
+      server.fixture.observe(
+        'message.part.updated',
+        textPart(sessionId, 'part-after', 'message-3', 'after the tool call'),
+      )
+      const after = await owner.journal('the journal stopped at the tool call', (reply) =>
+        texts(reply).includes('after the tool call'),
+      )
+      assert.ok(
+        parts(after).some((part) => part.kind === 'tool-call'),
+        'the tool call was not journaled',
+      )
+    })
+  }
+  assert.fail(`PROBE OUTCOMES\n${outcomes.join('\n')}`)
+})
