@@ -127,7 +127,10 @@ export function selectSettleBoxes(boxes, { apiKeyId } = {}) {
 }
 
 /** Settle decision used by observe(); exported for red/green unit tests. */
-export function settleFromBoxes(boxes, { now = Date.now(), settledAgeMinutes = SETTLED_AGE_MINUTES } = {}) {
+export function settleFromBoxes(
+  boxes,
+  { now = Date.now(), settledAgeMinutes = SETTLED_AGE_MINUTES } = {},
+) {
   const live = Array.isArray(boxes) ? boxes : []
   const created = (box) => new Date(box.createdAt).getTime()
   const newest = Math.max(0, ...live.map(created))
@@ -140,7 +143,10 @@ export function settleFromBoxes(boxes, { now = Date.now(), settledAgeMinutes = S
 }
 
 /** Warn when a key's expiresAt is missing soon or already past. */
-export function keyExpiryWarning(expiresAt, { now = Date.now(), withinHours = KEY_EXPIRY_WARN_HOURS } = {}) {
+export function keyExpiryWarning(
+  expiresAt,
+  { now = Date.now(), withinHours = KEY_EXPIRY_WARN_HOURS } = {},
+) {
   if (expiresAt === undefined || expiresAt === null || expiresAt === '') return undefined
   const exp = new Date(expiresAt).getTime()
   if (!Number.isFinite(exp)) return undefined
@@ -755,9 +761,7 @@ class Driver {
         "the Sandbox key was refused (expired or revoked): mint this release's keys and pass --keys-from",
       )
     // A crashed observation prints a stack, not SETTLED or BUSY; every later settle wait would spin on it.
-    const read = account
-      .split('\n')
-      .some((line) => /^(SETTLED|BUSY) /.test(line))
+    const read = account.split('\n').some((line) => /^(SETTLED|BUSY) /.test(line))
     if (!read) this.preflightFailure = account
     return read
   }

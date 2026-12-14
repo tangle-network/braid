@@ -108,10 +108,7 @@ test('an aged braid box alone is SETTLED', () => {
 
 test('keyExpiryWarning fires under 48h and when already expired', () => {
   assert.equal(keyExpiryWarning('2026-12-12T00:00:00Z', { now }), undefined)
-  assert.match(
-    keyExpiryWarning('2026-12-09T12:00:00Z', { now }),
-    /^key expires in 16\.5 h /,
-  )
+  assert.match(keyExpiryWarning('2026-12-09T12:00:00Z', { now }), /^key expires in 16\.5 h /)
   assert.match(keyExpiryWarning('2026-12-07T00:00:00Z', { now }), /^key expired 43\.5 h ago /)
   assert.equal(keyExpiryWarning(undefined, { now }), undefined)
 })
