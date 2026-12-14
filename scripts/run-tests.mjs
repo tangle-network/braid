@@ -73,6 +73,7 @@ const scopeFiles = {
   ],
   coordination: ['cli-bridge-retained-restart.test.js', 'effect-admission.test.js'],
   'virtual-terminal': [
+    'tui-bridge-cost-estimate.test.js',
     'tui-composer-attachments.test.js',
     'tui-cost-estimate.test.js',
     'tui-native-resume.test.js',
