@@ -15,6 +15,11 @@ export interface ConfigurationWizardOptions extends ConfigurationSessionOptions 
   readonly onCommit: ConfigurationCommit
   readonly onComplete: (selection: ConfigurationSelection) => void
   readonly onCancel: () => void
+  /**
+   * Receives a printable keystroke typed on the applied screen, after the wizard closes, so the
+   * first task can be typed straight after the one confirm.
+   */
+  readonly onTypeThrough?: (data: string) => void
   readonly current?: () => ConfigurationDiscovery
   readonly confirmation?: (selection: ConfigurationSelection) => ConfigurationEffectiveValues
   readonly diagnostics?: readonly string[]

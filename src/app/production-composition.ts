@@ -258,44 +258,14 @@ export function createProductionComposition(
     providerSessionId: string | undefined,
     recovery: RetainedExecutionRecoveryContext,
     signal?: AbortSignal,
-  ): ExecuteTurnInput => {
-    const requested = recovery.receipt?.requested
-    const admissionSessionId = retainedAdmissionSessionId(recovery.retainedAdmission)
-    const sessionId = providerSessionId ?? admissionSessionId
-    const workspaceRoot =
-      recovery.receipt?.requested.workspaceRoot ?? recovery.workspaceRoot ?? config.workspaceRoot
-    const workspaceRequest =
-      recovery.receipt === undefined
-        ? recovery.workspaceRequest
-        : recovery.receipt.requested.workspaceRequest
-    const turnId = recovery.receipt?.turnId ?? retainedAdmissionTurnId(recovery.retainedAdmission)
-    if (turnId === undefined) {
-      throw new Error('Retained recovery requires the persisted turn identity')
-    }
-    return {
-      operationId: recovery.receipt?.operationId ?? `recover-${runId}`,
+  ): ExecuteTurnInput =>
+    retainedRecoveryInput(
+      { profile, connectionId: connection.id, workspaceRoot: config.workspaceRoot },
       runId,
-      turnId,
-      text: requested?.text ?? '',
-      profile: requested?.profile ?? profile,
-      ...(requested?.portableContextTransferRequest === undefined
-        ? {}
-        : { contextTransfer: requested.portableContextTransferRequest }),
-      ...(requested?.portableContextTransferReceipt === undefined
-        ? {}
-        : { contextTransferReceipt: requested.portableContextTransferReceipt }),
-      ...(requested?.mode === undefined ? {} : { mode: requested.mode }),
-      ...(requested?.interactions === undefined ? {} : { interactions: requested.interactions }),
-      connectionId: requested?.connectionId ?? connection.id,
-      ...(requested?.expectedConnectionDigest === undefined
-        ? {}
-        : { expectedConnectionDigest: requested.expectedConnectionDigest }),
-      ...(sessionId === undefined ? {} : { sessionId }),
-      ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
-      ...(workspaceRequest === undefined ? {} : { workspaceRequest }),
-      signal: signal ?? new AbortController().signal,
-    }
-  }
+      providerSessionId,
+      recovery,
+      signal,
+    )
   const context = createProviderContextTransferPort({
     resolve: async (destination, target) => {
       const destinationConnection = connections.select({
@@ -446,6 +416,63 @@ export function createProductionComposition(
     ...(supervisorController === undefined ? {} : { supervisorController }),
     backendResolver,
   })
+}
+
+/** Rebuild the turn a retained run was admitted with, from what its admission recorded. */
+function retainedRecoveryInput(
+  defaults: {
+    readonly profile: Readonly<AgentProfile>
+    readonly connectionId: string
+    readonly workspaceRoot: string | undefined
+  },
+  runId: string,
+  providerSessionId: string | undefined,
+  recovery: RetainedExecutionRecoveryContext,
+  signal?: AbortSignal,
+): ExecuteTurnInput {
+  const requested = recovery.receipt?.requested
+  const admissionSessionId = retainedAdmissionSessionId(recovery.retainedAdmission)
+  const sessionId = providerSessionId ?? admissionSessionId
+  const workspaceRoot =
+    recovery.receipt?.requested.workspaceRoot ?? recovery.workspaceRoot ?? defaults.workspaceRoot
+  const workspaceRequest =
+    recovery.receipt === undefined
+      ? recovery.workspaceRequest
+      : recovery.receipt.requested.workspaceRequest
+  const turnId = recovery.receipt?.turnId ?? retainedAdmissionTurnId(recovery.retainedAdmission)
+  if (turnId === undefined) {
+    throw new Error('Retained recovery requires the persisted turn identity')
+  }
+  return {
+    operationId: recovery.receipt?.operationId ?? `recover-${runId}`,
+    runId,
+    turnId,
+    text: requested?.text ?? '',
+    profile: requested?.profile ?? defaults.profile,
+    ...(requested?.portableContextTransferRequest === undefined
+      ? {}
+      : { contextTransfer: requested.portableContextTransferRequest }),
+    ...(requested?.portableContextTransferReceipt === undefined
+      ? {}
+      : { contextTransferReceipt: requested.portableContextTransferReceipt }),
+    ...(requested?.mode === undefined ? {} : { mode: requested.mode }),
+    ...(requested?.interactions === undefined ? {} : { interactions: requested.interactions }),
+    connectionId: requested?.connectionId ?? defaults.connectionId,
+    ...(requested?.expectedConnectionDigest === undefined
+      ? {}
+      : { expectedConnectionDigest: requested.expectedConnectionDigest }),
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(requested?.nativeSessionId === undefined
+      ? {}
+      : { nativeSessionId: requested.nativeSessionId }),
+    // The run's own recorded document: recovery rebuilds the route the run was admitted on.
+    ...(recovery.receipt?.capabilities.environment === undefined
+      ? {}
+      : { sessionEnvironment: recovery.receipt.capabilities.environment }),
+    ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+    ...(workspaceRequest === undefined ? {} : { workspaceRequest }),
+    signal: signal ?? new AbortController().signal,
+  }
 }
 
 function retainedAdmissionSessionId(

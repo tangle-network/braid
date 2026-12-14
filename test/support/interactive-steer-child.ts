@@ -18,6 +18,8 @@ const profile = defineAgentProfile({
   model: { default: 'anthropic/claude-sonnet-4-5', provider: 'anthropic' },
 })
 const provider = networkInteractiveProvider(process.env.STEER_TEST_ENDPOINT ?? '')
+/** A short stream idle bound, so a quiet terminal takes milliseconds; zero keeps production's. */
+const idleMs = Number(process.env.STEER_TEST_STREAM_IDLE ?? 0)
 const broker = new NativeInteractiveRunBroker()
 const execution = new TangleRetainedInteractiveExecutionPort({
   resolve: async () =>
@@ -45,12 +47,25 @@ const execution = new TangleRetainedInteractiveExecutionPort({
     }) as unknown as PreparedTangleRetainedConnection,
   broker,
   journalRoot: join(root, 'runtime-journal'),
+  // The same share of the idle bound that production keeps between 10 s and 45 s.
+  ...(idleMs > 0 ? { livenessMs: Math.floor(idleMs / 4.5) } : {}),
 })
+/** The production port with the short stream idle bound the application reads from it. */
+const bounded =
+  idleMs > 0
+    ? new Proxy(execution, {
+        get(target, property) {
+          if (property === 'streamIdleMs') return idleMs
+          const value = Reflect.get(target, property, target)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+    : execution
 const { app } = await createDurableBraidApplication({
   path: join(root, 'braid.db'),
   storageRoot: root,
   profile,
-  execution,
+  execution: bounded,
   credentialStore: new FileCredentialStore(join(root, 'credentials')),
   ...(Number(process.env.STEER_TEST_CANCEL_TIMEOUT ?? 0) > 0
     ? { cancelTimeoutMs: Number(process.env.STEER_TEST_CANCEL_TIMEOUT) }

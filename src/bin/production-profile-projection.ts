@@ -23,12 +23,42 @@ interface CompatibleBridgeModel {
   readonly runner: HarnessType
   readonly provider?: string
   readonly model: string
+  /** Lower is better; undefined when the Bridge says this route cannot run as configured. */
+  readonly readiness?: number
 }
 
 export interface ProfileProjection {
   readonly profiles: readonly ProfileRecord[]
   readonly diagnostics: readonly string[]
   readonly initialProfileId?: ProfileRecord['id']
+  /** The initial profile is a route the Bridge reports signed in, so setup can open on review. */
+  readonly initialReady?: true
+}
+
+/**
+ * How ready the Bridge says a route is, lower first: a subscription login, then a login the user
+ * set up with their own key, then any other configured runner (a Tangle Sandbox's own OpenCode),
+ * then a keyless free model. Within each, the runner's default model comes first, then a route
+ * whose sign-in mode the Bridge knows, then one without a fix to apply. In a Tangle Sandbox the
+ * configured OpenCode (api_key) therefore leads its Claude Code (mode unknown, "unset
+ * ANTHROPIC_AUTH_TOKEN"). A Bridge without authentication facts leaves the route unranked, and a
+ * signed-out or missing runner is never preselected.
+ */
+function readiness(model: BridgeModel): number | undefined {
+  const authentication = model.authentication
+  if (authentication === undefined) return undefined
+  const knownMode = authentication.authMode !== undefined && authentication.authMode !== 'unknown'
+  const order =
+    (model.preferred === true ? 0 : 0.5) +
+    (knownMode ? 0 : 0.25) +
+    (authentication.fix === undefined ? 0 : 0.125)
+  if (authentication.status === 'authenticated') {
+    if (authentication.authMode === 'subscription') return order
+    if (authentication.authMode === 'free') return 3 + order
+    return 1 + order
+  }
+  if (authentication.status === 'configured') return 2 + order
+  return undefined
 }
 
 export function trustedProfileSources(
@@ -74,7 +104,9 @@ function compatibleModel(model: BridgeModel): CompatibleBridgeModel | undefined 
     },
   })
   if (!profile.ok || profile.profile?.harness === undefined) return undefined
-  return bridgeRunnerSupportsModel(profile.profile.harness, candidate.model) ? candidate : undefined
+  if (!bridgeRunnerSupportsModel(profile.profile.harness, candidate.model)) return undefined
+  const rank = readiness(model)
+  return rank === undefined ? candidate : { ...candidate, readiness: rank }
 }
 
 function compatibleModels(models: readonly BridgeModel[]): readonly CompatibleBridgeModel[] {
@@ -83,7 +115,10 @@ function compatibleModels(models: readonly BridgeModel[]): readonly CompatibleBr
     const model = compatibleModel(advertised)
     if (model === undefined) continue
     const key = `${model.runner}\u0000${model.model}`
-    unique.set(key, model)
+    const seen = unique.get(key)
+    if (seen === undefined || (model.readiness ?? 99) < (seen.readiness ?? 99)) {
+      unique.set(key, model)
+    }
   }
   return [...unique.values()].sort((left, right) =>
     compareCodeUnits(`${left.route}\u0000${left.runner}`, `${right.route}\u0000${right.runner}`),
@@ -252,7 +287,10 @@ export function projectSetupProfiles(
             record.source.kind === requestedSource.kind &&
             record.source.reference === requestedSource.reference,
         )
-  const initialCandidate = matching[0]
+  const ready = [...matching]
+    .filter((candidate) => candidate.readiness !== undefined)
+    .sort((left, right) => (left.readiness ?? 99) - (right.readiness ?? 99))
+  const initialCandidate = ready[0] ?? matching[0]
   const initial =
     explicitProfile ??
     (initialCandidate === undefined
@@ -272,9 +310,16 @@ export function projectSetupProfiles(
       `No runnable runner/model pair was discovered at ${endpoint}; choose a live advertised model or repair a trusted profile before applying setup`,
     )
   }
+  const initialReady =
+    initial !== undefined &&
+    explicitProfile === undefined &&
+    ready[0] !== undefined &&
+    initial.profile.harness === ready[0].runner &&
+    targetKey(initial.profile) === ready[0].route
   return {
     profiles,
     diagnostics,
     ...(initial === undefined ? {} : { initialProfileId: initial.id }),
+    ...(initialReady ? { initialReady: true as const } : {}),
   }
 }

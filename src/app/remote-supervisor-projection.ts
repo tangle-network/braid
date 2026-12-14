@@ -37,10 +37,15 @@ function status(value: string): WorkerRecord['status'] {
   }
 }
 
+export type RemoteSupervisorSource =
+  | { readonly kind: 'environment'; readonly remoteEndpointEnv: string }
+  | { readonly kind: 'discovery'; readonly discoveryRunId: string; readonly remoteControl: boolean }
+
 /** Bind one Runtime read capability to the requesting conversation without inventing a Braid run. */
 export async function commitRemoteSupervisorProjection(
   host: AnalysisApplicationHost,
-  input: SupervisorSnapshotRequest & { readonly remoteEndpointEnv: string },
+  input: SupervisorSnapshotRequest,
+  source: RemoteSupervisorSource,
   observation: RemoteSupervisorObservation,
 ): Promise<SupervisionRecords> {
   const state = host.currentState()
@@ -48,7 +53,7 @@ export async function commitRemoteSupervisorProjection(
     throw new Error('Open a conversation before observing a remote tree')
   const { tree, streams } = observation
   const id = createSupervisorId(
-    `supervisor-remote-${canonicalDigest({ workspace: input.rootDir, endpointEnv: input.remoteEndpointEnv, root: tree.root }).slice(0, 40)}`,
+    `supervisor-remote-${canonicalDigest(source.kind === 'discovery' ? { workspace: input.rootDir, discoveryRunId: source.discoveryRunId, root: tree.root } : { workspace: input.rootDir, endpointEnv: source.remoteEndpointEnv, root: tree.root }).slice(0, 40)}`,
   )
   const previous = state.supervisors.find((record) => record.id === id)
   if (previous?.conversationId !== undefined && previous.conversationId !== state.conversationId) {
@@ -62,10 +67,14 @@ export async function commitRemoteSupervisorProjection(
     runtimeId: tree.root,
     runtimeRoot: input.rootDir,
     conversationId: state.conversationId,
-    remoteEndpointEnv: input.remoteEndpointEnv,
+    ...(source.kind === 'discovery'
+      ? { discoveryRunId: source.discoveryRunId, remoteControl: source.remoteControl }
+      : { remoteEndpointEnv: source.remoteEndpointEnv }),
     status:
       root === undefined ? (tree.inFlight > 0 ? 'running' : 'unknown') : rootStatus(root.status),
-    title: redactSensitiveText(`Runtime ${tree.root}`),
+    title: redactSensitiveText(
+      source.kind === 'discovery' ? `Discovery ${source.discoveryRunId}` : `Runtime ${tree.root}`,
+    ),
     workerCount: tree.nodes.length,
     createdAt,
     updatedAt: at,

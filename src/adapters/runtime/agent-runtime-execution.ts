@@ -471,6 +471,7 @@ function admissionKey(input: ExecuteTurnInput, profileDigest: string): string {
     operationId: input.operationId,
     runId: input.runId,
     text: input.text,
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     profileDigest,
     connectionId: input.connectionId ?? null,
     mode: input.mode ?? null,

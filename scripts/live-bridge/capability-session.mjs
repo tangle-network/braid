@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -22,6 +23,30 @@ import { initializeTarget } from './target-actions.mjs'
 const TERMINAL_STATUSES = Object.freeze(['completed', 'failed', 'aborted', 'cancelled', 'unknown'])
 const ACTIVE_STATUSES = Object.freeze(['running', 'waiting', 'streaming'])
 const POLL_MS = 400
+
+const MODEL_ID_REFUSAL = /model_not_allowed|not in this key's allow-list/u
+const APPROVING_OPTION = /^(allow|approve|accept|once|yes)/iu
+
+/**
+ * The data that approves a request once: each select takes its approving option, each boolean is true.
+ * `undefined` when the form asks for something else, so the caller reports it instead of guessing.
+ */
+export function approvingAnswer(request) {
+  const fields = request?.answerSpec?.fields
+  if (!Array.isArray(fields)) return undefined
+  const data = {}
+  for (const field of fields) {
+    if (field.type === 'select') {
+      const option =
+        field.options?.find((candidate) => APPROVING_OPTION.test(candidate.value)) ??
+        field.options?.find((candidate) => APPROVING_OPTION.test(candidate.label))
+      if (option === undefined) return undefined
+      data[field.name] = [option.value]
+    } else if (field.type === 'boolean') data[field.name] = true
+    else if (field.required === true) return undefined
+  }
+  return data
+}
 
 /** A red cell: `reason` is one of RED_REASONS, `layer` names where the capability is lacking. */
 export class CellFailure extends Error {
@@ -142,30 +167,55 @@ export class CellRpc {
           layer: 'braid',
         },
       )
+    this.result.runIds.push(response.runId)
     return { runId: response.runId, admission: response.admission }
   }
 
+  /** The run's pending interaction with its full request (kind, answer specification, allowed outcomes). */
   pendingInteraction(stateResponse, runId) {
-    const fromState = interactionFromResponse(stateResponse, runId)
-    if (fromState !== undefined) return fromState
-    const listed = (stateResponse?.state?.interactions ?? []).find(
+    const open = (candidate) =>
+      candidate.status === undefined || ['pending', 'responding'].includes(candidate.status)
+    const state = stateResponse?.state
+    const fromRun = state?.runs
+      ?.find((candidate) => candidate.id === runId)
+      ?.interactions?.find((candidate) => candidate.request !== undefined && open(candidate))
+    if (fromRun !== undefined)
+      return { runId, interactionId: fromRun.request.id, request: fromRun.request }
+    const listed = (state?.interactions ?? []).find(
       (candidate) =>
-        candidate.runId === runId &&
-        (candidate.status === undefined || ['pending', 'responding'].includes(candidate.status)),
+        candidate.runId === runId && candidate.request !== undefined && open(candidate),
     )
-    if (listed === undefined) return undefined
-    const interactionId = listed.interactionId ?? listed.id ?? listed.request?.id
+    if (listed !== undefined)
+      return {
+        runId,
+        interactionId: listed.interactionId ?? listed.request.id,
+        request: listed.request,
+      }
+    // The view names a pending interaction without its request; enough to see that one is pending.
+    const viewed = interactionFromResponse(stateResponse, runId)
+    if (viewed === undefined) return undefined
+    const interactionId = viewed.interactionId ?? viewed.id ?? viewed.request?.id
     return typeof interactionId === 'string'
-      ? { runId, interactionId, request: listed.request ?? listed }
+      ? { runId, interactionId, request: viewed.request ?? viewed }
       : undefined
   }
 
-  async respond(runId, interactionId, outcome) {
+  async respond(runId, interactionId, outcome, data) {
     return await this.call('respond_interaction', {
       runId,
       interactionId,
-      response: { id: interactionId, outcome },
+      response: { id: interactionId, outcome, ...(data === undefined ? {} : { data }) },
     })
+  }
+
+  /** Accept a pending interaction the way its form asks: a permission takes its approving option. */
+  async accept(runId, interaction) {
+    return await this.respond(
+      runId,
+      interaction.interactionId,
+      'accepted',
+      approvingAnswer(interaction.request),
+    )
   }
 
   /**
@@ -180,18 +230,41 @@ export class CellRpc {
   ) {
     const deadline = Date.now() + timeoutMs
     const approved = []
+    const refusedApprovals = []
     let last
     while (Date.now() < deadline) {
       const response = await this.state()
       const run = runFromState(response.state, runId)
-      last = { run, state: response.state, response, approved }
+      last = { run, state: response.state, response, approved, refusedApprovals }
       if (await until(last)) return { ...last, matched: true }
       if (stopAtTerminal && runEnded(run)) return { ...last, matched: false }
       if (approve) {
         const interaction = this.pendingInteraction(response, runId)
         if (interaction !== undefined && !approved.includes(interaction.interactionId)) {
           approved.push(interaction.interactionId)
-          await this.respond(runId, interaction.interactionId, 'accepted')
+          const answer = await this.accept(runId, interaction)
+          if (answer.type !== 'ack') {
+            refusedApprovals.push({
+              kind: interaction.request?.kind,
+              code: answer.code,
+              message: answer.message,
+            })
+            // The run now waits on an answer this instrument cannot give; say so instead of timing out.
+            throw new CellFailure(
+              'error',
+              'APPROVAL_NOT_ACCEPTED',
+              `Braid refused the instrument's approval of a ${interaction.request?.kind ?? 'pending'} request: ${answer.message ?? answer.code}`,
+              {
+                layer: 'instrument',
+                observed: {
+                  answerSpec: evidenceValue(interaction.request?.answerSpec),
+                  allowedOutcomes: interaction.request?.allowedOutcomes,
+                  sent: evidenceValue(approvingAnswer(interaction.request)),
+                  details: evidenceValue(answer.details),
+                },
+              },
+            )
+          }
         }
       }
       await sleep(Math.min(POLL_MS, Math.max(25, deadline - Date.now())))
@@ -210,6 +283,9 @@ export class CellRpc {
           observed: {
             run: runSummary(outcome.run),
             timeoutMs: options.timeoutMs ?? this.timeoutMs,
+            approved: outcome.approved?.length ?? 0,
+            refusedApprovals: evidenceValue(outcome.refusedApprovals),
+            pendingInteraction: this.pendingInteraction(outcome.response, runId)?.request?.kind,
           },
         },
       )
@@ -221,10 +297,32 @@ export class CellRpc {
     const { runId, admission } = await this.send(text)
     const outcome = await this.waitTerminal(runId, { approve: true, ...options })
     const output = runOutput(outcome.state, runId)
-    if (outcome.run.status !== 'completed')
+    if (outcome.run.status !== 'completed') {
+      // A failed run's cause can be recorded a moment after its terminal status; give it a few seconds.
+      const settled =
+        outcome.run.status === 'failed' && outcome.run.error === undefined
+          ? await this.poll(runId, ({ run }) => run?.error !== undefined, {
+              timeoutMs: 6_000,
+              stopAtTerminal: false,
+            })
+          : outcome
+      const observed = {
+        run: runSummary(settled.run ?? outcome.run),
+        lastError: (settled.state ?? outcome.state)?.lastError ?? null,
+      }
+      // The model provider refused the model id as Braid sent it: the provider package owns the id's form.
+      const refusal = String(observed.run.outcomeDetail ?? '')
+      if (MODEL_ID_REFUSAL.test(refusal))
+        throw new CellFailure(
+          'assertion-failed',
+          'MODEL_ID_REFUSED',
+          `the model provider refused the model id Braid sent: ${refusal}`,
+          { layer: 'provider', observed },
+        )
       throw new CellFailure('error', 'RUN_NOT_COMPLETED', `the turn ended ${outcome.run.status}`, {
-        observed: { run: runSummary(outcome.run), lastError: outcome.state?.lastError ?? null },
+        observed,
       })
+    }
     return { runId, admission, run: outcome.run, state: outcome.state, output }
   }
 }
@@ -242,23 +340,76 @@ function cellEnvironment(config, extra = {}) {
 }
 
 /**
- * Start packed Braid for one cell against a CLI Bridge connection, run `execute`, then stop Braid, release
- * the provider sessions it admitted and remove its credential. A failed probe still gets full cleanup.
+ * The cell's workspace files where the runner writes them. `size` answers 0 for a file that does not exist
+ * yet, so a probe can poll for a first write; `text` and `exists` are definite answers.
  */
-export async function withBridgeCellSession(context, execute, { mutateProfile } = {}) {
-  const { binary, installRoot, root, endpoint, token, target, timeoutMs, cell } = context
-  const credential = token === undefined ? undefined : createLiveCredentialReference()
-  const config = await writeTargetConfig(root, endpoint, target, credential)
-  if (mutateProfile !== undefined) {
-    const profile = mutateProfile(structuredClone(config.profile)) ?? config.profile
-    await writeFile(config.profilePath, `${JSON.stringify(profile, null, 2)}\n`, { mode: 0o600 })
-    config.profile = profile
+export function localFiles(workspace) {
+  return {
+    async size(name) {
+      try {
+        return statSync(join(workspace, name)).size
+      } catch {
+        return 0
+      }
+    },
+    async text(name) {
+      try {
+        return readFileSync(join(workspace, name), 'utf8')
+      } catch {
+        return ''
+      }
+    },
+    async exists(name) {
+      return existsSync(join(workspace, name))
+    },
   }
+}
+
+/** The local CLI Bridge as a place: the runner works in the cell's own directory on this host. */
+export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { mutateProfile } = {}) {
+  return {
+    secret: token,
+    targetKey: target.key,
+    async writeConfig(credential) {
+      const config = await writeTargetConfig(root, endpoint, target, credential)
+      if (mutateProfile !== undefined) {
+        const profile = mutateProfile(structuredClone(config.profile)) ?? config.profile
+        await writeFile(config.profilePath, `${JSON.stringify(profile, null, 2)}\n`, {
+          mode: 0o600,
+        })
+        config.profile = profile
+      }
+      return config
+    },
+    files: ({ config }) => localFiles(config.workspace),
+    async release({ responses }) {
+      return {
+        providerSessions: evidenceValue(
+          await closeOwnedProviderSessions({ endpoint, responses, token, timeoutMs }),
+        ),
+      }
+    },
+  }
+}
+
+/**
+ * Start packed Braid for one cell in one place, run `execute`, then end Braid, let the place release what
+ * the cell admitted there and remove the cell's credential. A failed probe still gets full cleanup.
+ *
+ * A place supplies `secret`, `targetKey`, `writeConfig(credential)`, `files({ config, session, result })`
+ * and `release({ session, result, responses })`, which runs after Braid has exited. A place whose runner
+ * home is not on this host also supplies `plantFixture(runner, kind, nonce, cellSession)`.
+ */
+export async function withCellSession(context, place, execute) {
+  const { binary, installRoot, timeoutMs, cell } = context
+  const credential = place.secret === undefined ? undefined : createLiveCredentialReference()
+  const config = await place.writeConfig(credential)
   const result = {
     operationNamespace: config.operationNamespace,
-    targetKey: target.key,
+    targetKey: place.targetKey,
     workspace: config.workspace,
     requests: [],
+    runIds: [],
   }
   const prefix = `cap-${cell.capability}`
   let session
@@ -272,12 +423,20 @@ export async function withBridgeCellSession(context, execute, { mutateProfile } 
         installRoot,
         config,
         credential,
-        token,
+        place.secret,
       )
     session = await RpcSession.create(binary, config.workspace, cellEnvironment(config), timeoutMs)
     await initializeTarget(session, result, classifyPackedStartup, { operationPrefix: prefix })
     const rpc = new CellRpc(session, result, prefix, timeoutMs)
-    outcome = await execute({ rpc, session, config, workspace: config.workspace, result })
+    outcome = await execute({
+      rpc,
+      session,
+      config,
+      workspace: config.workspace,
+      result,
+      files: place.files({ config, session, result }),
+      plantFixture: place.plantFixture,
+    })
   } catch (error) {
     failure = error
   } finally {
@@ -311,11 +470,9 @@ export async function withBridgeCellSession(context, execute, { mutateProfile } 
       })
     }
     try {
-      cleanup.providerSessions = evidenceValue(
-        await closeOwnedProviderSessions({ endpoint, responses, token, timeoutMs }),
-      )
+      Object.assign(cleanup, await place.release({ session, result, responses }))
     } catch (error) {
-      cleanup.providerSessions = {
+      cleanup.place = {
         complete: false,
         error: error instanceof Error ? error.message : String(error),
       }
@@ -337,5 +494,30 @@ export async function withBridgeCellSession(context, execute, { mutateProfile } 
       failure.stderrTail = String(session.stderr ?? '').slice(-2_000)
     throw failure
   }
+  // A probe that passed while its cell left something behind is not green: what stays admitted at the
+  // place (a provider session, a Sandbox, a stored credential) outlives the run.
+  const left = cleanupProblems(cleanup)
+  if (left.length > 0) {
+    const incomplete = new CellFailure(
+      'error',
+      'CLEANUP_INCOMPLETE',
+      `the probe passed, but the cell did not release everything it admitted: ${left.join('; ')}`,
+      { layer: 'instrument', observed: { left, probe: evidenceValue(outcome) } },
+    )
+    incomplete.cleanup = cleanup
+    throw incomplete
+  }
   return { observed: outcome, cleanup }
+}
+
+/** What a cell's cleanup record says is still admitted somewhere; empty when everything was released. */
+export function cleanupProblems(cleanup) {
+  const left = []
+  if (cleanup.place?.complete === false) left.push(`place release failed: ${cleanup.place.error}`)
+  for (const sandbox of cleanup.sandboxes ?? [])
+    if (sandbox.deleted !== true) left.push(`Sandbox ${sandbox.id} is not confirmed deleted`)
+  if (cleanup.credential?.removed === false)
+    left.push(`stored credential not removed: ${cleanup.credential.error}`)
+  if (cleanup.braid?.exited === false) left.push('the Braid process did not exit')
+  return left
 }

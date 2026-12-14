@@ -8,6 +8,7 @@ import {
 } from '@tangle-network/agent-runtime/kernel'
 import { canonicalDigest } from '../../domain/canonical.js'
 import { publicMaterializationReceipt } from '../../domain/materialization-receipt.js'
+import { parseRunnerCommands } from '../../domain/runner-commands.js'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import type {
   ExecuteTurnInput,
@@ -29,6 +30,7 @@ import {
   retainedStatus,
   retainedTurnUsage,
 } from './retained-execution-projection.js'
+import { providerTurnContent } from './turn-content.js'
 
 export interface CliBridgeRetainedPlan extends RetainedExecutionPlan {
   readonly prepared: PreparedCliBridgeConnection
@@ -85,7 +87,14 @@ export async function createCliBridgeRetainedPlan(
   const environmentIdempotencyKey =
     admission?.idempotencyKey ?? retainedEnvironmentIdempotencyKey(providerSessionId)
   const providerName = provider.name
-  const capabilities = retainedCapabilities(await provider.capabilities())
+  // The provider projects its own document: no runner name decides what a route can do.
+  const { cliBridgeControls } = await import('@tangle-network/agent-provider-cli-bridge')
+  const environment = await provider.capabilities()
+  const controls = cliBridgeControls(environment)
+  const capabilities = retainedCapabilities(environment, {
+    steer: controls.steer,
+    inputParts: controls.inputParts,
+  })
   const materializationReceipt = publicMaterializationReceipt({
     ...prepared.materializationReceipt,
     backend: 'environment-provider',
@@ -93,6 +102,7 @@ export async function createCliBridgeRetainedPlan(
     providerRunId: exactControlRef?.runId ?? prepared.contextTransferReceipt?.runId ?? executionId,
     retainedControl: 'exact-after-dispatch',
   })
+  const runnerCommands = runnerCommandReader(provider, providerSessionId)
   const plan: CliBridgeRetainedPlan = {
     prepared,
     provider,
@@ -109,6 +119,7 @@ export async function createCliBridgeRetainedPlan(
     recover: (input) => recoverCliBridgeRetainedRun(plan, input),
     discover: (braidRunId, signal) => discoverCliBridgeControlRef(plan, braidRunId, signal),
     observe: () => prepared.observation.snapshot(),
+    ...(runnerCommands === undefined ? {} : { runnerCommands }),
     projectStatus: ({ status, detached }) => retainedStatus(status, detached),
     isTerminalStatus: isTerminalRetainedStatus,
     projectResult: (result): RetainedResultProjection => ({
@@ -145,9 +156,10 @@ export async function startCliBridgeRetainedRun(
       backend: plan.prepared.runner,
       workspace: cliBridgeWorkspace(plan),
       idempotencyKey: plan.environmentIdempotencyKey,
+      ...nativeSessionOptions(plan),
     },
     turn: {
-      prompt: input.text,
+      ...providerTurnContent(input.text, input.attachments),
       turnId: exactTurnId(input),
       interactions: input.interactions ?? {},
       signal: input.signal,
@@ -192,9 +204,10 @@ async function recoverCliBridgeRetainedRun(
           backend: plan.prepared.runner,
           workspace: cliBridgeWorkspace(plan),
           idempotencyKey: admission.idempotencyKey,
+          ...nativeSessionOptions(plan),
         },
         turn: {
-          prompt: input.receipt.requested.text,
+          ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
           turnId: admission.turnId,
           interactions: input.receipt.requested.interactions ?? {},
           ...(input.signal === undefined ? {} : { signal: input.signal }),
@@ -237,7 +250,41 @@ export async function discoverCliBridgeControlRef(
   })
 }
 
+/**
+ * The provider lists a session's runner commands from the version that reads the Bridge's list
+ * on. An older provider has no such method, and Braid then offers none.
+ */
+function runnerCommandReader(
+  provider: CliBridgeProvider,
+  sessionId: string,
+): RetainedExecutionPlan['runnerCommands'] {
+  const read = (
+    provider as {
+      readonly runnerCommands?: (input: {
+        readonly sessionId: string
+        readonly signal?: AbortSignal
+      }) => Promise<unknown>
+    }
+  ).runnerCommands
+  if (typeof read !== 'function') return undefined
+  return async (signal) =>
+    parseRunnerCommands(
+      await read.call(provider, { sessionId, ...(signal === undefined ? {} : { signal }) }),
+    )
+}
+
 /** One provider session keeps one Bridge environment across every retained turn. */
+/**
+ * The Bridge reads the runner's own session id from the create's provider options and makes it
+ * part of the session's identity, so every create of the session sends the same value.
+ */
+function nativeSessionOptions(plan: CliBridgeRetainedPlan): {
+  readonly providerOptions?: { readonly nativeSessionId: string }
+} {
+  const nativeSessionId = plan.prepared.nativeSessionId
+  return nativeSessionId === undefined ? {} : { providerOptions: { nativeSessionId } }
+}
+
 function retainedEnvironmentIdempotencyKey(providerSessionId: string): string {
   return stableProviderId('environment-braid-', providerSessionId)
 }

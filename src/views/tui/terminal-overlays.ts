@@ -1,6 +1,11 @@
 import type { Editor, SelectItem } from '@earendil-works/pi-tui'
 import type { ConnectionSummary } from '../../app/connection-action-types.js'
-import { type CommandName, commandItems } from '../shared/command-registry.js'
+import {
+  type CommandName,
+  commandItems,
+  RUNNER_COMMAND_VALUE_PREFIX,
+  runnerCommandItems,
+} from '../shared/command-registry.js'
 import type { UiConnectionLifecycle } from '../shared/connection-lifecycle.js'
 import type { BraidUiController } from '../shared/intents.js'
 import type { ActivityItemView } from '../shared/models.js'
@@ -208,6 +213,10 @@ export class TerminalOverlayController {
         this.#modals.closeTop()
         configuration.onCancel?.()
       },
+      onTypeThrough: (data) => {
+        this.#editor.handleInput(data)
+        this.#requestRender()
+      },
     })
     this.#modals.open(wizard, {
       anchor: 'center',
@@ -222,7 +231,7 @@ export class TerminalOverlayController {
     const view = this.#controller.view()
     const palette = new SearchableSelector({
       title: 'Commands',
-      items: commandItems(view.capabilities),
+      items: [...commandItems(view.capabilities), ...runnerCommandItems(view.runnerCommands ?? [])],
       theme: this.#theme,
       markDescriptionOverflow: true,
       maxVisible: Math.max(1, Math.min(8, this.#rows() - 6)),
@@ -232,6 +241,11 @@ export class TerminalOverlayController {
           : 'type to filter · enter to choose · ←/esc close',
       onSelect: (item) => {
         this.#modals.closeTop()
+        if (item.value.startsWith(RUNNER_COMMAND_VALUE_PREFIX)) {
+          // A runner command may take arguments: place it in the composer for the user to send.
+          this.#editor.setText(`${item.label} `)
+          return
+        }
         this.#dispatchCommand(item.value as CommandName, [])
       },
       onCancel: () => this.#modals.closeTop(),

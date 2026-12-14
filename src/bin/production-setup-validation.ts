@@ -3,6 +3,7 @@ import {
   harnessHonorsModel,
 } from '@tangle-network/agent-interface/harness-capabilities'
 import { cliBridgeModelValidationRequest } from '../adapters/connections/cli-bridge-model-validation.js'
+import { isLoopbackEndpoint } from '../adapters/connections/production-connection-endpoints.js'
 import { readConnectionCredential } from '../adapters/connections/production-connections.js'
 import type {
   ConfigurationEffectiveValues,
@@ -21,8 +22,19 @@ import type { ProductionSetupVerification } from './production-setup-types.js'
 import type { ProductionStartupLoadOptions } from './production-startup.js'
 import { startupCredentialForEndpoint } from './production-setup-auth.js'
 
-function validationTimeout(options: ProductionStartupLoadOptions): number {
-  const timeout = options.modelValidationTimeoutMs ?? DEFAULT_MODEL_VALIDATION_TIMEOUT_MS
+/**
+ * A loopback Bridge runs the harness on this machine, and a harness's first turn can install its
+ * own dependencies: in a fresh Tangle Sandbox, OpenCode 1.19.6 fetched its plugin package from
+ * npm for 128 s before answering (2026-12-14). Remote endpoints keep the 60 s default.
+ */
+const LOCAL_BRIDGE_VALIDATION_TIMEOUT_MS = 180_000
+
+function validationTimeout(options: ProductionStartupLoadOptions, endpoint: string): number {
+  const timeout =
+    options.modelValidationTimeoutMs ??
+    (isLoopbackEndpoint(endpoint)
+      ? LOCAL_BRIDGE_VALIDATION_TIMEOUT_MS
+      : DEFAULT_MODEL_VALIDATION_TIMEOUT_MS)
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 10 * 60_000) {
     throw new Error('CLI Bridge model validation timeout must be an integer from 1 to 600000 ms')
   }
@@ -138,7 +150,7 @@ export async function validateProductionSelection(
       `CLI Bridge model validation cannot run because the selected connection has no endpoint; configure the selected CLI Bridge endpoint and retry setup.`,
     )
   }
-  const timeoutMs = validationTimeout(options)
+  const timeoutMs = validationTimeout(options, endpoint)
   try {
     const auth = await validationCredential(options, selection, endpoint)
     const response = await requestBridge({

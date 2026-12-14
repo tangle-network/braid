@@ -35,6 +35,7 @@ import {
   retainedStatus,
   retainedTurnUsage,
 } from './retained-execution-projection.js'
+import { providerTurnContent } from './turn-content.js'
 
 /** Connection-bound facts consumed by the shared retained execution lifecycle. */
 export interface PreparedRetainedProviderConnection {
@@ -182,7 +183,7 @@ export async function startProviderRetainedRun(
   const turn = {
     ...(input.contextTransfer === undefined ? {} : { contextTransfer: input.contextTransfer }),
     ...subscriptionTurnProfile(plan.prepared.profile),
-    prompt: input.text,
+    ...providerTurnContent(input.text, input.attachments),
     turnId: exactTurnId(input),
     interactions: input.interactions ?? {},
     signal: input.signal,
@@ -260,7 +261,7 @@ async function recoverProviderRetainedRun(
             ? {}
             : { contextTransfer: input.receipt.requested.portableContextTransferRequest }),
           ...subscriptionTurnProfile(plan.prepared.profile),
-          prompt: input.receipt.requested.text,
+          ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
           turnId: admission.turnId,
           interactions: input.receipt.requested.interactions ?? {},
           ...(input.signal === undefined ? {} : { signal: input.signal }),

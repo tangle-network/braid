@@ -1,7 +1,7 @@
 import type { AgentProfile } from '@tangle-network/agent-interface'
 import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/profile-runtime.js'
 import type { BraidState } from '../domain/state.js'
-import { runSupportsNativeContinuation } from '../ports/execution.js'
+import { type ExecuteTurnInput, runSupportsNativeContinuation } from '../ports/execution.js'
 
 export interface ContinuationInput {
   readonly state: BraidState
@@ -58,6 +58,50 @@ export function continuationSessionFor(input: ContinuationInput): string | undef
   )
     return undefined
   return previous.providerSessionId
+}
+
+/**
+ * The provider document the latest run of a provider session recorded. The execution port reads
+ * it to keep that session on the route it began on.
+ */
+export function sessionEnvironmentInput(
+  state: Pick<BraidState, 'runs'>,
+  sessionId: string | undefined,
+): Pick<ExecuteTurnInput, 'sessionEnvironment'> {
+  if (sessionId === undefined) return {}
+  const run = state.runs.findLast((candidate) => candidate.providerSessionId === sessionId)
+  const environment = run?.capabilities.environment
+  return environment === undefined ? {} : { sessionEnvironment: environment }
+}
+
+/**
+ * The runner's own session a turn's provider session resumes. A turn that continues a provider
+ * session repeats what that session's first run asked for, because the value is part of how the
+ * session was created. A turn that starts one takes the branch's native session until a run on
+ * the branch has completed; after that a new session carries Braid's own history instead.
+ */
+export function nativeSessionInput(
+  state: Pick<BraidState, 'runs' | 'branches'>,
+  target: { readonly conversationId?: string; readonly branchId?: string },
+  sessionId: string | undefined,
+): Pick<ExecuteTurnInput, 'nativeSessionId'> {
+  if (sessionId !== undefined) {
+    const first = state.runs.find((run) => run.providerSessionId === sessionId)
+    const requested = first?.receipt.requested.nativeSessionId
+    return requested === undefined ? {} : { nativeSessionId: requested }
+  }
+  const branch = state.branches.find(
+    (candidate) =>
+      candidate.id === target.branchId && candidate.conversationId === target.conversationId,
+  )
+  if (branch?.nativeSessionId === undefined) return {}
+  const answered = state.runs.some(
+    (run) =>
+      run.conversationId === target.conversationId &&
+      run.branchId === target.branchId &&
+      run.status === 'completed',
+  )
+  return answered ? {} : { nativeSessionId: branch.nativeSessionId }
 }
 
 /** Return the only run eligible for an exact native continuation. */

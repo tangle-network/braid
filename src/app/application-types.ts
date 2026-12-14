@@ -12,6 +12,7 @@ import type {
   RunAdmissionReceipt,
 } from '../domain/receipts.js'
 import type { BraidState, RunStatus } from '../domain/state.js'
+import type { TurnAttachment } from '../domain/turn-input.js'
 import type { ControlAcknowledgement } from '../ports/execution.js'
 import type { WorkspaceRequest } from './workspace-request.js'
 
@@ -21,6 +22,8 @@ export interface SendInput {
   readonly workspaceRequest?: Readonly<WorkspaceRequest>
   readonly operationId: string
   readonly text: string
+  /** Files and images sent with the text, as canonical input parts. */
+  readonly attachments?: readonly TurnAttachment[]
   /** One-run execution mode override. It does not mutate the branch selection. */
   readonly mode?: string
   readonly conversationId?: string
@@ -47,6 +50,7 @@ export interface SendInput {
 export interface RunExecutionSnapshot {
   readonly operationId: string
   readonly text: string
+  readonly attachments?: readonly TurnAttachment[]
   readonly conversationId: string
   readonly branchId: string
   readonly profile: Readonly<AgentProfile>
@@ -66,6 +70,8 @@ export interface RunExecutionSnapshot {
   readonly portableContextTransferRequest?: PortableContextTransferRequest
   readonly portableContextTransferReceipt?: PortableContextTransferReceipt
   readonly nativeContextBoundaryProof?: NativeContextBoundaryProof
+  /** The runner's own session this turn's provider session resumes. */
+  readonly nativeSessionId?: string
 }
 
 export interface SendReceipt {

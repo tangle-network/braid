@@ -117,6 +117,10 @@ export interface ConfigurationSessionState {
   readonly selectedConnectionId?: ConnectionRecord['id']
   readonly selection?: ConfigurationSelection
   readonly error?: ConfigurationSessionError
+  /** One line per local agent that cannot run yet, each naming the command that fixes it. */
+  readonly agentNotices: readonly string[]
+  /** What applying will write that the user should know first, such as a new key file. */
+  readonly databaseKeyNotice?: string
 }
 
 export interface ConfigurationSessionOptions {
@@ -124,6 +128,13 @@ export interface ConfigurationSessionOptions {
   readonly connections: readonly ConnectionRecord[]
   readonly initialProfileId?: ProfileRecord['id']
   readonly initialConnectionId?: ConnectionRecord['id']
+  /**
+   * Open on the review step when both initial choices exist and the connection needs no cloud
+   * workspace: first run then asks for one confirmation, and back still reaches every choice.
+   */
+  readonly startAt?: 'confirm'
+  readonly agentNotices?: readonly string[]
+  readonly databaseKeyNotice?: string
   /** Optional provider-neutral request selected for cloud-workspace connections. */
   readonly workspaceRequest?: WorkspaceRequest
 }
@@ -201,6 +212,7 @@ function freezeState(state: ConfigurationSessionState): ConfigurationSessionStat
     ...state,
     profiles: Object.freeze([...state.profiles]),
     connections: Object.freeze([...state.connections]),
+    agentNotices: Object.freeze([...state.agentNotices]),
   })
 }
 
@@ -236,10 +248,24 @@ export class ConfigurationSession {
       connections.map((choice) => choice.connection),
     )
     this.#workspaceRequest = snapshotWorkspaceRequest(options.workspaceRequest)
+    const initialConnection = connections.find(
+      (choice) => choice.id === options.initialConnectionId,
+    )
+    const opensOnReview =
+      options.startAt === 'confirm' &&
+      profiles.some((choice) => choice.id === options.initialProfileId) &&
+      initialConnection !== undefined &&
+      initialConnection.connection.kind !== 'tangle-sandbox' &&
+      initialConnection.connection.kind !== 'agent-provider'
+    if (opensOnReview) this.#connectionRegistry.select({ connectionId: initialConnection.id })
     this.#state = freezeState({
-      step: 'profile',
+      step: opensOnReview ? 'confirm' : 'profile',
       profiles: this.#profiles,
       connections: this.#connections,
+      agentNotices: options.agentNotices ?? [],
+      ...(options.databaseKeyNotice === undefined
+        ? {}
+        : { databaseKeyNotice: options.databaseKeyNotice }),
       ...(options.initialProfileId === undefined
         ? {}
         : { selectedProfileId: options.initialProfileId }),
