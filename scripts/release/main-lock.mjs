@@ -17,9 +17,7 @@ const MAIN = 'refs/heads/main'
 export const DEFAULT_DELETE_RETRY_MS = Object.freeze([0, 5_000, 15_000, 30_000, 60_000, 60_000])
 
 export function defaultStatePath() {
-  return (
-    process.env.BRAID_MAIN_LOCK_STATE ?? join(homedir(), '.local/state/braid/main-lock.json')
-  )
+  return process.env.BRAID_MAIN_LOCK_STATE ?? join(homedir(), '.local/state/braid/main-lock.json')
 }
 
 function api(gh, method, path, body, env) {
@@ -29,7 +27,8 @@ function api(gh, method, path, body, env) {
     encoding: 'utf8',
     stdio: ['pipe', 'pipe', 'pipe'],
     // When callers pass env (tests), do not inherit host HTTP_PROXY / NODE_USE_ENV_PROXY.
-    env: env === undefined ? process.env : { HOME: process.env.HOME, LANG: process.env.LANG, ...env },
+    env:
+      env === undefined ? process.env : { HOME: process.env.HOME, LANG: process.env.LANG, ...env },
   })
   if (result.status !== 0) {
     const reason = `${result.stderr ?? ''}${result.error?.message ?? ''}`.trim().slice(0, 300)
@@ -40,7 +39,9 @@ function api(gh, method, path, body, env) {
 }
 
 export function isQuotaError(message) {
-  return /rate limit|secondary rate|quota|HTTP 403|API rate limit|x-ratelimit/i.test(String(message))
+  return /rate limit|secondary rate|quota|HTTP 403|API rate limit|x-ratelimit/i.test(
+    String(message),
+  )
 }
 
 export function processAlive(pid) {
@@ -203,9 +204,7 @@ export class MainLock {
           this.log(`deleting main lock ruleset ${id} failed: ${message}`)
           return false
         }
-        this.log(
-          `deleting main lock ruleset ${id} refused by GitHub quota/rate-limit: ${message}`,
-        )
+        this.log(`deleting main lock ruleset ${id} refused by GitHub quota/rate-limit: ${message}`)
       }
     }
     this.log(
@@ -286,7 +285,12 @@ export class MainLock {
 }
 
 function parseArgs(argv) {
-  const out = { command: argv[0], gh: 'gh', repo: 'tangle-network/braid', statePath: defaultStatePath() }
+  const out = {
+    command: argv[0],
+    gh: 'gh',
+    repo: 'tangle-network/braid',
+    statePath: defaultStatePath(),
+  }
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] === '--gh') out.gh = argv[++i]
     else if (argv[i] === '--repo') out.repo = argv[++i]
@@ -298,7 +302,9 @@ function parseArgs(argv) {
 function cli(argv) {
   const args = parseArgs(argv)
   if (args.command !== 'release-stale') {
-    console.error('usage: node scripts/release/main-lock.mjs release-stale [--repo OWNER/NAME] [--gh BIN] [--state PATH]')
+    console.error(
+      'usage: node scripts/release/main-lock.mjs release-stale [--repo OWNER/NAME] [--gh BIN] [--state PATH]',
+    )
     process.exit(64)
   }
   const lock = new MainLock({
@@ -317,4 +323,5 @@ function cli(argv) {
 }
 
 const scriptPath = fileURLToPath(import.meta.url)
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === scriptPath) cli(process.argv.slice(2))
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === scriptPath)
+  cli(process.argv.slice(2))

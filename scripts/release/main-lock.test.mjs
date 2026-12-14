@@ -203,7 +203,10 @@ test('GREEN: DELETE refused by quota then accepted unlocks main', async (t) => {
   const run = start('success', { LOCK_HOOKS: '0' })
   assert.equal(await run.exited, 0)
   assert.equal(rulesets.size, 0)
-  assert.ok(deletes.length >= 2, `expected a refused DELETE then a retry, got ${deletes.length}:\n${run.output()}`)
+  assert.ok(
+    deletes.length >= 2,
+    `expected a refused DELETE then a retry, got ${deletes.length}:\n${run.output()}`,
+  )
   assert.match(run.output(), /quota\/rate-limit/)
   assert.match(run.output(), /main unlocked: ruleset \d+ is gone/)
 })
@@ -258,7 +261,10 @@ test('isQuotaError recognizes GitHub core quota refusals', async () => {
     'function',
     'isQuotaError must be exported (pre-fix src fails this assertion)',
   )
-  assert.equal(mod.isQuotaError('gh api DELETE … failed: gh: HTTP 403 API rate limit exceeded'), true)
+  assert.equal(
+    mod.isQuotaError('gh api DELETE … failed: gh: HTTP 403 API rate limit exceeded'),
+    true,
+  )
   assert.equal(mod.isQuotaError('secondary rate limit'), true)
   assert.equal(mod.isQuotaError('Not Found'), false)
 })
