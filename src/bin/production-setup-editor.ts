@@ -32,7 +32,12 @@ import {
 } from './production-setup-transition.js'
 import type { ProductionStartupSetup } from './production-setup-types.js'
 import { describeProductionSelection } from './production-setup-validation.js'
-import { loadProductionStartup, type ProductionStartupLoadOptions } from './production-startup.js'
+import {
+  credentialStoreUnavailableMessage,
+  isCredentialStoreUnavailable,
+  loadProductionStartup,
+  type ProductionStartupLoadOptions,
+} from './production-startup.js'
 
 export interface ProductionSetupEditorOptions {
   readonly workspace: string
@@ -95,6 +100,8 @@ export async function createProductionSetupEditor(
   let configured = options.setup === undefined
   let requireReplacementCredential = options.reauthenticate === true
   let profiles = options.setup?.profiles ?? options.profiles ?? []
+  // First-run discovery; Retry discovery replaces it, keeping preselection and notices current.
+  let firstRun = options.setup
   let workspaceRequest = snapshotWorkspaceRequest(
     options.setup?.workspaceRequest ?? loaded?.workspaceRequest,
   )
@@ -112,8 +119,8 @@ export async function createProductionSetupEditor(
 
   const current = (): ConfigurationDiscovery => {
     openedBytes = readNoFollow(configPath, 2 * 1024 * 1024)
-    if (!configured && options.setup !== undefined) {
-      return { ...options.setup, profiles, diagnostics }
+    if (!configured && firstRun !== undefined) {
+      return { ...firstRun, profiles, diagnostics }
     }
     if (openedBytes !== undefined) workspaceRequest = savedWorkspace(openedBytes)
     const app = options.active.current.app
@@ -156,12 +163,13 @@ export async function createProductionSetupEditor(
       : {
           onReload: async () => {
             const discovered = await loadProductionSetup(startupOptions)
+            if (firstRun !== undefined) firstRun = discovered
             profiles = discovered.profiles
             diagnostics = discovered.diagnostics
             return current()
           },
         }),
-    onCommit: async (selection, credential) => {
+    onCommit: withKeyringFix(async (selection, credential) => {
       await withProductionConfigMutationLock(configPath, async (mutationLock) => {
         const previous = options.active.current
         await previous.app.whenDurable()
@@ -251,6 +259,21 @@ export async function createProductionSetupEditor(
         workspaceRequest = snapshotWorkspaceRequest(selection.workspaceRequest)
         openedBytes = readNoFollow(configPath, 2 * 1024 * 1024)
       })
-    },
+    }),
+  }
+}
+
+/** Setup shows a commit error's message as is, so a missing keyring names its fix there. */
+function withKeyringFix<Args extends unknown[]>(
+  commit: (...args: Args) => Promise<void>,
+): (...args: Args) => Promise<void> {
+  return async (...args) => {
+    try {
+      await commit(...args)
+    } catch (error) {
+      if (isCredentialStoreUnavailable(error))
+        throw new Error(credentialStoreUnavailableMessage(), { cause: error })
+      throw error
+    }
   }
 }

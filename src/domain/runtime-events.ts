@@ -5,6 +5,7 @@ import type {
 } from '@tangle-network/agent-interface'
 import type { RuntimeStreamEvent } from '@tangle-network/agent-runtime'
 import type { ExecutionEnvironmentObservation } from './execution-observation.js'
+import type { BraidTerminalAttentionEvent } from './terminal-attention.js'
 
 type RuntimeFinalEvent = Extract<RuntimeStreamEvent, { readonly type: 'final' }>
 
@@ -23,6 +24,7 @@ export type BraidRuntimeEvent =
       readonly controlRef?: AgentExactRunControlRef
       readonly timestamp: string
     }
+  | BraidTerminalAttentionEvent
   | {
       readonly type: 'unknown'
       readonly originalType: string

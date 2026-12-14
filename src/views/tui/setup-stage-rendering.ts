@@ -53,6 +53,7 @@ export function renderConfigurationStage(
     const recovery = new ConfigurationRecovery({
       theme,
       diagnostics: options.diagnostics,
+      agentNotices: state.agentNotices,
       busy,
       canRetry: options.onReload !== undefined,
       rows: options.rows ?? (() => 24),

@@ -455,8 +455,8 @@ Comprehensive product audits report their own status without blocking an otherwi
 It replaces the hand-run 0.3.4 chain.
 
 ```bash
-# Gate a PR, prove LIVE-07, merge, then release the merge commit.
-node scripts/release/live-release.mjs --pr <n> --runs 3 --host beelink1 --gh gh-drew
+# Gate a PR, run one advisory LIVE-07, merge, then release the merge commit.
+node scripts/release/live-release.mjs --pr <n> --host beelink1 --gh gh-drew
 
 # Release a commit already on main.
 node scripts/release/live-release.mjs --commit <full-sha> --host beelink1 --gh gh-drew
@@ -467,15 +467,18 @@ node scripts/release/live-release.mjs --pr <n> --dry-run --gh gh-drew
 
 Supply the [protected model selectors](08-verification.md#protected-tangle-proof-configuration) in the operator environment for pre-merge canaries and in the protected workflow environment for post-merge evidence. The operator forwards the public model IDs and stored reference. The host reads its own release keys. Preflight observes the account from a pinned main checkout with its locked Sandbox SDK.
 
-With `--pr`, the command runs these steps in order and stops at the first failure:
+With `--pr`, the command runs these steps in order and stops at the first failure of a blocking step:
 
 1. Run the full code gate at the PR head on the pinned Beelink: format, lint, typecheck, boundaries, an import of every `scripts/live-required/*.mjs`, `pnpm test`, and `pnpm run test:property`.
-2. Run `--runs` consecutive `node scripts/live-required.mjs live-tangle` runs on the same Beelink with the protected configuration.
+   `pnpm test` includes the [fresh-workspace first-run check](08-verification.md#local-merge-gate) on the packed tarball; this gate is the blocking pre-merge check.
+2. Run `--runs` advisory `node scripts/live-required.mjs live-tangle` runs (default 1) on the same Beelink with the protected configuration.
+   They never hold the merge; a failure stops further runs and is reported on the PR.
+   The owner approved making them advisory on 2026-12-14; reverting is the `runs` default in `live-release.mjs` and this paragraph and its twin in 08-verification.md.
    Each run starts only after the shared Sandbox account settles: no live Sandbox was created in the last 10 minutes, and the live-id set and active count match 5 minutes apart.
    A run counts when its `LIVE-07` receipt row passed.
    It also counts when the parsed failure reason does not name the Tangle sandbox proof and that run wrote a passed multirun evidence file.
 3. Comment the gate receipt and each run's redacted rows on the PR.
-4. Merge with `--match-head-commit` only at N/N with an unchanged head and no new human review or comment.
+4. Merge with `--match-head-commit` only with an unchanged head and no new human review or comment.
    The tangletools "Auto-approved PR" message and bot accounts are not reviews.
 5. Dispatch `release.yml` with `publish=false` on the merge commit.
    Then dispatch `Release Live Evidence` after a settled account, retrying once on failure.
