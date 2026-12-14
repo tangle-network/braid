@@ -82,6 +82,11 @@ const { app } = await createDurableBraidApplication({
   ...{ steerTimeoutMs: Number(process.env.STEER_TEST_TIMEOUT ?? 5_000) },
 })
 await app.whenDurable()
+/**
+ * The follow of each run this process started or attached. Braid's terminal command holds it and
+ * waits for it after a detach, so a user attaches again only once the follow has let go.
+ */
+const following = new Map<string, Promise<unknown>>()
 
 /** What a user types, and what must be on screen before the next step. */
 interface ScreenStep {
@@ -204,6 +209,7 @@ process.on(
           mode: 'interactive',
         })
         await sent.admissionReady
+        following.set(sent.runId, sent.completion)
         while ((app.state().runs[0]?.lastProviderSequence ?? 0) < 1)
           await new Promise((resolve) => setTimeout(resolve, 5))
         result = { runId: sent.runId }
@@ -214,6 +220,8 @@ process.on(
       } else if (input.command === 'detach') {
         const receipt = await app.detachRun(input)
         await receipt.completion
+        await following.get(input.runId)?.catch(() => undefined)
+        following.delete(input.runId)
       } else if (input.command === 'duplicate') {
         const event = input.event as RuntimeEventEnvelope
         await app.ingestRuntimeEvent(event)
@@ -298,6 +306,7 @@ process.on(
         result = { acknowledgement: receipt.acknowledgement }
       } else if (input.command === 'reconnect') {
         const completion = app.reconnectRun(input)
+        following.set(input.runId, completion)
         await Promise.race([
           broker.waitForHandle(input.runId),
           completion.then(() => {
