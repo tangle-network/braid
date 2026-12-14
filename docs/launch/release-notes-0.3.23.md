@@ -40,6 +40,10 @@ Steering, queued input, child tasks, plan mode, attachments and resume by id wer
 
 - **Capability matrix.** `pnpm test:live:capabilities` drives the packed Braid through `braid rpc` and reports 17 runner capabilities for each runner (Claude Code, Codex, Pi, OpenCode), place (local CLI Bridge, retained Tangle Sandbox) and route (structured, native terminal): 272 cells (#375, #381, #388).
 
+## Known issues
+
+- **Changing the model mid-conversation on a local CLI Bridge connection is refused.** The turn answers `CONTEXT_TRANSFER_UNKNOWN` ("The selected destination provider does not support retry-safe portable context transfer"). A Bridge session is bound to one model, so a change of model carries the conversation into a new session, and the Bridge does not report that it can do that for Claude Code 2.1.346. OpenCode and Pi sessions on the Bridge are refused the same way. Until the fix, start a new conversation on the other model. The fix is planned for 0.3.24.
+
 ## CLI Bridge 0.4.3
 
 Braid installs CLI Bridge 0.4.3 (was 0.4.2).
