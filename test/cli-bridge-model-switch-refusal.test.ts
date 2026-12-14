@@ -5,7 +5,9 @@
  * The server behaves as cli-bridge does: a session a context transfer creates belongs to the API
  * of one process per turn, and the live session API refuses that id with 409. A route that keeps
  * the runner in one live session therefore cannot run a carried conversation, and Braid must say
- * so before it transfers anything. A route of one process per turn keeps the switch.
+ * so before it transfers anything. A route of one process per turn keeps the switch, and so does a
+ * conversation carried in from another runner: it runs in the environment the transfer attached,
+ * one process per turn.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -179,6 +181,56 @@ test('a model change where each turn is its own process still carries the conver
     assert.deepEqual(bridge.identityConflicts, [])
     assert.equal(app.state().runs.at(-1)?.status, 'completed', whatHappened(app, bridge, switched))
     assert.equal(bridge.requests.at(-1)?.body.model, 'claude-code/opus')
+  } finally {
+    await app.close()
+    await bridge.close()
+  }
+})
+
+test('a conversation carried onto a live Claude Code route keeps running, one process per turn and without prompts', async () => {
+  // OpenCode runs each turn as its own process; Claude Code keeps one live session and advertises
+  // a permission prompt. The carried conversation runs in the environment the transfer attached,
+  // whose own document has neither, so Braid asks for no prompt and records no live session.
+  const bridge = await startRuntimeBridgeServer({
+    responseText: 'I will remember heron.',
+    nativeRetainedBackends: ['claude-code'],
+    importedSessionsAreOneShot: true,
+  })
+  const app = await bridgeApp(bridge)
+  try {
+    await app.conversations.branches.setRunOverrides({
+      operationId: 'operation-runner-opencode',
+      runner: 'opencode',
+      model: 'zai-coding-plan/glm-5.4',
+    })
+    const first = await dispatchSend(app, 'operation-heron', 'remember the word heron')
+    assert.equal(first.kind, 'accepted', whatHappened(app, bridge, first))
+    assert.equal(app.state().runs.at(-1)?.status, 'completed', whatHappened(app, bridge, first))
+    assert.equal(bridge.sessions.length, 0, 'OpenCode runs each turn as its own process')
+
+    await app.conversations.branches.setRunOverrides({
+      operationId: 'operation-runner-claude-code',
+      runner: 'claude-code',
+      model: 'sonnet',
+    })
+    const switched = await dispatchSend(app, 'operation-recall', 'what word did I ask you to keep?')
+    assert.equal(switched.kind, 'accepted', whatHappened(app, bridge, switched))
+    assert.equal(bridge.contextTransfers.length, 1, whatHappened(app, bridge, switched))
+    const carried = app.state().runs.at(-1)
+    assert.equal(carried?.status, 'completed', whatHappened(app, bridge, switched))
+    assert.equal(bridge.requests.at(-1)?.body.model, 'claude-code/sonnet')
+    assert.equal(bridge.requests.at(-1)?.session, undefined, 'the carried turn is one process')
+    assert.deepEqual(carried?.receipt.requested.interactions ?? {}, {}, 'no prompt was asked for')
+    assert.equal(carried?.capabilities.environment?.nativeContinuation, undefined)
+    assert.equal(carried?.capabilities.environment?.interactions, undefined)
+
+    const next = await dispatchSend(app, 'operation-again', 'say it once more')
+    assert.equal(next.kind, 'accepted', whatHappened(app, bridge, next))
+    assert.equal(app.state().runs.at(-1)?.status, 'completed', whatHappened(app, bridge, next))
+    assert.equal(bridge.requests.at(-1)?.session, undefined, 'the next turn is one process too')
+    assert.deepEqual(bridge.identityConflicts, [], 'the live session API was never asked')
+    assert.equal(bridge.sessions.length, 0)
+    assert.equal(bridge.contextTransfers.length, 1)
   } finally {
     await app.close()
     await bridge.close()
