@@ -131,7 +131,8 @@ export function safeProviderDiagnostic(value: unknown, fallback: string): string
     : fallback
 }
 
-const NO_RECORDED_PROVIDER_CAUSE = 'no cause was recorded'
+/** What a failed run's outcome says when its provider gave a code or an outcome and no cause. */
+export const NO_RECORDED_PROVIDER_CAUSE = 'no cause was recorded'
 
 /** The same recorded cause feeds transcript, full state and headless details. */
 export function runOutcomeDetail(
