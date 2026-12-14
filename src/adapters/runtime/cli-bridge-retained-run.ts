@@ -86,7 +86,14 @@ export async function createCliBridgeRetainedPlan(
   const environmentIdempotencyKey =
     admission?.idempotencyKey ?? retainedEnvironmentIdempotencyKey(providerSessionId)
   const providerName = provider.name
-  const capabilities = retainedCapabilities(await provider.capabilities())
+  // The provider projects its own document: no runner name decides what a route can do.
+  const { cliBridgeControls } = await import('@tangle-network/agent-provider-cli-bridge')
+  const environment = await provider.capabilities()
+  const controls = cliBridgeControls(environment)
+  const capabilities = retainedCapabilities(environment, {
+    steer: controls.steer,
+    inputParts: controls.inputParts,
+  })
   const materializationReceipt = publicMaterializationReceipt({
     ...prepared.materializationReceipt,
     backend: 'environment-provider',
