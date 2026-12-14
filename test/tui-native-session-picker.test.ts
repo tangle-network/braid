@@ -14,6 +14,7 @@ import type {
   NativeSessionsInput,
 } from '../src/ports/execution.js'
 import { DEFAULT_RUN_CAPABILITIES } from '../src/ports/execution.js'
+import { shownId } from '../src/views/tui/native-session-completion.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
 import { FlowRecording } from './support/flow-recording.js'
@@ -90,20 +91,22 @@ test('/new --session lists the runner sessions and opens the picked one', async 
   try {
     type('/new --session')
     await waitUntil(
-      () => screen().includes(NEWEST) && screen().includes(OLDER),
+      () => screen().includes(shownId(NEWEST)) && screen().includes(shownId(OLDER)),
       'both runner sessions to be listed',
       screen,
     )
     assert.match(screen(), /Fix the tokenizer · 2026-12-13 18:04 UTC/u)
     assert.match(screen(), /Draft the release notes · 2026-12-12 09:30 UTC/u)
     // Newest first, in the order the provider gave.
-    assert.ok(screen().indexOf(NEWEST) < screen().indexOf(OLDER))
+    assert.ok(screen().indexOf(shownId(NEWEST)) < screen().indexOf(shownId(OLDER)))
+    // The list's column is narrower than an id, so the cut is marked and never silent.
+    assert.equal(shownId(NEWEST), '5f0c1d2e-7a41-4c1b-9a55-01234…')
     await recording.frame('runner-sessions-listed')
 
     // The start of an id narrows the list to the sessions that begin with it.
     type(' 7b')
     await waitUntil(
-      () => screen().includes(OLDER) && !screen().includes(NEWEST),
+      () => screen().includes(shownId(OLDER)) && !screen().includes(shownId(NEWEST)),
       'the list to narrow to the session that starts with 7b',
       screen,
     )
@@ -126,7 +129,8 @@ test('/new --session lists the runner sessions and opens the picked one', async 
 
     terminal.sendInput('\r')
     await waitUntil(
-      () => new RegExp(`continues runner session ${OLDER}`, 'u').test(screen()),
+      // The notice is cut at the terminal's width; the start of the id names the session.
+      () => /continues runner session 7b9e4f10-2c33/u.test(screen()),
       'the notice that names the picked runner session',
       screen,
     )
@@ -144,7 +148,9 @@ test('/new --session lists the runner sessions and opens the picked one', async 
     await waitUntil(() => /still need the upgrade steps/u.test(screen()), 'the answer', screen)
     assert.equal(turns[0]?.nativeSessionId, OLDER)
     await recording.frame('first-turn-continued-the-picked-session')
-    await recording.finish('Native sessions: /new --session lists and opens a session the runner holds')
+    await recording.finish(
+      'Native sessions: /new --session lists and opens a session the runner holds',
+    )
   } finally {
     view.stop()
     await done
@@ -191,16 +197,21 @@ test('an id typed in full is sent with one Enter, with or without a list', async
     for (const key of `/new --session ${NEWEST}`) terminal.sendInput(key)
     // The whole id is on the line, so nothing is left to choose and the list is gone.
     await waitUntil(
-      () => screen().includes(`/new --session ${NEWEST}`) && !screen().includes(OLDER),
+      () =>
+        screen().includes(`/new --session ${NEWEST}`) &&
+        !screen().includes(shownId(OLDER)) &&
+        !screen().includes(shownId(NEWEST)),
       'the list to close once the id is complete',
       screen,
     )
     terminal.sendInput('\r')
     await waitUntil(
-      () => new RegExp(`continues runner session ${NEWEST}`, 'u').test(screen()),
+      () => /continues runner session 5f0c1d2e-7a41/u.test(screen()),
       'the conversation to open on one Enter',
       screen,
     )
+    const branch = app.state().branches.find((candidate) => candidate.id === app.state().branchId)
+    assert.equal(branch?.nativeSessionId, NEWEST)
   } finally {
     view.stop()
     await done

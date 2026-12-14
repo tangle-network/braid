@@ -60,7 +60,10 @@ for (const { harness, model } of runners) {
       // The Bridge was asked for this workspace on the profile's model route, with no limit.
       assert.equal(bridge.sessionLists.length, 1)
       assert.equal(bridge.sessionLists[0]?.cwd, rpc.workspace)
-      assert.match(bridge.sessionLists[0]?.model ?? '', new RegExp(`${model.replace('.', '\\.')}$`, 'u'))
+      assert.match(
+        bridge.sessionLists[0]?.model ?? '',
+        new RegExp(`${model.replace('.', '\\.')}$`, 'u'),
+      )
       assert.equal(bridge.sessionLists[0]?.limit, null)
 
       const limited = await rpc.request('native_sessions', { params: { limit: 1 } })

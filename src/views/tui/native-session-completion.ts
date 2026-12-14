@@ -7,6 +7,8 @@ import { sanitizeTerminalText } from '../shared/sanitize.js'
 const CHOOSING = /^--session(?:\s+(\S*))?$/u
 /** One answer serves the keystrokes of one choice; a provider may start a runner to list. */
 const LIST_FRESH_MS = 15_000
+/** The list's label column holds this many characters; a runner's id is usually longer. */
+const LABEL_WIDTH = 30
 
 /**
  * Completions for `/new --session`: the sessions the runner started itself in this workspace,
@@ -44,10 +46,15 @@ export function nativeSessionCompleter(
     if (offered.length === 0) return null
     return offered.map((session) => ({
       value: `--session ${session.id}`,
-      label: session.id,
+      label: shownId(session.id),
       description: describe(session),
     }))
   }
+}
+
+/** The id as the list can show it whole: cut with a mark when it is longer than the column. */
+export function shownId(id: string): string {
+  return id.length <= LABEL_WIDTH ? id : `${id.slice(0, LABEL_WIDTH - 1)}…`
 }
 
 function describe(session: NativeSessionSummary): string {

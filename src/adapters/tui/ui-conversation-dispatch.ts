@@ -239,7 +239,10 @@ export async function dispatchConversationHeadlessCommand(
     }
     case 'native_sessions': {
       const limit = params.limit
-      if (limit !== undefined && (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1))
+      if (
+        limit !== undefined &&
+        (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1)
+      )
         throw new Error('native_sessions.params.limit must be a positive whole number')
       return accepted(
         context,

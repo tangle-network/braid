@@ -480,7 +480,11 @@ export class BraidApplication {
     input: { readonly limit?: number; readonly signal?: AbortSignal } = {},
   ): Promise<readonly NativeSessionSummary[]> {
     if (this.#execution.nativeSessions === undefined) throw runnerSessionUnsupported()
-    const configuration = effectiveRunConfiguration(this.#state, this.runtimeSelection.profile(), {})
+    const configuration = effectiveRunConfiguration(
+      this.#state,
+      this.runtimeSelection.profile(),
+      {},
+    )
     return this.#execution.nativeSessions({
       profile: configuration.profile,
       ...(configuration.connectionId === undefined
