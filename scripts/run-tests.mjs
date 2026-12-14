@@ -57,6 +57,7 @@ const scopeFiles = {
     'cli-bridge-attachments.test.js',
     'cli-bridge-context-transfer.test.js',
     'cli-bridge-native-resume.test.js',
+    'cli-bridge-plan-mode.test.js',
     'cli-bridge-session-close.test.js',
     'cli-bridge-profile-contract.test.js',
     'cli-bridge-retained-restart.test.js',

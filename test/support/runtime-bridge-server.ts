@@ -57,6 +57,10 @@ export interface RuntimeBridgeServerOptions {
    * Bridge reports for a runner it keeps in one process across turns.
    */
   readonly nativeRetainedBackends?: readonly string[]
+  /** Interaction kinds every route document advertises; the default is permission alone. */
+  readonly interactionKinds?: ReadonlyArray<
+    NonNullable<AgentEnvironmentCapabilities['interactions']>['kinds'][number]
+  >
   readonly statusFailureStatus?: number
   /** Never answer a run status read, as a provider whose control plane hangs; close ends them. */
   readonly holdStatus?: boolean
@@ -733,8 +737,15 @@ export async function startRuntimeBridgeServer(
         )
         return
       }
+      const advertised =
+        options.interactionKinds === undefined || document.interactions === undefined
+          ? document
+          : {
+              ...document,
+              interactions: { ...document.interactions, kinds: [...options.interactionKinds] },
+            }
       response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify(document))
+      response.end(JSON.stringify(advertised))
       return
     }
     if (request.method === 'POST' && path === '/v1/context-transfers') {

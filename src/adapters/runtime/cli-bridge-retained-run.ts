@@ -121,6 +121,7 @@ export async function createCliBridgeRetainedPlan(
     observe: () => prepared.observation.snapshot(),
     ...(runnerCommands === undefined ? {} : { runnerCommands }),
     ...(prepared.closeSession === undefined ? {} : { closeSession: prepared.closeSession }),
+    turnOptions: cliBridgeTurnOptions,
     projectStatus: ({ status, detached }) => retainedStatus(status, detached),
     isTerminalStatus: isTerminalRetainedStatus,
     projectResult: (result): RetainedResultProjection => ({
@@ -163,6 +164,7 @@ export async function startCliBridgeRetainedRun(
       ...providerTurnContent(input.text, input.attachments),
       turnId: exactTurnId(input),
       interactions: input.interactions ?? {},
+      ...turnProviderOptions(input.interactions),
       signal: input.signal,
       ...(input.contextTransfer === undefined ? {} : { contextTransfer: input.contextTransfer }),
     },
@@ -211,6 +213,7 @@ async function recoverCliBridgeRetainedRun(
           ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
           turnId: admission.turnId,
           interactions: input.receipt.requested.interactions ?? {},
+          ...turnProviderOptions(input.receipt.requested.interactions),
           ...(input.signal === undefined ? {} : { signal: input.signal }),
           ...(plan.prepared.contextTransfer === undefined
             ? {}
@@ -275,6 +278,24 @@ function runnerCommandReader(
 }
 
 /** One provider session keeps one Bridge environment across every retained turn. */
+/**
+ * A turn that asks for the plan interaction runs in the runner's own plan mode. Braid asks for
+ * that interaction only on a plan turn of a route whose document advertises it, and the Bridge
+ * returns the runner to its earlier mode on the next ordinary turn.
+ */
+function cliBridgeTurnOptions(
+  input: Pick<ExecuteTurnInput, 'interactions'>,
+): { readonly permissionMode: 'plan' } | undefined {
+  return input.interactions?.plan === true ? { permissionMode: 'plan' } : undefined
+}
+
+function turnProviderOptions(interactions: ExecuteTurnInput['interactions']): {
+  readonly providerOptions?: { readonly permissionMode: 'plan' }
+} {
+  const providerOptions = cliBridgeTurnOptions({ ...(interactions ? { interactions } : {}) })
+  return providerOptions === undefined ? {} : { providerOptions }
+}
+
 /**
  * The Bridge reads the runner's own session id from the create's provider options and makes it
  * part of the session's identity, so every create of the session sends the same value.
