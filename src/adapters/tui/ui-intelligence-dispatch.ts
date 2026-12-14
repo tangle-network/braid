@@ -5,7 +5,10 @@ import type { AnalysisRequest, AnalysisSourceRequest } from '../../app/analysis-
 import { AnalysisCapabilityError } from '../../app/analysis-types.js'
 import type { BraidApplication } from '../../app/application.js'
 import { AppError } from '../../app/errors.js'
-import { runtimeWorkerReference } from '../../app/supervisor-projection.js'
+import {
+  discoveryWorkerReference,
+  runtimeWorkerReference,
+} from '../../app/supervisor-projection.js'
 import type { BraidState } from '../../domain/state.js'
 import { capabilityForHeadlessCommand } from '../../views/shared/headless-commands.js'
 import type { BraidIntent, UiDispatchResult } from '../../views/shared/intents.js'
@@ -271,6 +274,9 @@ async function dispatchSupervisorQuery(
       ...(typeof params.remoteEndpointEnv === 'string'
         ? { remoteEndpointEnv: params.remoteEndpointEnv }
         : {}),
+      ...(typeof params.discoveryRunId === 'string'
+        ? { discoveryRunId: params.discoveryRunId }
+        : {}),
       ...(typeof params.workerId === 'string' ? { workerId: params.workerId } : {}),
       ...(typeof params.runDir === 'string' ? { runDir: params.runDir } : {}),
     }
@@ -316,6 +322,9 @@ async function dispatchSupervisorWorker(
   if (typeof supervisorId !== 'string') {
     invalid('INVALID_PARAMS', `${command} requires supervisorId and workerId`)
   }
+  const discovery = discoveryWorkerReference(context.app.state(), supervisorId, workerId)
+  if (discovery !== undefined)
+    return dispatchDiscoveryWorker(command, context, params, discovery, workerId, operationId)
   const reference = runtimeWorkerReference(context.app.state(), supervisorId, workerId)
   if (reference === undefined) {
     return unavailable('The selected worker is not present under the selected supervisor')
@@ -374,6 +383,52 @@ async function dispatchSupervisorWorker(
   } catch (error) {
     return unavailable(
       `Worker steering is unavailable: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
+
+/** A Discovery worker answers through Runtime's control capability; the answer, not the request, is the result. */
+async function dispatchDiscoveryWorker(
+  command: 'steer_worker' | 'cancel_worker',
+  context: IntelligenceDispatchContext,
+  params: Readonly<Record<string, unknown>>,
+  reference: { readonly discoveryRunId: string; readonly runtimeWorkerId: string },
+  workerId: string,
+  operationId?: string,
+): Promise<UiDispatchResult> {
+  if (operationId === undefined) invalid('OPERATION_ID_REQUIRED', `${command} requires operationId`)
+  const supervisor = context.app.intelligence.supervisor
+  const label = command === 'steer_worker' ? 'steering' : 'cancellation'
+  try {
+    let result: Awaited<ReturnType<typeof supervisor.steerDiscoveryWorker>>
+    if (command === 'steer_worker') {
+      const text = params.text
+      if (typeof text !== 'string')
+        invalid('INVALID_PARAMS', 'steer_worker requires supervisorId, workerId, and text')
+      result = await supervisor.steerDiscoveryWorker(
+        reference.discoveryRunId,
+        reference.runtimeWorkerId,
+        operationId,
+        text,
+        params.interrupt === true ? true : undefined,
+      )
+    } else {
+      result = await supervisor.cancelDiscoveryWorker(
+        reference.discoveryRunId,
+        reference.runtimeWorkerId,
+        operationId,
+        typeof params.reason === 'string' ? params.reason : undefined,
+      )
+    }
+    if (result.status === 'refused')
+      return unavailable(
+        `Runtime refused worker ${label}: ${result.effect}${result.detail === undefined ? '' : ` (${result.detail.slice(0, 200)})`}`,
+      )
+    context.setNotice(`Worker ${label} ${result.effect}: ${workerId}`)
+    return accepted(context.app, { ...result, worker: workerId }, operationId)
+  } catch (error) {
+    return unavailable(
+      `Worker ${label} is unavailable: ${error instanceof Error ? error.message : String(error)}`,
     )
   }
 }

@@ -54,13 +54,19 @@ export async function dispatchCoreIntent(
       }
     }
     case 'open-surface':
-      if (intent.surface === 'graph' && intent.remoteEndpointEnv !== undefined) {
+      if (
+        intent.surface === 'graph' &&
+        (intent.remoteEndpointEnv !== undefined || intent.discoveryRunId !== undefined)
+      ) {
         const workspace = context.app.state().workspace
         if (workspace === null)
           throw new Error('Initialize a workspace before observing a remote Runtime tree')
         await context.app.intelligence.supervisor.snapshot({
           rootDir: workspace,
-          remoteEndpointEnv: intent.remoteEndpointEnv,
+          ...(intent.remoteEndpointEnv === undefined
+            ? {}
+            : { remoteEndpointEnv: intent.remoteEndpointEnv }),
+          ...(intent.discoveryRunId === undefined ? {} : { discoveryRunId: intent.discoveryRunId }),
         })
       }
       context.setSelectedSurface(

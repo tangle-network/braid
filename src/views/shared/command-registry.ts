@@ -71,7 +71,12 @@ const INTENTS_FOR: Readonly<Record<CommandName, CommandIntentFactory>> = {
           remoteEndpointEnv: args[1] ?? '',
           ...(args.length > 2 ? { query: args.slice(2).join(' ') } : {}),
         }
-      : args.length === 0
+      : args[0] === '--discovery'
+        ? {
+            discoveryRunId: args[1] ?? '',
+            ...(args.length > 2 ? { query: args.slice(2).join(' ') } : {}),
+          }
+        : args.length === 0
         ? {}
         : { query: args.join(' ') }),
   }),

@@ -118,6 +118,10 @@ export interface SupervisorRecord {
   readonly conversationId?: ConversationId
   /** Environment reference only; the endpoint and protected headers remain process-local. */
   readonly remoteEndpointEnv?: string
+  /** Discovery run reference only; the run's supervisor hands over its handles, which stay process-local. */
+  readonly discoveryRunId?: string
+  /** The latest attach received the run's owned-worker control handle, so steer and cancel are offered. */
+  readonly remoteControl?: boolean
   readonly status: 'starting' | 'running' | 'completed' | 'failed' | 'cancelled' | 'unknown'
   readonly title?: string
   readonly driverModel?: string
