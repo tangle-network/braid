@@ -79,9 +79,9 @@ async function processesUnder(root) {
   return pids
 }
 
-function startTerminal(binary, workspace, environment) {
+function startTerminal(binary, workspace, environment, args = []) {
   const emulator = new xterm.Terminal({ cols: COLUMNS, rows: ROWS, allowProposedApi: true })
-  const child = pty.spawn(process.execPath, [binary], {
+  const child = pty.spawn(process.execPath, [binary, ...args], {
     cwd: workspace,
     env: environment,
     cols: COLUMNS,
@@ -183,9 +183,26 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
         /(Claude Code|Codex|OpenCode|Pi): (not installed|signed out|sign-in state unknown)/u,
         `no agent named with its state\n${screen}`,
       )
+      assert.match(screen, /braid --profile coding-agent/u, `no cloud route named\n${screen}`)
     }
     const reached = setupScreens.find((text) => screen.includes(text))
     process.stdout.write(`FIRST_RUN ${JSON.stringify({ setupSeconds, reached })}\n`)
+    terminal.close()
+
+    // The command that screen names: the bundled profile resolves from the installed package and
+    // setup offers a Tangle Sandbox for it, with no profile file in the project.
+    terminal = startTerminal(binary, workspace, environment, ['--profile', 'coding-agent'])
+    await terminal.waitFor(
+      () => terminal.screen().includes('choose an AgentProfile'),
+      'setup with the bundled profile',
+    )
+    const profileStep = terminal.screen()
+    assert.match(profileStep, /coding-agent/u, `bundled profile not listed\n${profileStep}`)
+    terminal.write('\r')
+    await terminal.waitFor(
+      () => terminal.screen().includes('Tangle Sandbox'),
+      'the connection choices for the bundled profile',
+    )
   } finally {
     terminal?.close()
     // Braid never stops the Bridge it starts; this check does.

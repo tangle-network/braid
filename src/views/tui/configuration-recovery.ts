@@ -14,6 +14,9 @@ import {
 import { sanitizeTerminalText } from '../shared/sanitize.js'
 import type { BraidTheme } from './theme.js'
 
+/** With no local agent, the bundled coding profile runs in a Tangle Sandbox instead. */
+const CLOUD_PROFILE_HINT = 'Or use a Tangle Sandbox: braid --profile coding-agent'
+
 export interface ConfigurationRecoveryOptions {
   readonly theme: BraidTheme
   readonly diagnostics: readonly string[]
@@ -144,10 +147,10 @@ export class ConfigurationRecovery extends Container implements Focusable {
     const bridgeMissing = this.#options.diagnostics.includes(CLI_BRIDGE_MISSING_NOTICE)
     const agents = bridgeMissing ? [] : (this.#options.agentNotices ?? [])
     const summary = bridgeMissing
-      ? [CLI_BRIDGE_MISSING_SENTENCE, 'Or save .braid/profile.json, then retry.']
+      ? [CLI_BRIDGE_MISSING_SENTENCE, CLOUD_PROFILE_HINT]
       : width <= 44
         ? ['Start CLI Bridge or add a profile.', 'Then choose Retry discovery.']
-        : ['Start CLI Bridge in another terminal.', 'Or save .braid/profile.json, then retry.']
+        : ['Start CLI Bridge in another terminal.', CLOUD_PROFILE_HINT]
     return [
       line(theme.brand('Connect a coding agent to start')),
       ...(agents.length > 0
@@ -157,6 +160,7 @@ export class ConfigurationRecovery extends Container implements Focusable {
             ...agents.flatMap((agent) =>
               new Text(theme.muted(sanitizeTerminalText(agent)), 1, 0).render(width),
             ),
+            ...new Text(theme.muted(CLOUD_PROFILE_HINT), 0, 0).render(width),
           ]
         : summary.flatMap((text, index) => [
             line(
