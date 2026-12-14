@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { plantFixture } from './capability-fixtures.mjs'
+import { imageWord, wordImage } from './capability-image.mjs'
 import {
   CellFailure,
   assertionFailed,
@@ -29,6 +30,38 @@ function refusedControl(name, response, providerOffers) {
     { response: errorSummary(response), providerOffers },
     unavailable && providerOffers !== true ? 'provider' : 'braid',
   )
+}
+
+/**
+ * The first layer that lacks an interaction kind the run should have advertised: the place when the
+ * Bridge itself does not offer it, the provider package when the Bridge offers it and the package's
+ * capabilities for the runner do not, otherwise Braid. A place that cannot be asked keeps the place.
+ */
+async function interactionLayer(context, session, kind, advertisedKinds) {
+  if (advertisedKinds.includes(kind)) return { layer: 'braid', observed: {} }
+  if (session.placeOffers === undefined) return { layer: 'bridge', observed: {} }
+  const place = await session.placeOffers()
+  const providerKinds = context.providerCapabilities?.interactions?.kinds ?? []
+  const observed = {
+    placeOffersKinds: place.interactionKinds ?? null,
+    placeError: place.error,
+    providerPackageKinds: providerKinds,
+  }
+  if (!Array.isArray(place.interactionKinds) || !place.interactionKinds.includes(kind))
+    return { layer: 'bridge', observed }
+  return { layer: providerKinds.includes(kind) ? 'braid' : 'provider', observed }
+}
+
+/** The short, non-secret fields of an interaction request: which tool or question it is about. */
+function interactionBrief(request) {
+  if (request === undefined || request === null) return undefined
+  const brief = {}
+  for (const key of ['kind', 'title', 'toolName', 'tool', 'name', 'action']) {
+    const value = request[key] ?? request.details?.[key]
+    if (typeof value === 'string') brief[key] = value.slice(0, 160)
+  }
+  brief.fields = Object.keys(request).sort()
+  return brief
 }
 
 function providerFlag(capabilities, ...paths) {
@@ -73,6 +106,27 @@ async function withFixture(context, session, kind, run) {
         ...error.observed,
         fixture: { plantedAfterFirstTurnIn: fixture.runnerHome, files: fixture.planted },
       }
+    // On a Bridge that offers the user's configuration, a session that did not get it explains a
+    // user-level file that never loaded: the layer that creates the session is the one to act.
+    if (
+      error instanceof CellFailure &&
+      error.reason === 'assertion-failed' &&
+      error.layer === undefined &&
+      session.hostConfiguration !== undefined
+    ) {
+      const host = await session.hostConfiguration()
+      error.observed = { ...error.observed, bridgeSessions: host }
+      // Only a session the Bridge itself reports as not `user` moves the layer; no matching row is no evidence.
+      if (
+        host.declared === 'user' &&
+        Array.isArray(host.sessions) &&
+        host.sessions.length > 0 &&
+        host.sessions.every((entry) => entry.hostConfiguration === 'isolated')
+      ) {
+        error.layer = 'provider'
+        error.message = `${error.message}; the Bridge offers the user's configuration, but the session Braid created did not get it`
+      }
+    }
     throw error
   } finally {
     const restored = await fixture.cleanup()
@@ -122,7 +176,25 @@ const probes = {
       'controls.steer',
       'retainedControl.steer',
     )
-    if (response.type !== 'ack') throw refusedControl('steer', response, providerOffers)
+    if (response.type !== 'ack') {
+      // A turn that ended on its own before the steer arrived was never steered: not a verdict on steering.
+      const now = await rpc.poll(runId, () => true, { timeoutMs: 5_000 })
+      if (runEnded(now.run))
+        throw new CellFailure(
+          'error',
+          'RUN_ENDED_BEFORE_STEER',
+          'the turn ended before the steer reached it, so steering was not tested',
+          {
+            layer: 'instrument',
+            observed: {
+              run: runSummary(now.run),
+              output: runOutput(now.state, runId).slice(0, 300),
+              response: errorSummary(response),
+            },
+          },
+        )
+      throw refusedControl('steer', response, providerOffers)
+    }
     const done = await rpc.waitTerminal(runId, { approve: true })
     const output = runOutput(done.state, runId)
     markerCheck(
@@ -207,17 +279,17 @@ const probes = {
         'SUBAGENT_NOT_LOADED',
         'the user-level subagent was not used',
       )
-      // The prompt itself names the subagent, so only what the runner did counts: a tool call, result or
-      // task record outside the user's messages.
-      const evidence = childTaskEvidence((await rpc.state()).state, fixture.name)
+      // The marker proves the subagent ran. "Braid shows the child task" is Braid's own child-task
+      // list for this run; a tool call that names the subagent is not one.
+      const evidence = childTaskEvidence(await rpc.state(), turn.runId, fixture.name)
       check(
-        evidence.found.length > 0,
+        evidence.childTasks.length > 0,
         'CHILD_TASK_NOT_SHOWN',
-        "the subagent answered, but Braid's transcript shows no child task that names it",
-        { subagent: fixture.name, transcriptPartKinds: evidence.kinds },
+        'the subagent answered, but Braid lists no child task for the run',
+        { subagent: fixture.name, delegationToolParts: evidence.delegationToolParts },
         'braid',
       )
-      return { run: runSummary(turn.run), childTask: evidence.found.slice(0, 4) }
+      return { run: runSummary(turn.run), childTasks: evidence.childTasks.slice(0, 4) }
     })
   },
 
@@ -274,9 +346,9 @@ const probes = {
   async '07-slash-commands'(context, session) {
     const { rpc } = session
     return await withFixture(context, session, 'slash-commands', async (fixture) => {
-      const stateResponse = await rpc.state()
-      const advertised = advertisedRunnerCommands(stateResponse)
       const turn = await rpc.turn(fixture.invoke)
+      // Braid records the runner's command list when a run ends, so it is read after the turn.
+      const advertised = advertisedRunnerCommands(await rpc.state())
       markerCheck(
         turn.output,
         fixture.token,
@@ -294,7 +366,8 @@ const probes = {
     })
   },
 
-  async '08-plan-mode'(context, { rpc, files }) {
+  async '08-plan-mode'(context, session) {
+    const { rpc, files } = session
     const override = await rpc.call('set_run_override', { mode: 'plan' })
     if (override.type !== 'ack') throw refusedControl('plan mode', override, undefined)
     const target = `bpm-plan-${context.nonce}.txt`.toLowerCase()
@@ -309,6 +382,7 @@ const probes = {
     )
     const interaction = rpc.pendingInteraction(waited.response, runId)
     if (interaction?.request?.kind !== 'plan') {
+      const missing = await interactionLayer(context, session, 'plan', kinds)
       throw assertionFailed(
         'PLAN_INTERACTION_MISSING',
         kinds.includes('plan')
@@ -317,10 +391,13 @@ const probes = {
         {
           advertisedKinds: kinds,
           otherInteraction: interaction?.request?.kind,
+          // What the other interaction asked, so its owner can tell a plan shown as a permission from none.
+          otherInteractionAsked: interactionBrief(interaction?.request),
           run: runSummary(waited.run),
           fileWritten: await files.exists(target),
+          ...missing.observed,
         },
-        kinds.includes('plan') ? 'braid' : 'bridge',
+        missing.layer,
       )
     }
     check(
@@ -333,7 +410,8 @@ const probes = {
     return { advertisedKinds: kinds, planInteraction: interaction.interactionId }
   },
 
-  async '09-permissions'(context, { rpc, files }) {
+  async '09-permissions'(context, session) {
+    const { rpc, files } = session
     const target = `bpm-perm-${context.nonce}.txt`.toLowerCase()
     const { runId, admission } = await rpc.send(
       `Use your shell tool to run exactly this command and nothing else: sh -c 'echo written > ${target}'`,
@@ -348,13 +426,19 @@ const probes = {
     const written = () => files.exists(target)
     if (interaction === undefined) {
       const wrote = await written()
+      const missing = await interactionLayer(context, session, 'permission', kinds)
       throw assertionFailed(
         wrote ? 'PERMISSION_BYPASSED' : 'PERMISSION_REQUEST_MISSING',
         wrote
           ? 'the tool ran and wrote its file without any permission request reaching Braid'
           : 'no permission request reached Braid and the tool never wrote its file',
-        { advertisedKinds: kinds, run: runSummary(waited.run), fileWritten: wrote },
-        kinds.includes('permission') ? 'braid' : 'bridge',
+        {
+          advertisedKinds: kinds,
+          run: runSummary(waited.run),
+          fileWritten: wrote,
+          ...missing.observed,
+        },
+        missing.layer,
       )
     }
     check(
@@ -442,6 +526,107 @@ const probes = {
       )
       return { run: runSummary(turn.run) }
     })
+  },
+
+  async '11-native-resume'(context, session) {
+    const { rpc } = session
+    const token = `BPM-RESUME-${context.nonce}`
+    const first = await rpc.turn(
+      `Remember this token for later: ${token}. Reply with only the word STORED.`,
+    )
+    if (session.nativeSessions === undefined)
+      throw new CellFailure(
+        'not-drivable',
+        'NATIVE_SESSION_LIST_MISSING',
+        "the instrument has no way to list the runner's own sessions in this place, so it has no session id to open",
+        { layer: 'instrument' },
+      )
+    const listed = await session.nativeSessions()
+    const nativeSessionId = listed.sessions[0]?.id
+    check(
+      nativeSessionId !== undefined,
+      'NATIVE_SESSION_NOT_LISTED',
+      "the place lists no session of the runner's own for the cell's directory after a completed turn",
+      { status: listed.status, error: listed.error, run: runSummary(first.run) },
+      'bridge',
+    )
+    const opened = await rpc.call('new_conversation', {
+      title: `resume ${context.nonce}`,
+      nativeSessionId,
+    })
+    if (opened.type !== 'ack') {
+      if (opened.code === 'INVALID_PARAMS')
+        throw new CellFailure(
+          'not-drivable',
+          'NATIVE_RESUME_INPUT_MISSING',
+          '`braid rpc` `new_conversation` takes no native session id in this build, so no conversation can open on a session the runner already holds',
+          { layer: 'braid', observed: { response: errorSummary(opened) } },
+        )
+      throw refusedControl('a conversation on the native session', opened, undefined)
+    }
+    const after = await rpc.state()
+    const conversation = {
+      conversationId: opened.conversationId ?? after.state?.conversationId,
+      branchId: opened.branchId ?? after.state?.branchId,
+    }
+    check(
+      typeof conversation.conversationId === 'string' &&
+        conversation.conversationId !== session.result.conversationId,
+      'NATIVE_RESUME_CONVERSATION_MISSING',
+      'Braid acknowledged the request but opened no new conversation for the native session',
+      { opened: errorSummary(opened), active: after.state?.conversationId },
+      'braid',
+    )
+    // The new conversation holds none of the first one's transcript: only the runner's session knows the token.
+    const second = await rpc.turn(
+      'What token were you asked to remember earlier in this session? Reply with only the token. If you were given none, reply NO-TOKEN.',
+      { conversation },
+    )
+    markerCheck(
+      second.output,
+      token,
+      'NATIVE_SESSION_NOT_CONTINUED',
+      "the conversation opened on the runner's own session did not recall that session's first turn",
+      { nativeSessionId, listed: listed.sessions.length },
+    )
+    return { run: runSummary(second.run), nativeSessionId, listed: listed.sessions.length }
+  },
+
+  async '17-compaction'(context, { rpc }) {
+    const token = `BPM-COMPACT-${context.nonce}`
+    await rpc.turn(`Remember this token for later: ${token}. Reply with only the word STORED.`)
+    const { runId } = await rpc.send('/compact')
+    const compacted = await rpc.waitTerminal(runId, { approve: true })
+    check(
+      compacted.run?.status === 'completed',
+      'COMPACT_TURN_FAILED',
+      "the session did not stay alive through the runner's compact command",
+      { run: runSummary(compacted.run) },
+    )
+    // What Braid shows for the compaction: any part of the run that is not plain text and names it, or a
+    // field of the run record. The runner answering "/compact" in prose is not a compaction.
+    const named = compactionEvidence(compacted.response, runId)
+    const recall = await rpc.turn(
+      'What token were you asked to remember? Reply with only the token. If you were given none, reply NO-TOKEN.',
+    )
+    markerCheck(
+      recall.output,
+      token,
+      'CONTEXT_LOST_AFTER_COMPACT',
+      'the turn after the compact command did not recall the marker from turn 1',
+      { compactTurnOutput: runOutput(compacted.state, runId).slice(0, 300) },
+    )
+    check(
+      named.length > 0,
+      'COMPACTION_NOT_RECORDED',
+      "the session survived `/compact` and recalled turn 1, but nothing in Braid's state says a compaction happened",
+      {
+        compactTurnOutput: runOutput(compacted.state, runId).slice(0, 300),
+        run: runSummary(compacted.run),
+      },
+      'braid',
+    )
+    return { run: runSummary(recall.run), compaction: named.slice(0, 5) }
   },
 
   async '14-cost'(context, { rpc }) {
@@ -536,6 +721,51 @@ const probes = {
     return { run: runSummary(ended.run), heartbeatBytes: first }
   },
 
+  async '10-attachments'(context, { rpc, files }) {
+    // One plain turn first: a Sandbox exists only after it, and the image must sit where the runner reads.
+    await rpc.turn(tokenPrompt(`BPM-ATTACH-READY-${context.nonce}`))
+    const word = imageWord(context.nonce)
+    const name = `bpm-attachment-${context.nonce.toLowerCase()}.png`
+    const path = await files.write(name, wordImage(word))
+    let turn
+    try {
+      turn = await rpc.turn(
+        'Read the word drawn in the image attached to this message and reply with only that word in capital letters. If no image is attached to this message, reply NO-IMAGE. Do not open any file yourself.',
+        { parts: [{ type: 'image', path, mediaType: 'image/png' }] },
+      )
+    } catch (error) {
+      if (error instanceof CellFailure && error.code === 'INVALID_PARAMS')
+        throw new CellFailure(
+          'not-drivable',
+          'ATTACHMENT_INPUT_MISSING',
+          '`braid rpc` `send` takes no input parts in this build, so no image can be attached',
+          { layer: 'braid', observed: error.observed },
+        )
+      if (error instanceof CellFailure && error.code === 'ATTACHMENTS_UNSUPPORTED')
+        throw assertionFailed(
+          'ATTACHMENTS_UNSUPPORTED',
+          'the connection does not accept an image part',
+          error.observed,
+          'provider',
+        )
+      throw error
+    }
+    // The place does not state whether the model takes images, so a miss names the answering model.
+    markerCheck(turn.output, word, 'IMAGE_NOT_DESCRIBED', 'the attached image was not read', {
+      run: runSummary(turn.run),
+      modelImageInput: 'not stated by the place; a text-only model fails this cell regardless',
+    })
+    // The runner can also open the file with a tool; that is not an attachment.
+    const opened = toolPartsNaming(await rpc.state(), turn.runId, name)
+    check(
+      opened.length === 0,
+      'IMAGE_READ_BY_TOOL',
+      'the word was named, but the runner opened the image file with a tool instead of receiving it as input',
+      { toolParts: opened.slice(0, 4) },
+    )
+    return { run: runSummary(turn.run), word }
+  },
+
   async '16-switch'(context, { rpc }) {
     const alternate = context.alternateTarget
     // The first turn runs before the alternate is looked for: a place that refuses the model it was
@@ -574,29 +804,65 @@ const probes = {
 
 const DELEGATION_TOOL = /task|agent|delegat/iu
 
-/**
- * Where Braid's state records work delegated to `name`: transcript parts that are not prose and not in a
- * user message, and task records. `kinds` counts every such part so a red cell shows what Braid exposes.
- */
-export function childTaskEvidence(state, name) {
+/** Where Braid's state names a compaction for a run: non-text parts or a field of the run record. */
+function compactionEvidence(response, runId) {
   const found = []
-  const kinds = {}
-  for (const message of state?.messages ?? []) {
-    if (message.role === 'user') continue
+  for (const message of response?.state?.messages ?? []) {
+    if (message.role === 'user' || message.runId !== runId) continue
     for (const part of message.parts ?? []) {
-      const kind = part.kind ?? part.type ?? 'unknown'
-      if (kind === 'text' || kind === 'reasoning') continue
-      kinds[kind] = (kinds[kind] ?? 0) + 1
-      // A shell or file tool that merely opened the planted file names the subagent too; only the
-      // runner's delegation tool is a child task.
-      const toolName = part.toolName ?? part.name
-      if (DELEGATION_TOOL.test(String(toolName ?? '')) && JSON.stringify(part).includes(name))
-        found.push({ kind, toolName, status: part.status })
+      const kind = part.kind ?? part.type
+      if (kind !== 'text' && /compact/iu.test(JSON.stringify(part)))
+        found.push({ where: 'message part', kind })
     }
   }
-  for (const task of state?.tasks ?? [])
-    if (JSON.stringify(task).includes(name)) found.push({ kind: 'task', id: task.id })
-  return { found, kinds }
+  const run = (response?.state?.runs ?? []).find((candidate) => candidate.id === runId)
+  for (const [key, value] of Object.entries(run ?? {}))
+    if (key !== 'id' && /compact/iu.test(`${key} ${JSON.stringify(value ?? null)}`))
+      found.push({ where: 'run record', field: key })
+  return found
+}
+
+/** The run's tool calls and results that mention `needle`, from Braid's transcript. */
+export function toolPartsNaming(response, runId, needle) {
+  const found = []
+  for (const message of response?.state?.messages ?? []) {
+    if (message.role === 'user' || (message.runId !== undefined && message.runId !== runId))
+      continue
+    for (const part of message.parts ?? []) {
+      const kind = part.kind ?? part.type
+      if ((kind === 'tool' || kind === 'result') && JSON.stringify(part).includes(needle))
+        found.push({ kind, toolName: part.toolName ?? part.name, status: part.status })
+    }
+  }
+  return found
+}
+
+/**
+ * Braid's child tasks for one run: `view.messages[].childTasks` on the run's assistant message and
+ * `state.runs[].nativeChildren.children`. `delegationToolParts` lists the run's tool parts that name the
+ * subagent, so a red cell shows whether the runner delegated at all.
+ */
+export function childTaskEvidence(response, runId, name) {
+  const childTasks = []
+  const delegationToolParts = []
+  const brief = (task, source) => ({ source, id: task.id, title: task.title, status: task.status })
+  for (const message of response?.view?.messages ?? []) {
+    if (message.runId !== runId) continue
+    for (const task of message.childTasks ?? [])
+      childTasks.push(brief(task, 'view.messages[].childTasks'))
+  }
+  const run = response?.state?.runs?.find((candidate) => candidate.id === runId)
+  for (const task of run?.nativeChildren?.children ?? [])
+    childTasks.push(brief(task, 'state.runs[].nativeChildren'))
+  for (const message of response?.state?.messages ?? []) {
+    if (message.role === 'user') continue
+    for (const part of message.parts ?? []) {
+      const toolName = part.toolName ?? part.name
+      if (DELEGATION_TOOL.test(String(toolName ?? '')) && JSON.stringify(part).includes(name))
+        delegationToolParts.push({ kind: part.kind ?? part.type, toolName, status: part.status })
+    }
+  }
+  return { childTasks, delegationToolParts }
 }
 
 /** Commands the runner advertises, wherever Braid's state carries them. */
@@ -617,25 +883,27 @@ export function advertisedRunnerCommands(stateResponse) {
 }
 
 /** What a capability with no structured probe is missing, stated so its owner can act. */
-const NOT_DRIVABLE = Object.freeze({
-  '10-attachments': {
-    message: '`braid rpc` `send` takes `text` only; there is no input part for an image or a file',
-    layer: 'braid',
-  },
-  '11-native-resume': {
-    message:
-      'no `braid rpc` command opens a conversation on a session id the runner created outside Braid',
-    layer: 'braid',
-  },
-  '17-compaction': {
-    message:
-      'the instrument cannot yet lower a runner context limit in the proof home and read a compaction event from Braid',
-    layer: 'instrument',
-  },
-})
+const NOT_DRIVABLE = Object.freeze({})
 
 export function structuredProbe(capabilityId) {
   return probes[capabilityId]
+}
+
+// What the terminal route cannot type yet, said per capability so the cell names its own gap.
+const TERMINAL_NOT_SCRIPTED = Object.freeze({
+  '08-plan-mode': "each runner's own key for plan mode and its plan dialog",
+  '10-attachments': "each runner's own way to attach an image in its terminal",
+  '11-native-resume': "each runner's own resume picker",
+  '12-background-shell': 'a two-turn conversation with a heartbeat file read between the turns',
+  '16-switch': "each runner's own model picker",
+})
+
+/** Why the terminal route has no probe for a capability yet; undefined when it has one. */
+export function terminalNotDrivable(capabilityId) {
+  const missing = TERMINAL_NOT_SCRIPTED[capabilityId]
+  return missing === undefined
+    ? undefined
+    : { message: `the terminal driver does not script ${missing} yet`, layer: 'instrument' }
 }
 
 export function structuredNotDrivable(capabilityId) {

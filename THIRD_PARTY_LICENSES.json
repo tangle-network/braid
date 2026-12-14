@@ -453,6 +453,11 @@
     },
     {
       "license": "MIT",
+      "name": "@tangle-network/agent-interface",
+      "version": "5.10.50"
+    },
+    {
+      "license": "MIT",
       "name": "@tangle-network/agent-knowledge",
       "version": "23.0.9"
     },
@@ -469,7 +474,7 @@
     {
       "license": "MIT",
       "name": "@tangle-network/agent-provider-cli-bridge",
-      "version": "2.0.34"
+      "version": "2.0.37"
     },
     {
       "license": "MIT",

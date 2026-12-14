@@ -12,7 +12,13 @@ import { CellFailure } from '../live-bridge/capability-session.mjs'
 import { evidenceValue } from '../live-bridge/redaction.mjs'
 import { RELEASE_LIVE_CONFIG } from '../release/live-config.mjs'
 import { profileFor } from './headless.mjs'
+import {
+  interactiveResourceName,
+  isOwnedInteractiveResource,
+} from './interactive-resource-ownership.mjs'
+import { interactiveRetainedBox } from './interactive-stop-evidence.mjs'
 import { releaseProofRouting } from './model-defaults.mjs'
+import { presentSandbox } from './provider-observation.mjs'
 import {
   cleanupRetainedResourceByControlRef,
   cleanupRetainedResourceByRunId,
@@ -142,13 +148,18 @@ function controlRefs(responses, runIds) {
  * The cell's workspace files as the runner's shell in the Sandbox sees them. Before the first run exposes
  * its Sandbox, `size` answers 0 (nothing is written yet) and the definite reads refuse to guess.
  */
-function sandboxFiles(client, session, result) {
+function sandboxFiles(client, controlRefOf, terminalRunId) {
   let located
   async function locate() {
     if (located !== undefined) return located
-    const [controlRef] = controlRefs(session.responses, result.runIds)
+    const controlRef = controlRefOf()
     if (controlRef === undefined) return undefined
-    const box = await retainedBox(client, controlRef, 'Capability matrix workspace read')
+    const box = await exactBox(
+      client,
+      controlRef,
+      terminalRunId,
+      'Capability matrix workspace read',
+    )
     const probe = await sessionWorkspaceFilePath(box, controlRef, 'capability-matrix-probe')
     located = { box, cwd: posix.dirname(probe) }
     return located
@@ -187,6 +198,15 @@ function sandboxFiles(client, session, result) {
       )
       return output.trim() === 'yes'
     },
+    /** Write a file into the session's workspace in the Sandbox and return its path there. */
+    async write(name, bytes) {
+      const encoded = Buffer.from(bytes).toString('base64')
+      const output = await shell(
+        `printf %s ${shellQuote(encoded)} | base64 -d > ${shellQuote(name)} && printf %s "$PWD"`,
+        true,
+      )
+      return posix.join(output.trim(), name)
+    },
   }
 }
 
@@ -200,11 +220,27 @@ async function releaseSandboxes(client, result, responses) {
       const cleanup = await cleanupRetainedResourceByControlRef(client, controlRef)
       sandboxes.push({ id: controlRef.environmentId, deleted: cleanup.confirmed === true })
     } catch (error) {
-      sandboxes.push({
-        id: controlRef.environmentId,
-        deleted: false,
-        error: error instanceof Error ? error.message : String(error),
-      })
+      // Stopping a terminal run through Braid deletes its Sandbox before this step runs; the Sandbox
+      // API then answers with a deleted record or none, which is the confirmation asked for here.
+      const present = await presentSandbox(client, controlRef.environmentId).catch(() => undefined)
+      if (present === null) {
+        sandboxes.push({ id: controlRef.environmentId, deleted: true, deletedBefore: 'release' })
+        continue
+      }
+      // A terminal's Sandbox that Braid's stop left behind carries the interactive ownership marks,
+      // which the cleanup above refuses. Delete it here when it is exactly one of this cell's own.
+      const asTerminal = await deleteTerminalSandbox(client, present, result.runIds).catch(
+        (cause) => ({ deleted: false, error: message(cause) }),
+      )
+      sandboxes.push(
+        asTerminal.deleted
+          ? { id: controlRef.environmentId, deleted: true, deletedAs: 'terminal Sandbox' }
+          : {
+              id: controlRef.environmentId,
+              deleted: false,
+              error: `${message(error)}; as a terminal Sandbox: ${asTerminal.error}`,
+            },
+      )
     }
   }
   if (refs.length === 0) {
@@ -226,6 +262,27 @@ async function releaseSandboxes(client, result, responses) {
         `Sandbox not confirmed deleted: ${entry.id ?? `run ${entry.byRunId}`} (${entry.error ?? 'no confirmation'})\n`,
       )
   return { sandboxes: evidenceValue(sandboxes) }
+}
+
+function message(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** Delete a Sandbox only when it is the interactive resource of one of the cell's own runs. */
+async function deleteTerminalSandbox(client, box, runIds) {
+  const owned = (candidate) =>
+    runIds.some((runId) => isOwnedInteractiveResource(candidate, interactiveResourceName(runId)))
+  if (box === undefined || !owned(box))
+    return { deleted: false, error: "not one of this cell's terminal Sandboxes" }
+  await box.delete()
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    const now = await presentSandbox(client, box.id)
+    if (now === null) return { deleted: true }
+    if (!owned(now)) return { deleted: false, error: 'its ownership changed during the delete' }
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  return { deleted: false, error: 'still present 15 s after the delete' }
 }
 
 // Files a fixture edits in place; the Sandbox's own copy is fetched first so the edit keeps what is there.
@@ -258,6 +315,21 @@ function stdout(observed) {
 async function plantSandboxFixture(client, runner, kind, nonce, { rpc, session, result }) {
   await rpc.turn(`Output only this token, with no punctuation or explanation: BPM-WARM-${nonce}`)
   const [controlRef] = controlRefs(session.responses, result.runIds)
+  return await plantInSandbox(client, runner, kind, nonce, controlRef)
+}
+
+/**
+ * The Sandbox one run owns. A turn's Sandbox and a terminal's Sandbox carry different ownership marks, so
+ * a terminal cell names its run and is checked the way the interactive proof checks its own Sandbox.
+ */
+async function exactBox(client, controlRef, terminalRunId, label) {
+  return terminalRunId === undefined
+    ? await retainedBox(client, controlRef, label)
+    : await interactiveRetainedBox(client, controlRef, terminalRunId, label)
+}
+
+/** Put one user-level fixture in the home of the Sandbox a run already created. */
+async function plantInSandbox(client, runner, kind, nonce, controlRef, terminalRunId) {
   if (controlRef === undefined)
     throw new CellFailure(
       'error',
@@ -265,7 +337,7 @@ async function plantSandboxFixture(client, runner, kind, nonce, { rpc, session, 
       'the first turn exposed no Sandbox identity, so no fixture could be planted',
       { layer: 'instrument' },
     )
-  const box = await retainedBox(client, controlRef, 'Capability matrix fixture')
+  const box = await exactBox(client, controlRef, terminalRunId, 'Capability matrix fixture')
   const inSession = { sessionId: controlRef.sessionId }
   const home = stdout(await box.exec('printf %s "$HOME"', inSession)).trim()
   const node = stdout(await box.exec('command -v node || true', inSession)).trim() || 'node'
@@ -350,9 +422,14 @@ export function sandboxPlace({ root, cell }, environment = process.env) {
     secret: settings.secret,
     targetKey: `cap-sandbox-${cell.runner}`,
     writeConfig: (credential) => writeSandboxConfig(root, settings, credential),
-    files: ({ session, result }) => sandboxFiles(client, session, result),
+    files: ({ session, result }) =>
+      sandboxFiles(client, () => controlRefs(session.responses, result.runIds)[0]),
     plantFixture: (runner, kind, nonce, cellSession) =>
       plantSandboxFixture(client, runner, kind, nonce, cellSession),
+    // The terminal route knows the Sandbox from Braid's recorded state, before any rpc process exists.
+    filesAt: (controlRef, terminalRunId) => sandboxFiles(client, () => controlRef, terminalRunId),
+    plantAt: (controlRef, runner, kind, nonce, terminalRunId) =>
+      plantInSandbox(client, runner, kind, nonce, controlRef, terminalRunId),
     release: ({ result, responses }) => releaseSandboxes(client, result, responses),
   }
 }
