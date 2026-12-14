@@ -28,7 +28,11 @@ export interface InteractiveSessionObserverOptions {
   readonly after?: InteractiveObserverPoint
   /** True once the provider reports the terminal process exited; a failed read counts as running. */
   readonly exited: () => Promise<boolean>
-  /** Waits before each further read of a stream that ended while the process still runs. */
+  /**
+   * Waits before each further read of a stream that ended while the process still runs. A stream
+   * that keeps failing is given up after the last wait; one that only ends empty is read again at
+   * the last wait for as long as the process runs.
+   */
   readonly retryDelaysMs?: readonly number[]
   /** Longest wait for the stream to end once the process has exited. */
   readonly tailMs?: number
@@ -36,10 +40,12 @@ export interface InteractiveSessionObserverOptions {
   readonly resultMs?: number
 }
 
-export const OBSERVER_RETRY_DELAYS_MS: readonly number[] = [500, 2_000, 5_000]
+export const OBSERVER_RETRY_DELAYS_MS: readonly number[] = [500, 2_000, 5_000, 15_000, 30_000]
 export const OBSERVER_TAIL_MS = 2_000
 export const OBSERVER_RESULT_MS = 3_000
 const HIGH_WATER = 256
+/** The status detail a provider sets while the runner waits for its user. */
+const WAITING_FOR_INPUT = 'waiting-for-input'
 
 /**
  * Reads what a provider observed beside one native terminal session.
@@ -53,6 +59,8 @@ const HIGH_WATER = 256
 export class InteractiveSessionObserver {
   readonly #options: InteractiveSessionObserverOptions
   readonly #abort = new AbortController()
+  /** Ends a wait between reads once the process has exited, so the last read starts at once. */
+  readonly #exited = new AbortController()
   readonly #buffer: RuntimeEventEnvelope[] = []
   #retained: RetainedRunHandle | undefined
   #pump: Promise<void> | undefined
@@ -129,6 +137,7 @@ export class InteractiveSessionObserver {
   }
 
   async #settle(): Promise<void> {
+    this.#exited.abort()
     if (this.#pump !== undefined) await bounded(this.#pump, this.#options.tailMs ?? OBSERVER_TAIL_MS)
     this.stop()
     const retained = this.#retained
@@ -145,10 +154,14 @@ export class InteractiveSessionObserver {
     const signal = this.#abort.signal
     const delays = this.#options.retryDelaysMs ?? OBSERVER_RETRY_DELAYS_MS
     let after = this.#options.after
-    // Consecutive reads that produced nothing.
+    // Consecutive reads that produced nothing, and how many of those failed.
     let quiet = 0
+    let failed = 0
     while (!signal.aborted) {
+      // A read that starts after the process exited is the last one.
+      const last = this.#exited.signal.aborted
       let produced = false
+      let broke = false
       try {
         const retained = await reconnectRetainedRun({
           provider: this.#options.provider,
@@ -183,14 +196,17 @@ export class InteractiveSessionObserver {
         this.#failure = failureText(error)
         // A provider that broke the replay contract is not asked again for the same events.
         if (isContractFailure(error)) return
+        broke = true
       }
-      if (signal.aborted) return
+      if (signal.aborted || last) return
       // The provider ends the stream when the process exits; a live process is read again.
       if (await this.#options.exited().catch(() => false)) return
       quiet = produced ? 0 : quiet + 1
-      if (quiet > delays.length) return
-      const delay = delays[Math.max(0, quiet - 1)] ?? 0
-      if (!(await pause(delay, signal))) return
+      failed = produced || !broke ? 0 : failed + 1
+      // A stream that failed at every step of the ladder is one this provider does not serve.
+      if (failed > delays.length) return
+      const delay = delays[Math.min(delays.length - 1, Math.max(0, quiet - 1))] ?? 0
+      if (!(await pause(delay, signal, this.#exited.signal))) return
     }
   }
 
@@ -230,6 +246,9 @@ export function projectObserverEvent(
  * or cancelled status ends a turn and leaves the process at its own prompt; only the session's
  * status says the process exited. A prompt is answered inside the runner's terminal, so Braid
  * records that the runner waits and sends no interaction response.
+ *
+ * A provider also says the runner waits with the status detail `waiting-for-input`, between turns
+ * or inside one, and marks its last status with the detail `exited`, `exited:<code>` or `stopped`.
  */
 function observedEvent(event: ProviderEventEnvelope['event'], timestamp: string): BraidRuntimeEvent {
   const attention = (
@@ -241,11 +260,17 @@ function observedEvent(event: ProviderEventEnvelope['event'], timestamp: string)
       return attention('waiting', 'prompt-shown')
     case 'interaction.cancel':
       return attention('working', 'prompt-closed')
-    case 'status':
+    case 'status': {
+      const detail = event.detail
+      // The process is gone, so nothing waits for the user; the final event follows.
+      if (detail === 'stopped' || detail === 'exited' || detail?.startsWith('exited:') === true)
+        return attention('working', 'process-exited')
       switch (event.status) {
         case 'started':
         case 'processing':
-          return attention('working', 'turn-started')
+          return detail === WAITING_FOR_INPUT
+            ? attention('waiting', 'prompt-shown')
+            : attention('working', 'turn-started')
         case 'completed':
           return attention('waiting', 'turn-completed')
         case 'failed':
@@ -255,6 +280,7 @@ function observedEvent(event: ProviderEventEnvelope['event'], timestamp: string)
         default:
           return event
       }
+    }
     default:
       return event
   }
@@ -284,15 +310,19 @@ async function bounded<T>(promise: Promise<T>, ms: number): Promise<T | undefine
   }
 }
 
-function pause(ms: number, signal: AbortSignal): Promise<boolean> {
+/** Waits `ms`, or less when `early` fires; false once `signal` aborted. */
+function pause(ms: number, signal: AbortSignal, early: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false)
+  if (early.aborted) return Promise.resolve(true)
   return new Promise((resolve) => {
     const done = (): void => {
       clearTimeout(timer)
       signal.removeEventListener('abort', done)
+      early.removeEventListener('abort', done)
       resolve(!signal.aborted)
     }
     const timer = setTimeout(done, ms)
     signal.addEventListener('abort', done, { once: true })
+    early.addEventListener('abort', done, { once: true })
   })
 }

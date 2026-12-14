@@ -8,7 +8,9 @@ import type {
 } from '@tangle-network/agent-interface'
 import type {
   AgentEnvironment,
+  AgentEnvironmentEvent,
   AgentEnvironmentProvider,
+  AgentTurnResult,
 } from '@tangle-network/agent-interface/environment-provider'
 import { InteractiveEnvironmentFixture } from './interactive-environment-provider.js'
 
@@ -25,7 +27,9 @@ export async function interactiveProviderServer() {
       for await (const chunk of request) chunks.push(Buffer.from(chunk))
       const args = JSON.parse(Buffer.concat(chunks).toString()) as unknown[]
       const method = request.url?.slice(1) ?? ''
-      calls.push(method)
+      // `calls` counts control and lifecycle traffic. An owner's open observer stream reads
+      // continuously, so its reads are counted apart, in `fixture.observedReads`.
+      if (method !== 'observedAfter') calls.push(method)
       let result: unknown
       if (method === 'capabilities') result = await provider.capabilities()
       else if (method === 'create') {
@@ -38,6 +42,10 @@ export async function interactiveProviderServer() {
         await environment.destroy?.()
         result = null
       } else if (method === 'attach') result = fixture.noteAttach()
+      else if (method === 'observedAfter') {
+        fixture.observedReads.push(args[0] as string | undefined)
+        result = await fixture.observedAfter((args[0] as string | null) ?? undefined)
+      } else if (method === 'observedResult') result = fixture.observedResult()
       else {
         if (environment === undefined) throw new Error('No environment')
         if (method === 'startInteractive') {
@@ -93,6 +101,27 @@ export function networkInteractiveProvider(endpoint: string): AgentEnvironmentPr
       destroy: (options) => call('destroy', [], options?.signal).then(() => undefined),
       startInteractive: (request, options) =>
         call('startInteractive', [request], options?.signal) as never,
+      // The terminal session's own event stream and result, read by its exact run reference.
+      session: (sessionId, options) =>
+        ({
+          id: sessionId,
+          controlRef: options?.controlRef,
+          async *events(read?: { since?: string; signal?: AbortSignal }) {
+            let since = read?.since
+            for (;;) {
+              const page = (await call('observedAfter', [since ?? null], read?.signal)) as {
+                events: AgentEnvironmentEvent[]
+                ended: boolean
+              }
+              for (const event of page.events) {
+                since = event.id
+                yield event
+              }
+              if (page.ended && page.events.length === 0) return
+            }
+          },
+          result: () => call('observedResult', []) as Promise<AgentTurnResult>,
+        }) as unknown as ReturnType<NonNullable<AgentEnvironment['session']>>,
       interactive: (ref) =>
         ({
           ref,

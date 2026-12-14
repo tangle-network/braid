@@ -21,6 +21,7 @@ export type TerminalAttentionReason =
   | 'turn-cancelled'
   | 'prompt-shown'
   | 'prompt-closed'
+  | 'process-exited'
 
 /** The journal detail recorded with each change; stable codes, never provider text. */
 export const TERMINAL_ATTENTION_DETAIL: Readonly<Record<TerminalAttentionReason, string>> = {
@@ -30,4 +31,5 @@ export const TERMINAL_ATTENTION_DETAIL: Readonly<Record<TerminalAttentionReason,
   'turn-cancelled': 'TERMINAL_TURN_CANCELLED',
   'prompt-shown': 'TERMINAL_PROMPT_SHOWN',
   'prompt-closed': 'TERMINAL_PROMPT_CLOSED',
+  'process-exited': 'TERMINAL_PROCESS_EXITED',
 }
