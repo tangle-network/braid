@@ -1008,7 +1008,7 @@ test('a review of a native terminal session that ended quotes what Braid journal
     assert.deepEqual(
       cited,
       [
-        { text: claims[0]?.claim, quoted: true, parts: ['tool: npm test'] },
+        { text: claims[0]?.claim, quoted: true, parts: ['tool-result: npm test'] },
         { text: claims[1]?.claim, quoted: true, parts: ['text: All 14 tests pass.'] },
       ],
       'each finding quotes a part Braid journaled from the provider beside the terminal',

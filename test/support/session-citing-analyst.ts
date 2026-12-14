@@ -39,10 +39,10 @@ export class SessionCitingAnalyst implements AnalysisAnalyst {
     const page = await request.trace.store.queryTraces({ limit: 10 })
     const traceId = page.traces[0]?.trace_id ?? ''
     const spans = spanRecords(await request.trace.store.viewTrace({ trace_id: traceId }))
+    const quotes = (span: { text: string }, quote: string): boolean =>
+      span.text.includes('run.part.updated') && span.text.includes(quote)
     const spanFor = (quote: string): string =>
-      spans.findLast(
-        (span) => span.text.includes('run.part.updated') && span.text.includes(quote),
-      )?.id ?? ''
+      spans.findLast((span) => quotes(span, quote))?.id ?? ''
     const result = {
       run_id: request.runId,
       correlation_id: 'terminal-session',
