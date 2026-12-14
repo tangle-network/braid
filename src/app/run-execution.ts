@@ -9,6 +9,7 @@ import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
 import { continuesTerminal, recoverPendingFinal } from './run-final-recovery.js'
 import { coalesceReadyEvents } from './run-stream-coalescing.js'
 import { reconnectRun } from './run-replay.js'
+import { recordRunnerCommands } from './run-runner-commands.js'
 import { IdleArm, pumpWithIdleBound, stallDetail, streamIdleMs } from './run-stall.js'
 
 export async function executeRun(
@@ -140,6 +141,8 @@ export async function executeRun(
     context.ledger.deleteAbort(admission.runId)
     context.ledger.clearExplicitlyCancelled(admission.runId)
     const finalRun = context.findRun(admission.runId)
+    if (context.isTerminal(finalRun.status) && finalRun.status !== 'unknown')
+      await recordRunnerCommands(context, finalRun)
     if (
       context.isTerminal(finalRun.status) &&
       (finalRun.status !== 'unknown' ||

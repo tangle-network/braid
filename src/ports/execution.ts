@@ -22,6 +22,7 @@ import type {
   RetainedRunAdmissionRecorder,
   RunCapabilities,
 } from '../domain/run-contracts.js'
+import type { RunnerCommand } from '../domain/runner-commands.js'
 import type { BraidRuntimeEvent, RuntimeEventEnvelope } from '../domain/runtime-events.js'
 import type { RunStatus } from '../domain/state.js'
 import type { TurnAttachment } from '../domain/turn-input.js'
@@ -194,6 +195,18 @@ export interface ExecutionPort {
       readonly signal?: AbortSignal
     } & RetainedExecutionRecoveryContext,
   ): Promise<ProviderRunSnapshot | null>
+  /**
+   * The slash commands the runner advertises for a run's provider session, as its provider
+   * lists them. Absent, or an empty answer, means Braid offers no runner command.
+   */
+  runnerCommands?(
+    input: {
+      readonly runId: string
+      readonly providerSessionId?: string
+      readonly controlRef?: AgentExactRunControlRef
+      readonly signal?: AbortSignal
+    } & RetainedExecutionRecoveryContext,
+  ): Promise<readonly RunnerCommand[]>
   respondInteraction?(input: {
     readonly command: InteractionResponseCommand
     readonly signal?: AbortSignal

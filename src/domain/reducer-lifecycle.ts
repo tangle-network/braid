@@ -38,6 +38,7 @@ type LifecycleEvent = Extract<
       | 'run.control.acknowledged'
       | 'run.queue.added'
       | 'run.queue.removed'
+      | 'run.commands.advertised'
       | 'run.detached'
       | 'run.reconnecting'
       | 'run.reconciled'
@@ -152,6 +153,12 @@ export function reduceLifecycleEvent(
         queuedInputs: state.queuedInputs
           .filter((input) => input.operationId !== event.operationId)
           .map((input, index) => ({ ...input, position: index + 1 })),
+      }
+    case 'run.commands.advertised':
+      return {
+        ...state,
+        ...base,
+        runs: updateRun(state, event.runId, (run) => ({ ...run, runnerCommands: event.commands })),
       }
     case 'run.detached':
       return {

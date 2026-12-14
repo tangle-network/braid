@@ -1,0 +1,122 @@
+/**
+ * Slash commands the runner advertises: the real terminal app over a virtual terminal, with an
+ * execution port that reports a command list for the session and records each turn it is given.
+ * Braid must list exactly what the provider reported, send an advertised command as typed, and
+ * keep refusing a name nobody advertised.
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
+import { createBraidApplication } from '../src/app/composition.js'
+import type { ExecuteTurnInput, ExecutionPort } from '../src/ports/execution.js'
+import { DEFAULT_RUN_CAPABILITIES } from '../src/ports/execution.js'
+import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
+import { createBraidTheme } from '../src/views/tui/theme.js'
+import { VirtualTerminal } from './support/virtual-terminal.js'
+
+async function waitUntil(predicate: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = performance.now() + timeoutMs
+  while (!predicate()) {
+    if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+const ADVERTISED = [
+  { name: 'review-pr', description: 'Review a pull request', source: 'user' },
+  { name: 'compact' },
+  // Braid cannot send these back as `/name`, so it must not list them.
+  { name: 'has space' },
+  { name: '/slashed' },
+  { description: 'no name' },
+]
+
+test('the runner commands a provider reports are listed, offered and sent as typed', async () => {
+  const turns: ExecuteTurnInput[] = []
+  const asked: string[] = []
+  const execution: ExecutionPort = {
+    capabilities: () => ({
+      ...DEFAULT_RUN_CAPABILITIES,
+      sessions: { continue: true, messages: false },
+    }),
+    admit: (input) => ({ providerSessionId: input.sessionId ?? 'session-runner-commands' }),
+    async *streamTurn(input) {
+      turns.push(input)
+      yield {
+        type: 'final',
+        status: 'completed',
+        reason: 'completed',
+        text: input.text.startsWith('/review-pr') ? 'REVIEW_COMMAND_RAN' : 'First answer.',
+        metadata: { tokenUsage: { input: 1, output: 1 } },
+        task: { id: input.runId, intent: input.text },
+        timestamp: '2026-12-14T00:00:00.000Z',
+      }
+    },
+    // The provider's answer for the session, with entries no client could send back.
+    runnerCommands: async ({ runId }) => {
+      asked.push(runId)
+      return ADVERTISED as never
+    },
+  }
+  const app = createBraidApplication({ fixture: 'deterministic', execution })
+  app.initialize('/workspace')
+  const controller = createApplicationUiController(app)
+  const terminal = new VirtualTerminal(100, 30)
+  const { TuiMainScreen } = await import('@earendil-works/pi-tui')
+  let operation = 0
+  const view = new BraidTerminalApp({
+    controller,
+    tui: new TuiMainScreen(terminal),
+    theme: createBraidTheme(false),
+    workspace: '/workspace',
+    nextOperationId: () => {
+      operation += 1
+      return `operation-runner-commands-${operation}`
+    },
+  })
+  const done = view.start()
+  const screen = (): string => terminal.getViewport().join('\n')
+  const completed = (): number =>
+    app.state().runs.filter((run) => run.status === 'completed').length
+  try {
+    // Before the runner has started there is no list, and Braid offers none.
+    assert.deepEqual(controller.view().runnerCommands, [])
+    terminal.sendInput('hello')
+    terminal.sendInput('\r')
+    await waitUntil(() => completed() === 1, 'the first run')
+    await waitUntil(() => (controller.view().runnerCommands?.length ?? 0) > 0, 'the command list')
+    assert.equal(asked.length, 1)
+    assert.deepEqual(controller.view().runnerCommands, [
+      { name: 'review-pr', description: 'Review a pull request', source: 'user' },
+      { name: 'compact' },
+    ])
+
+    // Typing the start of a runner command offers it under the runner's own name.
+    terminal.sendInput('/rev')
+    await waitUntil(
+      () => /review-pr/u.test(screen()) && /from the runner/u.test(screen()),
+      'the command in the completion list',
+    )
+    assert.match(screen(), /Review a pull request/u)
+    terminal.sendInput('iew-pr 12')
+    await waitUntil(() => view.editor.getText() === '/review-pr 12', 'the typed command')
+    terminal.sendInput('\r')
+
+    // The runner received the command line unchanged, as its own turn.
+    await waitUntil(() => turns.length === 2, 'the command turn')
+    assert.equal(turns[1]?.text, '/review-pr 12')
+    await waitUntil(() => completed() === 2, 'the command run')
+    await waitUntil(() => /REVIEW_COMMAND_RAN/u.test(screen()), 'the command output')
+
+    // A name nobody advertised is still refused and reaches no runner.
+    terminal.sendInput('/slashed now')
+    await waitUntil(() => view.editor.getText() === '/slashed now', 'the unadvertised command')
+    terminal.sendInput('\r')
+    await waitUntil(() => /unknown command \/slashed/u.test(screen()), 'the refusal')
+    assert.equal(turns.length, 2)
+  } finally {
+    view.stop()
+    await done
+    await app.close()
+  }
+})

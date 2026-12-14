@@ -1,5 +1,5 @@
 import type { Editor, TUI } from '@earendil-works/pi-tui'
-import { commandItems } from '../shared/command-registry.js'
+import { commandItems, runnerCommandItems } from '../shared/command-registry.js'
 import type { UiConnectionLifecycle } from '../shared/connection-lifecycle.js'
 import type {
   BraidIntent,
@@ -116,10 +116,18 @@ export class BraidTerminalApp {
                   }),
             },
             { availableOnly: true },
-          ).map((item) => ({
-            name: item.value,
-            description: item.description ?? '',
-          })),
+          )
+            .map((item) => ({
+              name: item.value,
+              description: item.description ?? '',
+            }))
+            // The runner's own commands follow Braid's, each under the name the runner gave it.
+            .concat(
+              runnerCommandItems(this.#controller.view().runnerCommands ?? []).map((item) => ({
+                name: item.label.slice(1),
+                description: item.description ?? '',
+              })),
+            ),
         basePath: options.workspace,
       }),
     )

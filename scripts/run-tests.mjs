@@ -64,7 +64,11 @@ const scopeFiles = {
     'nitro-confidential-attestation.test.js',
   ],
   coordination: ['cli-bridge-retained-restart.test.js', 'effect-admission.test.js'],
-  'virtual-terminal': ['tui-composer-attachments.test.js', 'tui.test.js'],
+  'virtual-terminal': [
+    'tui-composer-attachments.test.js',
+    'tui-runner-commands.test.js',
+    'tui.test.js',
+  ],
   storage: [
     'conversation-storage.test.js',
     'effect-admission.test.js',

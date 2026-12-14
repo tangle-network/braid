@@ -6,6 +6,7 @@ import type {
 } from '@tangle-network/agent-interface'
 import type { RetainedRunHandle } from '@tangle-network/agent-runtime/kernel'
 import { canonicalDigest } from '../../domain/canonical.js'
+import type { RunnerCommand } from '../../domain/runner-commands.js'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import type {
   CancelRunInput,
@@ -414,6 +415,17 @@ export class RetainedExecutionPort implements ExecutionPort {
       }
     }
     return steerAcknowledgement(input.operationId, acknowledgement.status)
+  }
+
+  /**
+   * Asked right after a run ends, while its plan is still held. A run this process never
+   * planned has no list here, and none is guessed.
+   */
+  async runnerCommands(
+    input: Parameters<NonNullable<ExecutionPort['runnerCommands']>>[0],
+  ): Promise<readonly RunnerCommand[]> {
+    const read = this.#state.plan(input.runId)?.runnerCommands
+    return read === undefined ? [] : read(input.signal)
   }
 
   async status(

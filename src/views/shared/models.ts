@@ -637,6 +637,12 @@ export interface HelpView {
   readonly concepts: readonly { readonly title: string; readonly text: string }[]
 }
 
+export interface RunnerCommandView {
+  readonly name: string
+  readonly description?: string
+  readonly source?: string
+}
+
 export interface BraidViewModel {
   readonly revision: number
   readonly workspace: string | null
@@ -702,6 +708,11 @@ export interface BraidViewModel {
     readonly position: number
     readonly status: 'queued' | 'blocked' | 'unknown'
   }[]
+  /**
+   * Slash commands the runner advertises for this conversation's provider session, by name
+   * without the slash. Sending `/name` runs one; an empty list means the runner reported none.
+   */
+  readonly runnerCommands?: readonly RunnerCommandView[]
   readonly storageFailure?: string
   readonly cleanupUncertain?: string
   readonly notice?: string

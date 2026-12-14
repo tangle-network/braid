@@ -2,6 +2,7 @@ import type {
   AgentEnvironmentCapabilities,
   NativeContextBoundaryProof,
 } from '@tangle-network/agent-interface'
+import type { RunnerCommand } from '../../domain/runner-commands.js'
 import type { BraidRuntimeEvent, RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import {
   type CancelRunInput,
@@ -98,6 +99,10 @@ export class LazyExecutionPort implements ExecutionPort {
     if (port.status === undefined)
       throw new Error('The selected execution port does not support status')
     return port.status(input)
+  }
+
+  async runnerCommands(input: StatusInput): Promise<readonly RunnerCommand[]> {
+    return (await (await this.#load()).runnerCommands?.(input)) ?? []
   }
 
   async respondInteraction(input: {

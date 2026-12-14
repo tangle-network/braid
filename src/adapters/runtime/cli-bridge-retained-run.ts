@@ -8,6 +8,7 @@ import {
 } from '@tangle-network/agent-runtime/kernel'
 import { canonicalDigest } from '../../domain/canonical.js'
 import { publicMaterializationReceipt } from '../../domain/materialization-receipt.js'
+import { parseRunnerCommands } from '../../domain/runner-commands.js'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import type {
   ExecuteTurnInput,
@@ -101,6 +102,7 @@ export async function createCliBridgeRetainedPlan(
     providerRunId: exactControlRef?.runId ?? prepared.contextTransferReceipt?.runId ?? executionId,
     retainedControl: 'exact-after-dispatch',
   })
+  const runnerCommands = runnerCommandReader(provider, providerSessionId)
   const plan: CliBridgeRetainedPlan = {
     prepared,
     provider,
@@ -117,6 +119,7 @@ export async function createCliBridgeRetainedPlan(
     recover: (input) => recoverCliBridgeRetainedRun(plan, input),
     discover: (braidRunId, signal) => discoverCliBridgeControlRef(plan, braidRunId, signal),
     observe: () => prepared.observation.snapshot(),
+    ...(runnerCommands === undefined ? {} : { runnerCommands }),
     projectStatus: ({ status, detached }) => retainedStatus(status, detached),
     isTerminalStatus: isTerminalRetainedStatus,
     projectResult: (result): RetainedResultProjection => ({
@@ -243,6 +246,29 @@ export async function discoverCliBridgeControlRef(
     executionId: plan.executionId,
     ...(signal === undefined ? {} : { signal }),
   })
+}
+
+/**
+ * The provider lists a session's runner commands from the version that reads the Bridge's list
+ * on. An older provider has no such method, and Braid then offers none.
+ */
+function runnerCommandReader(
+  provider: CliBridgeProvider,
+  sessionId: string,
+): RetainedExecutionPlan['runnerCommands'] {
+  const read = (
+    provider as {
+      readonly runnerCommands?: (input: {
+        readonly sessionId: string
+        readonly signal?: AbortSignal
+      }) => Promise<unknown>
+    }
+  ).runnerCommands
+  if (typeof read !== 'function') return undefined
+  return async (signal) =>
+    parseRunnerCommands(
+      await read.call(provider, { sessionId, ...(signal === undefined ? {} : { signal }) }),
+    )
 }
 
 /** One provider session keeps one Bridge environment across every retained turn. */

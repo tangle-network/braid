@@ -174,6 +174,10 @@ export class ConnectionRoutingExecutionPort implements ExecutionPort {
     return port.status(input)
   }
 
+  async runnerCommands(input: StatusInput) {
+    return (await this.#forRecovery(input).port.runnerCommands?.(input)) ?? []
+  }
+
   async respondInteraction(input: ResponseInput) {
     const port = this.#forRecovery({ runId: input.command.binding.runId, ...input.recovery }).port
     if (port.respondInteraction === undefined)

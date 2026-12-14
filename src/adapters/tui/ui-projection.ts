@@ -10,6 +10,7 @@ import { isSensitiveFieldName } from '../../domain/bounded-structured.js'
 import type { BraidEventEnvelope } from '../../domain/events.js'
 import { interactionRemainingMs, interactionRequestedAt } from '../../domain/interaction-timeout.js'
 import { runOutcomeDetail } from '../../domain/provider-values.js'
+import { runnerCommandsForBranch } from '../../domain/runner-commands.js'
 import { activeRunForBranch, type BraidState, isActiveRunStatus } from '../../domain/state.js'
 import { turnTranscriptText } from '../../domain/turn-input.js'
 import { environmentView } from '../../views/shared/environment-presentation.js'
@@ -973,6 +974,15 @@ export function toHeadlessState(
       }
     }),
     queue: queueViews(state),
+    runnerCommands: runnerCommandsForBranch(state, state.conversationId, state.branchId).map(
+      (command) => ({
+        name: command.name,
+        ...(command.description === undefined
+          ? {}
+          : { description: sanitizeTerminalText(command.description) }),
+        ...(command.source === undefined ? {} : { source: sanitizeTerminalText(command.source) }),
+      }),
+    ),
     activeRunId: state.activeRunId,
     focusedRunId: state.focusedRunId,
     activeRuns: state.activeRuns,
