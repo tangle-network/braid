@@ -56,6 +56,11 @@ export interface RetainedExecutionPlan {
   readonly observe: () => Promise<ExecutionEnvironmentObservation | undefined>
   /** Present only when the provider lists the runner's own slash commands for this session. */
   readonly runnerCommands?: (signal?: AbortSignal) => Promise<readonly RunnerCommand[]>
+  /** Present only when the provider keeps something between turns that a close releases. */
+  readonly closeSession?: (
+    controlRef: AgentExactRunControlRef,
+    signal?: AbortSignal,
+  ) => Promise<void>
   readonly projectStatus: (input: {
     readonly status: string | null
     readonly detached: boolean
