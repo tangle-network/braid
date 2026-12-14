@@ -854,6 +854,20 @@ function assertStopResultMatchesIdentity(stopResult, identity) {
   return controlRef
 }
 
+/**
+ * A failed proof still returns its Sandbox. When Braid's stop is unproven the proof fails, and the
+ * retained Sandbox is deleted by its exact id anyway: on 2026-12-14 three runs whose first model
+ * call was refused left three running Sandboxes (gate beelink2-edb1b0eca1c2424e87188fa292a97234).
+ */
+async function deleteAfterUnprovenStop(errors, client, deleteExact) {
+  if (client === undefined) {
+    errors.push(new Error('Sandbox observation client was unavailable; exact deletion was refused'))
+    return undefined
+  }
+  const deleted = await attemptCleanup(errors, 'exact Sandbox deletion after an unproven stop', deleteExact)
+  return deleted.ok ? deleted.value : undefined
+}
+
 export async function finalizeInteractiveProof({
   packed,
   config,
@@ -1032,7 +1046,10 @@ export async function finalizeInteractiveProof({
   } else if (resolvedIdentity !== undefined && didStop) {
     errors.push(new Error('PTY process group did not exit; exact cloud deletion was refused'))
   } else if (resolvedIdentity !== undefined) {
-    errors.push(new Error('Braid stop was not proven; exact cloud cleanup was refused'))
+    errors.push(new Error('Braid stop was not proven'))
+    cleanup = await deleteAfterUnprovenStop(errors, client, () =>
+      cleanupSandbox(client, resolvedIdentity, timeoutMs),
+    )
   }
 
   if (config !== undefined) {
