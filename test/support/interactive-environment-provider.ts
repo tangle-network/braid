@@ -239,7 +239,7 @@ export class InteractiveEnvironmentFixture {
                   endedAt: '2026-10-28T00:05:00.000Z',
                   ...(this.#exitCode === undefined
                     ? { reason: 'stopped' as const }
-                    : { exitCode: this.#exitCode }),
+                    : { reason: 'exited' as const, exitCode: this.#exitCode }),
                 }
           },
           attach: async () => {
