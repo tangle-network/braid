@@ -38,6 +38,26 @@ function connection(kind: ConnectionKind, id: string, endpoint: string): Connect
   }
 }
 
+/** A turn that is not refused starts work this test does not finish; bound every wait on it. */
+const WAIT_MS = 5_000
+
+/** The work's value, or undefined when it is still pending after the wait. */
+function within<T>(work: Promise<T>): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(undefined), WAIT_MS)
+    work.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
 /** Open a conversation on a runner session, send one turn, and return what the user is told. */
 async function turnOnRunnerSession(config: ProductionCompositionConfig): Promise<string> {
   const clock = new FixedClock()
@@ -58,8 +78,11 @@ async function turnOnRunnerSession(config: ProductionCompositionConfig): Promise
     const told: string[] = []
     try {
       const receipt = app.send({ operationId: 'op-turn-on-runner-session', text: 'Continue.' })
-      const settled = await Promise.allSettled([receipt.admissionReady, receipt.completion])
-      for (const outcome of settled) {
+      const settled = await within(
+        Promise.allSettled([receipt.admissionReady, receipt.completion]),
+      )
+      if (settled === undefined) told.push('the turn was admitted and is still running')
+      for (const outcome of settled ?? []) {
         if (outcome.status === 'rejected') told.push(String(outcome.reason))
       }
     } catch (error) {
@@ -68,13 +91,13 @@ async function turnOnRunnerSession(config: ProductionCompositionConfig): Promise
     const state = app.state()
     return [...told, JSON.stringify(state.runs), JSON.stringify(state.lastError)].join('\n')
   } finally {
-    await app.close()
+    await within(app.close())
   }
 }
 
 function config(
   record: ConnectionRecord,
-  options: ProductionCompositionConfig['connectionOptions'],
+  options: NonNullable<ProductionCompositionConfig['connectionOptions']>,
   profile: Readonly<AgentProfile>,
 ): ProductionCompositionConfig {
   return { profile, connections: [record], connectionId: record.id, connectionOptions: options }
