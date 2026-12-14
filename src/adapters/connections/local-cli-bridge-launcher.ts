@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import {
   accessSync,
   closeSync,
@@ -209,6 +209,92 @@ function bridgeEnvironment(
 }
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** One runner's local sign-in state as the Bridge reads it (`cli-bridge --seats --json`). */
+export interface CliBridgeSeat {
+  readonly harness: string
+  readonly provider: string | null
+  readonly status: 'authenticated' | 'configured' | 'signed_out' | 'missing' | 'unknown'
+  readonly authMode: 'subscription' | 'free' | 'api_key' | 'unknown'
+  readonly defaultModel?: string
+  /** The command that makes this seat usable, when the Bridge knows one. */
+  readonly fix?: string
+}
+
+const SEAT_STATUSES = new Set(['authenticated', 'configured', 'signed_out', 'missing', 'unknown'])
+const SEAT_AUTH_MODES = new Set(['subscription', 'free', 'api_key', 'unknown'])
+const SEATS_TIMEOUT_MS = 25_000
+const MAX_SEATS_OUTPUT_BYTES = 256 * 1024
+
+function seatText(value: unknown, limit: number): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  return text.length === 0 ? undefined : redactSensitiveText(text, limit)
+}
+
+function parseSeat(value: unknown): CliBridgeSeat | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const harness = seatText(record.harness, 64)
+  if (
+    harness === undefined ||
+    typeof record.status !== 'string' ||
+    !SEAT_STATUSES.has(record.status) ||
+    typeof record.authMode !== 'string' ||
+    !SEAT_AUTH_MODES.has(record.authMode)
+  )
+    return undefined
+  const fix = seatText(record.fix, 200)
+  const defaultModel = seatText(record.defaultModel, 200)
+  return {
+    harness,
+    provider: seatText(record.provider, 64) ?? null,
+    status: record.status as CliBridgeSeat['status'],
+    authMode: record.authMode as CliBridgeSeat['authMode'],
+    ...(defaultModel === undefined ? {} : { defaultModel }),
+    ...(fix === undefined ? {} : { fix }),
+  }
+}
+
+/**
+ * Reads which runners are installed and signed in from the Bridge Braid would start. The Bridge
+ * runs each runner's own status command; Braid reads only its JSON answer and never a credential.
+ * Undefined when no Bridge is installed or it did not answer.
+ */
+export async function readCliBridgeSeats(
+  environment: NodeJS.ProcessEnv = process.env,
+): Promise<readonly CliBridgeSeat[] | undefined> {
+  const command = resolveCliBridgeCommand(environment)
+  if (command === undefined) return undefined
+  const inherited = Object.fromEntries(
+    Object.entries(environment).filter(([key]) => !key.startsWith('BRAID_')),
+  )
+  const stdout = await new Promise<string | undefined>((done) => {
+    execFile(
+      command.file,
+      [...command.args, '--seats', '--json'],
+      {
+        env: inherited,
+        timeout: SEATS_TIMEOUT_MS,
+        maxBuffer: MAX_SEATS_OUTPUT_BYTES,
+        windowsHide: true,
+      },
+      (error, output) => done(error === null ? String(output) : undefined),
+    )
+  })
+  if (stdout === undefined) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout.trim().split('\n').at(-1) ?? '')
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(parsed)) return undefined
+  return parsed.flatMap((entry) => {
+    const seat = parseSeat(entry)
+    return seat === undefined ? [] : [seat]
+  })
+}
 
 /**
  * Starts the installed Bridge package (or `cli-bridge` from PATH) for a loopback endpoint where

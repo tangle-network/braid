@@ -49,6 +49,11 @@ export interface ProductionStartupSetup {
   readonly connections: readonly ConnectionRecord[]
   readonly diagnostics: readonly string[]
   readonly initialProfileId?: ProfileRecord['id']
+  readonly initialConnectionId?: ConnectionRecord['id']
+  /** First run opens on review when the preselected agent is signed in and the Bridge answers. */
+  readonly startAt?: 'confirm'
+  /** Local agents that cannot run yet, each with the command that fixes it. */
+  readonly agentNotices?: readonly string[]
   /** Request shown in setup review when the selected provider supports cloud workspaces. */
   readonly workspaceRequest?: Readonly<WorkspaceRequest>
   readonly verification: ProductionSetupVerification

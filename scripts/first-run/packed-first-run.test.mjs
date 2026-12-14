@@ -147,27 +147,45 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       BRAID_CLI_BRIDGE_ENDPOINT: `http://127.0.0.1:${port}`,
       ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
     }
+    const started = performance.now()
     terminal = startTerminal(binary, workspace, environment)
+    const setupScreens = [
+      'review and start',
+      'choose an AgentProfile',
+      'Connect a coding agent',
+      'CLI Bridge must be installed',
+    ]
     await terminal.waitFor(
-      () =>
-        terminal.screen().includes('choose an AgentProfile') ||
-        terminal.screen().includes('CLI Bridge must be installed'),
+      () => setupScreens.some((text) => terminal.screen().includes(text)),
       'the setup screen',
     )
+    const screen = terminal.screen()
+    const setupSeconds = (performance.now() - started) / 1_000
     assert.doesNotMatch(
-      terminal.screen(),
+      screen,
       /CLI Bridge must be installed/u,
-      `setup did not find the installed CLI Bridge\n${terminal.screen()}`,
+      `setup did not find the installed CLI Bridge\n${screen}`,
     )
     // The Bridge that answers is the real package, started by Braid into its data directory.
-    const answer = await fetch(`http://127.0.0.1:${port}/`)
-    const identity = await answer.json()
+    const identity = await (await fetch(`http://127.0.0.1:${port}/`)).json()
     assert.equal(identity.name, 'cli-bridge')
     const log = await readFile(
       join(environment.XDG_DATA_HOME, 'braid', 'cli-bridge', 'cli-bridge.log'),
       'utf8',
     )
     assert.match(log, /\[cli-bridge\] listening on http:\/\/127\.0\.0\.1:/u)
+    if (screen.includes('Connect a coding agent')) {
+      // Nothing is signed in here: setup names each agent's state and fix, never "start a bridge".
+      assert.doesNotMatch(screen, /Start CLI Bridge/u, `stale bridge advice\n${screen}`)
+      assert.match(screen, /Sign in to one agent/u, `no agent list\n${screen}`)
+      assert.match(
+        screen,
+        /(Claude Code|Codex|OpenCode|Pi): (not installed · run: npm i|signed out|state unknown)/u,
+        `no agent named with its state\n${screen}`,
+      )
+    }
+    const reached = setupScreens.find((text) => screen.includes(text))
+    process.stdout.write(`FIRST_RUN ${JSON.stringify({ setupSeconds, reached })}\n`)
   } finally {
     terminal?.close()
     // Braid never stops the Bridge it starts; this check does.
