@@ -300,6 +300,15 @@ function semanticAdmissionReceipt(receipt: RunAdmissionReceipt): Readonly<Record
     profileDigest: boundedAdmissionText(receipt.profileDigest) ?? '',
     requested: {
       text: boundedAdmissionText(requested.text, 8 * 1024) ?? '',
+      ...(requested.attachments === undefined
+        ? {}
+        : {
+            attachments: safeWithin(requested.attachments, {
+              maxDepth: 3,
+              maxItems: 256,
+              maxBytes: 16 * 1024,
+            }),
+          }),
       profile: safeWithin(requested.profile, {
         maxDepth: 6,
         maxItems: 64,

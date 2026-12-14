@@ -5,6 +5,7 @@ import type {
 } from '@tangle-network/agent-runtime/kernel'
 import type { TurnUsage } from '../../domain/entities.js'
 import type { ExecutionEnvironmentObservation } from '../../domain/execution-observation.js'
+import type { RunnerCommand } from '../../domain/runner-commands.js'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import type {
   ExecuteTurnInput,
@@ -53,6 +54,8 @@ export interface RetainedExecutionPlan {
     signal?: AbortSignal,
   ) => Promise<AgentExactRunControlRef | null>
   readonly observe: () => Promise<ExecutionEnvironmentObservation | undefined>
+  /** Present only when the provider lists the runner's own slash commands for this session. */
+  readonly runnerCommands?: (signal?: AbortSignal) => Promise<readonly RunnerCommand[]>
   readonly projectStatus: (input: {
     readonly status: string | null
     readonly detached: boolean

@@ -50,10 +50,17 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 class Planter {
   #undo = []
 
-  constructor(home) {
+  /**
+   * `home` is where the files are written. When they are staged for another machine, `runnerHome` is the
+   * home the runner will see there and `node` the Node binary it can run; both appear inside planted files.
+   */
+  constructor(home, { runnerHome = home, node = process.execPath } = {}) {
     this.home = home
+    this.runnerHome = runnerHome
+    this.node = node
   }
 
+  /** Write one file and return its path as the runner sees it. */
   async file(relativePath, content, mode = 0o600) {
     const path = join(this.home, relativePath)
     const existed = existsSync(path)
@@ -64,7 +71,7 @@ class Planter {
       if (existed) await writeFile(path, previous, { mode })
       else await rm(path, { force: true })
     })
-    return path
+    return join(this.runnerHome, relativePath)
   }
 
   /** Create a directory tree that did not exist and remove it whole on cleanup. */
@@ -171,7 +178,7 @@ const PLANTERS = {
         document.mcpServers ??= {}
         document.mcpServers[f.name] = {
           type: 'stdio',
-          command: process.execPath,
+          command: p.node,
           args: [server, f.token, f.markerName],
         }
       })
@@ -196,7 +203,7 @@ const PLANTERS = {
       const table = f.name.replaceAll('-', '_')
       await p.append(
         '.codex/config.toml',
-        `\n[mcp_servers.${table}]\ncommand = ${tomlString(process.execPath)}\nargs = [${[server, f.token, f.markerName].map(tomlString).join(', ')}]\n`,
+        `\n[mcp_servers.${table}]\ncommand = ${tomlString(p.node)}\nargs = [${[server, f.token, f.markerName].map(tomlString).join(', ')}]\n`,
       )
     },
   },
@@ -249,7 +256,7 @@ const PLANTERS = {
         document.mcp ??= {}
         document.mcp[f.name] = {
           type: 'local',
-          command: [process.execPath, server, f.token, f.markerName],
+          command: [p.node, server, f.token, f.markerName],
           enabled: true,
         }
       })
@@ -268,9 +275,10 @@ const KIND_TAGS = Object.freeze({
 
 /**
  * Plant one user-level fixture for one cell. Returns `{ token, name, markerName, invoke?, cleanup }`, or
- * `{ notNative }` / `{ unknown }` / `{ unavailable }` when there is nothing to plant.
+ * `{ notNative }` / `{ unknown }` / `{ unavailable }` when there is nothing to plant. `target` names the
+ * runner's home and Node binary when the files are staged here for another machine.
  */
-export async function plantFixture(runner, kind, nonce, environment = process.env) {
+export async function plantFixture(runner, kind, nonce, environment = process.env, target = {}) {
   const home = proofHome(environment)
   if (!home.available)
     return {
@@ -286,7 +294,7 @@ export async function plantFixture(runner, kind, nonce, environment = process.en
     name: `bpm-${kind.replaceAll('-commands', '')}-${nonce}`.toLowerCase(),
     markerName: `bpm-${kind}-${nonce}.log`.toLowerCase(),
   }
-  const planter = new Planter(home.home)
+  const planter = new Planter(home.home, target)
   try {
     const extra = (await plant(planter, fixture)) ?? {}
     if (extra.notNative !== undefined || extra.unknown !== undefined) {

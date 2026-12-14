@@ -1,7 +1,7 @@
 import type { AgentProfile } from '@tangle-network/agent-interface'
 import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/profile-runtime.js'
 import type { BraidState } from '../domain/state.js'
-import { runSupportsNativeContinuation } from '../ports/execution.js'
+import { type ExecuteTurnInput, runSupportsNativeContinuation } from '../ports/execution.js'
 
 export interface ContinuationInput {
   readonly state: BraidState
@@ -58,6 +58,20 @@ export function continuationSessionFor(input: ContinuationInput): string | undef
   )
     return undefined
   return previous.providerSessionId
+}
+
+/**
+ * The provider document the latest run of a provider session recorded. The execution port reads
+ * it to keep that session on the route it began on.
+ */
+export function sessionEnvironmentInput(
+  state: Pick<BraidState, 'runs'>,
+  sessionId: string | undefined,
+): Pick<ExecuteTurnInput, 'sessionEnvironment'> {
+  if (sessionId === undefined) return {}
+  const run = state.runs.findLast((candidate) => candidate.providerSessionId === sessionId)
+  const environment = run?.capabilities.environment
+  return environment === undefined ? {} : { sessionEnvironment: environment }
 }
 
 /** Return the only run eligible for an exact native continuation. */

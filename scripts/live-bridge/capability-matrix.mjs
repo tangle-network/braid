@@ -5,7 +5,7 @@
 //
 // Every selected cell ends green, red (with its failing assertion and owner lane) or blocked; none is skipped.
 import { randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +14,7 @@ import { discoverBridge } from './bridge.mjs'
 import { CELLS, capabilityOf, ownerFor, selectCells } from './capability-catalog.mjs'
 import { seedWorkspace, structuredNotDrivable, structuredProbe } from './capability-probes.mjs'
 import { renderMarkdown, summarize } from './capability-report.mjs'
-import { CellFailure, withBridgeCellSession } from './capability-session.mjs'
+import { bridgePlace, CellFailure, withCellSession } from './capability-session.mjs'
 import { runCommand } from './command.mjs'
 import { loadProviderCapabilities } from './config.mjs'
 import {
@@ -38,6 +38,12 @@ import { evidenceValue } from './redaction.mjs'
 
 export const CAPABILITY_MATRIX_SCHEMA = 'braid.capability-matrix.v1'
 
+const DIRECTORY_OPTIONS = Object.freeze({
+  '--out': 'out',
+  '--prepare-install': 'prepareInstall',
+  '--compose': 'compose',
+})
+
 export function parseArguments(argv) {
   const options = { selectors: [], list: false }
   for (let index = 0; index < argv.length; index += 1) {
@@ -49,10 +55,10 @@ export function parseArguments(argv) {
       if (value === undefined) throw new Error('--cell needs a selector')
       options.selectors.push(value)
       index += 1
-    } else if (argument === '--out' || argument === '--prepare-install') {
+    } else if (DIRECTORY_OPTIONS[argument] !== undefined) {
       const value = argv[index + 1]
       if (value === undefined) throw new Error(`${argument} needs a directory`)
-      options[argument === '--out' ? 'out' : 'prepareInstall'] = value
+      options[DIRECTORY_OPTIONS[argument]] = value
       index += 1
     } else throw new Error(`unknown argument ${argument}`)
   }
@@ -94,7 +100,8 @@ function cellFromFailure(cell, error, durationMs) {
       error.reason,
       { code: error.code, message: error.message },
       {
-        layer: error.layer ?? 'bridge',
+        // With no layer named, the place itself lacks the capability: the Bridge, or the Sandbox service.
+        layer: error.layer ?? (cell.place === 'sandbox' ? 'place' : 'bridge'),
         observed: error.observed,
         durationMs,
         cleanup: error.cleanup,
@@ -115,10 +122,13 @@ function cellFromFailure(cell, error, durationMs) {
   )
 }
 
+function environmentName(runner) {
+  return runner.toUpperCase().replaceAll('-', '_')
+}
+
 function runnerTarget(runner, advertised) {
   const models = advertised.filter((modelId) => modelId.startsWith(`${runner}/`))
-  const requested =
-    process.env[`BRAID_CAPABILITY_MODEL_${runner.toUpperCase().replaceAll('-', '_')}`]
+  const requested = process.env[`BRAID_CAPABILITY_MODEL_${environmentName(runner)}`]
   const preferred = [...targetDefinitions, ...releaseRunnerTargetDefinitions]
     .filter((definition) => definition.backend === runner)
     .map((definition) => definition.modelId)
@@ -133,7 +143,16 @@ function runnerTarget(runner, advertised) {
     modelId,
     backend: runner,
   }
-  const other = models.find((candidate) => candidate !== modelId)
+  // The override names a model inside the profile's provider, so the alternate shares the route prefix.
+  const prefix = modelId.slice(0, modelId.lastIndexOf('/') + 1)
+  const requestedOther = process.env[`BRAID_CAPABILITY_ALT_MODEL_${environmentName(runner)}`]
+  const other = [requestedOther, ...models].find(
+    (candidate) =>
+      candidate !== undefined &&
+      candidate !== modelId &&
+      candidate.startsWith(prefix) &&
+      models.includes(candidate),
+  )
   const modelName = (id) => id.split('/').at(-1)
   return {
     models,
@@ -145,7 +164,7 @@ function runnerTarget(runner, advertised) {
   }
 }
 
-async function prepareBridge(evidence, tempPaths) {
+async function prepareBridge(evidence) {
   const rawEndpoint =
     process.env.BRAID_CLI_BRIDGE_URL ??
     process.env.CLI_BRIDGE_URL ??
@@ -169,10 +188,6 @@ async function prepareBridge(evidence, tempPaths) {
     })),
     requireDefinitions: false,
   })
-  const root = await mkdtemp(
-    join(process.env.BRAID_CAPABILITY_WORK_ROOT ?? tmpdir(), 'braid-capability-'),
-  )
-  tempPaths.push(root)
   evidence.bridge = {
     endpoint: endpointForEvidence(endpoint),
     identity:
@@ -192,12 +207,11 @@ async function prepareBridge(evidence, tempPaths) {
     token,
     health: bridge.health,
     cleanup: bridge.cleanup,
-    root,
     advertised: evidence.bridge.models,
   }
 }
 
-async function runBridgeStructuredCell(cell, shared) {
+async function runStructuredCell(cell, shared) {
   const probe = structuredProbe(cell.capability)
   if (probe === undefined) {
     const missing = structuredNotDrivable(cell.capability)
@@ -208,34 +222,46 @@ async function runBridgeStructuredCell(cell, shared) {
       { layer: missing?.layer ?? 'instrument' },
     )
   }
-  const runner = shared.runners[cell.runner]
-  if (runner.target === undefined) {
-    return redCell(
-      cell,
-      'unavailable',
-      { code: runner.code, message: runner.message },
-      { layer: 'instrument', observed: runner.observed },
-    )
-  }
   const startedAt = Date.now()
-  const nonce = randomBytes(4).toString('hex').toUpperCase()
   const context = {
     cell,
-    nonce,
+    nonce: randomBytes(4).toString('hex').toUpperCase(),
     binary: shared.packed.binary,
     installRoot: shared.packed.installRoot,
-    root: shared.bridge.root,
-    endpoint: shared.bridge.endpoint,
-    token: shared.bridge.token,
-    target: runner.target,
-    alternateTarget: runner.alternateTarget,
-    runnerModels: runner.models,
-    providerCapabilities: runner.providerCapabilities,
+    root: shared.root,
     timeoutMs: shared.timeoutMs,
   }
   try {
-    const { observed, cleanup } = await withBridgeCellSession(context, async (session) => {
-      await seedWorkspace(session.workspace)
+    let place
+    if (cell.place === 'bridge') {
+      const runner = shared.runners[cell.runner]
+      if (runner.target === undefined)
+        return redCell(
+          cell,
+          'unavailable',
+          { code: runner.code, message: runner.message },
+          { layer: 'instrument', observed: runner.observed },
+        )
+      Object.assign(context, {
+        endpoint: shared.bridge.endpoint,
+        token: shared.bridge.token,
+        target: runner.target,
+        alternateTarget: runner.alternateTarget,
+        runnerModels: runner.models,
+        providerCapabilities: runner.providerCapabilities,
+      })
+      place = bridgePlace(context)
+    } else {
+      // Loaded on demand: the Sandbox proofs' module graph is not needed to run Bridge cells.
+      const sandbox = await import('../live-required/capability-sandbox.mjs')
+      const settings = sandbox.sandboxSettings(cell.runner, process.env, {
+        releaseModelId: sandbox.keepsReleaseModelId(cell),
+      })
+      context.runnerModels = [settings.model]
+      place = sandbox.sandboxPlace(context)
+    }
+    const { observed, cleanup } = await withCellSession(context, place, async (session) => {
+      if (cell.place === 'bridge') await seedWorkspace(session.workspace)
       return await probe(context, session)
     })
     return {
@@ -263,23 +289,12 @@ function notDrivableElsewhere(cell) {
       },
       { layer: 'bridge' },
     )
-  if (cell.route === 'terminal')
-    return redCell(
-      cell,
-      'not-drivable',
-      {
-        code: 'NO_TERMINAL_CAPABILITY_DRIVER',
-        message: 'the instrument has no per-capability PTY driver for the Sandbox terminal yet',
-      },
-      { layer: 'instrument' },
-    )
   return redCell(
     cell,
     'not-drivable',
     {
-      code: 'NO_SANDBOX_DRIVER',
-      message:
-        'the instrument does not drive the structured route on a retained Tangle Sandbox yet',
+      code: 'NO_TERMINAL_CAPABILITY_DRIVER',
+      message: 'the instrument has no per-capability PTY driver for the Sandbox terminal yet',
     },
     { layer: 'instrument' },
   )
@@ -340,6 +355,58 @@ async function packageVersion(installRoot, name) {
   }
 }
 
+/**
+ * One matrix from many runs: the newest result of every selected cell across the results files in
+ * `directory`. Lanes land changes one capability at a time, so a rerun covers a few cells; this is the
+ * whole matrix as it stands. A structured cell no run covered is red, never left out.
+ */
+export async function composeRuns(directory, cells, now = new Date()) {
+  const newest = new Map()
+  const sources = []
+  for (const name of (await readdir(directory)).filter((entry) => entry.endsWith('.json')).sort()) {
+    let source
+    try {
+      source = JSON.parse(await readFile(join(directory, name), 'utf8'))
+    } catch {
+      continue
+    }
+    if (source?.schema !== CAPABILITY_MATRIX_SCHEMA || source.composed === true) continue
+    sources.push({ runId: source.runId, startedAt: source.startedAt, braid: source.braid })
+    for (const cell of source.cells ?? []) {
+      const prior = newest.get(cell.id)
+      if (prior === undefined || source.startedAt >= prior.startedAt)
+        newest.set(cell.id, { startedAt: source.startedAt, cell: { ...cell, runId: source.runId } })
+    }
+  }
+  const composed = cells.map((cell) => {
+    const found = newest.get(cell.id)?.cell
+    // Name a red cell's owner from its layer with today's table, so runs made before an ownership
+    // change read the same as runs made after it.
+    if (found !== undefined)
+      return found.status === 'red' && typeof found.layer === 'string'
+        ? { ...found, owner: ownerFor(cell, found.layer) }
+        : found
+    if (cell.route === 'terminal') return notDrivableElsewhere(cell)
+    return redCell(
+      cell,
+      'error',
+      { code: 'NOT_RUN', message: 'no run in the composed set covered this cell' },
+      { layer: 'instrument' },
+    )
+  })
+  const latest = sources.at(-1)
+  return {
+    schema: CAPABILITY_MATRIX_SCHEMA,
+    composed: true,
+    runId: `${runStamp(now)}-composed`,
+    startedAt: sources[0]?.startedAt,
+    finishedAt: now.toISOString(),
+    braid: latest?.braid,
+    sources,
+    cells: composed.map((cell) => ({ ...cell, assertion: capabilityOf(cell).assertion })),
+  }
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const options = parseArguments(argv)
   const cells = selectCells(options.selectors)
@@ -349,6 +416,21 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (options.prepareInstall !== undefined) {
     await prepareInstall(resolve(options.prepareInstall), await shortSha())
+    return
+  }
+  if (options.compose !== undefined) {
+    const directory = resolve(options.compose)
+    const composed = await composeRuns(directory, cells)
+    composed.counts = summarize(composed.cells)
+    const target = resolve(options.out ?? directory)
+    await mkdir(target, { recursive: true })
+    const markdown = renderMarkdown(composed)
+    await writeFile(
+      join(target, `${composed.runId}.json`),
+      `${JSON.stringify(evidenceValue(composed), null, 2)}\n`,
+    )
+    await writeFile(join(target, `${composed.runId}.md`), markdown)
+    process.stdout.write(markdown)
     return
   }
   if (process.env.BRAID_LIVE_CAPABILITIES !== '1') {
@@ -362,7 +444,8 @@ export async function main(argv = process.argv.slice(2)) {
   const sha = await shortSha()
   const run = {
     schema: CAPABILITY_MATRIX_SCHEMA,
-    runId: `${runStamp(started)}-${sha}`,
+    // Two runs started in the same second from one commit would otherwise write the same results file.
+    runId: `${runStamp(started)}-${sha}-${randomBytes(2).toString('hex')}`,
     startedAt: started.toISOString(),
     command: 'pnpm test:live:capabilities',
     selectors: options.selectors,
@@ -371,26 +454,65 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const tempPaths = []
   const blocked = blockedGroups(process.env.BRAID_CAPABILITY_BLOCKED)
+  // Groups the operator could not make reachable for this run, in the same `runner/place=reason` form:
+  // their cells are red `unavailable` against the instrument, not a verdict on the capability.
+  const unreachable = blockedGroups(process.env.BRAID_CAPABILITY_UNAVAILABLE)
   const timeoutMs = Number(
     process.env.BRAID_CAPABILITY_TIMEOUT_MS ?? Math.max(defaultTimeoutMs, 180_000),
   )
   const results = new Map()
+  const outDirectory = resolve(
+    options.out ??
+      process.env.BRAID_CAPABILITY_MATRIX_OUT ??
+      join(repository, 'artifacts', 'verification', 'capability-matrix'),
+  )
+  await mkdir(outDirectory, { recursive: true })
+  // Written after every cell, so a long run that is interrupted still leaves what it proved.
+  async function writeResults(complete) {
+    run.cells = cells
+      .filter((cell) => results.has(cell.id))
+      .map((cell) => ({ ...results.get(cell.id), assertion: capabilityOf(cell).assertion }))
+    run.complete = complete
+    run.counts = summarize(run.cells)
+    await writeFile(
+      join(outDirectory, `${run.runId}.json`),
+      `${JSON.stringify(evidenceValue(run), null, 2)}\n`,
+    )
+  }
   let bridgeCleanup
   try {
     const live = cells.filter(
       (cell) =>
-        cell.place === 'bridge' &&
         cell.route === 'structured' &&
-        !blocked.has(`${cell.runner}/${cell.place}`),
+        !blocked.has(`${cell.runner}/${cell.place}`) &&
+        !unreachable.has(`${cell.runner}/${cell.place}`),
+    )
+    const bridgeRunners = new Set(
+      live.filter((cell) => cell.place === 'bridge').map((cell) => cell.runner),
     )
     for (const cell of cells) {
       const reason = blocked.get(`${cell.runner}/${cell.place}`)
+      const unreached = unreachable.get(`${cell.runner}/${cell.place}`)
       if (reason !== undefined)
         results.set(cell.id, { ...cell, status: 'blocked', reason, owner: 'lead' })
+      else if (cell.route === 'structured' && unreached !== undefined)
+        results.set(
+          cell.id,
+          redCell(
+            cell,
+            'unavailable',
+            { code: 'RUNNER_NOT_REACHABLE', message: unreached },
+            { layer: 'instrument' },
+          ),
+        )
       else if (!live.includes(cell)) results.set(cell.id, notDrivableElsewhere(cell))
     }
     if (live.length > 0) {
       const shared = { timeoutMs, runners: {} }
+      shared.root = await mkdtemp(
+        join(process.env.BRAID_CAPABILITY_WORK_ROOT ?? tmpdir(), 'braid-capability-'),
+      )
+      tempPaths.push(shared.root)
       let unavailable
       try {
         const packEvidence = {}
@@ -410,12 +532,14 @@ export async function main(argv = process.argv.slice(2)) {
             '@tangle-network/agent-provider-cli-bridge',
           ),
         }
-        shared.bridge = await prepareBridge(run, tempPaths)
-        bridgeCleanup = shared.bridge.cleanup
+        if (bridgeRunners.size > 0) {
+          shared.bridge = await prepareBridge(run)
+          bridgeCleanup = shared.bridge.cleanup
+        }
       } catch (error) {
         unavailable = errorEvidence(error)
       }
-      for (const runner of new Set(live.map((cell) => cell.runner))) {
+      for (const runner of bridgeRunners) {
         if (unavailable !== undefined) {
           shared.runners[runner] = { code: unavailable.code, message: unavailable.message }
           continue
@@ -450,11 +574,20 @@ export async function main(argv = process.argv.slice(2)) {
       }
       // One turn at a time: the cells share runner seats and, on the build host, a compute budget.
       for (const cell of live) {
-        const result = await runBridgeStructuredCell(cell, shared)
+        const result =
+          shared.packed === undefined
+            ? redCell(
+                cell,
+                'unavailable',
+                { code: unavailable.code, message: unavailable.message },
+                { layer: 'instrument' },
+              )
+            : await runStructuredCell(cell, shared)
         results.set(cell.id, result)
         process.stderr.write(
           `${result.status.padEnd(7)} ${cell.id} ${result.failure?.code ?? ''}\n`,
         )
+        await writeResults(false)
       }
     }
   } finally {
@@ -469,23 +602,9 @@ export async function main(argv = process.argv.slice(2)) {
     }
     run.tempCleanup = evidenceValue(await removeTemp(tempPaths))
   }
-  run.cells = cells.map((cell) => ({
-    ...results.get(cell.id),
-    assertion: capabilityOf(cell).assertion,
-  }))
   run.finishedAt = new Date().toISOString()
-  run.counts = summarize(run.cells)
-  const outDirectory = resolve(
-    options.out ??
-      process.env.BRAID_CAPABILITY_MATRIX_OUT ??
-      join(repository, 'artifacts', 'verification', 'capability-matrix'),
-  )
-  await mkdir(outDirectory, { recursive: true })
+  await writeResults(true)
   const markdown = renderMarkdown(run)
-  await writeFile(
-    join(outDirectory, `${run.runId}.json`),
-    `${JSON.stringify(evidenceValue(run), null, 2)}\n`,
-  )
   await writeFile(join(outDirectory, `${run.runId}.md`), markdown)
   process.stdout.write(markdown)
   process.stdout.write(

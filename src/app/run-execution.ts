@@ -4,11 +4,13 @@ import { activeRunForBranch } from '../domain/state.js'
 import type { ExecuteTurnInput } from '../ports/execution.js'
 import type { ExecutionRunPort, SendAccess } from './application-ports.js'
 import { type RuntimeFailure, runtimeFailure } from './provider-values.js'
+import { sessionEnvironmentInput } from './run-continuation.js'
 import { eventIdFor, providerMeta } from './run-event-mapper.js'
 import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
 import { continuesTerminal, recoverPendingFinal } from './run-final-recovery.js'
 import { coalesceReadyEvents } from './run-stream-coalescing.js'
 import { reconnectRun } from './run-replay.js'
+import { recordRunnerCommands } from './run-runner-commands.js'
 import { IdleArm, pumpWithIdleBound, stallDetail, streamIdleMs } from './run-stall.js'
 
 export async function executeRun(
@@ -29,6 +31,7 @@ export async function executeRun(
       runId: admission.runId,
       turnId: admission.turnId,
       text: input.text,
+      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
       profile: input.profile,
       ...(input.mode === undefined ? {} : { mode: input.mode }),
       interactions: admission.requested.interactions ?? {},
@@ -44,6 +47,7 @@ export async function executeRun(
         : { workspaceRoot: admission.requested.workspaceRoot }),
       signal: abort.signal,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+      ...sessionEnvironmentInput(context.currentState(), input.sessionId),
       ...(currentRun?.lastCursor === undefined ? {} : { after: currentRun.lastCursor }),
       ...(currentRun === undefined ? {} : { afterSequence: currentRun.lastProviderSequence }),
       ...(input.contextPlan === undefined
@@ -139,6 +143,8 @@ export async function executeRun(
     context.ledger.deleteAbort(admission.runId)
     context.ledger.clearExplicitlyCancelled(admission.runId)
     const finalRun = context.findRun(admission.runId)
+    if (context.isTerminal(finalRun.status) && finalRun.status !== 'unknown')
+      await recordRunnerCommands(context, finalRun)
     if (
       context.isTerminal(finalRun.status) &&
       (finalRun.status !== 'unknown' ||
@@ -362,6 +368,7 @@ export async function drainQueue(context: ExecutionRunPort & SendAccess): Promis
     const receipt = context.send({
       operationId: next.operationId,
       text: next.text,
+      ...(next.attachments === undefined ? {} : { attachments: next.attachments }),
       conversationId: next.conversationId ?? completed.conversationId,
       branchId: next.branchId ?? completed.branchId,
     })

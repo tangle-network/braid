@@ -3,11 +3,13 @@ import {
   type AnalysisSourceReference,
   parseAnalysisSourceReference,
 } from '../../app/analysis-source.js'
+import { invokedRunnerCommand } from '../../domain/runner-commands.js'
 import {
   type CommandName,
   commandAvailability,
   commandIntent,
   isMutatingCommand,
+  type ParsedCommand,
   parseCommandInput,
 } from '../shared/command-registry.js'
 import type { BraidIntent, BraidUiController, UiDispatchResult } from '../shared/intents.js'
@@ -87,7 +89,13 @@ export class TerminalCommandController {
 
   async #submitValue(rawText: string): Promise<void> {
     if (!rawText.trim()) return
-    const parsed = parseCommandInput(rawText)
+    const typed = parseCommandInput(rawText)
+    // A command the runner advertises is sent to it as typed; Braid guesses at no other name.
+    const parsed: ParsedCommand =
+      typed.kind === 'unknown' &&
+      invokedRunnerCommand(rawText, this.#controller.view().runnerCommands ?? []) !== undefined
+        ? { kind: 'prompt', text: rawText }
+        : typed
     if (parsed.kind === 'unknown') {
       this.#overlays.openCorrection(parsed.name, parsed.suggestions)
       return
@@ -138,13 +146,14 @@ export class TerminalCommandController {
     this.#drafts.setText('')
     const operationId = this.#nextOperationId()
     const intent: BraidIntent = !active
-      ? { type: 'send', operationId, text: parsed.text }
+      ? { type: 'send', operationId, text: parsed.text, composerReferences: true }
       : steerSelected
         ? steerIntent(operationId, parsed.text, view.activeRunId)
         : {
             type: 'queue',
             operationId,
             text: parsed.text,
+            composerReferences: true,
             ...(view.activeRunId === undefined ? {} : { runId: view.activeRunId }),
           }
     void this.#dispatch(intent, rawText)

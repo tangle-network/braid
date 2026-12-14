@@ -59,7 +59,9 @@ export function renderMarkdown(run) {
   const lines = [
     `# Braid capability matrix ${run.runId}`,
     '',
-    `Braid ${run.braid?.version ?? 'unknown'} at ${run.braid?.sha ?? 'unknown'}; provider ${run.provider?.version ?? 'unknown'}; Bridge ${run.bridge?.identity ?? 'not reached'}.`,
+    run.composed === true
+      ? `Composed from ${run.sources.length} runs (${run.sources.map((source) => source.runId).join(', ')}): each cell shows its newest result.`
+      : `Braid ${run.braid?.version ?? 'unknown'} at ${run.braid?.sha ?? 'unknown'}; provider ${run.provider?.version ?? 'unknown'}; Bridge ${run.bridge?.identity ?? 'not reached'}.`,
     `Started ${run.startedAt}, finished ${run.finishedAt}. Cells in this run: ${summary.all.total} of ${CAPABILITIES.length * columns.length}.`,
     '',
     `**${summary.all.green} green, ${summary.all.red} red, ${summary.all.blocked} blocked.**`,
@@ -100,8 +102,8 @@ export function renderMarkdown(run) {
       )
       for (const cell of owned) {
         lines.push(
-          `| \`${cell.id}\` | ${cell.status} ${cell.reason ?? ''} | ${escapeCell(cell.assertion)} | ${escapeCell(
-            `${cell.failure?.code ?? ''}: ${cell.failure?.message ?? ''}`,
+          `| \`${cell.id}\` | ${cell.status} ${escapeCell(cell.reason)} | ${escapeCell(cell.assertion)} | ${escapeCell(
+            cell.failure === undefined ? '' : `${cell.failure.code}: ${cell.failure.message}`,
           )} |`,
         )
       }

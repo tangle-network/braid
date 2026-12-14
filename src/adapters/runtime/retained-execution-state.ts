@@ -20,6 +20,7 @@ export function retainedExecutionKey(
     runId: input.runId,
     operationId: input.operationId,
     text: input.text,
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     profile: canonicalAgentProfileDigestHex(input.profile),
     connectionId: input.connectionId ?? null,
     ...(input.expectedConnectionDigest === undefined

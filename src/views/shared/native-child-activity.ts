@@ -1,6 +1,7 @@
 import type { ChildTaskEvent, TokenUsage } from '@tangle-network/agent-interface'
 import type { BraidRun } from '../../domain/state.js'
 import { sanitizeTerminalText, sanitizeTitle } from './sanitize.js'
+import type { ChildTaskView } from './models.js'
 import type { SemanticActivityItem } from './semantic-query-types.js'
 
 /** Native child identifiers are local to their owning run, never Runtime worker identifiers. */
@@ -44,6 +45,37 @@ export function nativeChildActivity(run: BraidRun): readonly SemanticActivityIte
       depth: ancestry.depth,
     }
   })
+}
+
+/**
+ * A run's child tasks for the turn that owns it: each parent directly before its children, in the
+ * order the provider first reported them. A child whose parent was never reported stays at the top.
+ */
+export function childTaskViews(run: BraidRun): readonly ChildTaskView[] {
+  const children = run.nativeChildren?.children ?? []
+  if (children.length === 0) return []
+  const byId = new Map(children.map((child) => [child.childId, child] as const))
+  const ordered: ChildTaskView[] = []
+  const placed = new Set<string>()
+  const place = (child: ChildTaskEvent): void => {
+    if (placed.has(child.childId)) return
+    placed.add(child.childId)
+    ordered.push({
+      id: child.childId,
+      title: sanitizeTitle(child.title ?? child.childId) || '[untitled child task]',
+      status: child.status,
+      depth: childAncestry(child, byId).depth,
+      ...(child.runner === undefined ? {} : { runner: sanitizeTitle(child.runner) }),
+      ...(child.model === undefined ? {} : { model: sanitizeTitle(child.model) }),
+    })
+    for (const candidate of children)
+      if (candidate.parentChildId === child.childId) place(candidate)
+  }
+  for (const child of children)
+    if (child.parentChildId === undefined || !byId.has(child.parentChildId)) place(child)
+  // A reported cycle has no top; show its members rather than drop them.
+  for (const child of children) place(child)
+  return ordered
 }
 
 function childAncestry(
