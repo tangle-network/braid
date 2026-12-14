@@ -99,6 +99,13 @@ export class InteractiveEnvironmentFixture {
     for (const wake of this.#observedWaiters.splice(0)) wake()
   }
 
+  /** The runner ends by itself: its user quit it inside the terminal. The stream then closes. */
+  exit(code = 0): void {
+    this.#running = false
+    this.#exitCode = code
+    for (const wake of this.#observedWaiters.splice(0)) wake()
+  }
+
   /** The provider derives one canonical event from the runner inside the terminal. */
   observe(type: string, data: Record<string, unknown>): string {
     const id = `observed-${this.#observed.length + 1}`
@@ -133,6 +140,10 @@ export class InteractiveEnvironmentFixture {
   observedResult(): AgentTurnResult {
     const run = this.#ref?.run
     if (run === undefined) throw new Error('the interactive process has not started')
+    // A released environment keeps nothing: usage read after the release is usage lost.
+    if (this.destroyedIds.includes(this.#environmentId)) {
+      throw new Error('the environment was released before its result was read')
+    }
     return {
       text: '',
       success: true,

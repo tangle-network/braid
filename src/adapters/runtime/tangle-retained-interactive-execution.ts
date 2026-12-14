@@ -834,13 +834,25 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
         position.sequence += 1
         yield observerUnavailableEnvelope(runId, handle, position.sequence, failure)
       }
+      const stopped =
+        this.#cancelledRuns.has(runId) || ('stopped' in outcome && outcome.stopped === true)
+      // The run is over and its usage is read. The environment Braid created for it is released
+      // before the final event, so a run that reads as ended holds nothing its user pays for.
+      // A stop is released by the Braid process that sent it, which reads the usage first and
+      // answers for a release that failed.
+      if (!stopped) {
+        await bounded(
+          this.#releaseRetainedEnvironment(runId, handle.ref.run.environmentId, undefined),
+          PROVIDER_EXIT_WAIT_MS,
+        )
+      }
       yield terminalEnvelope(
         runId,
         handle,
         prepared,
         outcome,
         position.sequence + 1,
-        this.#cancelledRuns.has(runId) || ('stopped' in outcome && outcome.stopped === true),
+        stopped,
         observer.usage,
       )
       return true
@@ -992,7 +1004,12 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       const environment = await provider.get(environmentId, options)
       if (environment === null) return true
       if (environment.destroy === undefined) return false
-      await environment.destroy(options)
+      try {
+        await environment.destroy(options)
+      } catch (error) {
+        // Another process that followed or stopped the run may have released it in between.
+        if ((await provider.get(environmentId, options)) !== null) throw error
+      }
       return true
     } catch {
       return false
