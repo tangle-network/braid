@@ -19,7 +19,7 @@ One install now brings the CLI Bridge. On a CLI Bridge connection, Claude Code a
 - **Queued input is kept.** A message sent while the first run still awaits admission queues onto that run. Before, the second send failed with `RUN_ACTIVE` and was dropped (#367).
 - **Deleting a conversation closes its Bridge session.** Before, nothing closed it, and each deleted conversation kept one runner process and one of the Bridge's executor slots (4 by default) (#387).
 
-Steering, queued input, child tasks, plan mode, attachments and resume by id were run live with Claude Code on a local CLI Bridge. Codex on a subscription sign-in was not run live for this release.
+Steering, queued input, child tasks, the runner's commands, plan mode, attachments and resume by id were run live with Claude Code on a local CLI Bridge, on this release's build. Codex on a subscription sign-in was not run live for this release.
 
 ## Cost
 
@@ -35,6 +35,7 @@ Steering, queued input, child tasks, plan mode, attachments and resume by id wer
 - **A session you left is still journaled.** Leaving with Ctrl+] used to end every read, so a session left while its runner worked said `running remotely` until someone attached. Braid now journals its transcript, tool calls and turn state while Braid runs; the run stays `detached` (#390).
 - **A stopped session keeps its cost.** A stop from a Braid that was not following the session finished the run with unknown tokens. The stop now reads the session's usage before it releases the environment (#390).
 - **A session that ends releases its Sandbox.** A runner that exited on its own left the Sandbox Braid created for it running. Braid now releases it when the runner exits, at the next start for a session that ended while no Braid followed it, and when its conversation is deleted (#390, #400).
+- **A stop the session does not confirm still stops the runner.** Such a stop used to leave the run `unknown` and its Sandbox running. Braid now releases the Sandbox it created for the run, and the run settles `cancelled` once the release is confirmed (#405).
 - **The waiting state, for other programs.** Braid writes `braid-state.json` beside its configuration file (the run that needs you first, its status and what it waits on; no transcript, mode 0600) and reports `blocked`, `working`, `done`, `error` or `idle` to a terminal that supports Program Status records (OSC 7501) (#390).
 
 ## Supervision
@@ -48,7 +49,8 @@ Steering, queued input, child tasks, plan mode, attachments and resume by id wer
 
 ## Known issues
 
-- **Changing the model mid-conversation on a local CLI Bridge connection is refused.** The turn answers `CONTEXT_TRANSFER_UNKNOWN` ("The selected destination provider does not support retry-safe portable context transfer"). A Bridge session is bound to one model, so a change of model carries the conversation into a new session, and the Bridge does not report that it can do that for Claude Code 2.1.346. OpenCode and Pi sessions on the Bridge are refused the same way. Until the fix, start a new conversation on the other model. The fix is planned for 0.3.24.
+- **Changing the model mid-conversation on a local CLI Bridge connection is refused.** The turn answers `CONTEXT_TRANSFER_UNKNOWN` ("The selected destination provider does not support retry-safe portable context transfer"). A Bridge session is bound to one model, so a change of model carries the conversation into a new session, and the Bridge does not report that it can do that for Claude Code 2.1.346. An OpenCode session on the Bridge is refused the same way. Until the fix, start a new conversation on the other model. The fix is planned for 0.3.24.
+- **A subagent that Claude Code starts in the background does not deliver its reply.** When Claude Code starts a subagent in the background and ends its turn, the child task shows as completed and the subagent's reply does not reach the conversation. A subagent the runner waits for arrives with its reply. This happened in two of four live runs on a local CLI Bridge.
 
 ## CLI Bridge 0.4.3
 
