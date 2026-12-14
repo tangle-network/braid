@@ -156,20 +156,22 @@ async function startBridge() {
         authentication: { status: 'authenticated', authMode: 'subscription' },
       },
     ],
-    responseText: 'KEY_FILE_FIRST_REPLY',
+    // Setup's bounded validation asks for exactly OK; the typed task gets the reply.
+    responseText: (body) =>
+      JSON.stringify(body).includes('Braid model validation') ? 'OK' : 'KEY_FILE_FIRST_REPLY',
   })
 }
 
 const notice = (path: string) =>
   `No keyring on this machine: applying creates the database key at ${path}, readable only by you.`
 
-test('with no keyring, the one confirm creates the stated key file and a restart reopens with it', {
+test('no keyring: one confirm creates the key file, a typed task streams, restart reopens', {
   skip: process.platform !== 'linux',
   timeout: 120_000,
 }, async () => {
   const bridge = await startBridge()
   const machine = await freshMachine(bridge.endpoint)
-  let braid = startBraid(machine, machine.project, ['--prompt', 'KEY_FILE_FIRST_PROMPT'])
+  let braid = startBraid(machine, machine.project)
   try {
     await braid.waitFor(() => braid.screen().includes('review and start'), 'the review screen')
     await braid.waitFor(() => braid.joined().includes(notice(machine.keyPath)), 'the key notice')
@@ -178,6 +180,12 @@ test('with no keyring, the one confirm creates the stated key file and a restart
 
     braid.write('\r')
     await braid.waitFor(() => braid.screen().includes('selection applied'), 'setup applied')
+    // The stranger's next step is the task itself: typing on the applied screen closes it and
+    // keeps the keystrokes, so no separate Close is needed.
+    braid.write('K')
+    await braid.waitFor(() => !braid.screen().includes('selection applied'), 'setup closed')
+    braid.write('EY_FILE_FIRST_PROMPT')
+    await braid.waitFor(() => braid.screen().includes('KEY_FILE_FIRST_PROMPT'), 'the typed task')
     braid.write('\r')
     await braid.waitFor(
       () =>

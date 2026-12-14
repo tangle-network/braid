@@ -208,6 +208,10 @@ export class TerminalOverlayController {
         this.#modals.closeTop()
         configuration.onCancel?.()
       },
+      onTypeThrough: (data) => {
+        this.#editor.handleInput(data)
+        this.#requestRender()
+      },
     })
     this.#modals.open(wizard, {
       anchor: 'center',

@@ -101,7 +101,13 @@ export function configurationItems(
   }
   if (state.step === 'confirm' || state.step === 'complete') {
     if (state.step === 'complete' && !busy && commitError === undefined) {
-      return [{ value: CANCEL_CONFIGURATION, label: 'Close', description: '←/esc close' }]
+      return [
+        {
+          value: CANCEL_CONFIGURATION,
+          label: 'Close',
+          description: 'or type your first task · ←/esc close',
+        },
+      ]
     }
     return [
       {

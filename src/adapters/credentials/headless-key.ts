@@ -309,10 +309,7 @@ function assertUsableKeyFile(path: string, workspaceRoot: string): void {
  * used only when it passes the checks every key file must pass; a symlink, a wider mode, another
  * owner or a path inside the workspace is refused, and nothing is overwritten.
  */
-export function createHeadlessKeyFile(
-  path: string,
-  workspaceRoot: string,
-): 'created' | 'existing' {
+export function createHeadlessKeyFile(path: string, workspaceRoot: string): 'created' | 'existing' {
   if (!isAbsolute(path))
     throw new CredentialError('HEADLESS_KEY_SOURCE', 'Headless key paths must be absolute')
   assertWorkspaceExternal(path, workspaceRoot)
