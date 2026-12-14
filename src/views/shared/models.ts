@@ -257,6 +257,25 @@ export interface RunView {
   readonly interactionsTruncated?: boolean
 }
 
+/** What one running conversation needs from its user: its most pressing active run. */
+export interface ConversationAttentionView {
+  readonly state: 'waiting' | 'working' | 'detached'
+  /** Why a waiting run waits; `input` is a runner at its own prompt. */
+  readonly need?: 'permission' | 'question' | 'plan' | 'input'
+  readonly runId: string
+  readonly branchId: string
+  /** The runner's own terminal owns the run; /attach opens it. */
+  readonly terminal: boolean
+}
+
+/** The state of every active run, for readers that show more than the open conversation. */
+export interface AttentionView {
+  readonly waiting: number
+  readonly working: number
+  readonly detached: number
+  readonly runs: readonly (ConversationAttentionView & { readonly conversationId: string })[]
+}
+
 export interface WorkStripItemView {
   readonly id: string
   readonly runId: string
@@ -671,7 +690,11 @@ export interface BraidViewModel {
     readonly archived: boolean
     readonly active: boolean
     readonly updatedAt: string
+    /** Present while a run is active in the conversation. */
+    readonly attention?: ConversationAttentionView
   }[]
+  /** Every active run's state across all conversations; absent when nothing runs. */
+  readonly attention?: AttentionView
   readonly branch: string
   /** The branch's name for people: "main", "branch 2", and so on. Never an id. */
   readonly branchLabel?: string
@@ -745,7 +768,11 @@ export interface HeadlessState {
     readonly branchId: string
     readonly archived: boolean
     readonly updatedAt: string
+    /** Present while a run is active in the conversation. */
+    readonly attention?: ConversationAttentionView
   }[]
+  /** Every active run's state across all conversations; absent when nothing runs. */
+  readonly attention?: AttentionView
   readonly profile: Readonly<Record<string, unknown>>
   readonly runConfiguration: {
     readonly profileName: string
@@ -868,6 +895,8 @@ export interface HeadlessSummary {
     readonly conversationId: string
     readonly branchId: string
   }[]
+  /** Every active run's state across all conversations; absent when nothing runs. */
+  readonly attention?: AttentionView
   readonly lastError: string | null
 }
 

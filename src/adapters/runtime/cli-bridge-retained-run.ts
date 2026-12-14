@@ -120,6 +120,7 @@ export async function createCliBridgeRetainedPlan(
     discover: (braidRunId, signal) => discoverCliBridgeControlRef(plan, braidRunId, signal),
     observe: () => prepared.observation.snapshot(),
     ...(runnerCommands === undefined ? {} : { runnerCommands }),
+    ...(prepared.closeSession === undefined ? {} : { closeSession: prepared.closeSession }),
     projectStatus: ({ status, detached }) => retainedStatus(status, detached),
     isTerminalStatus: isTerminalRetainedStatus,
     projectResult: (result): RetainedResultProjection => ({

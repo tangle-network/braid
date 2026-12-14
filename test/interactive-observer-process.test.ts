@@ -13,7 +13,29 @@ interface Reply {
   readonly id?: number
   readonly ready?: boolean
   readonly error?: string
-  readonly result?: { readonly acknowledgement?: { readonly outcome: string } }
+  readonly result?: {
+    readonly acknowledgement?: { readonly outcome: string }
+    /** What the process's own screen showed at each wait of a `screen` request. */
+    readonly frames?: readonly (readonly string[])[]
+    /** What the process's rpc session answered a `rpc` request. */
+    readonly responses?: readonly {
+      readonly type: string
+      readonly requestId?: string
+      readonly state?: {
+        readonly attention?: {
+          readonly waiting: number
+          readonly working: number
+          readonly detached: number
+          readonly runs: readonly {
+            readonly state: string
+            readonly need?: string
+            readonly terminal: boolean
+            readonly runId: string
+          }[]
+        }
+      }
+    }[]
+  }
   readonly state: BraidState
   readonly events?: readonly BraidEventEnvelope[]
 }
@@ -515,6 +537,117 @@ test('a native terminal run whose provider answers too slowly for a while is fol
     await owner.request('shutdown')
   } finally {
     await owner.kill()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a native terminal session left at its prompt is marked waiting for its user on the status line, in the conversation list and in rpc, and after a restart', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-attention-'))
+  const server = await interactiveProviderServer()
+  const children: Awaited<ReturnType<typeof braid>>[] = []
+  const open = async () => {
+    const value = await braid(root, server.endpoint)
+    children.push(value)
+    return value
+  }
+  try {
+    const { fixture } = server
+    const owner = await open()
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+    fixture.observe('status', { status: 'processing' })
+    fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-answer-1', 'message-1', 'Ready when you are.'),
+    )
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+    await owner.journal(
+      'the run never showed that its runner waits for the user',
+      (reply) => reply.state.runs[0]?.status === 'waiting',
+    )
+
+    // The user presses Ctrl+] and goes on in another conversation; the runner stays at its prompt.
+    const detached = await owner.request('detach', { runId: run.id })
+    assert.equal(detached.state.runs[0]?.status, 'detached')
+    const seen = await owner.request('screen', {
+      steps: [
+        { until: 'waiting for you · /attach', capture: '80x24-terminal-left-at-its-prompt' },
+        {
+          keys: [...'/new Second conversation', '\r'],
+          until: '1 waiting for you',
+          capture: '80x24-terminal-waits-in-another-conversation',
+        },
+        {
+          keys: [...'/open', '\r'],
+          until: 'waiting for you · /attach · ',
+          capture: '80x24-terminal-waits-in-the-conversation-list',
+        },
+        { keys: ['\u001b'] },
+      ],
+    })
+    const [own, elsewhere, list] = seen.result?.frames ?? []
+    assert.ok(
+      own?.some((line) => /waiting for you · \/attach/u.test(line)),
+      `its own conversation says the session waits and how to reach it:\n${own?.join('\n')}`,
+    )
+    assert.ok(
+      elsewhere?.some((line) => /1 waiting for you/u.test(line)),
+      `another conversation's status line counts it:\n${elsewhere?.join('\n')}`,
+    )
+    assert.ok(
+      list?.every((line) => line.length <= 80),
+      'the conversation list fits 80 columns',
+    )
+
+    // A program that cannot see the screen asks rpc; the session ends when its input does.
+    const asked = await owner.request('rpc')
+    const expected = {
+      waiting: 1,
+      working: 0,
+      detached: 0,
+      runs: [{ state: 'waiting', need: 'input', terminal: true, runId: String(run.id) }],
+    }
+    const answered = (reply: Reply, requestId: string) => {
+      const attention = (reply.result?.responses ?? []).find(
+        (response) => response.type === 'state' && response.requestId === requestId,
+      )?.state?.attention
+      return attention === undefined
+        ? undefined
+        : {
+            waiting: attention.waiting,
+            working: attention.working,
+            detached: attention.detached,
+            runs: attention.runs.map(({ state, need, terminal, runId }) => ({
+              state,
+              need,
+              terminal,
+              runId,
+            })),
+          }
+    }
+    assert.deepEqual(answered(asked, 'req-summary'), expected, 'the rpc summary names the session')
+    assert.deepEqual(answered(asked, 'req-full'), expected, 'the full rpc state names it too')
+    await owner.kill()
+
+    // Braid starts again. Nothing follows the session, and the journal still says it waits.
+    const restarted = await open()
+    const again = await restarted.request('screen', {
+      steps: [{ until: '1 waiting for you', capture: '80x24-terminal-waits-after-restart' }],
+    })
+    assert.equal(again.state.runs[0]?.status, 'detached', 'leaving rpc stops no detached session')
+    assert.deepEqual(
+      answered(await restarted.request('rpc'), 'req-summary'),
+      expected,
+      'a new process reads the same state from the journal',
+    )
+    assert.equal(fixture.creates, 1, 'reading the state starts no second process')
+  } finally {
+    await Promise.all(children.map((value) => value.kill()))
     await server.close()
     await rm(root, { recursive: true, force: true })
   }
