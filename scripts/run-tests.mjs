@@ -75,6 +75,7 @@ const scopeFiles = {
   'virtual-terminal': [
     'tui-composer-attachments.test.js',
     'tui-cost-estimate.test.js',
+    'tui-model-switch-refusal.test.js',
     'tui-native-resume.test.js',
     'tui-native-session-picker.test.js',
     'tui-runner-commands.test.js',
