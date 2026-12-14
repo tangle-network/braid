@@ -54,6 +54,10 @@ export interface ProductionStartupSetup {
   readonly startAt?: 'confirm'
   /** Local agents that cannot run yet, each with the command that fixes it. */
   readonly agentNotices?: readonly string[]
+  /** With no keyring and no key source, the key file the one confirm creates. */
+  readonly plannedDatabaseKeyFile?: string
+  /** Review line stating that key file before the confirm. */
+  readonly databaseKeyNotice?: string
   /** Request shown in setup review when the selected provider supports cloud workspaces. */
   readonly workspaceRequest?: Readonly<WorkspaceRequest>
   readonly verification: ProductionSetupVerification

@@ -1,0 +1,30 @@
+ › What did we decide?
+
+ We decided to fix the tokenizer first.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+› new message
+
+
+───────────────────────── type / for commands · Alt+Enter newline · paste ──────────────────────────
+Braid starter · Pi · local
