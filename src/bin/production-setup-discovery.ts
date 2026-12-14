@@ -100,7 +100,6 @@ async function discoverLocalBridge(
   }
 }
 
-/** The runners Braid runs through the Bridge; other Bridge seats are not offered in setup. */
 /** The coding agents Braid runs, with the install command for one the Bridge finds missing. */
 const RUNNER_INSTALL: Readonly<Record<string, string>> = {
   'claude-code': 'npm install --global @anthropic-ai/claude-code',
@@ -118,7 +117,7 @@ function seatProblem(seat: CliBridgeSeat): string | undefined {
       return 'signed out'
     case 'missing':
       return 'not installed'
-    case 'unknown':
+    default:
       return 'sign-in state unknown'
   }
 }

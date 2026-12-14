@@ -54,6 +54,37 @@ function readiness(model: BridgeModel): number | undefined {
   return undefined
 }
 
+export function trustedProfileSources(
+  options: ProductionStartupLoadOptions,
+): readonly ProfileSourceSpec[] {
+  if (options.profileReference !== undefined) {
+    const published = publishedProfileSource(options.profileReference)
+    if (published !== undefined) return [published]
+    const path = resolve(options.workspace, options.profileReference)
+    return [
+      {
+        kind: 'file',
+        path,
+        reference: path,
+        label: basename(path),
+        writable: false,
+        trusted: true,
+      },
+    ]
+  }
+  return [
+    join(options.workspace, '.braid', 'profile.json'),
+    join(options.workspace, 'braid.profile.json'),
+  ].map((path) => ({
+    kind: 'file' as const,
+    path,
+    reference: path,
+    label: basename(path),
+    writable: false,
+    trusted: true,
+  }))
+}
+
 function compatibleModel(model: BridgeModel): CompatibleBridgeModel | undefined {
   const candidate = bridgeCatalogTarget(model.id, model.backend)
   if (candidate === undefined) return undefined
