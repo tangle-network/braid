@@ -12,6 +12,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
+  type BraidRpcFullState,
   type BraidRpcProcess,
   createBraidRpcHome,
   startBraidRpc,
@@ -117,6 +118,75 @@ for (const { harness, model } of runners) {
       rpc = await startBraidRpc({ home, harness, model, endpoint: bridge.endpoint, bearer })
       shown((await rpc.full()).state)
       assert.equal(bridge.requests.length, 1)
+      await rpc.shutdown()
+    } finally {
+      await rpc?.kill()
+      await bridge.close()
+      await home.remove()
+    }
+  })
+}
+
+type QueueState = BraidRpcFullState & {
+  readonly view: { readonly queue?: ReadonlyArray<{ readonly text: string }> }
+}
+
+for (const { harness, model } of runners) {
+  test(`an image queued behind a running ${harness} turn goes to the Bridge with the queued turn`, {
+    timeout: 120_000,
+  }, async () => {
+    const home = await createBraidRpcHome(`attach-queue-${harness}`)
+    const bearer = randomBytes(24).toString('hex')
+    const image = join(home.workspace, 'drawing.png')
+    await writeFile(image, ONE_PIXEL_PNG)
+    const bridge = await startRuntimeBridgeServer({
+      expectedBearer: bearer,
+      advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
+      nativeRetainedBackends: [harness],
+      holdStreams: true,
+      responseText: 'TURN_OUTPUT',
+    })
+    const prompt = 'Now describe the attached image.'
+    let rpc: BraidRpcProcess | undefined
+    try {
+      rpc = await startBraidRpc({ home, harness, model, endpoint: bridge.endpoint, bearer })
+      const sent = await rpc.request('send', {
+        operationId: 'op-attach-queue-first',
+        params: { text: 'Work until released.' },
+      })
+      assert.equal(sent.type, 'ack', JSON.stringify(sent))
+      await rpc.until('a streaming run', ({ state }) =>
+        state.runs.some((candidate) => candidate.status === 'streaming'),
+      )
+
+      const queued = await rpc.request('queue', {
+        operationId: 'op-attach-queue-image',
+        params: { text: prompt, parts: [{ type: 'image', path: image, mediaType: 'image/png' }] },
+      })
+      assert.equal(queued.type, 'ack', JSON.stringify(queued))
+      assert.equal(queued.type === 'ack' && queued.control, 'queue')
+      // The waiting input names its attachment, and nothing was sent to the Bridge for it yet.
+      const waiting = await rpc.full<QueueState>()
+      assert.ok(
+        waiting.view.queue?.some((item) => item.text.includes(`[Image: ${image}]`)),
+        JSON.stringify(waiting.view.queue),
+      )
+      assert.equal(bridge.requests.length, 1)
+
+      // When the running turn ends, the queued turn carries its text and its image.
+      bridge.complete()
+      await rpc.until('the queued turn at the Bridge', () => bridge.requests.length === 2)
+      assert.deepEqual(inputPartsOf(bridge.requests[1]?.body ?? {}), [
+        { type: 'text', text: prompt },
+        { type: 'image', path: image, mediaType: 'image/png' },
+      ])
+      bridge.complete()
+      const finished = await rpc.until<QueueState>(
+        'both runs completed',
+        ({ state }) =>
+          state.runs.filter((candidate) => candidate.status === 'completed').length === 2,
+      )
+      assert.equal(finished.view.queue?.length ?? 0, 0)
       await rpc.shutdown()
     } finally {
       await rpc?.kill()
