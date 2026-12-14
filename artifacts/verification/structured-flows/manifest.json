@@ -5,7 +5,8 @@
     "composer-attachments": "a pasted image path and an @file reference are sent as attachments; a provider that carries text only refuses with the reason",
     "native-resume": "/new --session <id> opens a conversation whose first turn continues a session the runner already holds; text that is not a session id is refused",
     "cost-estimate": "an estimated cost reads as an estimate on the 80-column status line and in the run summary, with words that a subscription seat is not billed per token",
-    "native-session-picker": "/new --session lists the sessions the runner started in the workspace, the start of an id narrows the list, and the picked session is the one the conversation's first turn continues"
+    "native-session-picker": "/new --session lists the sessions the runner started in the workspace, the start of an id narrows the list, and the picked session is the one the conversation's first turn continues",
+    "model-switch-refusal": "a model change on a conversation a CLI Bridge runs as one live session is refused in the terminal with the whole reason and both ways forward, and the typed text stays in the composer"
   },
   "sourceCommit": "5de466f7ed8c2ee8c64c849f1de113aa37c726b3",
   "recordedAt": "2026-12-14T07:04:42Z",
@@ -83,6 +84,31 @@
       "path": "cost-estimate/cost-estimate.gif",
       "bytes": 82122,
       "sha256": "a03ff51cba7f28b753ba561a0394376d54c513fe69b8023a8ebd0876da1c4df5"
+    },
+    {
+      "path": "model-switch-refusal/model-switch-refusal-01-first-turn-on-sonnet.txt",
+      "bytes": 543,
+      "sha256": "8facf1d252b5cec753fa3d1ff499714d87798104b6a5567c00ba1e417012960f"
+    },
+    {
+      "path": "model-switch-refusal/model-switch-refusal-02-send-unavailable-says-why.txt",
+      "bytes": 401,
+      "sha256": "a8a423283869efadfee96c3ae197294025f84013614d9a731e063e8cbc09bd99"
+    },
+    {
+      "path": "model-switch-refusal/model-switch-refusal-03-typed-text-kept.txt",
+      "bytes": 659,
+      "sha256": "d83b24083587f099da771ba122987c622ccf6f0fc9b315c4553f6803a5fd57d6"
+    },
+    {
+      "path": "model-switch-refusal/model-switch-refusal.cast",
+      "bytes": 14592,
+      "sha256": "10ea851dc90a8b47ecfda3b7a844e6bea2f777b9c1995fc351156df47aafd870"
+    },
+    {
+      "path": "model-switch-refusal/model-switch-refusal.gif",
+      "bytes": 47298,
+      "sha256": "5221b3d96502d83a319de590b413438886a7971b7d8d8a02ba6bebbc1f5dc5c5"
     },
     {
       "path": "native-resume/native-resume-01-conversation-opened-on-the-runner-session.txt",
@@ -212,6 +238,14 @@
       "recordedAt": "2026-12-14T09:23:34Z",
       "gate": "sandbox-6a16f399c3c3c135b42f9ed6cd3f566c",
       "command": "BRAID_NATIVE_SESSION_PICKER_CAPTURE_ROOT=<dir>/native-session-picker node --test <test-dist>/test/tui-native-session-picker.test.js"
+    },
+    {
+      "flow": "model-switch-refusal",
+      "sourceCommit": "7483c2571a5d5022e83a8bf63bc71c58d8a32d69",
+      "recordedAt": "2026-12-14T12:49:34Z",
+      "gate": "sandbox-3e8cf226aede8de59cdab8fe416ddf9e",
+      "terminal": "80x24 virtual terminal driving the real terminal app over the production composition and a CLI Bridge fixture",
+      "command": "BRAID_MODEL_SWITCH_CAPTURE_ROOT=<dir>/model-switch-refusal node --test <test-dist>/test/tui-model-switch-refusal.test.js"
     }
   ]
 }

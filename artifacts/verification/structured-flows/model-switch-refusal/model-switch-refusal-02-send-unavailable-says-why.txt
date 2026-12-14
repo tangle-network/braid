@@ -1,0 +1,24 @@
+
+
+
+
+
+
+
+
+         Send unavailable
+         Claude Code on local bridge runs this conversation as one live
+         session, and a live session can't change its model yet. Start
+         a new conversation to use opus (/new), or set the model back
+         to sonnet (/model sonnet) to continue this one
+         This action is unavailable with the selected connection.
+         ←/esc close
+
+
+
+
+
+
+
+
+
