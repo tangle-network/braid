@@ -26,6 +26,8 @@ const ACTIVE_STATUSES = Object.freeze(['running', 'waiting', 'streaming'])
 const POLL_MS = 400
 
 const MODEL_ID_REFUSAL = /model_not_allowed|not in this key's allow-list/u
+// The provider package compares the place's record of a session create with its own request.
+const SESSION_CREATE_MISMATCH = /has a different creation request digest/u
 const APPROVING_OPTION = /^(allow|approve|accept|once|yes)/iu
 
 /**
@@ -324,6 +326,14 @@ export class CellRpc {
           `the model provider refused the model id Braid sent: ${refusal}`,
           { layer: 'provider', observed },
         )
+      // No turn ran: the place and the provider package disagree about the session they just created.
+      if (SESSION_CREATE_MISMATCH.test(refusal))
+        throw new CellFailure(
+          'assertion-failed',
+          'SESSION_CREATE_MISMATCH',
+          `no turn ran: ${refusal}`,
+          { layer: 'provider', observed },
+        )
       throw new CellFailure('error', 'RUN_NOT_COMPLETED', `the turn ended ${outcome.run.status}`, {
         observed,
       })
@@ -417,6 +427,27 @@ export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { muta
         return { declared, sessions }
       } catch (error) {
         return { declared, error: error instanceof Error ? error.message : String(error) }
+      }
+    },
+    /** What the Bridge itself says it offers for the cell's model, read from the Bridge and not from Braid. */
+    async placeOffers() {
+      const url = new URL('/v1/capabilities', endpoint)
+      url.searchParams.set('model', target.bridgeModelId)
+      try {
+        const response = await fetch(url, {
+          headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(10_000),
+        })
+        const body = await response.json()
+        const offered = body?.data ?? body
+        return {
+          status: response.status,
+          interactionKinds: Array.isArray(offered?.interactions?.kinds)
+            ? offered.interactions.kinds
+            : [],
+        }
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
       }
     },
     /** The runner's own sessions for the cell's directory, as the Bridge lists them (newest first). */
@@ -564,6 +595,7 @@ export async function withCellSession(context, place, execute, { beforeSession }
         place.hostConfiguration === undefined ? undefined : () => place.hostConfiguration(config),
       nativeSessions:
         place.nativeSessions === undefined ? undefined : () => place.nativeSessions(config),
+      placeOffers: place.placeOffers,
       prior,
     })
   } catch (error) {

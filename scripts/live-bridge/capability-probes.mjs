@@ -32,6 +32,26 @@ function refusedControl(name, response, providerOffers) {
   )
 }
 
+/**
+ * The first layer that lacks an interaction kind the run should have advertised: the place when the
+ * Bridge itself does not offer it, the provider package when the Bridge offers it and the package's
+ * capabilities for the runner do not, otherwise Braid. A place that cannot be asked keeps the place.
+ */
+async function interactionLayer(context, session, kind, advertisedKinds) {
+  if (advertisedKinds.includes(kind)) return { layer: 'braid', observed: {} }
+  if (session.placeOffers === undefined) return { layer: 'bridge', observed: {} }
+  const place = await session.placeOffers()
+  const providerKinds = context.providerCapabilities?.interactions?.kinds ?? []
+  const observed = {
+    placeOffersKinds: place.interactionKinds ?? null,
+    placeError: place.error,
+    providerPackageKinds: providerKinds,
+  }
+  if (!Array.isArray(place.interactionKinds) || !place.interactionKinds.includes(kind))
+    return { layer: 'bridge', observed }
+  return { layer: providerKinds.includes(kind) ? 'braid' : 'provider', observed }
+}
+
 function providerFlag(capabilities, ...paths) {
   for (const path of paths) {
     let value = capabilities
@@ -142,7 +162,25 @@ const probes = {
       'controls.steer',
       'retainedControl.steer',
     )
-    if (response.type !== 'ack') throw refusedControl('steer', response, providerOffers)
+    if (response.type !== 'ack') {
+      // A turn that ended on its own before the steer arrived was never steered: not a verdict on steering.
+      const now = await rpc.poll(runId, () => true, { timeoutMs: 5_000 })
+      if (runEnded(now.run))
+        throw new CellFailure(
+          'error',
+          'RUN_ENDED_BEFORE_STEER',
+          'the turn ended before the steer reached it, so steering was not tested',
+          {
+            layer: 'instrument',
+            observed: {
+              run: runSummary(now.run),
+              output: runOutput(now.state, runId).slice(0, 300),
+              response: errorSummary(response),
+            },
+          },
+        )
+      throw refusedControl('steer', response, providerOffers)
+    }
     const done = await rpc.waitTerminal(runId, { approve: true })
     const output = runOutput(done.state, runId)
     markerCheck(
@@ -314,7 +352,8 @@ const probes = {
     })
   },
 
-  async '08-plan-mode'(context, { rpc, files }) {
+  async '08-plan-mode'(context, session) {
+    const { rpc, files } = session
     const override = await rpc.call('set_run_override', { mode: 'plan' })
     if (override.type !== 'ack') throw refusedControl('plan mode', override, undefined)
     const target = `bpm-plan-${context.nonce}.txt`.toLowerCase()
@@ -329,6 +368,7 @@ const probes = {
     )
     const interaction = rpc.pendingInteraction(waited.response, runId)
     if (interaction?.request?.kind !== 'plan') {
+      const missing = await interactionLayer(context, session, 'plan', kinds)
       throw assertionFailed(
         'PLAN_INTERACTION_MISSING',
         kinds.includes('plan')
@@ -339,8 +379,9 @@ const probes = {
           otherInteraction: interaction?.request?.kind,
           run: runSummary(waited.run),
           fileWritten: await files.exists(target),
+          ...missing.observed,
         },
-        kinds.includes('plan') ? 'braid' : 'bridge',
+        missing.layer,
       )
     }
     check(
@@ -353,7 +394,8 @@ const probes = {
     return { advertisedKinds: kinds, planInteraction: interaction.interactionId }
   },
 
-  async '09-permissions'(context, { rpc, files }) {
+  async '09-permissions'(context, session) {
+    const { rpc, files } = session
     const target = `bpm-perm-${context.nonce}.txt`.toLowerCase()
     const { runId, admission } = await rpc.send(
       `Use your shell tool to run exactly this command and nothing else: sh -c 'echo written > ${target}'`,
@@ -368,13 +410,19 @@ const probes = {
     const written = () => files.exists(target)
     if (interaction === undefined) {
       const wrote = await written()
+      const missing = await interactionLayer(context, session, 'permission', kinds)
       throw assertionFailed(
         wrote ? 'PERMISSION_BYPASSED' : 'PERMISSION_REQUEST_MISSING',
         wrote
           ? 'the tool ran and wrote its file without any permission request reaching Braid'
           : 'no permission request reached Braid and the tool never wrote its file',
-        { advertisedKinds: kinds, run: runSummary(waited.run), fileWritten: wrote },
-        kinds.includes('permission') ? 'braid' : 'bridge',
+        {
+          advertisedKinds: kinds,
+          run: runSummary(waited.run),
+          fileWritten: wrote,
+          ...missing.observed,
+        },
+        missing.layer,
       )
     }
     check(
