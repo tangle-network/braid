@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -44,6 +45,8 @@ function manifestLicense(field) {
 const PLATFORM_BINARY = /-(?:linux|darwin|win32)-(?:x64|arm64|ia32)(?:-(?:gnu|msvc))?$/u
 const unique = new Map()
 for (const path of installed) {
+  // pnpm list also names optional binaries for other platforms, which were never installed.
+  if (!existsSync(join(path, 'package.json'))) continue
   const manifest = JSON.parse(await readFile(join(path, 'package.json'), 'utf8'))
   const entry = {
     license: manifestLicense(manifest.license) ?? manifestLicense(manifest.licenses) ?? 'Unknown',

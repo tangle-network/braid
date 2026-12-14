@@ -38,19 +38,21 @@ export interface ProfileProjection {
 /**
  * How ready the Bridge says a route is, lower first: a subscription login, then a login the user
  * set up with their own key, then any other configured runner (a Tangle Sandbox's own OpenCode),
- * then a keyless free model. A Bridge without authentication facts leaves the route unranked, and
- * a signed-out or missing runner is never preselected.
+ * then a keyless free model. Within each, the runner's default model comes first and a route the
+ * Bridge attaches a fix to comes last: a Tangle Sandbox's Claude Code reports a Router token it
+ * asks to unset, beside the configured OpenCode that answers. A Bridge without authentication
+ * facts leaves the route unranked, and a signed-out or missing runner is never preselected.
  */
 function readiness(model: BridgeModel): number | undefined {
   const authentication = model.authentication
   if (authentication === undefined) return undefined
-  const preferred = model.preferred === true ? 0 : 0.5
+  const order = (model.preferred === true ? 0 : 0.5) + (authentication.fix === undefined ? 0 : 0.25)
   if (authentication.status === 'authenticated') {
-    if (authentication.authMode === 'subscription') return preferred
-    if (authentication.authMode === 'free') return 3 + preferred
-    return 1 + preferred
+    if (authentication.authMode === 'subscription') return order
+    if (authentication.authMode === 'free') return 3 + order
+    return 1 + order
   }
-  if (authentication.status === 'configured') return 2 + preferred
+  if (authentication.status === 'configured') return 2 + order
   return undefined
 }
 
