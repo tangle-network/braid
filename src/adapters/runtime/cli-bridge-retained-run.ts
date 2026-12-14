@@ -1,4 +1,8 @@
-import type { AgentExactRunControlRef, WorkspaceRequest } from '@tangle-network/agent-interface'
+import type {
+  AgentEnvironmentCapabilities,
+  AgentExactRunControlRef,
+  WorkspaceRequest,
+} from '@tangle-network/agent-interface'
 import type { CliBridgeProvider } from '@tangle-network/agent-provider-cli-bridge'
 import {
   type RetainedRunHandle,
@@ -89,7 +93,7 @@ export async function createCliBridgeRetainedPlan(
   const providerName = provider.name
   // The provider projects its own document: no runner name decides what a route can do.
   const { cliBridgeControls } = await import('@tangle-network/agent-provider-cli-bridge')
-  const environment = await provider.capabilities()
+  const environment = await turnEnvironmentDocument(prepared, environmentId)
   const controls = cliBridgeControls(environment)
   const capabilities = retainedCapabilities(environment, {
     steer: controls.steer,
@@ -138,6 +142,30 @@ export async function createCliBridgeRetainedPlan(
       ),
   }
   return Object.freeze(plan)
+}
+
+/**
+ * The capability document of the environment this turn runs in.
+ *
+ * A conversation carried in from another model or runner runs in the environment its accepted
+ * transfer attached, and only that environment's own document says what the turn can do. The
+ * provider runs an imported session one process per turn and advertises neither a native session
+ * nor prompts there, because the Bridge admits an imported session on that route only. The route's
+ * document would ask for prompts the attached turn refuses before dispatch, and it would record a
+ * native session that the Bridge refuses on the conversation's next turn (409).
+ */
+async function turnEnvironmentDocument(
+  prepared: PreparedCliBridgeConnection,
+  environmentId: string | undefined,
+): Promise<AgentEnvironmentCapabilities> {
+  const transfer = prepared.contextTransfer
+  if (transfer === undefined) return prepared.provider.capabilities()
+  if (environmentId === undefined || prepared.provider.get === undefined)
+    throw new Error('The accepted context transfer names no CLI Bridge environment to attach')
+  const attached = await prepared.provider.get(environmentId, { contextTransfer: transfer })
+  if (attached === null)
+    throw new Error('The CLI Bridge does not hold the environment of the accepted context transfer')
+  return attached.capabilities
 }
 
 export async function startCliBridgeRetainedRun(
