@@ -1,6 +1,6 @@
 {
   "name": "@tangle-network/braid",
-  "version": "0.3.24",
+  "version": "0.3.25",
   "description": "A universal terminal interface for portable agent profiles",
   "type": "module",
   "bin": {
