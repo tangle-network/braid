@@ -2,6 +2,8 @@ import type {
   AgentEnvironmentCapabilities,
   NativeContextBoundaryProof,
 } from '@tangle-network/agent-interface'
+import { runnerSessionUnsupported } from '../../app/connection-errors.js'
+import type { NativeSessionSummary } from '../../domain/native-sessions.js'
 import type { RunnerCommand } from '../../domain/runner-commands.js'
 import type { BraidRuntimeEvent, RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import {
@@ -10,6 +12,7 @@ import {
   type ExecuteTurnInput,
   type ExecutionAdmission,
   type ExecutionPort,
+  type NativeSessionsInput,
   type ProviderRunSnapshot,
   type RetainedExecutionRecoveryContext,
   type RunCapabilities,
@@ -108,6 +111,12 @@ export class LazyExecutionPort implements ExecutionPort {
 
   async closeSession(input: CloseSessionInput): Promise<void> {
     await (await this.#load()).closeSession?.(input)
+  }
+
+  async nativeSessions(input: NativeSessionsInput): Promise<readonly NativeSessionSummary[]> {
+    const port = await this.#load()
+    if (port.nativeSessions === undefined) throw runnerSessionUnsupported()
+    return port.nativeSessions(input)
   }
 
   async respondInteraction(input: {

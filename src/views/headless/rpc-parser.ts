@@ -66,6 +66,7 @@ const PARAMETER_TYPES: Readonly<
     connectionId: 'string',
     nativeSessionId: 'string',
   },
+  native_sessions: { limit: 'number' },
   list_conversations: { query: 'string', workspace: 'string', status: 'string' },
   open_conversation: { conversationId: 'string', branchId: 'string' },
   rename_conversation: { conversationId: 'string', title: 'string' },

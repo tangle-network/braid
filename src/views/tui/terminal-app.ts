@@ -15,6 +15,7 @@ import type { TerminalConfigurationOptions } from './configuration-wizard-option
 import { DynamicAutocompleteProvider } from './dynamic-autocomplete.js'
 import { type BraidKeymap, resolveKeymap } from './keyboard.js'
 import { ModalCoordinator } from './modal-coordinator.js'
+import { nativeSessionCompleter } from './native-session-completion.js'
 import { TerminalCommandController } from './terminal-command-controller.js'
 import { installTerminalOutputPolicy, keyboardCompatibility } from './terminal-compatibility.js'
 import { TerminalDraftController } from './terminal-drafts.js'
@@ -96,6 +97,13 @@ export class BraidTerminalApp {
     })
     this.#resolveDone = resolveDone
 
+    const completeNativeSession = nativeSessionCompleter(() =>
+      this.#controller.dispatch({
+        type: 'headless-command',
+        command: 'native_sessions',
+        params: {},
+      }),
+    )
     const autocomplete = new GuardedAutocompleteProvider(
       new DynamicAutocompleteProvider({
         commands: () =>
@@ -120,6 +128,8 @@ export class BraidTerminalApp {
             .map((item) => ({
               name: item.value,
               description: item.description ?? '',
+              // `/new --session` lists the sessions the runner started itself.
+              ...(item.value === 'new' ? { getArgumentCompletions: completeNativeSession } : {}),
             }))
             // The runner's own commands follow Braid's, each under the name the runner gave it.
             .concat(

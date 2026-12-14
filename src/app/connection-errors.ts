@@ -42,6 +42,21 @@ export class ConnectionError extends Error {
   }
 }
 
+/**
+ * Only a CLI Bridge connection continues a session the runner started outside Braid. Every
+ * other connection gives this one reason, for a turn that asks to resume one and for a list.
+ */
+export function runnerSessionUnsupported(record?: {
+  readonly id: ConnectionId
+  readonly name: string
+}): ConnectionError {
+  return new ConnectionError(
+    'CONNECTION_UNSUPPORTED',
+    `${record?.name ?? 'This connection'} cannot resume a runner session; open it on a CLI Bridge connection`,
+    record === undefined ? {} : { connectionId: record.id },
+  )
+}
+
 export class ConnectionRemovalError extends ConnectionError {
   readonly blockers: readonly ConnectionRemovalBlocker[]
 

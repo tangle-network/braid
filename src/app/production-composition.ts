@@ -12,6 +12,7 @@ import {
   AgentRuntimeExecutionPort,
   type AgentTurnBackendResolver,
 } from '../adapters/runtime/agent-runtime-execution.js'
+import { listCliBridgeNativeSessions } from '../adapters/runtime/cli-bridge-native-sessions.js'
 import { CliBridgeRetainedExecutionPort } from '../adapters/runtime/cli-bridge-retained-execution.js'
 import { ConnectionRoutingExecutionPort } from '../adapters/runtime/connection-routing-execution.js'
 import { ModeRoutingExecutionPort } from '../adapters/runtime/mode-routing-execution.js'
@@ -354,17 +355,8 @@ export function createProductionComposition(
           ),
       })
     }
-    if (connection.kind === 'cli-bridge') {
-      return new CliBridgeRetainedExecutionPort({
-        context,
-        resolve: (input) => resolveProductionCliBridgeConnection(scopedOptions, input),
-        recover: ({ runId, providerSessionId, signal, ...recovery }) =>
-          resolveProductionCliBridgeConnection(
-            scopedOptions,
-            recoveryInput(runId, providerSessionId, recovery, signal),
-          ),
-      })
-    }
+    if (connection.kind === 'cli-bridge')
+      return cliBridgeExecution(scopedOptions, connection, context, recoveryInput)
     if (
       connection.kind === 'tangle-sandbox' &&
       connection.providerOptions.lifecycle === 'retained'
@@ -505,6 +497,30 @@ function retainedAdmissionTurnId(
     default:
       return undefined
   }
+}
+
+/** The Bridge port for one connection: its runs, their recovery and the runner's own sessions. */
+function cliBridgeExecution(
+  options: ProductionBackendResolverOptions,
+  connection: ConnectionRecord,
+  context: ReturnType<typeof createProviderContextTransferPort>,
+  recoveryInput: (
+    runId: string,
+    providerSessionId: string | undefined,
+    recovery: RetainedExecutionRecoveryContext,
+    signal?: AbortSignal,
+  ) => ExecuteTurnInput,
+): ExecutionPort {
+  return new CliBridgeRetainedExecutionPort({
+    context,
+    resolve: (input) => resolveProductionCliBridgeConnection(options, input),
+    recover: ({ runId, providerSessionId, signal, ...recovery }) =>
+      resolveProductionCliBridgeConnection(
+        options,
+        recoveryInput(runId, providerSessionId, recovery, signal),
+      ),
+    nativeSessions: (input) => listCliBridgeNativeSessions(options, connection, input),
+  })
 }
 
 /** The attestation verifier option each retained port receives, when one is configured. */

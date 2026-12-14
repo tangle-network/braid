@@ -81,6 +81,7 @@ type ReadOnlyGenericRpcCommand =
   | 'validate_profile'
   | 'list_connections'
   | 'list_conversations'
+  | 'native_sessions'
   | 'automation_list'
   | 'get_graph'
   | 'get_activity'

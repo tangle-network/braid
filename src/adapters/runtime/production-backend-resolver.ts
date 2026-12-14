@@ -1,4 +1,4 @@
-import { ConnectionError } from '../../app/connection-errors.js'
+import { runnerSessionUnsupported } from '../../app/connection-errors.js'
 import type { ConnectionRecord } from '../../domain/entities.js'
 import type { ExecuteTurnInput } from '../../ports/execution.js'
 import { connectionEndpoint } from '../connections/production-connection-endpoints.js'
@@ -135,10 +135,5 @@ function refuseRunnerSessionResume(
   input: Pick<ExecuteTurnInput, 'nativeSessionId'>,
   record: Pick<ConnectionRecord, 'id' | 'name'>,
 ): void {
-  if (input.nativeSessionId === undefined) return
-  throw new ConnectionError(
-    'CONNECTION_UNSUPPORTED',
-    `${record.name} cannot resume a runner session; open it on a CLI Bridge connection`,
-    { connectionId: record.id },
-  )
+  if (input.nativeSessionId !== undefined) throw runnerSessionUnsupported(record)
 }

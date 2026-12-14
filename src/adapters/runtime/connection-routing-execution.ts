@@ -1,11 +1,13 @@
 import type { ConnectionRecord } from '../../domain/entities.js'
 import { publicMaterializationReceipt } from '../../domain/materialization-receipt.js'
 import { canonicalDigest } from '../../domain/canonical.js'
+import { runnerSessionUnsupported } from '../../app/connection-errors.js'
 import { type ConnectionRegistry, connectionExecutionDigest } from '../../app/connections.js'
 import type {
   ExecuteTurnInput,
   ExecutionAdmission,
   ExecutionPort,
+  NativeSessionsInput,
   NormalizedExecutionEvent,
   RetainedExecutionRecoveryContext,
 } from '../../ports/execution.js'
@@ -177,6 +179,13 @@ export class ConnectionRoutingExecutionPort implements ExecutionPort {
 
   async runnerCommands(input: StatusInput) {
     return (await this.#forRecovery(input).port.runnerCommands?.(input)) ?? []
+  }
+
+  /** Lists on the connection a new conversation's first turn would use. */
+  async nativeSessions(input: NativeSessionsInput) {
+    const route = this.#forConnection(input.connectionId ?? this.#defaultConnectionId)
+    if (route.port.nativeSessions === undefined) throw runnerSessionUnsupported(route.record)
+    return route.port.nativeSessions(input)
   }
 
   async closeSession(input: CloseSessionInput) {

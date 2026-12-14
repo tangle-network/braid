@@ -2,7 +2,7 @@ export const SHARED_COMMAND_TABLE = [
   {
     name: 'new',
     requiresOperationId: true,
-    headlessCommands: ['new_conversation'],
+    headlessCommands: ['new_conversation', 'native_sessions'],
     mutatingHeadlessCommands: ['new_conversation'],
   },
   {
