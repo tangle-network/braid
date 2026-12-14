@@ -1,5 +1,6 @@
 import type {
   AgentEnvironmentCapabilities,
+  AgentExactRunControlRef,
   AgentProfile,
   HarnessType,
 } from '@tangle-network/agent-interface'
@@ -53,6 +54,7 @@ export interface PreparedCliBridgeConnection {
   readonly providerSessionId: string
   /** The runner's own session the Bridge session resumes; sent with every create of it. */
   readonly nativeSessionId?: string
+  readonly closeSession?: PreparedCliBridgeProviderRoute['closeSession']
   readonly provider: CliBridgeProvider
   readonly capabilities: AgentEnvironmentCapabilities
   readonly contextTransfer?: ExecuteTurnInput['contextTransfer']
@@ -68,6 +70,11 @@ export interface PreparedCliBridgeProviderRoute {
   readonly capabilities: AgentEnvironmentCapabilities
   /** The provider's own reading of its document: the route keeps one native session. */
   readonly nativeSession: boolean
+  /** Ends a native session's runner process and frees the Bridge executor slot it holds. */
+  readonly closeSession?: (
+    controlRef: AgentExactRunControlRef,
+    signal?: AbortSignal,
+  ) => Promise<void>
 }
 
 export async function prepareCliBridgeConnection(
@@ -157,6 +164,9 @@ export async function prepareCliBridgeConnection(
       : { contextTransferReceipt: input.contextTransferReceipt }),
     providerSessionId,
     ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
+    ...(preparedProvider.closeSession === undefined
+      ? {}
+      : { closeSession: preparedProvider.closeSession }),
     observation: staticExecutionObservation({
       kind: bridgeLocation.location === 'local' ? 'local-process' : 'remote-service',
       provider: 'cli-bridge',
@@ -251,12 +261,20 @@ export async function prepareCliBridgeProviderRoute(
   }
   const provider = bridgeProvider.createCliBridgeProvider(providerOptions)
   const capabilities = await provider.capabilities()
+  const nativeSession = bridgeProvider.cliBridgeControls(capabilities).retainedSession
   return freezeExecution({
     bridgeUrl,
     bearerToken: credential ?? LOCAL_BRIDGE_BEARER,
     provider,
     capabilities,
-    nativeSession: bridgeProvider.cliBridgeControls(capabilities).retainedSession,
+    nativeSession,
+    // One process per turn keeps nothing between turns, so only a native session has a close.
+    ...(nativeSession
+      ? {
+          closeSession: (controlRef: AgentExactRunControlRef, signal?: AbortSignal) =>
+            bridgeProvider.closeExactCliBridgeSession(providerOptions, controlRef, signal),
+        }
+      : {}),
   })
 }
 
