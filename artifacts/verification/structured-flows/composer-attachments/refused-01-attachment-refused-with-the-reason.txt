@@ -1,0 +1,30 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+           ATTACHMENTS_UNSUPPORTED
+           This connection does not accept image attachments; send the turn without them
+           This action is unavailable with the selected connection.
+           ←/esc close
+
+
+
+
+
+
+
+
+
+
+
+
+

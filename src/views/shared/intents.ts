@@ -1,6 +1,7 @@
 import type { StorageFailureDiagnostic } from '../../app/storage-failure-diagnostic.js'
 import type { AutomationRuleScope } from '../../domain/entities-interactions.js'
 import type { RunAdmissionReceipt } from '../../domain/receipts.js'
+import type { TurnAttachment } from '../../domain/turn-input.js'
 import type { CommandName } from './command-table.js'
 import type { HeadlessCommandName } from './headless-commands.js'
 
@@ -17,6 +18,10 @@ export type BraidIntent =
       readonly type: 'send'
       readonly operationId: string
       readonly text: string
+      /** Files and images sent with the text, as canonical input parts. */
+      readonly attachments?: readonly TurnAttachment[]
+      /** Set by the terminal composer: each `@path` in the text that names a file is attached. */
+      readonly composerReferences?: true
       readonly conversationId?: string
       readonly branchId?: string
     }
@@ -31,6 +36,9 @@ export type BraidIntent =
       readonly type: 'queue'
       readonly operationId: string
       readonly text: string
+      readonly attachments?: readonly TurnAttachment[]
+      /** Set by the terminal composer: each `@path` in the text that names a file is attached. */
+      readonly composerReferences?: true
       readonly runId?: string
     }
   | {

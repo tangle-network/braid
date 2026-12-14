@@ -117,6 +117,7 @@ export async function prepareCliBridgeConnection(
     endpoint,
     runner,
     route,
+    input.sessionEnvironment,
   )
   const bridgeLocation = endpointLocation(preparedProvider.bridgeUrl)
   const createdAt = new Date().toISOString()
@@ -181,13 +182,21 @@ export async function prepareCliBridgeConnection(
   })
 }
 
-/** Resolve one exact Bridge route without requiring an AgentProfile. */
+/**
+ * Resolve one exact Bridge route without requiring an AgentProfile.
+ *
+ * `sessionEnvironment` is the document the turn's session last ran under. The Bridge binds a
+ * session id to the way its first turn ran and refuses to turn a session of one process per turn
+ * into a native one, so a session whose document proves no native session keeps running one
+ * process per turn. A new session takes whatever the Bridge reports for the route.
+ */
 export async function prepareCliBridgeProviderRoute(
   options: ProductionBackendResolverOptions,
   connectionId: ConnectionId,
   endpoint: string,
   runner: HarnessType,
   route: string,
+  sessionEnvironment?: AgentEnvironmentCapabilities,
 ): Promise<PreparedCliBridgeProviderRoute> {
   const record = connectionRecord(connectionId, options)
   if (record.kind !== 'cli-bridge') {
@@ -195,7 +204,10 @@ export async function prepareCliBridgeProviderRoute(
   }
   const credential = await readConnectionCredential(record, options, endpoint)
   const bridgeUrl = normalizeCliBridgeProviderBaseUrl(endpoint, connectionId)
-  const { createCliBridgeProvider } = await import('@tangle-network/agent-provider-cli-bridge')
+  const bridgeProvider = await import('@tangle-network/agent-provider-cli-bridge')
+  const oneProcessPerTurn =
+    sessionEnvironment !== undefined &&
+    !bridgeProvider.cliBridgeControls(sessionEnvironment).retainedSession
   const providerFetch =
     options.bridgeModelCredential === undefined
       ? options.fetch
@@ -219,8 +231,12 @@ export async function prepareCliBridgeProviderRoute(
         }
       : {}),
     ...(providerFetch === undefined ? {} : { fetch: providerFetch }),
+    // The provider's own declaration of a route with no native session.
+    ...(oneProcessPerTurn
+      ? { capabilities: bridgeProvider.defaultCliBridgeCapabilities(runner) }
+      : {}),
   }
-  const provider = createCliBridgeProvider(providerOptions)
+  const provider = bridgeProvider.createCliBridgeProvider(providerOptions)
   const capabilities = await provider.capabilities()
   return freezeExecution({
     bridgeUrl,

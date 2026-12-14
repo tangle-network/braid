@@ -1,4 +1,5 @@
 import { parseConfidentialWorkspaceForkRequest } from '../../app/confidential-workspace-fork.js'
+import { TurnInputError, turnInputFrom } from '../../domain/turn-input.js'
 import {
   HEADLESS_COMMAND_NAMES,
   type HeadlessCommandName,
@@ -22,7 +23,14 @@ import type { RpcInput } from './rpc-types.js'
 
 export { RpcParseError } from './rpc-errors.js'
 
-type ParameterType = 'string' | 'boolean' | 'string-or-boolean' | 'number' | 'record' | 'string[]'
+type ParameterType =
+  | 'string'
+  | 'boolean'
+  | 'string-or-boolean'
+  | 'number'
+  | 'record'
+  | 'string[]'
+  | 'record[]'
 
 const PARAMETER_TYPES: Readonly<
   Record<HeadlessCommandName, Readonly<Record<string, ParameterType>>>
@@ -60,8 +68,14 @@ const PARAMETER_TYPES: Readonly<
   delete_conversation: { conversationId: 'string' },
   set_draft: { conversationId: 'string', branchId: 'string', text: 'string' },
   import_conversation: { content: 'string', source: 'string', title: 'string' },
-  send: { conversationId: 'string', branchId: 'string', text: 'string' },
-  queue: { runId: 'string', conversationId: 'string', branchId: 'string', text: 'string' },
+  send: { conversationId: 'string', branchId: 'string', text: 'string', parts: 'record[]' },
+  queue: {
+    runId: 'string',
+    conversationId: 'string',
+    branchId: 'string',
+    text: 'string',
+    parts: 'record[]',
+  },
   remove_queued: { conversationId: 'string', branchId: 'string', queueId: 'string' },
   steer: { runId: 'string', conversationId: 'string', branchId: 'string', text: 'string' },
   cancel: { runId: 'string', conversationId: 'string', branchId: 'string', reason: 'string' },
@@ -181,7 +195,7 @@ const REQUIRED_PARAMETERS: Readonly<Partial<Record<HeadlessCommandName, readonly
   archive_conversation: ['conversationId', 'archived'],
   delete_conversation: ['conversationId'],
   set_draft: ['text'],
-  queue: ['text'],
+  queue: [],
   remove_queued: ['queueId'],
   steer: ['text'],
   cancel: [],
@@ -239,6 +253,8 @@ function parameterMatches(value: unknown, type: ParameterType): boolean {
       value.length <= MAX_PROTOCOL_ITEMS &&
       value.every((item) => typeof item === 'string')
     )
+  if (type === 'record[]')
+    return Array.isArray(value) && value.length <= MAX_PROTOCOL_LIST_ITEMS && value.every(isRecord)
   return isRecord(value)
 }
 
@@ -368,8 +384,12 @@ export function parseRequest(line: string): BraidRequest {
       }
       break
     case 'send':
-      if (typeof params.text !== 'string') {
-        throw new RpcParseError('INVALID_PARAMS', 'send.params.text must be a string')
+    case 'queue':
+      try {
+        turnInputFrom(params, `${command}.params`)
+      } catch (error) {
+        if (!(error instanceof TurnInputError)) throw error
+        throw new RpcParseError('INVALID_PARAMS', error.message)
       }
       break
     case 'shutdown':

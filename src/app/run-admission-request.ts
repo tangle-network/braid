@@ -13,6 +13,8 @@ export function runEffectRequest(input: RunExecutionSnapshot): Readonly<Record<s
     conversationId: input.conversationId,
     branchId: input.branchId,
     text: input.text,
+    // Absent for a text-only turn, so an earlier request keeps its fingerprint.
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     profile: input.profile,
     connectionId: input.connectionId ?? null,
     ...(input.expectedConnectionDigest === undefined
@@ -52,6 +54,7 @@ export function exactAdmissionRequestDigest(
       conversationId,
       branchId,
       text: input.text,
+      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
       profile: snapshotAgentProfile(input.profile),
       connectionId: input.connectionId ?? null,
       ...(input.expectedConnectionDigest === undefined

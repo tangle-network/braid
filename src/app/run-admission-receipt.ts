@@ -17,6 +17,7 @@ import {
   resolveSyncAdmission,
   resolveSyncCapabilities,
   validateAdmissionDigests,
+  validateAttachments,
   validateExecutionContext,
   validateProfile,
 } from './run-admission-validation.js'
@@ -38,6 +39,7 @@ export function admitRun(
   const resolved = rawAdmission ?? {}
   validateExecutionContext(context.currentState(), input, resolved, conversationId, branchId)
   const capabilities = resolved.capabilities ?? resolveSyncCapabilities(context, input)
+  validateAttachments(input.attachments, capabilities)
   const interactions = requestedInteractionsForRun(input.mode, capabilities)
   const receipt = createAdmissionReceipt({
     runId: input.runId,
@@ -56,6 +58,7 @@ export function admitRun(
     ...(input.workspaceRoot === undefined ? {} : { workspaceRoot: input.workspaceRoot }),
     interactions,
     text: input.text,
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
     capabilities,
     ...(resolved.provider === undefined ? {} : { provider: resolved.provider }),
@@ -101,6 +104,7 @@ export async function admitRunAsync(
   const resolved = await resolveAsyncAdmission(context, input)
   validateExecutionContext(context.currentState(), input, resolved, conversationId, branchId)
   const capabilities = resolved?.capabilities ?? (await resolveAsyncCapabilities(context, input))
+  validateAttachments(input.attachments, capabilities)
   const interactions = requestedInteractionsForRun(input.mode, capabilities)
   const receipt = createAdmissionReceipt({
     runId: input.runId,
@@ -119,6 +123,7 @@ export async function admitRunAsync(
     ...(input.workspaceRoot === undefined ? {} : { workspaceRoot: input.workspaceRoot }),
     interactions,
     text: input.text,
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
     capabilities,
     ...(resolved?.provider === undefined ? {} : { provider: resolved.provider }),
@@ -172,6 +177,7 @@ export function pendingAdmissionReceipt(
     ...(input.workspaceRoot === undefined ? {} : { workspaceRoot: input.workspaceRoot }),
     interactions: {},
     text: input.text,
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     capabilities: UNKNOWN_RUN_CAPABILITIES,
     admissionStatus: 'pending',
   })
