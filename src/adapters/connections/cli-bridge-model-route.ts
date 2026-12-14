@@ -26,6 +26,11 @@ export function qualifyBridgeProfileModel(model: string, provider?: string): str
 
 /** Accept a pre-portability Bridge route without preserving its transport-only runner prefix. */
 export function portableBridgeModel(runner: HarnessType, model: string, provider?: string): string {
+  // OpenCode names its own keyless provider `opencode`: with that provider, `opencode/big-pickle`
+  // is already portable, and only `opencode/opencode/big-pickle` carries the runner prefix.
+  if (provider?.trim() === runner && model.startsWith(`${runner}/`)) {
+    return model.startsWith(`${runner}/${runner}/`) ? model.slice(runner.length + 1) : model
+  }
   const portable = bridgeRouteRunner(model) === runner ? model.slice(runner.length + 1) : model
   return qualifyBridgeProfileModel(portable, provider)
 }
@@ -37,6 +42,8 @@ export function materializeBridgeModelRoute(
   provider?: string,
 ): string {
   const portable = portableBridgeModel(runner, model, provider)
+  // A provider that shares the runner's name still needs the runner prefix in front of it.
+  if (provider?.trim() === runner) return `${runner}/${portable}`
   return bridgeRouteRunner(portable) === runner ? portable : `${runner}/${portable}`
 }
 
