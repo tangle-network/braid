@@ -10,6 +10,7 @@ import { createApplicationUiController } from '../../src/adapters/tui/applicatio
 import { canonicalDigest } from '../../src/domain/canonical.js'
 import { createOperationId, parseDigestValue } from '../../src/domain/ids.js'
 import type { RuntimeEventEnvelope } from '../../src/domain/runtime-events.js'
+import type { ExecuteTurnInput } from '../../src/ports/execution.js'
 import { createDurableBraidApplication } from '../../src/startup/durable-runtime.js'
 import { runRpc } from '../../src/views/headless/rpc.js'
 import { BraidTerminalApp } from '../../src/views/tui/terminal-app.js'
@@ -68,11 +69,34 @@ const bounded =
         },
       })
     : execution
+/**
+ * A detach a test armed to happen at the instant the runner's next observed event arrives, as
+ * when a user presses Ctrl+] while the runner is still talking.
+ */
+let detachAsItSpeaks: (() => void) | undefined
+let armedDetach: Promise<void> | undefined
+const speaking = new Proxy(bounded, {
+  get(target, property) {
+    if (property === 'streamTurn')
+      return async function* (turn: ExecuteTurnInput) {
+        for await (const envelope of target.streamTurn(turn)) {
+          if (envelope.sequence > 1 && detachAsItSpeaks !== undefined) {
+            const detach = detachAsItSpeaks
+            detachAsItSpeaks = undefined
+            detach()
+          }
+          yield envelope
+        }
+      }
+    const value = Reflect.get(target, property, target)
+    return typeof value === 'function' ? value.bind(target) : value
+  },
+})
 const { app } = await createDurableBraidApplication({
   path: join(root, 'braid.db'),
   storageRoot: root,
   profile,
-  execution: bounded,
+  execution: speaking,
   credentialStore: new FileCredentialStore(join(root, 'credentials')),
   ...(Number(process.env.STEER_TEST_CANCEL_TIMEOUT ?? 0) > 0
     ? { cancelTimeoutMs: Number(process.env.STEER_TEST_CANCEL_TIMEOUT) }
@@ -220,6 +244,20 @@ process.on(
       } else if (input.command === 'detach') {
         const receipt = await app.detachRun(input)
         await receipt.completion
+        await following.get(input.runId)?.catch(() => undefined)
+        following.delete(input.runId)
+      } else if (input.command === 'arm-detach') {
+        armedDetach = new Promise<void>((resolve, reject) => {
+          detachAsItSpeaks = () => {
+            app
+              .detachRun(input)
+              .then((receipt) => receipt.completion)
+              .then(() => resolve(), reject)
+          }
+        })
+        void armedDetach.catch(() => undefined)
+      } else if (input.command === 'armed-detach') {
+        await armedDetach
         await following.get(input.runId)?.catch(() => undefined)
         following.delete(input.runId)
       } else if (input.command === 'duplicate') {
