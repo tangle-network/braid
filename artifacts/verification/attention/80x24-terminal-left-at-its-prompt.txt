@@ -1,0 +1,24 @@
+ › Inspect the workspace.
+
+ Ready when you are.
+ working…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+›
+
+
+─────────────────── type / for commands · Alt+Enter · paste ────────────────────
+interactive process integration · Claude Code          waiting for you · /attach
