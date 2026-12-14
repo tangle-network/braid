@@ -8,9 +8,11 @@ import type { TurnUsage } from '../../domain/entities.js'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import type { ProviderRunSnapshot } from '../../ports/execution.js'
 import type { NativeInteractiveRunOutcome } from '../../ports/native-interactive-execution.js'
-import type { PreparedTangleRetainedConnection } from './production-tangle-sandbox-backend.js'
 import type { RetainedTurnResult } from './retained-execution-contract.js'
-import type { TangleInteractiveRecoveryInput } from './tangle-retained-interactive-contract.js'
+import type {
+  PreparedTerminalConnection,
+  TangleInteractiveRecoveryInput,
+} from './tangle-retained-interactive-contract.js'
 import { interactiveSessionId } from './tangle-retained-interactive-contract.js'
 import type { InteractiveObserverPoint } from './tangle-retained-interactive-observer.js'
 
@@ -125,7 +127,7 @@ export function replayPoint(
 export async function observedEnvelope(
   runId: string,
   handle: RetainedInteractiveRunHandle,
-  prepared: PreparedTangleRetainedConnection,
+  prepared: PreparedTerminalConnection,
   sequence: number,
 ): Promise<RuntimeEventEnvelope> {
   const observation = await prepared.observation.snapshot()
@@ -175,7 +177,7 @@ export function observerUnavailableEnvelope(
 export function terminalEnvelope(
   runId: string,
   handle: RetainedInteractiveRunHandle,
-  prepared: PreparedTangleRetainedConnection,
+  prepared: PreparedTerminalConnection,
   outcome: Exclude<NativeInteractiveRunOutcome, { readonly kind: 'detached' }>,
   sequence: number,
   cancelled: boolean,

@@ -1,4 +1,12 @@
-import type { AgentExactRunControlRef } from '@tangle-network/agent-interface'
+import type {
+  AgentExactRunControlRef,
+  AgentProfile,
+  WorkspaceRequest,
+} from '@tangle-network/agent-interface'
+import type {
+  AgentEnvironmentCapabilities,
+  AgentEnvironmentProvider,
+} from '@tangle-network/agent-interface/environment-provider'
 import type {
   RetainedInteractiveAdmission,
   RetainedInteractiveAdmissionHook,
@@ -8,15 +16,40 @@ import { workspaceRequestDigest } from '../../app/workspace-request.js'
 import { canonicalDigest } from '../../domain/canonical.js'
 import { publicMaterializationReceipt } from '../../domain/materialization-receipt.js'
 import type { RunAdmissionReceipt } from '../../domain/receipts.js'
+import type { ConnectionResourceRequest } from '../../domain/entities.js'
 import type { RetainedRunAdmissionRecord } from '../../domain/run-contracts.js'
 import type {
   ExecutionPort,
   RetainedRunAdmissionRecorder,
   RunCapabilities,
 } from '../../ports/execution.js'
+import type { ExecutionObservationSource } from './prepared-execution.js'
 import { stableProviderId } from './production-backend-common.js'
 import { BRAID_SANDBOX_OWNER } from './tangle-sandbox-retention.js'
-import type { PreparedTangleRetainedConnection } from './production-tangle-sandbox-backend.js'
+
+/**
+ * What the terminal port needs from a resolved connection, whichever provider runs the runner's
+ * terminal: a Tangle Sandbox, or a CLI Bridge on this machine.
+ */
+export interface PreparedTerminalConnection {
+  readonly profile: Readonly<AgentProfile>
+  readonly model: string
+  readonly runner: string
+  readonly provider: AgentEnvironmentProvider
+  readonly capabilities: AgentEnvironmentCapabilities
+  readonly observation: ExecutionObservationSource
+  /** Absent where the provider keeps a session until its runner exits or a stop ends it. */
+  readonly idleTtlSeconds?: number
+  readonly workspaceRequest?: Readonly<WorkspaceRequest>
+  /** Connection-owned compute request sent with every environment create. */
+  readonly resourceRequest?: ConnectionResourceRequest
+  /** Connection-owned stored secret names granted with every environment create. */
+  readonly secretNames?: readonly string[]
+  /** Where the runner starts, for a provider that runs it on this machine. */
+  readonly cwd?: string
+  /** The profile a terminal start may carry, where the provider refuses every other field. */
+  readonly startProfile?: (profile: Readonly<AgentProfile>) => Readonly<AgentProfile>
+}
 
 type StatusInput = Parameters<NonNullable<ExecutionPort['status']>>[0]
 type ReconnectInput = Parameters<NonNullable<ExecutionPort['reconnect']>>[0]
@@ -24,7 +57,7 @@ type ReconnectInput = Parameters<NonNullable<ExecutionPort['reconnect']>>[0]
 export type TangleInteractiveRecoveryInput = StatusInput &
   Partial<Pick<ReconnectInput, 'after' | 'afterSequence' | 'onRetainedAdmission'>>
 
-export function assertInteractiveProvider(prepared: PreparedTangleRetainedConnection): void {
+export function assertInteractiveProvider(prepared: PreparedTerminalConnection): void {
   const interactive = prepared.capabilities.interactiveAgent
   if (
     interactive?.start !== true ||
@@ -37,13 +70,13 @@ export function assertInteractiveProvider(prepared: PreparedTangleRetainedConnec
     interactive.resize !== true ||
     interactive.stop !== true
   ) {
-    throw new Error('Tangle retained connection does not support exact interactive agents')
+    throw new Error(
+      `The selected connection offers no native terminal for ${prepared.runner}: ${prepared.provider.name} does not report exact interactive agents`,
+    )
   }
 }
 
-export function interactiveRunCapabilities(
-  prepared: PreparedTangleRetainedConnection,
-): RunCapabilities {
+export function interactiveRunCapabilities(prepared: PreparedTerminalConnection): RunCapabilities {
   const { interactions: _interactions, ...environment } = prepared.capabilities
   const steer = prepared.capabilities.interactiveAgent?.sendPrompt === true
   return Object.freeze({
@@ -57,7 +90,7 @@ export function interactiveRunCapabilities(
 }
 
 export function interactiveMaterializationReceipt(
-  prepared: PreparedTangleRetainedConnection,
+  prepared: PreparedTerminalConnection,
 ): Readonly<Record<string, unknown>> {
   const workspaceRequestDigestValue = workspaceRequestDigest(prepared.workspaceRequest)
   const resourceRequestDigest =
@@ -72,7 +105,7 @@ export function interactiveMaterializationReceipt(
     execution: 'agent-runtime-retained-interactive',
     cleanup: 'explicit',
     continuity: 'session',
-    idleTtlSeconds: prepared.idleTtlSeconds,
+    ...(prepared.idleTtlSeconds === undefined ? {} : { idleTtlSeconds: prepared.idleTtlSeconds }),
     model: prepared.model,
     runner: prepared.runner,
     ...(workspaceRequestDigestValue === undefined
@@ -84,13 +117,13 @@ export function interactiveMaterializationReceipt(
 }
 
 export function interactiveEnvironment(
-  prepared: PreparedTangleRetainedConnection,
+  prepared: PreparedTerminalConnection,
   runId: string,
   idempotencyKey = interactiveEnvironmentIdempotencyKey(runId),
   profile = prepared.profile,
 ) {
   return {
-    profile,
+    profile: prepared.startProfile === undefined ? profile : prepared.startProfile(profile),
     backend: prepared.runner,
     name: stableProviderId('braid-interactive-', runId),
     metadata: {

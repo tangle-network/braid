@@ -216,6 +216,12 @@ async function releaseSandboxes(client, result, responses) {
   const refs = controlRefs(responses, result.runIds)
   const sandboxes = []
   for (const controlRef of refs) {
+    // A terminal's Sandbox is Braid's to delete when the run ends; the place only watches for that.
+    const terminal = await presentSandbox(client, controlRef.environmentId).catch(() => undefined)
+    if (terminal !== undefined && terminal !== null && terminalOwned(terminal, result.runIds)) {
+      sandboxes.push(await releaseTerminalSandbox(client, terminal, result.runIds))
+      continue
+    }
     try {
       const cleanup = await cleanupRetainedResourceByControlRef(client, controlRef)
       sandboxes.push({ id: controlRef.environmentId, deleted: cleanup.confirmed === true })
@@ -268,10 +274,47 @@ function message(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
+// How long an ended terminal run's Sandbox may still read as present before the cell calls it left running.
+const TERMINAL_SANDBOX_GONE_MS = 30_000
+
+function terminalOwned(box, runIds) {
+  return runIds.some((runId) => isOwnedInteractiveResource(box, interactiveResourceName(runId)))
+}
+
+/**
+ * Wait for an ended terminal run's Sandbox to read deleted. One that is still there after the bound is
+ * recorded as left running, with how long the place waited and what the Sandbox then said, and deleted.
+ */
+async function releaseTerminalSandbox(client, box, runIds) {
+  const started = Date.now()
+  let now = box
+  while (Date.now() - started < TERMINAL_SANDBOX_GONE_MS) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000))
+    now = await presentSandbox(client, box.id)
+    if (now === null) {
+      const goneAfterMs = Date.now() - started
+      return { id: box.id, deleted: true, deletedBefore: 'release', goneAfterMs }
+    }
+  }
+  const waitedMs = Date.now() - started
+  const removal = await deleteTerminalSandbox(client, now, runIds).catch((cause) => ({
+    deleted: false,
+    error: message(cause),
+  }))
+  return {
+    id: box.id,
+    name: box.name,
+    deleted: removal.deleted,
+    leftAfterStop: true,
+    waitedMs,
+    statusAfterWait: now?.status ?? null,
+    ...(removal.deleted ? { deletedAs: 'terminal Sandbox' } : { error: removal.error }),
+  }
+}
+
 /** Delete a Sandbox only when it is the interactive resource of one of the cell's own runs. */
 async function deleteTerminalSandbox(client, box, runIds) {
-  const owned = (candidate) =>
-    runIds.some((runId) => isOwnedInteractiveResource(candidate, interactiveResourceName(runId)))
+  const owned = (candidate) => terminalOwned(candidate, runIds)
   if (box === undefined || !owned(box))
     return { deleted: false, error: "not one of this cell's terminal Sandboxes" }
   await box.delete()
