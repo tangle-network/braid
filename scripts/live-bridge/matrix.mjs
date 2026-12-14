@@ -13,6 +13,17 @@ import {
   releaseTargetDefinitions,
   selectBridgeTargets,
 } from './bridge.mjs'
+import {
+  CAPABILITIES,
+  CELLS,
+  PLACES,
+  ROUTES,
+  RUNNERS,
+  ownerFor,
+  selectCells,
+} from './capability-catalog.mjs'
+import { blockedGroups, parseArguments } from './capability-matrix.mjs'
+import { renderMarkdown, summarize } from './capability-report.mjs'
 import { createLiveCredentialId, profileForBridgeTarget, writeTargetConfig } from './config.mjs'
 import { releaseRunnerTargetDefinitions, targetDefinitions } from './constants.mjs'
 import { runAdversarialMatrix } from './matrix-adversarial.mjs'
@@ -544,6 +555,51 @@ async function runSemanticMatrix() {
   )
 }
 
+// The live capability matrix must account for every cell: a cell the instrument cannot run is red with
+// an owner lane, never dropped from the table. This holds for the catalog without any live runner.
+function runCapabilityCatalogMatrix() {
+  assert.equal(CELLS.length, CAPABILITIES.length * RUNNERS.length * PLACES.length * ROUTES.length)
+  assert.equal(CELLS.length, 272)
+  assert.equal(new Set(CELLS.map(({ id }) => id)).size, CELLS.length)
+  for (const cell of CELLS) {
+    assert.match(cell.assertion, /\S/u, cell.id)
+    for (const layer of ['bridge', 'provider', 'braid', 'sandbox', 'instrument', 'runner'])
+      assert.match(ownerFor(cell, layer), /^(bp-[a-z-]+|lead)$/u, `${cell.id} ${layer}`)
+  }
+  assert.deepEqual(
+    selectCells(['01-steer/*/bridge/structured']).map(({ id }) => id),
+    RUNNERS.map((runner) => `01-steer/${runner}/bridge/structured`),
+  )
+  assert.equal(selectCells(['*/codex/*/*', '14-cost/codex/bridge/structured']).length, 68)
+  assert.throws(() => selectCells(['01-steer/claude-code/bridge']), /is not <capability>/u)
+  assert.throws(() => selectCells(['99-nothing/*/*/*']), /matches no cell/u)
+  assert.deepEqual(parseArguments(['--', '--cell', '14-cost/pi/bridge/structured', '--list']), {
+    selectors: ['14-cost/pi/bridge/structured'],
+    list: true,
+  })
+  assert.deepEqual(
+    [...blockedGroups('codex/bridge=seat limit until 2026-12-19T04:01Z; pi/sandbox=no key')],
+    [
+      ['codex/bridge', 'seat limit until 2026-12-19T04:01Z'],
+      ['pi/sandbox', 'no key'],
+    ],
+  )
+  const cells = CELLS.map((cell) => ({
+    ...cell,
+    status: cell.runner === 'codex' ? 'blocked' : cell.row === 14 ? 'green' : 'red',
+    reason: cell.row === 14 ? 'passed' : 'not-drivable',
+    failure: { code: 'NOT_DRIVABLE', message: 'no probe | yet' },
+    owner: ownerFor(cell, 'bridge'),
+  }))
+  const counts = summarize(cells)
+  assert.deepEqual(counts.all, { green: 12, red: 192, blocked: 68, total: 272 })
+  assert.equal(counts.runner.codex.blocked, 68)
+  const markdown = renderMarkdown({ runId: 'catalog-check', cells })
+  for (const cell of cells.filter(({ status }) => status !== 'green'))
+    assert.ok(markdown.includes(`\`${cell.id}\``), `${cell.id} is missing from the rendered matrix`)
+  assert.ok(markdown.includes('no probe \\| yet'))
+}
+
 async function cancelOperationIdFor(operationNamespace) {
   const sent = []
   const responses = [
@@ -582,6 +638,7 @@ async function cancelOperationIdFor(operationNamespace) {
 }
 
 await runTargetPolicyMatrix()
+runCapabilityCatalogMatrix()
 await runConfigurationMatrix()
 await runSemanticMatrix()
 await runAdversarialMatrix()
