@@ -127,9 +127,11 @@ test('a CLI Bridge turn whose runner names an estimate shows it as an estimate a
       assert.equal(app.state().runs[0]?.status, 'completed', screen())
       assert.equal(bridge.requests[0]?.body.model, 'claude-code/sonnet', screen())
 
-      // The status line: the Bridge's amount is marked as an estimate and says who is not billed.
+      // The status line: the Bridge's amount is marked as an estimate. At 80 columns the profile,
+      // model and connection leave no room for the few words on who is not billed; the run
+      // summary below carries them in full.
       await waitUntil(() => /~\$0\.42 est\./u.test(statusRow()), 'the estimate', screen)
-      assert.match(statusRow(), /~\$0\.42 est\. · not billed on a seat/u)
+      assert.match(statusRow(), /local bridge\s+~\$0\.42 est\.$/u)
       // Nowhere on the screen does the amount stand as plain spend.
       assert.doesNotMatch(screen(), /(?<!~)\$0\.42/u)
       for (const line of terminal.getViewport()) {
