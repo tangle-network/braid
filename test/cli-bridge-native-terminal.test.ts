@@ -126,8 +126,21 @@ interface Bridge {
   close(): Promise<void>
 }
 
+/** The Bridge's own verdict that it cannot run a runner on this host, in its words. */
+interface BridgeRefusal {
+  readonly unavailable: string
+}
+
+interface BridgeHealth {
+  readonly backends?: readonly {
+    readonly name?: string
+    readonly state?: string
+    readonly detail?: string
+  }[]
+}
+
 /** The Bridge package Braid installs, serving one runner whose binary is the stand-in. */
-async function startBridge(root: string, runner: Runner): Promise<Bridge> {
+async function startBridge(root: string, runner: Runner): Promise<Bridge | BridgeRefusal> {
   const command = resolveCliBridgeCommand()
   assert.equal(command?.source, 'package', 'the Bridge package Braid installs was not found')
   assert.ok(command)
@@ -178,11 +191,19 @@ async function startBridge(root: string, runner: Runner): Promise<Bridge> {
   }
   const deadline = Date.now() + 60_000
   for (;;) {
-    const healthy = await fetch(`${endpoint}/health`, { signal: AbortSignal.timeout(2_000) }).then(
-      (response) => response.ok,
-      () => false,
+    const health = await fetch(`${endpoint}/health`, { signal: AbortSignal.timeout(2_000) }).then(
+      async (response) => ({
+        ok: response.ok,
+        body: (await response.json().catch(() => undefined)) as BridgeHealth | undefined,
+      }),
+      () => undefined,
     )
-    if (healthy) break
+    if (health?.ok) break
+    const verdict = health?.body?.backends?.find((backend) => backend.name === runner.backend)
+    if (verdict?.state === 'unavailable') {
+      await close()
+      return { unavailable: verdict.detail ?? 'unavailable' }
+    }
     if (exited || Date.now() > deadline) {
       await close()
       assert.fail(`the Bridge never answered /health:\n${output.slice(-2_000)}`)
@@ -360,7 +381,7 @@ const selected = process.env.BRAID_TEST_TERMINAL_RUNNERS?.split(',')
 for (const runner of RUNNERS.filter((entry) => selected?.includes(entry.harness) ?? true)) {
   test(`a ${runner.harness} terminal on a Local CLI Bridge connection is started, left, attached again, and attached from a new Braid`, {
     timeout: 240_000,
-  }, async () => {
+  }, async (t) => {
     const root = await mkdtemp(join(tmpdir(), `braid-bridge-terminal-${runner.harness}-`))
     const recording = new Recording()
     const captureRoot = process.env.BRAID_TERMINAL_CAPTURE_ROOT
@@ -374,7 +395,16 @@ for (const runner of RUNNERS.filter((entry) => selected?.includes(entry.harness)
       await writeFile(join(captureRoot, `${name}-${step}.txt`), `${frame}\n`)
     }
     try {
-      bridge = await startBridge(root, runner)
+      const offered = await startBridge(root, runner)
+      if ('unavailable' in offered) {
+        // The Bridge runs Pi only under a filesystem jail it can enforce, and says so on a host
+        // where it cannot. No other verdict may leave a runner out.
+        assert.equal(runner.harness, 'pi', `the Bridge offers no runner: ${offered.unavailable}`)
+        assert.match(offered.unavailable, /fs-jail/)
+        t.skip(`the Bridge on this host offers no pi: ${offered.unavailable}`)
+        return
+      }
+      bridge = offered
       const setup = await braidSetup(root, runner, bridge.endpoint)
       let own = startBraid(setup, recording, bridge)
       braid = own
@@ -470,7 +500,7 @@ for (const runner of RUNNERS.filter((entry) => selected?.includes(entry.harness)
         'one runner process served every attach',
       )
     } finally {
-      if (captureRoot) {
+      if (captureRoot && braid !== undefined) {
         await mkdir(captureRoot, { recursive: true })
         await writeFile(join(captureRoot, `${name}.cast`), recording.cast(name))
       }

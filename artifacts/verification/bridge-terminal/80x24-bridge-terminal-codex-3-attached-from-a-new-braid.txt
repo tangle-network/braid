@@ -1,0 +1,24 @@
+codex terminal 120x36
+asked: Say hello
+codex terminal 80x24
+heard: first
+codex terminal 80x23
+codex terminal 80x24
+heard: second
+codex terminal 80x23
+codex terminal 80x24
+heard: third
+
+
+
+
+
+
+
+
+
+
+
+
+
+
