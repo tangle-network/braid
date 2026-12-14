@@ -12,9 +12,19 @@ import { fileURLToPath } from 'node:url'
 
 import { discoverBridge } from './bridge.mjs'
 import { CELLS, capabilityOf, ownerFor, selectCells } from './capability-catalog.mjs'
-import { seedWorkspace, structuredNotDrivable, structuredProbe } from './capability-probes.mjs'
+import {
+  seedWorkspace,
+  structuredNotDrivable,
+  structuredProbe,
+  terminalNotDrivable,
+} from './capability-probes.mjs'
 import { renderMarkdown, summarize } from './capability-report.mjs'
-import { bridgePlace, CellFailure, withCellSession } from './capability-session.mjs'
+import {
+  bridgePlace,
+  CellFailure,
+  stopTerminalRuns,
+  withCellSession,
+} from './capability-session.mjs'
 import { runCommand } from './command.mjs'
 import { loadProviderCapabilities } from './config.mjs'
 import {
@@ -211,16 +221,60 @@ async function prepareBridge(evidence) {
   }
 }
 
-async function runStructuredCell(cell, shared) {
-  const probe = structuredProbe(cell.capability)
-  if (probe === undefined) {
-    const missing = structuredNotDrivable(cell.capability)
-    return redCell(
-      cell,
-      'not-drivable',
-      { code: 'NOT_DRIVABLE', message: missing?.message ?? 'no probe exists for this capability' },
-      { layer: missing?.layer ?? 'instrument' },
-    )
+/** The red cell for a terminal capability the driver has no script for; undefined when it has one. */
+function unscriptedTerminalCell(cell) {
+  const missing = cell.route === 'terminal' ? terminalNotDrivable(cell.capability) : undefined
+  return missing === undefined
+    ? undefined
+    : redCell(
+        cell,
+        'not-drivable',
+        { code: 'TERMINAL_NOT_SCRIPTED', message: missing.message },
+        { layer: missing.layer },
+      )
+}
+
+/** The terminal route's driver, or the red cell that says why it cannot load on this host. */
+async function terminalDriver(cell) {
+  try {
+    // Loaded on demand: the pseudo-terminal modules are development dependencies of this repository.
+    return { driver: await import('../live-required/capability-terminal.mjs') }
+  } catch (error) {
+    return {
+      red: redCell(
+        cell,
+        'unavailable',
+        {
+          code: 'TERMINAL_HARNESS_MISSING',
+          message: `the pseudo-terminal harness did not load here: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`,
+        },
+        { layer: 'instrument' },
+      ),
+    }
+  }
+}
+
+async function runCell(cell, shared) {
+  let probe
+  let terminal
+  if (cell.route === 'terminal') {
+    const loaded = await terminalDriver(cell)
+    if (loaded.red !== undefined) return loaded.red
+    terminal = loaded.driver
+  } else {
+    probe = structuredProbe(cell.capability)
+    if (probe === undefined) {
+      const missing = structuredNotDrivable(cell.capability)
+      return redCell(
+        cell,
+        'not-drivable',
+        {
+          code: 'NOT_DRIVABLE',
+          message: missing?.message ?? 'no probe exists for this capability',
+        },
+        { layer: missing?.layer ?? 'instrument' },
+      )
+    }
   }
   const startedAt = Date.now()
   const context = {
@@ -260,10 +314,18 @@ async function runStructuredCell(cell, shared) {
       context.runnerModels = [settings.model]
       place = sandbox.sandboxPlace(context)
     }
-    const { observed, cleanup } = await withCellSession(context, place, async (session) => {
-      if (cell.place === 'bridge') await seedWorkspace(session.workspace)
-      return await probe(context, session)
-    })
+    const { observed, cleanup } =
+      terminal === undefined
+        ? await withCellSession(context, place, async (session) => {
+            if (cell.place === 'bridge') await seedWorkspace(session.workspace)
+            return await probe(context, session)
+          })
+        : await withCellSession(context, place, stopTerminalRuns, {
+            beforeSession: async (prepared) => {
+              if (cell.place === 'bridge') await seedWorkspace(prepared.config.workspace)
+              return await terminal.runTerminalProbe(context, prepared)
+            },
+          })
     return {
       ...cell,
       status: 'green',
@@ -275,29 +337,6 @@ async function runStructuredCell(cell, shared) {
   } catch (error) {
     return cellFromFailure(cell, error, Date.now() - startedAt)
   }
-}
-
-function notDrivableElsewhere(cell) {
-  if (cell.route === 'terminal' && cell.place === 'bridge')
-    return redCell(
-      cell,
-      'not-drivable',
-      {
-        code: 'NO_TERMINAL_ON_BRIDGE',
-        message:
-          "a CLI Bridge connection offers no terminal session; Braid's /interactive exists only on a retained Tangle Sandbox connection",
-      },
-      { layer: 'bridge' },
-    )
-  return redCell(
-    cell,
-    'not-drivable',
-    {
-      code: 'NO_TERMINAL_CAPABILITY_DRIVER',
-      message: 'the instrument has no per-capability PTY driver for the Sandbox terminal yet',
-    },
-    { layer: 'instrument' },
-  )
 }
 
 /** Packed Braid that is already installed, so a host that may not build can still run the matrix. */
@@ -386,7 +425,8 @@ export async function composeRuns(directory, cells, now = new Date()) {
       return found.status === 'red' && typeof found.layer === 'string'
         ? { ...found, owner: ownerFor(cell, found.layer) }
         : found
-    if (cell.route === 'terminal') return notDrivableElsewhere(cell)
+    const unscripted = unscriptedTerminalCell(cell)
+    if (unscripted !== undefined) return unscripted
     return redCell(
       cell,
       'error',
@@ -481,9 +521,16 @@ export async function main(argv = process.argv.slice(2)) {
   }
   let bridgeCleanup
   try {
+    // The instrument's own gap comes first: a cell it cannot type is not-drivable whatever else holds.
+    const unscripted = new Map(
+      cells.flatMap((cell) => {
+        const red = unscriptedTerminalCell(cell)
+        return red === undefined ? [] : [[cell.id, red]]
+      }),
+    )
     const live = cells.filter(
       (cell) =>
-        cell.route === 'structured' &&
+        !unscripted.has(cell.id) &&
         !blocked.has(`${cell.runner}/${cell.place}`) &&
         !unreachable.has(`${cell.runner}/${cell.place}`),
     )
@@ -493,9 +540,10 @@ export async function main(argv = process.argv.slice(2)) {
     for (const cell of cells) {
       const reason = blocked.get(`${cell.runner}/${cell.place}`)
       const unreached = unreachable.get(`${cell.runner}/${cell.place}`)
-      if (reason !== undefined)
+      if (unscripted.has(cell.id)) results.set(cell.id, unscripted.get(cell.id))
+      else if (reason !== undefined)
         results.set(cell.id, { ...cell, status: 'blocked', reason, owner: 'lead' })
-      else if (cell.route === 'structured' && unreached !== undefined)
+      else if (unreached !== undefined)
         results.set(
           cell.id,
           redCell(
@@ -505,7 +553,6 @@ export async function main(argv = process.argv.slice(2)) {
             { layer: 'instrument' },
           ),
         )
-      else if (!live.includes(cell)) results.set(cell.id, notDrivableElsewhere(cell))
     }
     if (live.length > 0) {
       const shared = { timeoutMs, runners: {} }
@@ -582,7 +629,7 @@ export async function main(argv = process.argv.slice(2)) {
                 { code: unavailable.code, message: unavailable.message },
                 { layer: 'instrument' },
               )
-            : await runStructuredCell(cell, shared)
+            : await runCell(cell, shared)
         results.set(cell.id, result)
         process.stderr.write(
           `${result.status.padEnd(7)} ${cell.id} ${result.failure?.code ?? ''}\n`,
