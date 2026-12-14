@@ -323,7 +323,8 @@ export class TranscriptView extends Container {
             ? [this.#theme.muted, '·']
             : [this.#theme.warning, plain ? '>' : '●']
     // The symbol carries the outcome; only a failure or a cancellation adds a word.
-    const word = child.status === 'failed' || child.status === 'cancelled' ? ` · ${child.status}` : ''
+    const word =
+      child.status === 'failed' || child.status === 'cancelled' ? ` · ${child.status}` : ''
     const agent = child.runner === undefined ? '' : ` · ${child.runner}`
     const indent = '  '.repeat(Math.max(0, child.depth - 1))
     return new Text(

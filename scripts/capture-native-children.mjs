@@ -217,8 +217,19 @@ async function capture(binary, columns, rows, artifacts) {
     )
     // The turn lists the child tasks its run reported, each child under its parent.
     await terminal.waitForScreen(
-      (text) => /└ ✓ Review patch · codex[^\n]*\n[^\n]* {2}└ ✓ Check tests · codex/u.test(text),
+      (text) => text.includes('└ ✓ Review patch · codex └ ✓ Check tests · codex'),
       'child tasks under their turn',
+    )
+    const childColumn = (title) =>
+      terminal
+        .screen()
+        .split('\n')
+        .find((line) => line.includes(title))
+        ?.indexOf('└') ?? -1
+    assert.equal(
+      childColumn('Check tests'),
+      childColumn('Review patch') + 2,
+      'The nested child task is not drawn under its parent',
     )
     await saveFrame(terminal, columns, rows, 'turn', artifacts)
     await terminal.input('/activity\r')
