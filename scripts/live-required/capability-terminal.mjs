@@ -446,6 +446,46 @@ const probes = {
     return { dialog: asked, runWhileAsked: runSummary(waiting) }
   },
 
+  async '12-background-shell'(context, tui, prepared) {
+    const seed = `bpm-ready-${context.nonce.toLowerCase()}`
+    await tui.open(seedPrompt(seed), seed.toUpperCase())
+    const opened = (await tui.frame()).state.runs.at(-1)
+    const files =
+      context.cell.place === 'bridge'
+        ? prepared.files
+        : prepared.filesAt(exactControlRef(opened?.controlRef), opened?.id)
+    const heartbeat = `bpm-bg-${context.nonce}.log`.toLowerCase()
+    const started = `bpm-bg-started-${context.nonce.toLowerCase()}`
+    // One typed line, so no newline submits it early. The loop ends on its own after ten minutes.
+    const loop = `sh -c 'i=0; while [ $i -lt 1200 ]; do i=$((i+1)); echo $i >> ${heartbeat}; sleep 0.5; done'`
+    await tui.say(
+      `Start this command as a background shell (do not wait for it to finish): ${loop} Then reply with exactly the uppercase version of ${started} and nothing else.`,
+      started.toUpperCase(),
+    )
+    const afterStart = await files.size(heartbeat)
+    check(
+      afterStart > 0,
+      'BACKGROUND_SHELL_NOT_STARTED',
+      "the runner's terminal answered, and the background shell never wrote its heartbeat",
+      { heartbeat },
+    )
+    const next = `bpm-bg-next-${context.nonce.toLowerCase()}`
+    const beforeNext = await files.size(heartbeat)
+    await tui.say(seedPrompt(next), next.toUpperCase())
+    const afterNext = await files.size(heartbeat)
+    await sleep(2_000)
+    const later = await files.size(heartbeat)
+    const bytes = { afterStart, beforeNext, afterNext, twoSecondsLater: later }
+    check(
+      afterNext > beforeNext && later > afterNext,
+      'BACKGROUND_SHELL_DIED',
+      "the background shell stopped writing its heartbeat by the next turn in the runner's terminal",
+      { bytes },
+    )
+    const frame = await tui.journal(next.toUpperCase())
+    return { heartbeatBytes: bytes, run: runSummary(frame.state.runs.at(-1)) }
+  },
+
   '13-memory': fixtureProbe(
     'memory',
     'MEMORY_NOT_LOADED',

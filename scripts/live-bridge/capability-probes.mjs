@@ -896,7 +896,6 @@ const TERMINAL_NOT_SCRIPTED = Object.freeze({
   '08-plan-mode': "each runner's own key for plan mode and its plan dialog",
   '10-attachments': "each runner's own way to attach an image in its terminal",
   '11-native-resume': "each runner's own resume picker",
-  '12-background-shell': 'a two-turn conversation with a heartbeat file read between the turns',
   '16-switch': "each runner's own model picker",
 })
 
