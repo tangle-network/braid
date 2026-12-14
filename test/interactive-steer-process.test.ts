@@ -333,7 +333,7 @@ test('keys typed right after Ctrl+] reach Braid when it takes the terminal back'
   }
 })
 
-test('unknown retained run is cancelled only after stop and sandbox release are both confirmed', {
+test('a stop the session does not confirm ends the run by releasing its sandbox, and the run stays unknown only while that release fails', {
   timeout: 60_000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'braid-terminal-unknown-stop-'))
@@ -355,21 +355,29 @@ test('unknown retained run is cancelled only after stop and sandbox release are 
     const reconciled = await stopper.request('reconcile', { runId: run.id })
     assert.equal(reconciled.state.runs[0]?.status, 'unknown')
     assert.ok(reconciled.state.runs[0]?.controlRef)
+    // The session answers neither stopped nor running, and its sandbox cannot be released yet.
     server.fixture.stopEffect = 'unknown'
+    server.fixture.destroyError = true
     const withheld = await stopper.request('cancel', { runId: run.id })
     assert.equal(withheld.result?.acknowledgement?.outcome, 'unknown')
     assert.equal(withheld.state.runs[0]?.status, 'unknown')
     assert.deepEqual(server.fixture.destroyedIds, [])
     assert.deepEqual(server.fixture.stopEnvironmentIds, [environmentId])
     server.fixture.stopEffect = 'stopped'
-    server.fixture.destroyError = true
     const unreleased = await stopper.request('cancel', { runId: run.id })
     assert.equal(unreleased.result?.acknowledgement?.outcome, 'unknown')
     assert.equal(unreleased.state.runs[0]?.status, 'unknown')
     assert.deepEqual(server.fixture.destroyedIds, [])
+    // The session still confirms no stop. The sandbox Braid created for the run can be released,
+    // so the stop its user asked for ends the run there and leaves nothing running.
+    server.fixture.stopEffect = 'unknown'
     server.fixture.destroyError = false
     const released = await stopper.request('cancel', { runId: run.id })
-    assert.equal(released.result?.acknowledgement?.outcome, 'accepted')
+    assert.equal(
+      released.result?.acknowledgement?.outcome,
+      'accepted',
+      'a stop the session does not confirm releases the sandbox of the run',
+    )
     assert.equal(released.state.runs[0]?.status, 'cancelled')
     assert.deepEqual(server.fixture.destroyedIds, [environmentId])
     assert.ok(server.fixture.stopEnvironmentIds.every((id) => id === environmentId))
