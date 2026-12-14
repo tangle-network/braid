@@ -54,6 +54,7 @@ const scopeFiles = {
   ],
   contract: [
     'analysis-model-call-roundtrip.test.js',
+    'cli-bridge-attachments.test.js',
     'cli-bridge-context-transfer.test.js',
     'cli-bridge-profile-contract.test.js',
     'cli-bridge-retained-restart.test.js',

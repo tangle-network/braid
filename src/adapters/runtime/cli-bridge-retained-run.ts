@@ -29,6 +29,7 @@ import {
   retainedStatus,
   retainedTurnUsage,
 } from './retained-execution-projection.js'
+import { providerTurnContent } from './turn-content.js'
 
 export interface CliBridgeRetainedPlan extends RetainedExecutionPlan {
   readonly prepared: PreparedCliBridgeConnection
@@ -147,7 +148,7 @@ export async function startCliBridgeRetainedRun(
       idempotencyKey: plan.environmentIdempotencyKey,
     },
     turn: {
-      prompt: input.text,
+      ...providerTurnContent(input.text, input.attachments),
       turnId: exactTurnId(input),
       interactions: input.interactions ?? {},
       signal: input.signal,
@@ -194,7 +195,10 @@ async function recoverCliBridgeRetainedRun(
           idempotencyKey: admission.idempotencyKey,
         },
         turn: {
-          prompt: input.receipt.requested.text,
+          ...providerTurnContent(
+            input.receipt.requested.text,
+            input.receipt.requested.attachments,
+          ),
           turnId: admission.turnId,
           interactions: input.receipt.requested.interactions ?? {},
           ...(input.signal === undefined ? {} : { signal: input.signal }),

@@ -29,6 +29,7 @@ export async function executeRun(
       runId: admission.runId,
       turnId: admission.turnId,
       text: input.text,
+      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
       profile: input.profile,
       ...(input.mode === undefined ? {} : { mode: input.mode }),
       interactions: admission.requested.interactions ?? {},

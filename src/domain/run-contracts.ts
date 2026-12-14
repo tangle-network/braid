@@ -11,6 +11,7 @@ import type {
   RetainedInteractiveAdmission,
   RetainedRunAdmission,
 } from '@tangle-network/agent-runtime/kernel'
+import type { TurnAttachment, TurnInputPartType } from './turn-input.js'
 
 export type {
   NativeContextBoundaryProof,
@@ -50,6 +51,8 @@ export interface RunCapabilities {
   readonly controls: RunControlCapabilities
   readonly events: RunEventCapabilities
   readonly usage: boolean
+  /** Input part types the provider carries to the runner. Absent means text only. */
+  readonly inputParts?: readonly TurnInputPartType[]
   readonly environment?: Readonly<AgentEnvironmentCapabilities>
 }
 
@@ -136,6 +139,8 @@ export interface RunAdmissionReceipt {
   readonly profileDigest: string
   readonly requested: {
     readonly text: string
+    /** Files and images sent with the text, as canonical input parts. */
+    readonly attachments?: readonly TurnAttachment[]
     readonly profile: Readonly<AgentProfile>
     readonly connectionId?: string
     readonly expectedConnectionDigest?: string

@@ -1,5 +1,6 @@
 import type { InteractionResponse } from '@tangle-network/agent-interface'
 import { runOutcomeDetail } from '../../domain/provider-values.js'
+import { TurnInputError, turnInputFrom } from '../../domain/turn-input.js'
 import {
   capabilityForHeadlessCommand,
   isMutatingHeadlessCommand,
@@ -249,14 +250,12 @@ export async function dispatchHeadlessCommand(
     return projectInteractionReceipt(receipt, () => context.app.state().revision)
   }
   if (intent.command === 'send') {
-    const text = intent.params.text
-    if (typeof text !== 'string') {
-      return {
-        kind: 'error',
-        code: 'INVALID_PARAMS',
-        message: 'send.params.text must be a string',
-        retryable: false,
-      }
+    let turn: ReturnType<typeof turnInputFrom>
+    try {
+      turn = turnInputFrom(intent.params, 'send.params')
+    } catch (error) {
+      if (!(error instanceof TurnInputError)) throw error
+      return { kind: 'error', code: 'INVALID_PARAMS', message: error.message, retryable: false }
     }
     if (!intent.operationId) {
       return {
@@ -270,7 +269,8 @@ export async function dispatchHeadlessCommand(
       {
         type: 'send',
         operationId: intent.operationId,
-        text,
+        text: turn.text,
+        ...(turn.attachments.length === 0 ? {} : { attachments: turn.attachments }),
         ...(typeof intent.params.conversationId === 'string'
           ? { conversationId: intent.params.conversationId }
           : {}),

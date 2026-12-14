@@ -27,6 +27,7 @@ import {
 } from './reducer-support.js'
 import { LEGACY_RUN_CAPABILITIES } from './runtime-projection.js'
 import { activeRunForBranch, type BraidState } from './state.js'
+import { turnTranscriptText } from './turn-input.js'
 
 type LifecycleEvent = Extract<
   BraidEvent,
@@ -309,7 +310,7 @@ function reduceRequestedRun(
     state,
     userMessageId,
     'user',
-    event.text,
+    turnTranscriptText(event.text, receipt.requested.attachments),
     runId,
     turnId,
     'complete',

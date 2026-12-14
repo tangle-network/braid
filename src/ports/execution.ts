@@ -24,6 +24,7 @@ import type {
 } from '../domain/run-contracts.js'
 import type { BraidRuntimeEvent, RuntimeEventEnvelope } from '../domain/runtime-events.js'
 import type { RunStatus } from '../domain/state.js'
+import type { TurnAttachment } from '../domain/turn-input.js'
 
 export type { RequestedInteractions, RunCapabilities } from '../domain/receipts.js'
 
@@ -33,6 +34,8 @@ export interface ExecuteTurnInput {
   /** The durable turn identity shared by initial dispatch and recovery, when admitted. */
   readonly turnId?: string
   readonly text: string
+  /** Files and images sent with the text. A provider receives them as canonical input parts. */
+  readonly attachments?: readonly TurnAttachment[]
   readonly profile: Readonly<AgentProfile>
   /** Selected branch mode captured before admission. */
   readonly mode?: string

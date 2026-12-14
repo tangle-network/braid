@@ -1,4 +1,4 @@
-import type { InteractionResponse } from '@tangle-network/agent-interface'
+import type { InputPart, InteractionResponse } from '@tangle-network/agent-interface'
 import type { RunAdmissionReceipt } from '../../domain/receipts.js'
 import { HEADLESS_COMMAND_NAMES, type HeadlessCommandName } from '../shared/headless-commands.js'
 import type { UiEvent } from '../shared/intents.js'
@@ -37,7 +37,10 @@ export interface SendRequest {
   readonly params: {
     readonly conversationId?: string
     readonly branchId?: string
-    readonly text: string
+    /** The turn's text. Optional when `parts` carries the input. */
+    readonly text?: string
+    /** Canonical input parts: text, and files or images named by an absolute path or a url. */
+    readonly parts?: readonly InputPart[]
   }
 }
 

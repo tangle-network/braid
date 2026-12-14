@@ -48,6 +48,7 @@ async function sendResolved(
       : await app.continueNative({
           operationId: intent.operationId,
           text: intent.text,
+          ...(intent.attachments === undefined ? {} : { attachments: intent.attachments }),
           runId: continuationRunId,
         })
   if (receipt.admissionReady !== undefined) await receipt.admissionReady

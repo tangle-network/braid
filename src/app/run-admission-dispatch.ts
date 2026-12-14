@@ -13,7 +13,8 @@ export function sendRun(context: AdmissionPort, input: RunExecutionSnapshot): Se
   if (state.workspace === null)
     throw new AppError('NOT_INITIALIZED', 'Initialize a workspace before sending')
   if (!input.operationId) throw new AppError('OPERATION_ID_REQUIRED', 'send requires operationId')
-  if (!input.text.trim()) throw new AppError('EMPTY_MESSAGE', 'Message must not be empty')
+  if (!input.text.trim() && (input.attachments?.length ?? 0) === 0)
+    throw new AppError('EMPTY_MESSAGE', 'Message must not be empty')
   const conversationId = input.conversationId
   const branchId = input.branchId
   assertTargetBranch(state, conversationId, branchId)
@@ -46,6 +47,7 @@ export function sendRun(context: AdmissionPort, input: RunExecutionSnapshot): Se
       runId,
       turnId,
       text: input.text,
+      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
       profile: input.profile,
       ...(input.mode === undefined ? {} : { mode: input.mode }),
       ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
@@ -150,6 +152,7 @@ export async function sendRunAsync(
       runId: ids.runId,
       turnId: ids.turnId,
       text: input.text,
+      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
       profile: input.profile,
       ...(input.mode === undefined ? {} : { mode: input.mode }),
       ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),

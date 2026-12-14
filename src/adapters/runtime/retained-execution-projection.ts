@@ -15,6 +15,11 @@ export function retainedCapabilities(
      * the provider did not say so, and Braid never infers steering from a runner name.
      */
     readonly steer?: boolean
+    /**
+     * The input part types the provider says it carries to the runner. Absent means text only,
+     * so a file or image is refused at admission instead of being dropped on the way.
+     */
+    readonly inputParts?: RunCapabilities['inputParts']
   } = {},
 ): RunCapabilities {
   const retainedControl =
@@ -43,6 +48,7 @@ export function retainedCapabilities(
     },
     events: { stableIdentity: true, sequence: true, cursor: true },
     usage: environment.usage,
+    ...(options.inputParts === undefined ? {} : { inputParts: [...options.inputParts] }),
     environment,
   })
 }

@@ -1,6 +1,6 @@
 import type { AgentProfile } from '@tangle-network/agent-interface'
 import type { NativeContinuationPort } from './application-ports.js'
-import type { SendReceipt } from './application-types.js'
+import type { SendInput, SendReceipt } from './application-types.js'
 import { AppError } from './errors.js'
 import { resolveNativeContinuationRun } from './run-continuation.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
@@ -10,6 +10,7 @@ export async function continueNative(
   input: {
     readonly operationId: string
     readonly text: string
+    readonly attachments?: SendInput['attachments']
     readonly runId?: string
     readonly connectionId?: string
     readonly profile?: Readonly<AgentProfile>
@@ -57,6 +58,7 @@ export async function continueNative(
   return context.send({
     operationId: input.operationId,
     text: input.text,
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     conversationId: source.conversationId,
     branchId: source.branchId,
     sessionId,
