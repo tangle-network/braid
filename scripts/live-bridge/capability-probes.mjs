@@ -871,14 +871,11 @@ export function structuredProbe(capabilityId) {
 
 // What the terminal route cannot type yet, said per capability so the cell names its own gap.
 const TERMINAL_NOT_SCRIPTED = Object.freeze({
-  '02-queue': 'typing a second message while the first turn runs, and reading the queued turn',
   '08-plan-mode': "each runner's own key for plan mode and its plan dialog",
-  '09-permissions': "each runner's own permission dialog and the key that answers it",
   '10-attachments': "each runner's own way to attach an image in its terminal",
   '11-native-resume': "each runner's own resume picker",
   '12-background-shell': 'a two-turn conversation with a heartbeat file read between the turns',
   '16-switch': "each runner's own model picker",
-  '17-compaction': "each runner's own compact command and its record in Braid's journal",
 })
 
 /** Why the terminal route has no probe for a capability yet; undefined when it has one. */

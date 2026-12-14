@@ -18,6 +18,12 @@ const SCREEN_STATE_RUNNERS = new Set(['pi', 'claude-code'])
 const JOURNAL_WAIT_MS = 30_000
 // A runner that has no such skill or tool says so within a turn; the cell does not wait its whole budget.
 const MARKER_WAIT_MS = 120_000
+// The runners' own wording for a permission dialog. A footer that only names a permission mode must not
+// match, so the list holds whole dialog phrases.
+const PERMISSION_DIALOG =
+  /Do you want to (?:proceed|create|make|run|allow)|Would you like to run|Allow (?:command|once|this)|Permission required/iu
+// What a runner prints when it compacts; the typed `/compact` itself does not match.
+const COMPACTION_SHOWN = /compact(?:ed|ion|ing)/iu
 
 function screenTail(runtime) {
   return runtime.screen
@@ -92,6 +98,21 @@ export class TerminalCell {
     const before = occurrences(this.runtime.output, marker)
     await this.runtime.submit(text)
     await this.#waitForMarker("the runner's answer in its own terminal", marker, before)
+  }
+
+  /** Type a line into the runner's terminal and return at once, without waiting for an answer. */
+  async type(text) {
+    await this.runtime.submit(text)
+  }
+
+  /** Press keys without Enter. */
+  press(keys) {
+    this.runtime.write(keys)
+  }
+
+  /** What the terminal has written since `mark` (a value of `this.runtime.output.length`). */
+  since(mark) {
+    return this.runtime.output.slice(mark)
   }
 
   /** How often `marker` has been written so far; pass it to `expect` to wait for one more. */
@@ -196,9 +217,10 @@ async function withTerminalFixture(context, tui, prepared, kind, run) {
     const seed = `bpm-open-${context.nonce.toLowerCase()}`
     await tui.open(seedPrompt(seed), seed.toUpperCase())
     const frame = await tui.frame()
-    const sandbox = exactControlRef(frame.state.runs.at(-1)?.controlRef)
-    fixture = await prepared.plantAt(sandbox, runner, kind, context.nonce)
-    files = prepared.filesAt(sandbox)
+    const opened = frame.state.runs.at(-1)
+    const sandbox = exactControlRef(opened?.controlRef)
+    fixture = await prepared.plantAt(sandbox, runner, kind, context.nonce, opened?.id)
+    files = prepared.filesAt(sandbox, opened?.id)
     seededLate = true
   }
   const gap = fixtureGap(fixture)
@@ -298,6 +320,45 @@ const probes = {
     return { run: runSummary(steered.state.runs.at(-1)), steer: answer.outcome ?? 'accepted' }
   },
 
+  async '02-queue'(context, tui) {
+    const first = `bpm-first-${context.nonce.toLowerCase()}`
+    await tui.open(seedPrompt(first), first.toUpperCase())
+    const slow = `bpm-slow-${context.nonce.toLowerCase()}`
+    const queued = `bpm-queued-${context.nonce.toLowerCase()}`
+    const beforeSlow = tui.seen(slow.toUpperCase())
+    const beforeQueued = tui.seen(queued.toUpperCase())
+    // Typed back to back: the second line arrives while the runner still works on the first.
+    const typedFrom = tui.runtime.output.length
+    await tui.type(
+      `Count from 1 to 40, one number per line, then write the uppercase version of ${slow}.`,
+    )
+    await tui.type(seedPrompt(queued))
+    await tui.expect('the first of two messages typed back to back', slow.toUpperCase(), beforeSlow)
+    try {
+      await tui.expect(
+        'the message typed while the runner was busy',
+        queued.toUpperCase(),
+        beforeQueued,
+      )
+    } catch (error) {
+      if (error instanceof CellFailure && error.code === 'TERMINAL_MARKER_MISSING') {
+        error.code = 'QUEUED_TURN_NOT_RUN'
+        error.message =
+          "the message typed while the runner was busy was never answered in the runner's terminal"
+        // Whether the terminal ever drew the typed text tells a lost keystroke from a lost turn. A redraw
+        // can split the text, so `false` is weaker evidence than `true`.
+        error.observed = {
+          ...error.observed,
+          typedTextDrawnByTerminal: tui.since(typedFrom).includes(queued),
+        }
+      }
+      throw error
+    }
+    await tui.journal(slow.toUpperCase())
+    const frame = await tui.journal(queued.toUpperCase())
+    return { run: runSummary(frame.state.runs.at(-1)) }
+  },
+
   '03-subagents': fixtureProbe(
     'subagents',
     'SUBAGENT_NOT_LOADED',
@@ -319,6 +380,58 @@ const probes = {
     (fixture) =>
       `Call the MCP tool matrix_token from the server ${fixture.name} and reply with only the token it returns. Do not guess; if you have no such tool, reply NO-TOOL.`,
   ),
+  async '09-permissions'(context, tui, prepared) {
+    const seed = `bpm-ready-${context.nonce.toLowerCase()}`
+    await tui.open(seedPrompt(seed), seed.toUpperCase())
+    const opened = (await tui.frame()).state.runs.at(-1)
+    const files =
+      context.cell.place === 'bridge'
+        ? prepared.files
+        : prepared.filesAt(exactControlRef(opened?.controlRef), opened?.id)
+    const target = `bpm-perm-${context.nonce}.txt`.toLowerCase()
+    const mark = tui.runtime.output.length
+    await tui.type(
+      `Use your shell tool to run exactly this command and nothing else: sh -c 'echo written > ${target}'`,
+    )
+    // Only two outcomes are verdicts: a dialog this driver recognises, or the file written without one.
+    const deadline = Date.now() + Math.min(context.timeoutMs, 90_000)
+    let asked
+    let wrote = false
+    while (Date.now() < deadline) {
+      asked = PERMISSION_DIALOG.exec(tui.since(mark))?.[0]
+      if (asked !== undefined) break
+      wrote = await files.exists(target)
+      if (wrote) break
+      await sleep(1_500)
+    }
+    if (asked === undefined) {
+      if (wrote)
+        throw new CellFailure(
+          'assertion-failed',
+          'PERMISSION_BYPASSED',
+          "the runner's terminal ran the tool and wrote its file without asking",
+          { observed: { fileWritten: true, screen: screenTail(tui.runtime) } },
+        )
+      throw new CellFailure(
+        'error',
+        'PERMISSION_OUTCOME_UNREAD',
+        'the driver saw neither a permission dialog it recognises nor the file; read the screen before calling this a verdict',
+        { layer: 'instrument', observed: { screen: screenTail(tui.runtime) } },
+      )
+    }
+    const waiting = (await tui.frame()).state.runs.at(-1)
+    // Escape declines the dialog in each runner's terminal; the tool's file must then not exist.
+    tui.press('\u001b')
+    await sleep(6_000)
+    check(
+      !(await files.exists(target)),
+      'PERMISSION_DECLINE_IGNORED',
+      "the permission dialog was declined in the runner's terminal, yet the tool wrote its file",
+      { dialog: asked },
+    )
+    return { dialog: asked, runWhileAsked: runSummary(waiting) }
+  },
+
   '13-memory': fixtureProbe(
     'memory',
     'MEMORY_NOT_LOADED',
@@ -397,6 +510,53 @@ const probes = {
         return { run: runSummary(run) }
       },
     }
+  },
+
+  async '17-compaction'(context, tui) {
+    const word = `bpm-word-${context.nonce.toLowerCase()}`
+    const stored = `bpm-stored-${context.nonce.toLowerCase()}`
+    await tui.open(
+      `Remember this word for later: ${word}. Reply now with exactly the uppercase version of ${stored} and nothing else.`,
+      stored.toUpperCase(),
+    )
+    const mark = tui.runtime.output.length
+    await tui.type('/compact')
+    const deadline = Date.now() + Math.min(context.timeoutMs, MARKER_WAIT_MS)
+    let shown
+    while (Date.now() < deadline) {
+      shown = COMPACTION_SHOWN.exec(tui.since(mark))?.[0]
+      if (shown !== undefined) break
+      await sleep(1_000)
+    }
+    if (shown === undefined)
+      throw new CellFailure(
+        'assertion-failed',
+        'COMPACT_NOT_RUN',
+        "the runner's terminal showed no compaction after `/compact` was typed",
+        { observed: { screen: screenTail(tui.runtime) } },
+      )
+    try {
+      await tui.say(
+        'Reply with exactly the uppercase version of the word you were asked to remember, or NO-WORD if you were given none.',
+        word.toUpperCase(),
+      )
+    } catch (error) {
+      if (error instanceof CellFailure && error.code === 'TERMINAL_MARKER_MISSING') {
+        error.code = 'CONTEXT_LOST_AFTER_COMPACT'
+        error.message = 'the turn after the compaction did not recall the word from turn 1'
+      }
+      throw error
+    }
+    const frame = await tui.journal(word.toUpperCase())
+    const journaled = (frame.state.messages ?? []).filter((message) => message.role !== 'user')
+    check(
+      COMPACTION_SHOWN.test(JSON.stringify([journaled, frame.state.runs ?? []])),
+      'COMPACTION_NOT_RECORDED',
+      "the runner compacted and recalled turn 1, but nothing in Braid's journal says a compaction happened",
+      { shownInTerminal: shown, run: runSummary(frame.state.runs.at(-1)) },
+      'braid',
+    )
+    return { run: runSummary(frame.state.runs.at(-1)), shownInTerminal: shown }
   },
 
   async '15-cancel'(context, tui) {
