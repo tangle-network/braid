@@ -146,8 +146,11 @@ export async function executeRun(
     context.ledger.deleteAbort(admission.runId)
     context.ledger.clearExplicitlyCancelled(admission.runId)
     const finalRun = context.findRun(admission.runId)
-    if (context.isTerminal(finalRun.status) && finalRun.status !== 'unknown')
-      await recordRunnerCommands(context, finalRun)
+    // Read beside the queue: a provider may take seconds to list, and the next turn must not wait.
+    const listing =
+      context.isTerminal(finalRun.status) && finalRun.status !== 'unknown'
+        ? recordRunnerCommands(context, finalRun).catch(() => undefined)
+        : undefined
     if (
       context.isTerminal(finalRun.status) &&
       (finalRun.status !== 'unknown' ||
@@ -155,6 +158,7 @@ export async function executeRun(
       !context.currentState().missingHistory.some((range) => range.runId === finalRun.id)
     )
       await drainQueue(context)
+    await listing
   }
 }
 
