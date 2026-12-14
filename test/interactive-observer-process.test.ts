@@ -872,13 +872,13 @@ test('a native terminal session left at its prompt is marked waiting for its use
     assert.deepEqual(reported.at(-1), { state: 'clear' }, 'leaving the screen removes the record')
     const lane = JSON.parse(await readFile(join(root, 'braid-state.json'), 'utf8')) as {
       conversation: string
-      run: { id: string; status: string; error: string | null } | null
+      run: { id: string; status: string; error: string | null; reason: string | null } | null
       attention: { kind: string; since: string } | null
     }
     assert.deepEqual(
       { run: lane.run, kind: lane.attention?.kind, conversation: lane.conversation },
       {
-        run: { id: String(run.id), status: 'running', error: null },
+        run: { id: String(run.id), status: 'running', error: null, reason: null },
         kind: 'input',
         conversation: String(run.conversationId),
       },
