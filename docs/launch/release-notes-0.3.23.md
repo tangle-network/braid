@@ -35,6 +35,7 @@ Steering, queued input, child tasks, plan mode, attachments and resume by id wer
 - **A session you left is still journaled.** Leaving with Ctrl+] used to end every read, so a session left while its runner worked said `running remotely` until someone attached. Braid now journals its transcript, tool calls and turn state while Braid runs; the run stays `detached` (#390).
 - **A stopped session keeps its cost.** A stop from a Braid that was not following the session finished the run with unknown tokens. The stop now reads the session's usage before it releases the environment (#390).
 - **A session that ends releases its Sandbox.** A runner that exited on its own left the Sandbox Braid created for it running. Braid now releases it when the runner exits, at the next start for a session that ended while no Braid followed it, and when its conversation is deleted (#390, #400).
+- **A stop the session does not confirm still stops the runner.** Such a stop used to leave the run `unknown` and its Sandbox running. Braid now releases the Sandbox it created for the run, and the run settles `cancelled` once the release is confirmed (#405).
 - **The waiting state, for other programs.** Braid writes `braid-state.json` beside its configuration file (the run that needs you first, its status and what it waits on; no transcript, mode 0600) and reports `blocked`, `working`, `done`, `error` or `idle` to a terminal that supports Program Status records (OSC 7501) (#390).
 
 ## Supervision
