@@ -17,8 +17,13 @@ interface Reply {
     readonly acknowledgement?: { readonly outcome: string }
     /** What the process's own screen showed at each wait of a `screen` request. */
     readonly frames?: readonly (readonly string[])[]
-    /** The Program Status Protocol reports the process wrote to that screen's terminal. */
-    readonly reports?: readonly string[]
+    /** The Program Status Protocol records the process handed to that screen's terminal. */
+    readonly reports?: readonly {
+      readonly state: string
+      readonly app?: string
+      readonly kind?: string
+      readonly message?: string
+    }[]
     /** What the process's rpc session answered a `rpc` request. */
     readonly responses?: readonly {
       readonly type: string
@@ -345,6 +350,50 @@ test('a detached native terminal run resumes its journal after the last observed
   }
 })
 
+test('a native terminal session is left and attached again twice in one Braid process', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-attach-twice-'))
+  const server = await interactiveProviderServer()
+  const owner = await braid(root, server.endpoint)
+  try {
+    const { fixture } = server
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+    fixture.observe('status', { status: 'processing' })
+
+    // Ctrl+], /attach, Ctrl+], /attach: each attach follows the run as the one before it did.
+    for (const round of [1, 2]) {
+      const detached = await owner.request('detach', { runId: run.id })
+      assert.equal(detached.state.runs[0]?.status, 'detached', `detach ${round} leaves the run`)
+      await owner.request('reconnect', { runId: run.id })
+      const answer = `Answer after attach ${round}.`
+      fixture.observe(
+        'message.part.updated',
+        textPart(sessionId, `part-answer-${round}`, `message-${round}`, answer),
+      )
+      const followed = await owner.journal(`attach ${round} did not follow the run`, (reply) =>
+        parts(reply).some((part) => part.kind === 'text' && part.text === answer),
+      )
+      assert.ok(
+        !['unknown', 'failed', 'detached'].includes(followed.state.runs[0]?.status ?? ''),
+        `attach ${round} leaves the run live, not ${followed.state.runs[0]?.status}`,
+      )
+    }
+
+    const cancelled = await owner.request('cancel', { runId: run.id })
+    assert.equal(cancelled.state.runs[0]?.status, 'cancelled')
+    assert.equal(fixture.creates, 1, 'attaching again creates no second environment')
+    await owner.request('shutdown')
+  } finally {
+    await owner.kill()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a native terminal run that stays quiet past the stream idle bound stays live and journals what follows', {
   timeout: 60_000,
 }, async () => {
@@ -579,18 +628,18 @@ test('a native terminal session left at its prompt is marked waiting for its use
     )
 
     // The terminal Braid runs in and a supervisor hear the same thing, without the screen.
-    const reported = (seen.result?.reports ?? []).map((report) => report.slice(7, -2))
+    const reported = seen.result?.reports ?? []
+    const blocked = reported.find((report) => report.state === 'blocked')
     assert.ok(
-      reported.some((report) => report.startsWith('state=blocked:app=braid:msg=')),
-      `the terminal is told that Braid waits for its user: ${reported.join(' | ')}`,
+      blocked?.app === 'braid' && blocked.message?.startsWith('waiting for you: ') === true,
+      `the terminal is told that Braid waits for its user: ${JSON.stringify(reported)}`,
     )
-    assert.ok(
-      reported.some(
-        (report) => report.startsWith('state=blocked:id=c/') && !report.includes(':kind='),
-      ),
+    assert.equal(
+      blocked.kind,
+      undefined,
       'a runner at its own prompt names no kind of answer: the terminal cannot give one',
     )
-    assert.equal(reported.at(-1), 'state=clear', 'leaving the screen removes every record it set')
+    assert.deepEqual(reported.at(-1), { state: 'clear' }, 'leaving the screen removes the record')
     const lane = JSON.parse(await readFile(join(root, 'braid-state.json'), 'utf8')) as {
       conversation: string
       run: { id: string; status: string; error: string | null } | null
@@ -728,7 +777,7 @@ test('a native terminal session left while its runner works is journaled on, rea
     assert.equal(waits.state.runs[0]?.status, 'detached', 'the run is still detached')
     assert.equal(attention(waits).at(-1), 'detached:TERMINAL_TURN_COMPLETED')
     assert.ok(
-      waits.result?.reports?.some((report) => report.includes('state=blocked:app=braid')),
+      waits.result?.reports?.some((report) => report.state === 'blocked'),
       'the terminal hears that the session waits',
     )
 

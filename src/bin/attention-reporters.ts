@@ -3,9 +3,9 @@ import { dirname, join } from 'node:path'
 import {
   laneStateFor,
   laneStateKey,
-  PROGRAM_STATUS_CLEAR,
-  programStatusRecords,
-  programStatusReports,
+  type ProgramStatusRecord,
+  programStatusFor,
+  programStatusKey,
 } from '../views/shared/attention-reports.js'
 import type { BraidUiController } from '../views/shared/intents.js'
 import type { BraidViewModel } from '../views/shared/models.js'
@@ -17,20 +17,24 @@ export function laneStatePath(configPath: string): string {
   return join(dirname(configPath), LANE_STATE_FILE)
 }
 
+/** What the terminal is told: a record, or that Braid's record is gone. */
+export type ProgramStatusReport = ProgramStatusRecord | { readonly state: 'clear' }
+
 export interface AttentionReporters {
-  /** Starts reporting to the terminal Braid draws on. */
-  attachTerminal(write: (report: string) => void): void
-  /** A runner's own terminal takes the screen, and with it the terminal's records. */
-  pause(): void
-  /** Braid has the screen back and states its records again, over whatever the runner left. */
-  resume(): void
-  /** Writes the last state, removes Braid's records from the terminal and stops. */
+  /**
+   * Starts reporting to the terminal Braid draws on. `set` is the terminal's own Program Status
+   * call: it sends a record only to a terminal that said it knows the protocol, removes it while
+   * the terminal is stopped, as when a runner's own terminal holds the screen, and states it
+   * again at the next start.
+   */
+  attachTerminal(set: (status: ProgramStatusReport) => void): void
+  /** Writes the last state, removes Braid's record from the terminal and stops. */
   dispose(): Promise<void>
 }
 
 /**
  * Tells programs that cannot see the screen what Braid needs: a supervisor through the state
- * file, the terminal through Program Status Protocol reports. Both follow the view the
+ * file, the terminal through its Program Status Protocol record. Both follow the view the
  * conversation list and the status line draw, so the three never disagree.
  */
 export function reportAttention(options: {
@@ -45,9 +49,8 @@ export function reportAttention(options: {
   let writtenKey: string | undefined
   let pending: string | undefined
   let writing: Promise<void> = Promise.resolve()
-  let write: ((report: string) => void) | undefined
-  let sent: ReadonlyMap<string, string> = new Map()
-  let paused = false
+  let set: ((status: ProgramStatusReport) => void) | undefined
+  let reportedKey: string | undefined
   let disposed = false
 
   const store = (path: string): void => {
@@ -86,10 +89,13 @@ export function reportAttention(options: {
         store(statePath)
       }
     }
-    if (write !== undefined && !paused) {
-      const next = programStatusReports(sent, programStatusRecords(view))
-      sent = next.sent
-      for (const report of next.reports) write(report)
+    if (set !== undefined) {
+      const record = programStatusFor(view)
+      const key = programStatusKey(record)
+      if (key !== reportedKey) {
+        reportedKey = key
+        set(record)
+      }
     }
   }
 
@@ -99,16 +105,8 @@ export function reportAttention(options: {
   update(options.controller.view())
   return {
     attachTerminal(next) {
-      write = next
-      sent = new Map()
-      if (!disposed) update(options.controller.view())
-    },
-    pause() {
-      paused = true
-    },
-    resume() {
-      paused = false
-      sent = new Map()
+      set = next
+      reportedKey = undefined
       if (!disposed) update(options.controller.view())
     },
     async dispose() {
@@ -121,7 +119,7 @@ export function reportAttention(options: {
       }
       disposed = true
       unsubscribe()
-      if (write !== undefined && sent.size > 0) write(PROGRAM_STATUS_CLEAR)
+      if (set !== undefined && reportedKey !== undefined) set({ state: 'clear' })
       await writing
     },
   }

@@ -227,14 +227,8 @@ async function runReportedInterface(
         throw new Error('Terminal signal ownership is not initialized')
       return nativeLifecycle.signals
     },
-    suspend: () => {
-      attention.pause()
-      nativeLifecycle.view?.suspend()
-    },
-    resume: (input) => {
-      nativeLifecycle.view?.resume(input)
-      attention.resume()
-    },
+    suspend: () => nativeLifecycle.view?.suspend(),
+    resume: (input) => nativeLifecycle.view?.resume(input),
     nextOperationId,
     holderId: `braid-terminal-${randomUUID()}`,
   })
@@ -267,9 +261,9 @@ async function runReportedInterface(
     ...(input.startupPreview === undefined ? {} : { startupPreview: input.startupPreview }),
   })
   nativeLifecycle.signals = signals
-  if (process.env.BRAID_PROGRAM_STATUS !== '0') {
-    attention.attachTerminal((report) => tui.terminal.write(report))
-  }
+  // The terminal sends the record only when it may: to a terminal that knows the protocol, and
+  // never when Braid keeps metadata off the terminal (no color, reduced motion).
+  attention.attachTerminal((status) => tui.terminal.setProgramStatus(status))
   const storageExit = watchStorageFailure(active.current.app, () => view.stop())
   // A terminal session left with Ctrl+] is still journaled while this process holds it.
   const detachedTerminals = watchDetachedTerminalRuns({

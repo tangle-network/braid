@@ -7,7 +7,11 @@ import { NativeInteractiveRunBroker } from '../../src/adapters/runtime/native-in
 import type { PreparedTangleRetainedConnection } from '../../src/adapters/runtime/production-tangle-sandbox-backend.js'
 import { TangleRetainedInteractiveExecutionPort } from '../../src/adapters/runtime/tangle-retained-interactive-execution.js'
 import { createApplicationUiController } from '../../src/adapters/tui/application-ui-controller.js'
-import { laneStatePath, reportAttention } from '../../src/bin/attention-reporters.js'
+import {
+  laneStatePath,
+  type ProgramStatusReport,
+  reportAttention,
+} from '../../src/bin/attention-reporters.js'
 import { watchDetachedTerminalRuns } from '../../src/bin/detached-terminal-watch.js'
 import { canonicalDigest } from '../../src/domain/canonical.js'
 import { createOperationId, parseDigestValue } from '../../src/domain/ids.js'
@@ -119,13 +123,13 @@ interface ScreenStep {
 async function drawn(
   steps: readonly ScreenStep[],
   operationId: string,
-): Promise<{ frames: string[][]; reports: string[] }> {
+): Promise<{ frames: string[][]; reports: ProgramStatusReport[] }> {
   app.initialize(root)
   await app.whenDurable()
   const terminal = new RecordingTerminal(80, 24)
   let operation = 0
   const controller = createApplicationUiController(app)
-  const reports: string[] = []
+  const reports: ProgramStatusReport[] = []
   const attention = reportAttention({
     controller,
     statePath: laneStatePath(join(root, 'braid.json')),
@@ -137,9 +141,9 @@ async function drawn(
     workspace: root,
     nextOperationId: () => `${operationId}-screen-${++operation}`,
   })
-  attention.attachTerminal((report) => {
-    reports.push(report)
-    terminal.write(report)
+  attention.attachTerminal((status) => {
+    reports.push(status)
+    terminal.setProgramStatus(status)
   })
   const done = view.start()
   const frames: string[][] = []
