@@ -7,7 +7,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { discoverBridge } from './bridge.mjs'
@@ -47,8 +47,10 @@ export function parseArguments(argv) {
       if (value === undefined) throw new Error('--cell needs a selector')
       options.selectors.push(value)
       index += 1
-    } else if (argument === '--out') {
-      options.out = argv[index + 1]
+    } else if (argument === '--out' || argument === '--prepare-install') {
+      const value = argv[index + 1]
+      if (value === undefined) throw new Error(`${argument} needs a directory`)
+      options[argument === '--out' ? 'out' : 'prepareInstall'] = value
       index += 1
     } else throw new Error(`unknown argument ${argument}`)
   }
@@ -239,6 +241,34 @@ function notDrivableElsewhere(cell) {
   )
 }
 
+/** Packed Braid that is already installed, so a host that may not build can still run the matrix. */
+async function installedBraid(installRoot) {
+  const packageRoot = join(installRoot, 'node_modules', '@tangle-network', 'braid')
+  const metadata = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
+  const entry = typeof metadata.bin === 'string' ? metadata.bin : metadata.bin?.braid
+  if (typeof entry !== 'string') throw new Error(`no braid executable is declared in ${packageRoot}`)
+  return { installRoot, binary: resolve(packageRoot, entry) }
+}
+
+/**
+ * Build, pack and install Braid under `directory` and stop. Copy that directory to the host that runs the
+ * matrix and name its install root in BRAID_CAPABILITY_INSTALL_ROOT.
+ */
+async function prepareInstall(directory, sha) {
+  await mkdir(directory, { recursive: true })
+  process.env.TMPDIR = directory
+  const evidence = {}
+  const packed = await buildPackedBinary(evidence, repository, () => {})
+  const record = {
+    sha,
+    installRoot: relative(directory, packed.installRoot),
+    artifact: evidence.artifact,
+    version: await packageVersion(packed.installRoot, '@tangle-network/braid'),
+  }
+  await writeFile(join(directory, 'capability-install.json'), `${JSON.stringify(record, null, 2)}\n`)
+  process.stdout.write(`${JSON.stringify(record)}\n`)
+}
+
 async function shortSha() {
   if (process.env.BRAID_CAPABILITY_SHA) return process.env.BRAID_CAPABILITY_SHA.slice(0, 12)
   const result = await runCommand('git', ['rev-parse', '--short=12', 'HEAD'], { cwd: repository })
@@ -262,6 +292,10 @@ export async function main(argv = process.argv.slice(2)) {
   const cells = selectCells(options.selectors)
   if (options.list) {
     process.stdout.write(`${cells.map((cell) => cell.id).join('\n')}\n`)
+    return
+  }
+  if (options.prepareInstall !== undefined) {
+    await prepareInstall(resolve(options.prepareInstall), await shortSha())
     return
   }
   if (process.env.BRAID_LIVE_CAPABILITIES !== '1') {
@@ -300,7 +334,10 @@ export async function main(argv = process.argv.slice(2)) {
       let unavailable
       try {
         const packEvidence = {}
-        shared.packed = await buildPackedBinary(packEvidence, repository, (path) => tempPaths.push(path))
+        shared.packed =
+          process.env.BRAID_CAPABILITY_INSTALL_ROOT === undefined
+            ? await buildPackedBinary(packEvidence, repository, (path) => tempPaths.push(path))
+            : await installedBraid(resolve(process.env.BRAID_CAPABILITY_INSTALL_ROOT))
         run.braid = {
           sha,
           version: await packageVersion(shared.packed.installRoot, '@tangle-network/braid'),
