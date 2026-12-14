@@ -16,9 +16,10 @@
 
 ## Install Braid
 
+In your project's folder:
+
 ```bash
 npm install --global @tangle-network/braid
-cd your-project
 braid
 ```
 

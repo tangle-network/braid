@@ -15,7 +15,8 @@ braid
 ```
 
 Setup finds the agents you are signed in to and preselects one with a model.
-When one is ready, setup opens on its review screen: press Enter to apply it, then enter a task.
+When one is ready, setup opens on its review screen: press Enter to apply it, then type a task.
+Once setup says **selection applied**, typing goes straight to the conversation; no separate Close is needed.
 
 ```text
 Find where this project handles authentication. Explain the flow and cite the files. Do not edit anything.
