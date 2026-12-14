@@ -172,7 +172,6 @@ const probes = {
     })
     if (response.type !== 'ack')
       throw refusedControl(
-        context,
         'queue',
         response,
         providerFlag(context.providerCapabilities, 'queue', 'controls.queue'),
@@ -499,7 +498,6 @@ const probes = {
     })
     if (response.type !== 'ack')
       throw refusedControl(
-        context,
         'cancel',
         response,
         providerFlag(
