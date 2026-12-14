@@ -18,32 +18,20 @@
 
 ```bash
 npm install --global @tangle-network/braid
-```
-
-Braid works with the coding agents you have already installed and signed in to: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [Pi](https://github.com/earendil-works/pi) and [OpenCode](https://github.com/anomalyco/opencode).
-[CLI Bridge](https://github.com/drewstone/cli-bridge#install) connects them to Braid.
-Start it in a second terminal and leave it running. It needs [pnpm](https://pnpm.io/installation).
-
-```bash
-git clone https://github.com/drewstone/cli-bridge.git && cd cli-bridge
-pnpm install
-# List only the agents you are signed in to: claude, codex, pi, opencode
-BRIDGE_BACKENDS=claude,codex pnpm start
-```
-
-Then open Braid in your project:
-
-```bash
 cd your-project
 braid
 ```
 
-Pick an agent and model, choose **Local CLI Bridge**, apply it, and type a task.
+Braid works with the coding agents you have already installed and signed in to: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [Pi](https://github.com/earendil-works/pi) and [OpenCode](https://github.com/anomalyco/opencode).
+It installs and starts [CLI Bridge](https://github.com/drewstone/cli-bridge), which connects them; you do not run it yourself.
+Setup picks a signed-in agent and model for you: press Enter to start, then type a task.
+If no agent can run yet, setup lists each one with the command that fixes it.
 `/help` searches every command.
 
-Braid runs on macOS and Linux. It needs the Node.js version listed under `engines` in its [package.json](package.json).
+Braid runs on macOS and Linux. It needs the Node.js version listed under `engines` in its [package.json](package.json), and says which version it needs if yours is older.
+On Linux without a keyring, such as a server or container, setup prints the commands that create a private database key file and the `--database-key-file` flag that uses it.
 Braid is free, and local runs use your own agent subscriptions.
-To work in a cloud sandbox instead, [create a Tangle account](https://sandbox.tangle.tools/?utm_source=github&utm_medium=readme&utm_campaign=braid-readme) and follow the [cloud setup](docs/getting-started.md#use-a-tangle-cloud-sandbox). Cloud runs bill to that account.
+To work in a cloud sandbox instead, [create a Tangle account](https://sandbox.tangle.tools/?utm_source=github&utm_medium=readme&utm_campaign=braid-readme) and run `braid --profile coding-agent`; [cloud setup](docs/getting-started.md#use-a-tangle-cloud-sandbox) has the details. Cloud runs bill to that account.
 
 ## Check what a run proved
 
