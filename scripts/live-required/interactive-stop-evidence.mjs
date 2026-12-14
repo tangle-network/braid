@@ -87,12 +87,10 @@ export async function interactiveStopProviderEvidence({
 function readSessionResult(session, executionId, now, boundMs = 20_000) {
   let stoppedAt
   const after = () => (stoppedAt === undefined ? null : Math.round(now() - stoppedAt))
-  const settled = session
-    .result({ executionId, signal: AbortSignal.timeout(boundMs) })
-    .then(
-      (value) => ({ read: true, afterStopMs: after(), status: value?.status, usage: value?.usage }),
-      (error) => ({ read: false, afterStopMs: after(), error: safeMessage(error) }),
-    )
+  const settled = session.result({ executionId, signal: AbortSignal.timeout(boundMs) }).then(
+    (value) => ({ read: true, afterStopMs: after(), status: value?.status, usage: value?.usage }),
+    (error) => ({ read: false, afterStopMs: after(), error: safeMessage(error) }),
+  )
   return {
     settled,
     stopped() {
