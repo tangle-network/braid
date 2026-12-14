@@ -4,9 +4,11 @@
  * is called.
  *
  * cli-bridge reads the runner's own session id from `provider_options.nativeSessionId` on the
- * session create and makes it part of the session's identity. Braid must send it with the first
- * turn's create and with every later create of that session, and must refuse when the route keeps
- * no native session, where a turn would start an empty session and answer without the history.
+ * session create and makes it part of the session's identity. Braid must send it with the create
+ * of the conversation's first provider session, and must refuse when the route keeps no native
+ * session, where a turn would start an empty session and answer without the history. The fixture
+ * Bridge serves no continuation proof, so the second turn of such a session is covered at the
+ * execution port in tui-native-resume.test.ts.
  */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -26,7 +28,7 @@ const runners = [
 const ENDED = ['completed', 'failed', 'unknown']
 
 for (const { harness, model } of runners) {
-  test(`a ${harness} conversation opened on a runner session sends that session id with every create`, {
+  test(`a ${harness} conversation opened on a runner session creates its Bridge session with that id`, {
     timeout: 180_000,
   }, async () => {
     const home = await createBraidRpcHome(`native-resume-${harness}`)
@@ -47,27 +49,21 @@ for (const { harness, model } of runners) {
       })
       assert.equal(opened.type, 'ack', JSON.stringify(opened))
 
-      for (const [index, text] of ['First turn.', 'Second turn.'].entries()) {
-        const sent = await rpc.request('send', {
-          operationId: `op-native-resume-send-${index}`,
-          params: { text },
-        })
-        assert.equal(sent.type, 'ack', JSON.stringify(sent))
-        const settled = await rpc.until(
-          `turn ${index + 1} to end`,
-          ({ state }) =>
-            state.runs.length === index + 1 &&
-            state.runs.every((run) => ENDED.includes(run.status)),
-        )
-        // The second create of the session must match the first, or the Bridge refuses it.
-        assert.deepEqual(
-          settled.state.runs.map((run) => run.status),
-          Array.from({ length: index + 1 }, () => 'completed'),
-          JSON.stringify(settled.state.runs),
-        )
-      }
-      assert.equal(bridge.sessions.length, 1, 'both turns belong to one Bridge session')
+      const sent = await rpc.request('send', {
+        operationId: 'op-native-resume-send',
+        params: { text: 'What did we decide?' },
+      })
+      assert.equal(sent.type, 'ack', JSON.stringify(sent))
+      const settled = await rpc.until(
+        'the turn to end',
+        ({ state }) => state.runs.length === 1 && ENDED.includes(state.runs[0]?.status ?? ''),
+      )
+      assert.equal(settled.state.runs[0]?.status, 'completed', JSON.stringify(settled.state.runs))
+      // The Bridge reads the runner's session from the create and keeps it in the session's
+      // identity, so the create is where it must arrive, and nowhere in the turn.
+      assert.equal(bridge.sessions.length, 1)
       assert.deepEqual(bridge.sessions[0]?.body.provider_options, { nativeSessionId })
+      assert.equal(bridge.identityConflicts.length, 0)
       await rpc.shutdown()
     } finally {
       await rpc?.kill()
