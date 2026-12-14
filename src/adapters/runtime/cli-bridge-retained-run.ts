@@ -102,7 +102,6 @@ export async function createCliBridgeRetainedPlan(
     providerRunId: exactControlRef?.runId ?? prepared.contextTransferReceipt?.runId ?? executionId,
     retainedControl: 'exact-after-dispatch',
   })
-  const runnerCommands = runnerCommandReader(provider, providerSessionId)
   const plan: CliBridgeRetainedPlan = {
     prepared,
     provider,
@@ -119,7 +118,7 @@ export async function createCliBridgeRetainedPlan(
     recover: (input) => recoverCliBridgeRetainedRun(plan, input),
     discover: (braidRunId, signal) => discoverCliBridgeControlRef(plan, braidRunId, signal),
     observe: () => prepared.observation.snapshot(),
-    ...(runnerCommands === undefined ? {} : { runnerCommands }),
+    runnerCommands: runnerCommandReader(provider, providerSessionId),
     ...(prepared.closeSession === undefined ? {} : { closeSession: prepared.closeSession }),
     turnOptions: cliBridgeTurnOptions,
     projectStatus: ({ status, detached }) => retainedStatus(status, detached),
@@ -255,25 +254,16 @@ export async function discoverCliBridgeControlRef(
 }
 
 /**
- * The provider lists a session's runner commands from the version that reads the Bridge's list
- * on. An older provider has no such method, and Braid then offers none.
+ * The session's runner commands as the provider lists them from the Bridge: empty when the
+ * runner cannot list its commands, a rejection when the Bridge does not hold the session.
  */
 function runnerCommandReader(
   provider: CliBridgeProvider,
   sessionId: string,
-): RetainedExecutionPlan['runnerCommands'] {
-  const read = (
-    provider as {
-      readonly runnerCommands?: (input: {
-        readonly sessionId: string
-        readonly signal?: AbortSignal
-      }) => Promise<unknown>
-    }
-  ).runnerCommands
-  if (typeof read !== 'function') return undefined
+): NonNullable<RetainedExecutionPlan['runnerCommands']> {
   return async (signal) =>
     parseRunnerCommands(
-      await read.call(provider, { sessionId, ...(signal === undefined ? {} : { signal }) }),
+      await provider.runnerCommands({ sessionId, ...(signal === undefined ? {} : { signal }) }),
     )
 }
 

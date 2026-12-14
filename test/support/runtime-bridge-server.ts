@@ -66,6 +66,17 @@ export interface RuntimeBridgeServerOptions {
    */
   readonly nativeRetainedBackends?: readonly string[]
   /**
+   * What `GET /v1/sessions/:id/commands` lists for a native session, as cli-bridge reports the
+   * runner's own slash commands. Absent, the route answers 501 as for a backend that cannot list.
+   */
+  readonly runnerCommands?: ReadonlyArray<{
+    readonly name: string
+    readonly description?: string
+    readonly argumentHint?: string
+    readonly aliases?: readonly string[]
+    readonly source?: string
+  }>
+  /**
    * How the Bridge answers a session create that asks to continue a runner's own session
    * (`provider_options.nativeSessionId`). Absent, it accepts as a Bridge that shares the host
    * user's setup does; cli-bridge refuses with 403 when it isolates sessions from that user.
@@ -1045,6 +1056,24 @@ export async function startRuntimeBridgeServer(
         return
       }
       writeJson(response, 200, sessionView(session))
+      return
+    }
+    const commandsMatch = /^\/v1\/sessions\/([^/]+)\/commands$/u.exec(path)
+    if (request.method === 'GET' && commandsMatch !== null) {
+      const session = nativeSessions.get(decodeURIComponent(commandsMatch[1] ?? ''))
+      if (session === undefined) {
+        writeJson(response, 404, { error: { type: 'not_found_error' } })
+        return
+      }
+      if (closedSessions.includes(session.id)) {
+        writeJson(response, 409, { error: { type: 'session_closed' } })
+        return
+      }
+      if (options.runnerCommands === undefined) {
+        writeJson(response, 501, { error: { type: 'capability_denied' } })
+        return
+      }
+      writeJson(response, 200, { object: 'list', data: options.runnerCommands })
       return
     }
     const closeSessionMatch = /^\/v1\/sessions\/([^/]+)\/close$/u.exec(path)
