@@ -1,0 +1,183 @@
+// First run as a stranger gets it: the packed Braid tarball installed with npm into a fresh
+// directory, a fresh HOME, an empty project, no `cli-bridge` on PATH, and `braid` with no
+// arguments in a real terminal. The real CLI Bridge package is installed beside Braid, as its
+// dependency will be; nothing on this path is a stand-in.
+//
+// Until `@tangle-network/cli-bridge` is on the registry, the Bridge comes from
+// BRAID_FIRST_RUN_BRIDGE (a tarball path or URL), else the pinned source below.
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import xterm from '@xterm/headless'
+import * as pty from 'node-pty'
+import { nativeInstallEnvironment } from '../native-install-environment.mjs'
+import { npmInvocation, pnpmInvocation } from '../release/platform.mjs'
+
+const run = promisify(execFile)
+const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const PINNED_BRIDGE =
+  'https://codeload.github.com/drewstone/cli-bridge/tar.gz/be4777157500769abaa77dee324ae1076d247030'
+const COLUMNS = 100
+const ROWS = 32
+
+async function freePort() {
+  const server = createServer()
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const { port } = server.address()
+  server.close()
+  await once(server, 'close')
+  return port
+}
+
+/** Pack this checkout and install it, with the Bridge, the way npm would for a user. */
+async function installPacked(root) {
+  const packDirectory = join(root, 'pack')
+  const installDirectory = join(root, 'install')
+  await mkdir(packDirectory)
+  await mkdir(installDirectory)
+  const pnpm = pnpmInvocation(['pack', '--pack-destination', packDirectory])
+  await run(pnpm.file, pnpm.args, { cwd: repository, maxBuffer: 16 * 1024 * 1024 })
+  const tarball = (await readdir(packDirectory)).find((name) => name.endsWith('.tgz'))
+  assert.ok(tarball, 'pnpm pack produced no tarball')
+  await writeFile(
+    join(installDirectory, 'package.json'),
+    `${JSON.stringify({ name: 'braid-first-run', private: true })}\n`,
+  )
+  const npm = npmInvocation([
+    'install',
+    '--no-audit',
+    '--no-fund',
+    '--package-lock=false',
+    join(packDirectory, tarball),
+    process.env.BRAID_FIRST_RUN_BRIDGE?.trim() || PINNED_BRIDGE,
+  ])
+  await run(npm.file, npm.args, {
+    cwd: installDirectory,
+    env: nativeInstallEnvironment(),
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  const braid = join(installDirectory, 'node_modules', '@tangle-network', 'braid')
+  return join(braid, 'dist', 'bin', 'braid.js')
+}
+
+/** Processes this check started, found by the fresh root in their command line. */
+async function processesUnder(root) {
+  const pids = []
+  for (const entry of await readdir('/proc').catch(() => [])) {
+    if (!/^\d+$/u.test(entry) || Number(entry) === process.pid) continue
+    const command = await readFile(join('/proc', entry, 'cmdline'), 'utf8').catch(() => '')
+    if (command.includes(root)) pids.push(Number(entry))
+  }
+  return pids
+}
+
+function startTerminal(binary, workspace, environment) {
+  const emulator = new xterm.Terminal({ cols: COLUMNS, rows: ROWS, allowProposedApi: true })
+  const child = pty.spawn(process.execPath, [binary], {
+    cwd: workspace,
+    env: environment,
+    cols: COLUMNS,
+    rows: ROWS,
+  })
+  let exited = false
+  child.onExit(() => {
+    exited = true
+  })
+  child.onData((chunk) => emulator.write(chunk))
+  const screen = () =>
+    Array.from(
+      { length: ROWS },
+      (_, row) =>
+        emulator.buffer.active
+          .getLine(emulator.buffer.active.viewportY + row)
+          ?.translateToString(true) ?? '',
+    ).join('\n')
+  const waitFor = async (predicate, label, timeoutMs = 90_000) => {
+    const deadline = Date.now() + timeoutMs
+    while (!predicate()) {
+      assert.ok(!exited, `braid exited before ${label}\n${screen()}`)
+      assert.ok(Date.now() < deadline, `timed out waiting for ${label}\n${screen()}`)
+      await new Promise((done) => setTimeout(done, 50))
+    }
+  }
+  return {
+    screen,
+    waitFor,
+    write: (data) => child.write(data),
+    close: () => {
+      if (!exited) child.kill()
+      emulator.dispose()
+    },
+  }
+}
+
+test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
+  timeout: 15 * 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-first-run-'))
+  let terminal
+  try {
+    const binary = await installPacked(root)
+    const home = join(root, 'home')
+    const workspace = join(root, 'project')
+    await mkdir(home)
+    await mkdir(workspace)
+    const port = await freePort()
+    const environment = {
+      HOME: home,
+      // Node, and the system tools a shell has; no npm bin directory, so no cli-bridge on PATH.
+      PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
+      TERM: 'xterm-256color',
+      LANG: 'C.UTF-8',
+      NO_COLOR: '1',
+      NODE_NO_WARNINGS: '1',
+      XDG_CONFIG_HOME: join(home, '.config'),
+      XDG_DATA_HOME: join(home, '.local', 'share'),
+      XDG_STATE_HOME: join(home, '.local', 'state'),
+      XDG_CACHE_HOME: join(home, '.cache'),
+      // A free loopback port instead of 3344, so a Bridge another check runs is never reused.
+      BRAID_CLI_BRIDGE_ENDPOINT: `http://127.0.0.1:${port}`,
+      ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
+    }
+    terminal = startTerminal(binary, workspace, environment)
+    await terminal.waitFor(
+      () =>
+        terminal.screen().includes('choose an AgentProfile') ||
+        terminal.screen().includes('CLI Bridge must be installed'),
+      'the setup screen',
+    )
+    assert.doesNotMatch(
+      terminal.screen(),
+      /CLI Bridge must be installed/u,
+      `setup did not find the installed CLI Bridge\n${terminal.screen()}`,
+    )
+    // The Bridge that answers is the real package, started by Braid into its data directory.
+    const answer = await fetch(`http://127.0.0.1:${port}/`)
+    const identity = await answer.json()
+    assert.equal(identity.name, 'cli-bridge')
+    const log = await readFile(
+      join(environment.XDG_DATA_HOME, 'braid', 'cli-bridge', 'cli-bridge.log'),
+      'utf8',
+    )
+    assert.match(log, /\[cli-bridge\] listening on http:\/\/127\.0\.0\.1:/u)
+  } finally {
+    terminal?.close()
+    // Braid never stops the Bridge it starts; this check does.
+    for (const pid of await processesUnder(root)) {
+      try {
+        process.kill(pid, 'SIGTERM')
+      } catch {
+        // Already gone.
+      }
+    }
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})

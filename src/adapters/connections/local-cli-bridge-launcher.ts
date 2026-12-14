@@ -1,11 +1,26 @@
 import { spawn } from 'node:child_process'
-import { accessSync, closeSync, constants, mkdirSync, openSync, statSync } from 'node:fs'
-import { delimiter, isAbsolute, join } from 'node:path'
+import {
+  accessSync,
+  closeSync,
+  constants,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from 'node:fs'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { CLI_BRIDGE_MISSING_NOTICE, CLI_BRIDGE_SETUP_URL } from '../../domain/cli-bridge-setup.js'
+import { redactSensitiveText } from '../../domain/redaction.js'
 import { appendHealthPath, stripCliBridgeVersion } from './production-connection-endpoints.js'
 
 /** Backends Braid asks a bridge it starts to serve, unless BRIDGE_BACKENDS says otherwise. */
 const STARTED_BRIDGE_BACKENDS = 'claude,codex,opencode,pi'
+/** The Bridge package Braid installs beside itself. */
+const CLI_BRIDGE_PACKAGE = '@tangle-network/cli-bridge'
+/** Bytes read from the end of the Bridge log to quote its last line. */
+const LOG_TAIL_BYTES = 4_096
 const PROBE_TIMEOUT_MS = 1_500
 const POLL_INTERVAL_MS = 200
 export const DEFAULT_LOCAL_BRIDGE_START_TIMEOUT_MS = 30_000
@@ -83,6 +98,99 @@ function executableOnPath(name: string, environment: NodeJS.ProcessEnv): string 
   return undefined
 }
 
+/** How Braid starts the Bridge: the installed package's bin under Node, or `cli-bridge` on PATH. */
+export interface CliBridgeCommand {
+  readonly file: string
+  readonly args: readonly string[]
+  readonly source: 'package' | 'path'
+}
+
+/**
+ * The bin of the installed Bridge package, found through the package's main export so it works
+ * wherever npm placed the package (nested under Braid or hoisted beside it). The package does not
+ * export its package.json, so the manifest is found by walking up from the resolved entry.
+ */
+function packagedBridgeBin(): string | undefined {
+  let entry: string
+  try {
+    entry = fileURLToPath(import.meta.resolve(CLI_BRIDGE_PACKAGE))
+  } catch {
+    return undefined
+  }
+  for (let directory = dirname(entry); ; directory = dirname(directory)) {
+    let manifest: unknown
+    try {
+      manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
+    } catch {
+      manifest = undefined
+    }
+    if (
+      manifest !== null &&
+      typeof manifest === 'object' &&
+      (manifest as { name?: unknown }).name === CLI_BRIDGE_PACKAGE
+    ) {
+      const bin = (manifest as { bin?: unknown }).bin
+      const relative =
+        typeof bin === 'string'
+          ? bin
+          : bin !== null && typeof bin === 'object'
+            ? (bin as Record<string, unknown>)['cli-bridge']
+            : undefined
+      if (typeof relative !== 'string') return undefined
+      const path = resolve(directory, relative)
+      try {
+        return statSync(path).isFile() ? path : undefined
+      } catch {
+        return undefined
+      }
+    }
+    if (dirname(directory) === directory) return undefined
+  }
+}
+
+/** The installed Bridge package first, then `cli-bridge` on PATH; undefined when neither exists. */
+export function resolveCliBridgeCommand(
+  environment: NodeJS.ProcessEnv = process.env,
+): CliBridgeCommand | undefined {
+  const packaged = packagedBridgeBin()
+  if (packaged !== undefined) {
+    return { file: process.execPath, args: [packaged], source: 'package' }
+  }
+  const onPath = executableOnPath('cli-bridge', environment)
+  return onPath === undefined ? undefined : { file: onPath, args: [], source: 'path' }
+}
+
+/** The last non-empty line the Bridge logged, redacted, so a start failure shows its own reason. */
+function lastLogLine(logPath: string): string | undefined {
+  let descriptor: number | undefined
+  try {
+    descriptor = openSync(logPath, 'r')
+    const size = statSync(logPath).size
+    const length = Math.min(size, LOG_TAIL_BYTES)
+    const buffer = Buffer.alloc(length)
+    readSync(descriptor, buffer, 0, length, size - length)
+    const line = buffer
+      .toString('utf8')
+      .split('\n')
+      .map((entry) => entry.trim())
+      .findLast((entry) => entry.length > 0)
+    return line === undefined ? undefined : redactSensitiveText(line, 400)
+  } catch {
+    return undefined
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor)
+  }
+}
+
+function startFailureNotice(summary: string, logPath: string): string {
+  const last = lastLogLine(logPath)
+  return [
+    `${summary}; its log is ${logPath}.`,
+    ...(last === undefined ? [] : [`Last line: ${last}`]),
+    `Setup: ${CLI_BRIDGE_SETUP_URL}`,
+  ].join(' ')
+}
+
 function bridgeEnvironment(
   environment: NodeJS.ProcessEnv,
   target: LoopbackTarget,
@@ -103,7 +211,8 @@ function bridgeEnvironment(
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**
- * Starts `cli-bridge` from PATH for a loopback endpoint where nothing accepted a connection.
+ * Starts the installed Bridge package (or `cli-bridge` from PATH) for a loopback endpoint where
+ * nothing accepted a connection.
  * The caller has already probed with its own credential; this never contacts a remote address.
  *
  * The started bridge is detached and outlives Braid: it may hold native sessions a later
@@ -117,16 +226,17 @@ export async function startLocalCliBridge(
   if (target === undefined) return { status: 'remote' }
   const request = options.fetch ?? globalThis.fetch
   const environment = options.environment ?? process.env
-  const executable = executableOnPath('cli-bridge', environment)
-  if (executable === undefined) return { status: 'missing', notice: CLI_BRIDGE_MISSING_NOTICE }
+  const command = resolveCliBridgeCommand(environment)
+  if (command === undefined) return { status: 'missing', notice: CLI_BRIDGE_MISSING_NOTICE }
 
-  const bridgeDirectory = join(options.dataDirectory, 'cli-bridge')
+  const bridgeDirectory = resolve(options.dataDirectory, 'cli-bridge')
+  const logPath = join(bridgeDirectory, 'cli-bridge.log')
   let exited = false
   try {
     mkdirSync(bridgeDirectory, { recursive: true, mode: 0o700 })
-    const log = openSync(join(bridgeDirectory, 'cli-bridge.log'), 'a', 0o600)
+    const log = openSync(logPath, 'a', 0o600)
     try {
-      const child = spawn(executable, [], {
+      const child = spawn(command.file, [...command.args], {
         cwd: bridgeDirectory,
         detached: true,
         stdio: ['ignore', log, log],
@@ -145,7 +255,7 @@ export async function startLocalCliBridge(
   } catch {
     return {
       status: 'failed',
-      notice: `CLI Bridge could not be started; see cli-bridge/cli-bridge.log in Braid's data directory. Setup: ${CLI_BRIDGE_SETUP_URL}`,
+      notice: startFailureNotice('CLI Bridge could not be started', logPath),
     }
   }
 
@@ -159,8 +269,11 @@ export async function startLocalCliBridge(
   }
   return {
     status: 'failed',
-    notice: exited
-      ? `CLI Bridge exited while starting; see cli-bridge/cli-bridge.log in Braid's data directory. Setup: ${CLI_BRIDGE_SETUP_URL}`
-      : `CLI Bridge did not answer within ${Math.round(timeoutMs / 1000)} s; see cli-bridge/cli-bridge.log in Braid's data directory.`,
+    notice: startFailureNotice(
+      exited
+        ? 'CLI Bridge exited while starting'
+        : `CLI Bridge did not answer within ${Math.round(timeoutMs / 1000)} s`,
+      logPath,
+    ),
   }
 }

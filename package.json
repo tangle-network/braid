@@ -92,6 +92,7 @@
     "verify:live-core": "node scripts/live-core/verify-pair.mjs",
     "test:eval": "pnpm run build && node scripts/eval/run.mjs",
     "test:install": "pnpm run test:package",
+    "test:first-run": "pnpm run build && node scripts/test-script-files.mjs scripts/first-run/packed-first-run.test.mjs",
     "test:capture": "pnpm run capture:w0",
     "test:upstream": "node scripts/release/verify-upstream.mjs",
     "test:package": "pnpm run build && node scripts/verify-package.mjs",
