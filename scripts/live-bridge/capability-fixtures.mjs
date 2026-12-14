@@ -148,7 +148,6 @@ function tomlString(value) {
 }
 
 const NOT_NATIVE = (message) => ({ notNative: message })
-const UNKNOWN = (message) => ({ unknown: message })
 
 /**
  * Per runner: how each user-level fixture is planted. A capability the runner's own terminal lacks returns
