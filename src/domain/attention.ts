@@ -73,8 +73,7 @@ export function conversationAttention(
 }
 
 export function attentionSummary(runs: readonly RunAttention[]): AttentionSummary {
-  const count = (state: AttentionState): number =>
-    runs.filter((run) => run.state === state).length
+  const count = (state: AttentionState): number => runs.filter((run) => run.state === state).length
   return { waiting: count('waiting'), working: count('working'), detached: count('detached') }
 }
 

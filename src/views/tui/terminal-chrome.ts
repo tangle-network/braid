@@ -266,7 +266,11 @@ function compactNavigationHint(value: string): string {
 
 function terminalOutcomeIsUnknown(view: BraidViewModel): boolean {
   if (view.activeRunId !== undefined) return false
-  const completeness = view.runs.at(-1)?.completeness
+  // The open conversation's own last run: a run still going in another conversation is not an
+  // outcome this one failed to verify.
+  const completeness = view.runs.findLast(
+    (run) => run.conversationId === undefined || run.conversationId === view.conversationId,
+  )?.completeness
   return (
     completeness === 'incomplete' ||
     completeness === 'missing-history' ||
