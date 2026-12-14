@@ -99,13 +99,6 @@ export class InteractiveEnvironmentFixture {
     for (const wake of this.#observedWaiters.splice(0)) wake()
   }
 
-  /** The runner ends by itself: its user quit it inside the terminal. The stream then closes. */
-  exit(code = 0): void {
-    this.#running = false
-    this.#exitCode = code
-    for (const wake of this.#observedWaiters.splice(0)) wake()
-  }
-
   /** The provider derives one canonical event from the runner inside the terminal. */
   observe(type: string, data: Record<string, unknown>): string {
     const id = `observed-${this.#observed.length + 1}`
