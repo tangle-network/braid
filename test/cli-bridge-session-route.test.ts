@@ -22,9 +22,7 @@ const runners = [
   { harness: 'codex', model: 'gpt-5.5' },
 ] as const
 
-function completedRuns(state: {
-  readonly runs: readonly { readonly status: string }[]
-}): number {
+function completedRuns(state: { readonly runs: readonly { readonly status: string }[] }): number {
   return state.runs.filter((run) => run.status === 'completed').length
 }
 
