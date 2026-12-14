@@ -33,8 +33,8 @@ importers:
         specifier: 1.1.452
         version: 1.1.452(@tangle-network/agent-interface@5.10.51)
       '@tangle-network/agent-provider-cli-bridge':
-        specifier: 2.0.38
-        version: 2.0.38(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+        specifier: 2.0.39
+        version: 2.0.39(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/agent-provider-daytona':
         specifier: 0.6.1
         version: 0.6.1(@daytonaio/sdk@0.230.0(debug@4.4.3))
@@ -45,8 +45,8 @@ importers:
         specifier: 15.0.3
         version: 15.0.3(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@tangle-network/agent-eval@3.0.6(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))(@tangle-network/agent-interface@5.10.51)(@tangle-network/sandbox@1.0.917(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))
       '@tangle-network/cli-bridge':
-        specifier: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.3/tangle-network-cli-bridge-0.4.3.tgz
-        version: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.3/tangle-network-cli-bridge-0.4.3.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+        specifier: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.4/tangle-network-cli-bridge-0.4.4.tgz
+        version: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.4/tangle-network-cli-bridge-0.4.4.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/sandbox':
         specifier: 1.0.917
         version: 1.0.917(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
@@ -949,8 +949,8 @@ packages:
     peerDependencies:
       '@tangle-network/agent-interface': ^5.10.28
 
-  '@tangle-network/agent-provider-cli-bridge@2.0.38':
-    resolution: {integrity: sha512-LHKXjc87ThdrTDhxDAGLfZkLcRUm6+M8YgKI50BEiplz9ZnzmTuXeRJATM2ufroFSkpX3MQX8NcD78TBOyhgZw==}
+  '@tangle-network/agent-provider-cli-bridge@2.0.39':
+    resolution: {integrity: sha512-c0KnC26meEswYf+X7rw/om2tefI4cWoy/OPVcNIN6izIhV8vA34G8z2rCxJpZpb3B9W5FNopDkv5m3p11qUoRA==}
     engines: {node: '>=22.19.0'}
 
   '@tangle-network/agent-provider-daytona@0.6.1':
@@ -994,9 +994,9 @@ packages:
   '@tangle-network/cli-agent-registry@0.15.30':
     resolution: {integrity: sha512-nlQHpwLSWlCP7E3YIv6GrepYlmaIP3hfLCCEfKbUS94hxUIUarhQw8+C5DnoSgtZw11+rSgdVO7vl2fEvXS0dw==}
 
-  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.3/tangle-network-cli-bridge-0.4.3.tgz':
-    resolution: {integrity: sha512-8U5/g57EGRypV6ftg43Wle4/1bh565C9OfsyMADJf+jwoFNXUkrbBZapi9NYN9GOFjPspULPazilV0i4SARfqQ==, tarball: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.3/tangle-network-cli-bridge-0.4.3.tgz}
-    version: 0.4.3
+  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.4/tangle-network-cli-bridge-0.4.4.tgz':
+    resolution: {integrity: sha512-U4CoLhYFedS8oSVQPOW9aEy+7PDvD9PBenz0U/j2glBd9RccSEn22O1LMDrL5REygPDqfHKX+mKYPjyjtoOJQg==, tarball: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.4/tangle-network-cli-bridge-0.4.4.tgz}
+    version: 0.4.4
     engines: {node: '>=22.13.0'}
     hasBin: true
 
@@ -2945,7 +2945,7 @@ snapshots:
     dependencies:
       '@tangle-network/agent-interface': 5.10.51
 
-  '@tangle-network/agent-provider-cli-bridge@2.0.38(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
+  '@tangle-network/agent-provider-cli-bridge@2.0.39(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
     dependencies:
       '@tangle-network/agent-core': 1.0.5(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/agent-interface': 5.10.51
@@ -2995,7 +2995,7 @@ snapshots:
       '@tangle-network/agent-interface': 5.10.50
       zod: 4.6.7
 
-  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.3/tangle-network-cli-bridge-0.4.3.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
+  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.4/tangle-network-cli-bridge-0.4.4.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
     dependencies:
       '@hono/node-server': 2.1.8(hono@4.13.18)
       '@tangle-network/agent-interface': 5.10.35

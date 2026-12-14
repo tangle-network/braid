@@ -95,7 +95,12 @@ test('production CLI Bridge transfers context into one exact fresh retained sess
       admissions.map((candidate) => candidate.phase),
       ['intent', 'environment', 'dispatched'],
     )
-    assert.equal(bridge.sessions[0]?.id, transfer.plan.destination.sessionId)
+    // The Bridge admits an imported session one process per turn only, so the provider runs the
+    // carried turn that way (agent-provider-cli-bridge 2.0.39) and no live session is opened.
+    assert.deepEqual(bridge.sessions, [])
+    assert.equal(bridge.requests[0]?.session, undefined)
+    assert.equal(bridge.requests[0]?.body.session_id, transfer.plan.destination.sessionId)
+    assert.deepEqual(bridge.requests[0]?.body.interactions ?? {}, {}, 'no prompt was asked for')
     assert.notEqual(input.runId, transfer.plan.destination.runId)
     assert.equal(bridge.requests[0]?.runId, transfer.plan.destination.runId)
     assert.deepEqual(bridge.requests[0]?.body.context_transfer, transfer)
