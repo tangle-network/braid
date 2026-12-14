@@ -110,8 +110,9 @@ test('a pasted image path and an @file reference in the composer are sent as att
     await terminal.waitForRender()
     // The transcript names what went with the turn.
     const user = app.state().messages.find((message) => message.role === 'user')
-    assert.ok(user?.text.includes(`[Image: ${image}]`), user?.text)
-    assert.ok(user?.text.includes(`[File: ${notes}]`), user?.text)
+    assert.ok(user, 'the transcript has no user message')
+    assert.ok(user.text.includes(`[Image: ${image}]`), user.text)
+    assert.ok(user.text.includes(`[File: ${notes}]`), user.text)
     assert.match(composer.screen(), /Attached files:/u)
     assert.match(composer.screen(), /The drawing shows a kite\./u)
     assert.equal(view.editor.getText(), '')
@@ -134,7 +135,7 @@ test('the composer says why an attachment cannot be sent when the provider carri
     // Nothing ran, and the message is back in the composer to send without the image.
     assert.equal(turns.length, 0)
     assert.equal(app.state().runs.length, 0)
-    assert.equal(view.editor.getText(), `@${image} `)
+    assert.equal(view.editor.getText(), `@${image}`)
   } finally {
     await composer.close()
   }

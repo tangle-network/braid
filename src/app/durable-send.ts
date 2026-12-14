@@ -37,7 +37,7 @@ export interface DurableSendRuntime {
   readonly queueInput: (input: {
     readonly operationId: string
     readonly text: string
-    readonly attachments?: RunExecutionSnapshot['attachments']
+    readonly attachments?: NonNullable<RunExecutionSnapshot['attachments']>
     readonly runId: string
   }) => QueueReceipt
 }
