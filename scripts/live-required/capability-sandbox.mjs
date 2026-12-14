@@ -12,8 +12,12 @@ import { CellFailure } from '../live-bridge/capability-session.mjs'
 import { evidenceValue } from '../live-bridge/redaction.mjs'
 import { RELEASE_LIVE_CONFIG } from '../release/live-config.mjs'
 import { profileFor } from './headless.mjs'
-import { releaseProofRouting } from './model-defaults.mjs'
+import {
+  interactiveResourceName,
+  isOwnedInteractiveResource,
+} from './interactive-resource-ownership.mjs'
 import { interactiveRetainedBox } from './interactive-stop-evidence.mjs'
+import { releaseProofRouting } from './model-defaults.mjs'
 import { presentSandbox } from './provider-observation.mjs'
 import {
   cleanupRetainedResourceByControlRef,
@@ -214,13 +218,22 @@ async function releaseSandboxes(client, result, responses) {
       // Stopping a terminal run through Braid deletes its Sandbox before this step runs; the Sandbox
       // API then answers with a deleted record or none, which is the confirmation asked for here.
       const present = await presentSandbox(client, controlRef.environmentId).catch(() => undefined)
+      if (present === null) {
+        sandboxes.push({ id: controlRef.environmentId, deleted: true, deletedBefore: 'release' })
+        continue
+      }
+      // A terminal's Sandbox that Braid's stop left behind carries the interactive ownership marks, which
+      // the cleanup above refuses. Delete it here when it is exactly one of this cell's runs' Sandboxes.
+      const asTerminal = await deleteTerminalSandbox(client, present, result.runIds).catch(
+        (cause) => ({ deleted: false, error: cause instanceof Error ? cause.message : String(cause) }),
+      )
       sandboxes.push(
-        present === null
-          ? { id: controlRef.environmentId, deleted: true, deletedBefore: 'release' }
+        asTerminal.deleted
+          ? { id: controlRef.environmentId, deleted: true, deletedAs: 'terminal Sandbox of this cell' }
           : {
               id: controlRef.environmentId,
               deleted: false,
-              error: error instanceof Error ? error.message : String(error),
+              error: `${error instanceof Error ? error.message : String(error)}; as a terminal Sandbox: ${asTerminal.error}`,
             },
       )
     }
@@ -244,6 +257,23 @@ async function releaseSandboxes(client, result, responses) {
         `Sandbox not confirmed deleted: ${entry.id ?? `run ${entry.byRunId}`} (${entry.error ?? 'no confirmation'})\n`,
       )
   return { sandboxes: evidenceValue(sandboxes) }
+}
+
+/** Delete a Sandbox only when it is the interactive resource of one of the cell's own runs. */
+async function deleteTerminalSandbox(client, box, runIds) {
+  const owned = (candidate) =>
+    runIds.some((runId) => isOwnedInteractiveResource(candidate, interactiveResourceName(runId)))
+  if (box === undefined || !owned(box))
+    return { deleted: false, error: "not one of this cell's terminal Sandboxes" }
+  await box.delete()
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    const now = await presentSandbox(client, box.id)
+    if (now === null) return { deleted: true }
+    if (!owned(now)) return { deleted: false, error: 'its ownership changed during the delete' }
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  return { deleted: false, error: 'still present 15 s after the delete' }
 }
 
 // Files a fixture edits in place; the Sandbox's own copy is fetched first so the edit keeps what is there.
