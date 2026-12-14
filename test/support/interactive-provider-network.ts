@@ -14,6 +14,9 @@ import type {
 } from '@tangle-network/agent-interface/environment-provider'
 import { InteractiveEnvironmentFixture } from './interactive-environment-provider.js'
 
+/** Names the calling process, so a test can tell which Braid process contacted the provider. */
+const CLIENT_HEADER = 'x-braid-process'
+
 /** HTTP transport to one stateful provider process, shared by independent Braid children. */
 export async function interactiveProviderServer() {
   const fixture = new InteractiveEnvironmentFixture()
@@ -21,6 +24,10 @@ export async function interactiveProviderServer() {
   let environment: AgentEnvironment | undefined
   const delays = new Map<string, number>()
   const calls: string[] = []
+  const callsByClient = new Map<string, string[]>()
+  /** Every call one Braid process made, by its process id. */
+  const callsFrom = (pid: number | string): readonly string[] =>
+    callsByClient.get(String(pid)) ?? []
   const server = createServer(async (request, response) => {
     try {
       const chunks: Buffer[] = []
@@ -30,6 +37,8 @@ export async function interactiveProviderServer() {
       // `calls` counts control and lifecycle traffic. An owner's open observer stream reads
       // continuously, so its reads are counted apart, in `fixture.observedReads`.
       if (method !== 'observedAfter') calls.push(method)
+      const client = request.headers[CLIENT_HEADER]
+      if (typeof client === 'string') callsByClient.set(client, [...callsFrom(client), method])
       let result: unknown
       if (method === 'capabilities') result = await provider.capabilities()
       else if (method === 'create') {
@@ -71,6 +80,7 @@ export async function interactiveProviderServer() {
   return {
     fixture,
     calls,
+    callsFrom,
     endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     delay: (method: 'sendPrompt' | 'stop', ms: number) => delays.set(method, ms),
     close: () =>
@@ -85,6 +95,7 @@ export function networkInteractiveProvider(endpoint: string): AgentEnvironmentPr
   const call = async (method: string, args: unknown[], signal?: AbortSignal) => {
     const response = await fetch(`${endpoint}/${method}`, {
       method: 'POST',
+      headers: { [CLIENT_HEADER]: String(process.pid) },
       body: JSON.stringify(args),
       ...(signal === undefined ? {} : { signal }),
     })

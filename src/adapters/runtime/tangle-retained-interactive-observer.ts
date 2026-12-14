@@ -138,7 +138,8 @@ export class InteractiveSessionObserver {
 
   async #settle(): Promise<void> {
     this.#exited.abort()
-    if (this.#pump !== undefined) await bounded(this.#pump, this.#options.tailMs ?? OBSERVER_TAIL_MS)
+    if (this.#pump !== undefined)
+      await bounded(this.#pump, this.#options.tailMs ?? OBSERVER_TAIL_MS)
     this.stop()
     const retained = this.#retained
     if (retained === undefined) return
@@ -250,7 +251,10 @@ export function projectObserverEvent(
  * A provider also says the runner waits with the status detail `waiting-for-input`, between turns
  * or inside one, and marks its last status with the detail `exited`, `exited:<code>` or `stopped`.
  */
-function observedEvent(event: ProviderEventEnvelope['event'], timestamp: string): BraidRuntimeEvent {
+function observedEvent(
+  event: ProviderEventEnvelope['event'],
+  timestamp: string,
+): BraidRuntimeEvent {
   const attention = (
     state: TerminalAttentionState,
     reason: TerminalAttentionReason,

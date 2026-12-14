@@ -62,6 +62,7 @@ import {
   observedEnvelope,
   observerUnavailableEnvelope,
   partialInteractiveStatus,
+  type ProviderExitOutcome,
   replayPoint,
   terminalEnvelope,
   terminalOutcome,
@@ -83,7 +84,9 @@ interface PreparedInteractiveConnection {
   readonly prepared: PreparedTangleRetainedConnection
 }
 
-type TerminalRunOutcome = Exclude<NativeInteractiveRunOutcome, { readonly kind: 'detached' }>
+type TerminalRunOutcome =
+  | Exclude<NativeInteractiveRunOutcome, { readonly kind: 'detached' }>
+  | ProviderExitOutcome
 
 function terminalRunOutcome(outcome: NativeInteractiveRunOutcome): TerminalRunOutcome | undefined {
   return outcome.kind === 'detached' ? undefined : outcome
@@ -732,7 +735,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
         prepared,
         outcome,
         position.sequence + 1,
-        this.#cancelledRuns.has(runId),
+        this.#cancelledRuns.has(runId) || ('stopped' in outcome && outcome.stopped === true),
         observer.usage,
       )
       return true

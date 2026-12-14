@@ -43,16 +43,24 @@ export function interactiveStatus(
   return 'unknown'
 }
 
+/** The provider's own report that the process exited, and whether a stop ended it. */
+export type ProviderExitOutcome = Extract<
+  NativeInteractiveRunOutcome,
+  { readonly kind: 'exited' }
+> & { readonly stopped?: true }
+
 export async function terminalOutcome(
   handle: RetainedInteractiveRunHandle,
   signal?: AbortSignal,
-): Promise<Extract<NativeInteractiveRunOutcome, { readonly kind: 'exited' }> | undefined> {
+): Promise<ProviderExitOutcome | undefined> {
   const status = await handle.status(signal === undefined ? undefined : { signal })
   if (status.state !== 'exited') return undefined
   return {
     kind: 'exited',
     ...(status.exitCode === undefined ? {} : { exitCode: status.exitCode }),
     ...(status.exitSignal === undefined ? {} : { exitSignal: status.exitSignal }),
+    // Any Braid process may send the stop; the provider's status names it for all of them.
+    ...(status.reason === 'stopped' ? { stopped: true as const } : {}),
   }
 }
 
@@ -202,10 +210,7 @@ export function terminalEnvelope(
 }
 
 /** Tokens and cost are known only when the provider reported them for the whole session. */
-function usageMetadata(
-  model: string,
-  usage: RetainedTurnResult['usage'],
-): Record<string, unknown> {
+function usageMetadata(model: string, usage: RetainedTurnResult['usage']): Record<string, unknown> {
   if (usage === undefined) return { model, tokensKnown: false, usdKnown: false }
   return {
     model,
