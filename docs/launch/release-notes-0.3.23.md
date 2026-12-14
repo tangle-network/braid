@@ -19,7 +19,7 @@ One install now brings the CLI Bridge. On a CLI Bridge connection, Claude Code a
 - **Queued input is kept.** A message sent while the first run still awaits admission queues onto that run. Before, the second send failed with `RUN_ACTIVE` and was dropped (#367).
 - **Deleting a conversation closes its Bridge session.** Before, nothing closed it, and each deleted conversation kept one runner process and one of the Bridge's executor slots (4 by default) (#387).
 
-Steering, queued input, child tasks, plan mode, attachments and resume by id were run live with Claude Code on a local CLI Bridge. Codex on a subscription sign-in was not run live for this release.
+Steering, queued input, child tasks, the runner's commands, plan mode, attachments and resume by id were run live with Claude Code on a local CLI Bridge, on this release's build. Codex on a subscription sign-in was not run live for this release.
 
 ## Cost
 
@@ -50,6 +50,7 @@ Steering, queued input, child tasks, plan mode, attachments and resume by id wer
 ## Known issues
 
 - **Changing the model mid-conversation on a local CLI Bridge connection is refused.** The turn answers `CONTEXT_TRANSFER_UNKNOWN` ("The selected destination provider does not support retry-safe portable context transfer"). A Bridge session is bound to one model, so a change of model carries the conversation into a new session, and the Bridge does not report that it can do that for Claude Code 2.1.346. An OpenCode session on the Bridge is refused the same way. Until the fix, start a new conversation on the other model. The fix is planned for 0.3.24.
+- **A subagent that Claude Code starts in the background does not deliver its reply.** When Claude Code starts a subagent in the background and ends its turn, the child task shows as completed and the subagent's reply does not reach the conversation. A subagent the runner waits for arrives with its reply. This happened in two of four live runs on a local CLI Bridge.
 
 ## CLI Bridge 0.4.3
 
