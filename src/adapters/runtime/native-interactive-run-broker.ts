@@ -1,5 +1,6 @@
 import type { RetainedInteractiveRunHandle } from '@tangle-network/agent-runtime/kernel'
 import type {
+  DetachedRunReader,
   NativeInteractiveExecutionControl,
   NativeInteractiveRunOutcome,
 } from '../../ports/native-interactive-execution.js'
@@ -30,8 +31,25 @@ export interface NativeInteractiveRunLease {
 /** One in-memory rendezvous only; Runtime and Braid's journal remain the durable owners. */
 export class NativeInteractiveRunBroker implements NativeInteractiveExecutionControl {
   readonly #entries = new Map<string, BrokerEntry>()
+  readonly #detachedReaders = new Map<string, DetachedRunReader>()
 
   constructor(readonly delegation?: 'offer') {}
+
+  /**
+   * The execution that holds a run's terminal in this process offers to read its stream while the
+   * run is detached. Returns the withdrawal, for when it lets the terminal go.
+   */
+  offerDetachedReader(runId: string, reader: DetachedRunReader): () => void {
+    this.#detachedReaders.set(runId, reader)
+    return () => {
+      if (this.#detachedReaders.get(runId) === reader) this.#detachedReaders.delete(runId)
+    }
+  }
+
+  /** Undefined when no execution in this process holds the run's terminal. */
+  detachedReader(runId: string): DetachedRunReader | undefined {
+    return this.#detachedReaders.get(runId)
+  }
 
   open(runId: string): NativeInteractiveRunLease {
     const entry = this.#entry(runId)

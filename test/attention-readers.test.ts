@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { TuiMainScreen } from '@earendil-works/pi-tui'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import { createBraidApplication } from '../src/app/composition.js'
+import {
+  laneStatePath,
+  type ProgramStatusReport,
+  reportAttention,
+} from '../src/bin/attention-reporters.js'
 import {
   createInteractionRequest,
   rebindInteractionRequest,
@@ -87,8 +93,18 @@ test('a run that waits in another conversation is marked in the work strip, the 
   app.initialize('/workspace')
   const terminal = new RecordingTerminal(80, 24)
   let operation = 0
+  const controller = createApplicationUiController(app)
+  // The same view feeds the two readers that have no screen: the terminal Braid runs in, told
+  // with Program Status Protocol reports, and a supervisor, told with the state file.
+  const lane = await mkdtemp(join(tmpdir(), 'braid-attention-lane-'))
+  const reported: ProgramStatusReport[] = []
+  const attention = reportAttention({
+    controller,
+    statePath: laneStatePath(join(lane, 'braid.json')),
+  })
+  attention.attachTerminal((status) => reported.push(status))
   const view = new BraidTerminalApp({
-    controller: createApplicationUiController(app),
+    controller,
     tui: new TuiMainScreen(terminal),
     theme: createBraidTheme(false),
     workspace: '/workspace',
@@ -144,6 +160,45 @@ test('a run that waits in another conversation is marked in the work strip, the 
       terminal,
       '80x24-two-conversations-work-strip',
       'Two conversations run; the one that waits for its user is marked',
+    )
+
+    assert.deepEqual(
+      reported.at(-1),
+      {
+        state: 'blocked',
+        app: 'braid',
+        kind: 'permission',
+        message: 'waiting for you: New conversation',
+      },
+      'the terminal hears that Braid waits on a permission, and in which conversation',
+    )
+    const statePath = laneStatePath(join(lane, 'braid.json'))
+    const laneState = async () => {
+      try {
+        return JSON.parse(await readFile(statePath, 'utf8')) as {
+          conversation: string
+          run: { id: string; status: string; error: string | null } | null
+          attention: { kind: string } | null
+        }
+      } catch {
+        return undefined
+      }
+    }
+    const waitingRun = app.state().runs.find((run) => run.conversationId === first)
+    let written = await laneState()
+    const deadline = Date.now() + 5_000
+    while (written?.attention?.kind !== 'permission' && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      written = await laneState()
+    }
+    assert.deepEqual(
+      { conversation: written?.conversation, run: written?.run, kind: written?.attention?.kind },
+      {
+        conversation: String(first),
+        run: { id: String(waitingRun?.id), status: 'running', error: null },
+        kind: 'permission',
+      },
+      'the state file names the run that waits, though another conversation is open',
     )
 
     await type('/open')
@@ -258,5 +313,7 @@ test('a run that waits in another conversation is marked in the work strip, the 
       view.stop()
       await done
     }
+    await attention.dispose()
+    await rm(lane, { recursive: true, force: true })
   }
 })

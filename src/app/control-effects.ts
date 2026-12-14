@@ -24,6 +24,7 @@ export async function executeControlEffect(input: {
   const { recovery: _recovery, ...durable } = request
   let providerResult: Promise<ControlAcknowledgement> | undefined
   let foregroundTimedOut = false
+  let dispatched: ControlAcknowledgement | undefined
   const effect = input.effects.start(
     {
       operationId: request.operationId,
@@ -53,6 +54,7 @@ export async function executeControlEffect(input: {
           input.timeoutMs,
         )
         foregroundTimedOut = result.timedOut
+        dispatched = result.acknowledgement
         return effectResult(result.acknowledgement)
       },
       reconcile: async () => reconcileControl(input.execution, request),
@@ -77,7 +79,15 @@ export async function executeControlEffect(input: {
       .catch(() => undefined)
     input.trackLateSettlement?.(settlement)
   }
-  return acknowledgementFromEffect(request.operationId, record.status, record.detail)
+  const acknowledgement = acknowledgementFromEffect(
+    request.operationId,
+    record.status,
+    record.detail,
+  )
+  // The effect's record keeps a status and a detail. The usage a stop read from the provider
+  // reaches the caller from this process's own dispatch of that stop.
+  const usage = acknowledgement.outcome === 'accepted' ? dispatched?.usage : undefined
+  return usage === undefined ? acknowledgement : { ...acknowledgement, usage }
 }
 
 async function dispatchControl(
@@ -167,6 +177,7 @@ function normalize(
       ...(value.detail === undefined
         ? {}
         : { detail: safeDiagnostic(value.detail, 'CONTROL_DETAIL') }),
+      ...(value.usage === undefined ? {} : { usage: value.usage }),
     }
   return value.status === 'cancelled'
     ? { operationId, outcome: 'accepted' }

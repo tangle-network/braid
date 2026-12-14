@@ -144,6 +144,12 @@ export interface ControlAcknowledgement {
   readonly operationId: string
   readonly outcome: 'accepted' | 'already-applied' | 'rejected' | 'unknown'
   readonly detail?: string
+  /**
+   * What the provider reported the run used, read by a stop before it releases the run's
+   * environment. It reaches the journal from the process that sent the stop and is kept nowhere
+   * else: after a crash between the two, the run keeps what its journal had counted.
+   */
+  readonly usage?: TurnUsage
 }
 
 export interface CancelRunInput extends RetainedExecutionRecoveryContext {

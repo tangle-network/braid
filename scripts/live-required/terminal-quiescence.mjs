@@ -15,8 +15,12 @@ const PI_FOOTER_PATH_PATTERN = /^(?:~|\/)[^\n]*$/u
 const PI_WIDGET_REGION_ROWS = 10
 const PI_ACTIVE_STATUS_ROW_PATTERN =
   /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+(?:Working(?:\.\.\.|…)|Retrying\b|Compacting\b|Auto-compacting\b|Context overflow detected,\s+Auto-compacting\b|Summarizing branch\b)/iu
-const CLAUDE_CODE_WORKING_PATTERN = /\besc to interrupt\b/iu
+// The hint each runner prints beside its working indicator: Claude Code and Codex
+// `esc to interrupt`, OpenCode `esc interrupt`.
+const INTERRUPT_HINT_PATTERN = /\besc (?:to )?interrupt\b/iu
 const CLAUDE_CODE_RULE_PATTERN = /^─{20,}$/u
+const CODEX_FOOTER_PATTERN = /\?\s+for shortcuts\b|\bcontext left\b|\bShell mode\b/iu
+const OPENCODE_FOOTER_PATTERN = /\bctrl\+p\b/iu
 const TERMINAL_ESCAPE = String.fromCharCode(27)
 const TERMINAL_BELL = String.fromCharCode(7)
 const OSC_TERMINAL_SEQUENCE = new RegExp(
@@ -103,7 +107,7 @@ export function piTerminalScreenState(screen) {
  */
 export function claudeCodeTerminalScreenState(screen) {
   const rows = screenRows(screen)
-  if (rows.some((line) => CLAUDE_CODE_WORKING_PATTERN.test(line)))
+  if (rows.some((line) => INTERRUPT_HINT_PATTERN.test(line)))
     return { state: 'working', reason: 'interrupt-hint-visible' }
   const rule = (line) => line !== undefined && CLAUDE_CODE_RULE_PATTERN.test(line.trim())
   const below = rows.findLastIndex((line, index) => rule(line) && rule(rows[index - 2]))
@@ -111,9 +115,43 @@ export function claudeCodeTerminalScreenState(screen) {
   return { state: 'ready', composer: { row: below - 1 } }
 }
 
+/**
+ * Classify the visible state of Codex's interactive terminal.
+ *
+ * Codex 0.169 to 0.177 prints `Working (… esc to interrupt)` while a turn runs and, under its
+ * ready composer, a footer with `? for shortcuts` (`Shell mode` once a `!` is typed). The footer,
+ * not the `›` glyph, identifies the composer: tmux without UTF-8 shows that glyph as `_`.
+ */
+export function codexTerminalScreenState(screen) {
+  const rows = screenRows(screen)
+  if (rows.some((line) => INTERRUPT_HINT_PATTERN.test(line)))
+    return { state: 'working', reason: 'interrupt-hint-visible' }
+  const footer = rows.findLastIndex((line) => CODEX_FOOTER_PATTERN.test(line))
+  if (footer < 0) return { state: 'unknown', reason: 'composer-not-visible' }
+  return { state: 'ready', composer: { footer } }
+}
+
+/**
+ * Classify the visible state of OpenCode's interactive terminal.
+ *
+ * OpenCode 1.19 draws `⬝⬝⬝  esc interrupt` under its prompt box while a turn runs; ready, that
+ * row keeps only its `ctrl+p` command hint, which survives the footer wrapping on a narrow
+ * terminal. The box's block-drawing border is not used: tmux without UTF-8 replaces it.
+ */
+export function opencodeTerminalScreenState(screen) {
+  const rows = screenRows(screen)
+  if (rows.some((line) => INTERRUPT_HINT_PATTERN.test(line)))
+    return { state: 'working', reason: 'interrupt-hint-visible' }
+  const footer = rows.findLastIndex((line) => OPENCODE_FOOTER_PATTERN.test(line))
+  if (footer < 0) return { state: 'unknown', reason: 'composer-not-visible' }
+  return { state: 'ready', composer: { footer } }
+}
+
 const HARNESS_SCREEN_STATES = Object.freeze({
   pi: piTerminalScreenState,
   'claude-code': claudeCodeTerminalScreenState,
+  codex: codexTerminalScreenState,
+  opencode: opencodeTerminalScreenState,
 })
 
 /** The screen classifier for a harness whose native terminal LIVE-08 can drive. */

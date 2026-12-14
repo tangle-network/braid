@@ -7,6 +7,12 @@ import { NativeInteractiveRunBroker } from '../../src/adapters/runtime/native-in
 import type { PreparedTangleRetainedConnection } from '../../src/adapters/runtime/production-tangle-sandbox-backend.js'
 import { TangleRetainedInteractiveExecutionPort } from '../../src/adapters/runtime/tangle-retained-interactive-execution.js'
 import { createApplicationUiController } from '../../src/adapters/tui/application-ui-controller.js'
+import {
+  laneStatePath,
+  type ProgramStatusReport,
+  reportAttention,
+} from '../../src/bin/attention-reporters.js'
+import { watchDetachedTerminalRuns } from '../../src/bin/detached-terminal-watch.js'
 import { canonicalDigest } from '../../src/domain/canonical.js'
 import { createOperationId, parseDigestValue } from '../../src/domain/ids.js'
 import type { RuntimeEventEnvelope } from '../../src/domain/runtime-events.js'
@@ -18,6 +24,7 @@ import { createBraidTheme } from '../../src/views/tui/theme.js'
 import { FileCredentialStore } from './file-credentials.js'
 import { networkInteractiveProvider } from './interactive-provider-network.js'
 import { RecordingTerminal } from './recording-terminal.js'
+import { type CitedClaim, SessionCitingAnalyst } from './session-citing-analyst.js'
 
 const root = process.env.STEER_TEST_ROOT ?? ''
 const profile = defineAgentProfile({
@@ -98,6 +105,16 @@ const { app } = await createDurableBraidApplication({
   profile,
   execution: speaking,
   credentialStore: new FileCredentialStore(join(root, 'credentials')),
+  // A review of this process's runs answers with these claims, each quoting the run's journal.
+  ...(process.env.STEER_TEST_CLAIMS === undefined
+    ? {}
+    : {
+        intelligence: {
+          analyst: new SessionCitingAnalyst(
+            JSON.parse(process.env.STEER_TEST_CLAIMS) as CitedClaim[],
+          ),
+        },
+      }),
   ...(Number(process.env.STEER_TEST_CANCEL_TIMEOUT ?? 0) > 0
     ? { cancelTimeoutMs: Number(process.env.STEER_TEST_CANCEL_TIMEOUT) }
     : Number(process.env.STEER_TEST_TIMEOUT ?? 5_000) < 1_000
@@ -106,6 +123,10 @@ const { app } = await createDurableBraidApplication({
   ...{ steerTimeoutMs: Number(process.env.STEER_TEST_TIMEOUT ?? 5_000) },
 })
 await app.whenDurable()
+// As the interface runner does: a session this process detaches is still read while it runs.
+const detachedTerminals = watchDetachedTerminalRuns({
+  current: () => ({ app, nativeInteractive: broker }),
+})
 /**
  * The follow of each run this process started or attached. Braid's terminal command holds it and
  * waits for it after a detach, so a user attaches again only once the follow has let go.
@@ -124,19 +145,34 @@ interface ScreenStep {
 
 /**
  * Draws this process's application at 80x24, types what a user would, and returns the frame at
- * each wait, so a test reads the same screen a person does across a real process boundary.
+ * each wait, so a test reads the same screen a person does across a real process boundary. The
+ * session reports its state as the interface runner does: to the terminal it draws on, and to the
+ * state file beside a configuration at `<root>/braid.json`.
  */
-async function drawn(steps: readonly ScreenStep[], operationId: string): Promise<string[][]> {
+async function drawn(
+  steps: readonly ScreenStep[],
+  operationId: string,
+): Promise<{ frames: string[][]; reports: ProgramStatusReport[] }> {
   app.initialize(root)
   await app.whenDurable()
   const terminal = new RecordingTerminal(80, 24)
   let operation = 0
+  const controller = createApplicationUiController(app)
+  const reports: ProgramStatusReport[] = []
+  const attention = reportAttention({
+    controller,
+    statePath: laneStatePath(join(root, 'braid.json')),
+  })
   const view = new BraidTerminalApp({
-    controller: createApplicationUiController(app),
+    controller,
     tui: new TuiMainScreen(terminal),
     theme: createBraidTheme(false),
     workspace: root,
     nextOperationId: () => `${operationId}-screen-${++operation}`,
+  })
+  attention.attachTerminal((status) => {
+    reports.push(status)
+    terminal.setProgramStatus(status)
   })
   const done = view.start()
   const frames: string[][] = []
@@ -169,8 +205,9 @@ async function drawn(steps: readonly ScreenStep[], operationId: string): Promise
   } finally {
     view.stop()
     await done
+    await attention.dispose()
   }
-  return frames
+  return { frames, reports }
 }
 
 /** What `braid rpc` answers a program that asks for this application's state, then leaves. */
@@ -219,6 +256,7 @@ process.on(
       let result: unknown
       if (input.command === 'rpc') {
         // The rpc session closes the application when its input ends, as `braid rpc` does.
+        await detachedTerminals.dispose()
         const events = app.events()
         const responses = await rpcState()
         process.send?.({ id: input.id, result: { responses }, state: app.state(), events })
@@ -353,6 +391,8 @@ process.on(
         ])
         void completion.catch(() => undefined)
       } else if (input.command === 'shutdown') {
+        // The interface runner ends every read of a detached session before it lets Braid quit.
+        await detachedTerminals.dispose()
         await app.shutdown({ operationId: input.operationId }).completion
         await app.close()
       } else if (input.command === 'conditional') {
@@ -369,7 +409,7 @@ process.on(
           },
         })
       } else if (input.command === 'screen') {
-        result = { frames: await drawn(input.steps ?? [], input.operationId) }
+        result = await drawn(input.steps ?? [], input.operationId)
       } else if (input.command === 'state') result = app.state()
       else throw new Error(`Unknown command: ${input.command}`)
       await app.whenDurable()

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -17,6 +17,13 @@ interface Reply {
     readonly acknowledgement?: { readonly outcome: string }
     /** What the process's own screen showed at each wait of a `screen` request. */
     readonly frames?: readonly (readonly string[])[]
+    /** The Program Status Protocol records the process handed to that screen's terminal. */
+    readonly reports?: readonly {
+      readonly state: string
+      readonly app?: string
+      readonly kind?: string
+      readonly message?: string
+    }[]
     /** What the process's rpc session answered a `rpc` request. */
     readonly responses?: readonly {
       readonly type: string
@@ -128,6 +135,22 @@ function attention(reply: Reply): string[] {
       ? [`${entry.event.status}:${entry.event.detail}`]
       : [],
   )
+}
+
+/** Every text the journal holds for the run, in the order it was journaled. */
+function texts(reply: Reply): string[] {
+  return parts(reply).flatMap((part) =>
+    part.kind === 'text' && part.text !== undefined ? [part.text] : [],
+  )
+}
+
+/** Waits until `ready` holds, and fails with `label` when it never does. */
+async function settled(ready: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + 5_000
+  while (!ready()) {
+    if (Date.now() > deadline) assert.fail(label)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
 }
 
 function textPart(sessionId: string, id: string, messageId: string, text: string) {
@@ -320,6 +343,164 @@ test('a detached native terminal run resumes its journal after the last observed
     assert.equal(cancelled.state.runs[0]?.status, 'cancelled')
     assert.equal(fixture.creates, 1, 'reconnecting creates no second environment')
     await recovered.request('shutdown')
+  } finally {
+    await Promise.all(children.map((value) => value.kill()))
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a native terminal session stopped by a Braid process that does not follow it keeps the usage its provider reports', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-stop-usage-'))
+  const server = await interactiveProviderServer()
+  const children: Awaited<ReturnType<typeof braid>>[] = []
+  const open = async () => {
+    const value = await braid(root, server.endpoint)
+    children.push(value)
+    return value
+  }
+  try {
+    const { fixture } = server
+    const owner = await open()
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+
+    // The user leaves the terminal and quits Braid; the runner works on and spends tokens.
+    const detached = await owner.request('detach', { runId: run.id })
+    assert.equal(detached.state.runs[0]?.status, 'detached')
+    await owner.request('shutdown')
+    fixture.observedUsage = { inputTokens: 1_200, outputTokens: 340, cost: 0.0425 }
+
+    // Another Braid process stops the session without attaching to it: nothing in that process
+    // follows the run, so the stop itself reads what the session used before it is released.
+    const other = await open()
+    const cancelled = await other.request('cancel', { runId: run.id })
+    assert.equal(cancelled.result?.acknowledgement?.outcome, 'accepted')
+    const stopped = cancelled.state.runs[0]
+    assert.equal(stopped?.status, 'cancelled')
+    assert.equal(
+      stopped?.inputTokens,
+      1_200,
+      'the stopped run carries the tokens its provider reported',
+    )
+    assert.equal(stopped?.outputTokens, 340)
+    assert.equal(stopped?.costUsd, 0.0425)
+    assert.notEqual(stopped?.tokensKnown, false, 'the tokens are known, not a floor')
+    assert.notEqual(stopped?.usdKnown, false, 'the cost is known')
+    const finished = (cancelled.events ?? []).flatMap((entry) =>
+      entry.event.kind === 'run.finished' ? [entry.event] : [],
+    )
+    assert.equal(finished.length, 1)
+    assert.equal(finished[0]?.usage.input, 1_200)
+    assert.deepEqual(
+      fixture.destroyedIds,
+      [stopped?.controlRef?.environmentId],
+      'the environment is released once',
+    )
+    assert.equal(fixture.creates, 1, 'stopping creates no second environment')
+    await other.request('shutdown')
+  } finally {
+    await Promise.all(children.map((value) => value.kill()))
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a native terminal session whose runner exits on its own releases the environment Braid created for it, after its usage is read', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-exit-release-'))
+  const server = await interactiveProviderServer()
+  const owner = await braid(root, server.endpoint)
+  try {
+    const { fixture } = server
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+
+    // The runner ends by itself, as when its user types the runner's own exit command. Nobody
+    // sends a stop, so only the run's own end can release what Braid created for it.
+    fixture.observedUsage = { inputTokens: 1_200, outputTokens: 340, cost: 0.0425 }
+    fixture.exit(0)
+    const ended = await owner.journal(
+      'the run never ended after its runner exited',
+      (reply) => reply.state.runs[0]?.status === 'completed',
+    )
+    const finished = (ended.events ?? []).flatMap((entry) =>
+      entry.event.kind === 'run.finished' ? [entry.event] : [],
+    )
+    assert.equal(finished.length, 1)
+    assert.equal(finished[0]?.usage.input, 1_200, 'the usage is read before the release')
+    assert.equal(finished[0]?.usage.costUsd, 0.0425)
+    assert.deepEqual(
+      fixture.destroyedIds,
+      [ended.state.runs[0]?.controlRef?.environmentId],
+      'the environment Braid created is released by the time the run reads as ended',
+    )
+    assert.ok(!server.calls.includes('stop'), 'the session was sent no stop')
+    await owner.request('shutdown')
+  } finally {
+    await owner.kill()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a native terminal session whose runner ended while no Braid ran is settled with its usage when Braid starts, and its environment is released', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-ended-at-start-'))
+  const server = await interactiveProviderServer()
+  const children: Awaited<ReturnType<typeof braid>>[] = []
+  const start = async () => {
+    const value = await braid(root, server.endpoint)
+    children.push(value)
+    return value
+  }
+  try {
+    const { fixture } = server
+    const owner = await start()
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+
+    // Braid dies while it follows the session, as a closed terminal window takes it, so its
+    // journal still reads the run as live. The runner then ends by itself with nobody watching.
+    await owner.kill()
+    fixture.observedUsage = { inputTokens: 1_200, outputTokens: 340, cost: 0.0425 }
+    fixture.exit(0)
+
+    const next = await start()
+    const ended = await next.journal(
+      'the run found ended at start was never settled',
+      (reply) => reply.state.runs[0]?.status === 'completed',
+    )
+    const finished = (ended.events ?? []).flatMap((entry) =>
+      entry.event.kind === 'run.finished' ? [entry.event] : [],
+    )
+    assert.equal(finished.length, 1)
+    assert.equal(
+      finished[0]?.usage.input,
+      1_200,
+      'a run found ended at start carries the tokens its provider reported',
+    )
+    assert.equal(finished[0]?.usage.costUsd, 0.0425)
+    // The release follows the settled run and holds nothing else up.
+    const deadline = Date.now() + 10_000
+    while (fixture.destroyedIds.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    assert.deepEqual(
+      fixture.destroyedIds,
+      [ended.state.runs[0]?.controlRef?.environmentId],
+      'the environment of a run found ended at start is released',
+    )
+    assert.ok(!server.calls.includes('stop'), 'the session was sent no stop')
+    assert.equal(fixture.creates, 1, 'no step created a second environment')
+    await next.request('shutdown')
   } finally {
     await Promise.all(children.map((value) => value.kill()))
     await server.close()
@@ -615,6 +796,35 @@ test('a native terminal session left at its prompt is marked waiting for its use
       'the conversation list fits 80 columns',
     )
 
+    // The terminal Braid runs in and a supervisor hear the same thing, without the screen.
+    const reported = seen.result?.reports ?? []
+    const blocked = reported.find((report) => report.state === 'blocked')
+    assert.ok(
+      blocked?.app === 'braid' && blocked.message?.startsWith('waiting for you: ') === true,
+      `the terminal is told that Braid waits for its user: ${JSON.stringify(reported)}`,
+    )
+    assert.equal(
+      blocked.kind,
+      undefined,
+      'a runner at its own prompt names no kind of answer: the terminal cannot give one',
+    )
+    assert.deepEqual(reported.at(-1), { state: 'clear' }, 'leaving the screen removes the record')
+    const lane = JSON.parse(await readFile(join(root, 'braid-state.json'), 'utf8')) as {
+      conversation: string
+      run: { id: string; status: string; error: string | null } | null
+      attention: { kind: string; since: string } | null
+    }
+    assert.deepEqual(
+      { run: lane.run, kind: lane.attention?.kind, conversation: lane.conversation },
+      {
+        run: { id: String(run.id), status: 'running', error: null },
+        kind: 'input',
+        conversation: String(run.conversationId),
+      },
+      'the state file names the session that waits, from whichever conversation is open',
+    )
+    assert.ok(!Number.isNaN(Date.parse(lane.attention?.since ?? '')), 'and since when')
+
     // A program that cannot see the screen asks rpc; the session ends when its input does.
     const asked = await owner.request('rpc')
     const expected = {
@@ -659,6 +869,322 @@ test('a native terminal session left at its prompt is marked waiting for its use
     assert.equal(fixture.creates, 1, 'reading the state starts no second process')
   } finally {
     await Promise.all(children.map((value) => value.kill()))
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a native terminal session left while its runner works is journaled on, reads waiting once its turn ends, and a killed Braid leaves no reader and loses no event', {
+  timeout: 120_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-detached-read-'))
+  const server = await interactiveProviderServer()
+  const children: Awaited<ReturnType<typeof braid>>[] = []
+  const open = async () => {
+    const value = await braid(root, server.endpoint)
+    children.push(value)
+    return value
+  }
+  /** No read of the session opens for longer than an open read is held. */
+  const nobodyReads = async (label: string): Promise<void> => {
+    await settled(() => server.fixture.observedOpen === 0, `${label}: a read stayed open`)
+    const reads = server.fixture.observedReads.length
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    assert.equal(server.fixture.observedReads.length, reads, `${label}: the session was read again`)
+    assert.equal(server.fixture.observedOpen, 0, `${label}: a read is open`)
+  }
+  try {
+    const { fixture } = server
+    const owner = await open()
+    const started = await owner.request('send', { text: 'Refactor the parser.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+    const say = (id: string, text: string): string =>
+      fixture.observe(
+        'message.part.updated',
+        textPart(sessionId, `part-answer-${id}`, `message-${id}`, text),
+      )
+    fixture.observe('status', { status: 'processing' })
+    say('1', 'Reading the parser.')
+    await owner.journal('the first answer was never journaled', (reply) =>
+      texts(reply).includes('Reading the parser.'),
+    )
+
+    // The user presses Ctrl+] while the runner works, and stays in Braid.
+    const detached = await owner.request('detach', { runId: run.id })
+    assert.equal(detached.state.runs[0]?.status, 'detached')
+    const left = await owner.request('screen', {
+      steps: [{ until: 'running remotely', capture: '80x24-terminal-left-while-it-works' }],
+    })
+    assert.ok(
+      left.result?.frames?.[0]?.every((line) => !/waiting for you/u.test(line)),
+      `a session whose runner works does not wait:\n${left.result?.frames?.[0]?.join('\n')}`,
+    )
+
+    // The runner goes on. Nothing follows the run, and Braid still journals what it does.
+    say('2', 'Rewrote the tokenizer while you were away.')
+    const away = await owner.journal(
+      'what the runner did after the user left was never journaled',
+      (reply) => texts(reply).includes('Rewrote the tokenizer while you were away.'),
+    )
+    assert.equal(away.state.runs[0]?.status, 'detached', 'reading a session does not attach it')
+
+    // Its turn ends while a screen is up: the screen turns to "waiting for you" by itself.
+    const shown = owner.request('screen', {
+      steps: [
+        { until: 'waiting for you · /attach', capture: '80x24-terminal-left-working-now-waits' },
+      ],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 1_000))
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+    const waits = await shown
+    assert.ok(
+      waits.result?.frames?.[0]?.some((line) => /waiting for you · \/attach/u.test(line)),
+      `the session waits for its user once its turn ended:\n${waits.result?.frames?.[0]?.join('\n')}`,
+    )
+    assert.equal(waits.state.runs[0]?.status, 'detached', 'the run is still detached')
+    assert.equal(attention(waits).at(-1), 'detached:TERMINAL_TURN_COMPLETED')
+    assert.ok(
+      waits.result?.reports?.some((report) => report.state === 'blocked'),
+      'the terminal hears that the session waits',
+    )
+
+    // Braid is killed with a read open and an event on its way to the journal.
+    fixture.observe('status', { status: 'processing' })
+    say('3', 'Started on the tests.')
+    assert.equal(fixture.observedOpenMost, 1, 'one reader at a time reads the session')
+    await owner.kill()
+    await nobodyReads('after Braid was killed')
+    say('4', 'Wrote the tests while nobody ran Braid.')
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+
+    // A new process reads no session it never held. Attaching resumes after its journal's end.
+    const recovered = await open()
+    await nobodyReads('before the user attaches in the new process')
+    const before = await recovered.request('state')
+    assert.equal(before.state.runs[0]?.status, 'detached')
+    const journaledBefore = (before.events ?? []).flatMap((entry) =>
+      'provider' in entry.event && entry.event.provider?.cursor !== undefined
+        ? [entry.event.provider.cursor]
+        : [],
+    )
+    const readsBefore = fixture.observedReads.length
+    await recovered.request('reconnect', { runId: run.id })
+    const resumed = await recovered.journal(
+      'the attached run never caught up with what happened while no Braid ran',
+      (reply) => reply.state.runs[0]?.status === 'waiting',
+    )
+    assert.equal(
+      fixture.observedReads[readsBefore],
+      journaledBefore.at(-1),
+      'attaching resumes the stream after the last event the killed process journaled',
+    )
+    assert.deepEqual(
+      texts(resumed),
+      [
+        'Reading the parser.',
+        'Rewrote the tokenizer while you were away.',
+        'Started on the tests.',
+        'Wrote the tests while nobody ran Braid.',
+      ],
+      'nothing is journaled twice and nothing is lost across the kill',
+    )
+    const keys = (resumed.events ?? []).flatMap((entry) =>
+      'provider' in entry.event && entry.event.provider !== undefined
+        ? [entry.event.provider.eventId]
+        : [],
+    )
+    assert.equal(new Set(keys).size, keys.length, 'each provider event is journaled once')
+
+    // Left again in this process and attached again: the read ends before the follow starts.
+    const again = await recovered.request('detach', { runId: run.id })
+    assert.equal(again.state.runs[0]?.status, 'detached')
+    fixture.observe('status', { status: 'processing' })
+    say('5', 'Ran the tests.')
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+    await recovered.journal(
+      'the session left a second time was not read',
+      (reply) =>
+        texts(reply).includes('Ran the tests.') &&
+        attention(reply).at(-1) === 'detached:TERMINAL_TURN_COMPLETED',
+    )
+    await recovered.request('reconnect', { runId: run.id })
+    const attached = await recovered.request('screen', {
+      steps: [
+        { keys: [...'/open', '\r'], until: 'waiting for you · /attach · ' },
+        { keys: ['\u001b'] },
+      ],
+    })
+    assert.notEqual(attached.state.runs[0]?.status, 'detached', 'attaching ends the detached state')
+    assert.deepEqual(
+      texts(attached).slice(-2),
+      ['Wrote the tests while nobody ran Braid.', 'Ran the tests.'],
+      'what was read while detached is not journaled again by the follow',
+    )
+    say('6', 'All green.')
+    await recovered.journal('the follow that attached journaled nothing', (reply) =>
+      texts(reply).includes('All green.'),
+    )
+    assert.equal(fixture.observedOpenMost, 1, 'the read and the follow never read at once')
+
+    // Left a third time and stopped: the read ends with the run.
+    await recovered.request('detach', { runId: run.id })
+    await settled(() => fixture.observedOpen === 1, 'the detached session was not read')
+    const cancelled = await recovered.request('cancel', { runId: run.id })
+    assert.equal(cancelled.state.runs[0]?.status, 'cancelled')
+    await nobodyReads('after the session was stopped')
+    const final = await recovered.request('state')
+    assert.equal(final.state.runs[0]?.status, 'cancelled', 'no late read changes a stopped run')
+    assert.equal(fixture.creates, 1, 'no step created a second environment')
+    await recovered.request('shutdown')
+  } finally {
+    await Promise.all(children.map((value) => value.kill()))
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('quitting Braid ends its read of a detached native terminal session and leaves the session running', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-detached-quit-'))
+  const server = await interactiveProviderServer()
+  const children: Awaited<ReturnType<typeof braid>>[] = []
+  const open = async () => {
+    const value = await braid(root, server.endpoint)
+    children.push(value)
+    return value
+  }
+  try {
+    const { fixture } = server
+    const owner = await open()
+    const started = await owner.request('send', { text: 'Refactor the parser.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    fixture.observe('status', { status: 'processing' })
+    await owner.request('detach', { runId: run.id })
+    await settled(() => fixture.observedOpen === 1, 'the detached session was not read')
+
+    // The reply arrives once every read has let go, from a process that still runs.
+    const quit = await owner.request('shutdown')
+    assert.equal(quit.state.runs[0]?.status, 'detached', 'quitting stops no detached session')
+    await settled(() => fixture.observedOpen === 0, 'a read stayed open after Braid quit')
+    assert.ok(!server.calls.includes('stop'), 'quitting sends the session no stop')
+    assert.equal(fixture.observedOpenMost, 1)
+
+    const next = await open()
+    const later = await next.request('state')
+    assert.equal(later.state.runs[0]?.status, 'detached')
+    await next.request('shutdown')
+  } finally {
+    await Promise.all(children.map((value) => value.kill()))
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a review of a native terminal session that ended quotes what Braid journaled beside the terminal', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-review-'))
+  const server = await interactiveProviderServer()
+  const claims = [
+    { claim: 'The session ran the test suite.', quote: 'npm test' },
+    { claim: 'It said that all 14 tests pass.', quote: 'All 14 tests pass.' },
+  ]
+  const owner = await braid(root, server.endpoint, { STEER_TEST_CLAIMS: JSON.stringify(claims) })
+  try {
+    const { fixture } = server
+    const started = await owner.request('send', { text: 'Run the tests.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+    // Everything the review can quote happens inside the runner's own terminal.
+    fixture.observe('status', { status: 'processing' })
+    fixture.observe(
+      'message.part.updated',
+      toolPart(sessionId, { status: 'running', input: { command: 'npm test' } }),
+    )
+    fixture.observe(
+      'message.part.updated',
+      toolPart(sessionId, {
+        status: 'completed',
+        input: { command: 'npm test' },
+        output: '14 passing',
+        title: 'npm test',
+        metadata: {},
+        time: { start: 1, end: 2 },
+      }),
+    )
+    fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-answer-1', 'message-3', 'All 14 tests pass.'),
+    )
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+    await owner.journal(
+      'the run never showed that its runner waits for the user',
+      (reply) => reply.state.runs[0]?.status === 'waiting',
+    )
+
+    // The user quits the runner inside its terminal; the session ends by itself.
+    fixture.exit(0)
+    const ended = await owner.journal(
+      'the session that ended by itself was never journaled as completed',
+      (reply) => reply.state.runs[0]?.status === 'completed' && reply.state.runs[0]?.complete,
+    )
+    const observedParts = new Map(
+      (ended.events ?? []).flatMap((entry) =>
+        entry.event.kind === 'run.part.updated' &&
+        entry.event.runId === run.id &&
+        entry.event.provider?.eventId.startsWith('observed-') === true
+          ? [[String(entry.eventId), entry.event.part] as const]
+          : [],
+      ),
+    )
+    assert.equal(observedParts.size, 3, 'the journal holds each part the provider observed')
+
+    const asked = await owner.request('screen', {
+      steps: [
+        {
+          keys: ['/ask What did the terminal session do?', '\r'],
+          until: '2 findings, all quoted',
+          capture: '80x24-review-quotes-a-terminal-session',
+        },
+        { keys: ['\u001b'] },
+      ],
+    })
+    const review = asked.result?.frames?.[0] ?? []
+    assert.ok(
+      review.some((line) => /Review · What did the terminal session do\?/u.test(line)),
+      `the review answers the question:\n${review.join('\n')}`,
+    )
+    for (const { claim } of claims)
+      assert.ok(
+        review.some((line) => line.includes(claim)),
+        `the review shows "${claim}":\n${review.join('\n')}`,
+      )
+    const analysis = asked.state.analyses.at(-1)
+    assert.equal(analysis?.status, 'completed')
+    const cited = (analysis?.findings ?? []).map((finding) => ({
+      text: finding.text,
+      quoted: finding.quoted,
+      parts: finding.citations.map((citation) => {
+        const part = observedParts.get(String(citation.eventId))
+        return part === undefined ? 'not an observed part' : `${part.kind}: ${citation.quote}`
+      }),
+    }))
+    assert.deepEqual(
+      cited,
+      [
+        { text: claims[0]?.claim, quoted: true, parts: ['tool-result: npm test'] },
+        { text: claims[1]?.claim, quoted: true, parts: ['text: All 14 tests pass.'] },
+      ],
+      'each finding quotes a part Braid journaled from the provider beside the terminal',
+    )
+    await owner.request('shutdown')
+  } finally {
+    await owner.kill()
     await server.close()
     await rm(root, { recursive: true, force: true })
   }

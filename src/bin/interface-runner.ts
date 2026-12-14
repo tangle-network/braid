@@ -15,7 +15,9 @@ import { runRpc } from '../views/headless/rpc.js'
 import { type CommandName, commandIntent } from '../views/shared/command-registry.js'
 import type { BraidIntent } from '../views/shared/intents.js'
 import type { CliOptions } from './args.js'
+import { type AttentionReporters, laneStatePath, reportAttention } from './attention-reporters.js'
 import { holdConsoleWhileRendering } from './console-hold.js'
+import { watchDetachedTerminalRuns } from './detached-terminal-watch.js'
 import { createInterfaceSignalLifecycle } from './interface-signal-lifecycle.js'
 import { recordInterfaceState } from './interface-state-recorder.js'
 import { EXIT_STORAGE_FAILURE, watchStorageFailure } from './storage-failure-exit.js'
@@ -43,6 +45,19 @@ interface InterfaceRunnerInput {
 }
 
 export async function runInterface(input: InterfaceRunnerInput): Promise<number> {
+  const reports: { current?: AttentionReporters } = {}
+  try {
+    return await runReportedInterface(input, reports)
+  } finally {
+    // After the interface has settled, so the state a supervisor reads is the one Braid left.
+    await reports.current?.dispose()
+  }
+}
+
+async function runReportedInterface(
+  input: InterfaceRunnerInput,
+  reports: { current?: AttentionReporters },
+): Promise<number> {
   const { options, workspace, active, setup, startupOptions } = input
   const fallbackCatalog = new ConnectionRegistry(
     setup?.connections ?? input.profileConnectionOptions?.connections ?? [],
@@ -85,6 +100,17 @@ export async function runInterface(input: InterfaceRunnerInput): Promise<number>
     options.uiFixture,
     profileConnectionOptions,
   )
+  // A supervisor reads the state beside the configuration it started Braid with.
+  const stateConfig =
+    setup?.configPath ??
+    (startupOptions !== undefined || options.config !== undefined
+      ? productionConfigPath(workspace, startupOptions?.configPath ?? options.config)
+      : undefined)
+  const attention = reportAttention({
+    controller,
+    ...(stateConfig === undefined ? {} : { statePath: laneStatePath(stateConfig) }),
+  })
+  reports.current = attention
 
   let operation = 0
   const nextOperationId = options.fixture
@@ -235,7 +261,15 @@ export async function runInterface(input: InterfaceRunnerInput): Promise<number>
     ...(input.startupPreview === undefined ? {} : { startupPreview: input.startupPreview }),
   })
   nativeLifecycle.signals = signals
+  // The terminal sends the record only when it may: to a terminal that knows the protocol, and
+  // never when Braid keeps metadata off the terminal (no color, reduced motion).
+  attention.attachTerminal((status) => tui.terminal.setProgramStatus(status))
   const storageExit = watchStorageFailure(active.current.app, () => view.stop())
+  // A terminal session left with Ctrl+] is still journaled while this process holds it.
+  const detachedTerminals = watchDetachedTerminalRuns({
+    current: () => active.current,
+    onReplaced: (listener) => controller.subscribe(() => listener()),
+  })
   const restoreConsole = holdConsoleWhileRendering()
   try {
     if (!signals.interrupted()) {
@@ -246,6 +280,7 @@ export async function runInterface(input: InterfaceRunnerInput): Promise<number>
     }
   } finally {
     storageExit.dispose()
+    await detachedTerminals.dispose()
     await signals.settle()
     signals.dispose()
     view.stop()
