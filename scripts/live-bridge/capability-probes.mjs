@@ -796,7 +796,7 @@ const probes = {
     return { run: runSummary(turn.run), word }
   },
 
-  async '16-switch'(context, { rpc, session }) {
+  async '16-switch'(context, { rpc, placeOffers }) {
     const alternate = context.alternateTarget
     // The first turn runs before the alternate is looked for: a place that refuses the model it was
     // given says so here, which is a finding about model choice in its own right.
@@ -822,9 +822,9 @@ const probes = {
       if (
         error instanceof CellFailure &&
         error.code === 'CONTEXT_TRANSFER_UNKNOWN' &&
-        session.placeOffers !== undefined
+        placeOffers !== undefined
       ) {
-        const place = await session.placeOffers()
+        const place = await placeOffers()
         error.observed = {
           ...error.observed,
           placeContextTransfer: place.contextTransfer ?? null,
