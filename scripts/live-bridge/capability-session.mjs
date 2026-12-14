@@ -24,6 +24,7 @@ const TERMINAL_STATUSES = Object.freeze(['completed', 'failed', 'aborted', 'canc
 const ACTIVE_STATUSES = Object.freeze(['running', 'waiting', 'streaming'])
 const POLL_MS = 400
 
+const MODEL_ID_REFUSAL = /model_not_allowed|not in this key's allow-list/u
 const APPROVING_OPTION = /^(allow|approve|accept|once|yes)/iu
 
 /**
@@ -296,10 +297,32 @@ export class CellRpc {
     const { runId, admission } = await this.send(text)
     const outcome = await this.waitTerminal(runId, { approve: true, ...options })
     const output = runOutput(outcome.state, runId)
-    if (outcome.run.status !== 'completed')
+    if (outcome.run.status !== 'completed') {
+      // A failed run's cause can be recorded a moment after its terminal status; give it a few seconds.
+      const settled =
+        outcome.run.status === 'failed' && outcome.run.error === undefined
+          ? await this.poll(runId, ({ run }) => run?.error !== undefined, {
+              timeoutMs: 6_000,
+              stopAtTerminal: false,
+            })
+          : outcome
+      const observed = {
+        run: runSummary(settled.run ?? outcome.run),
+        lastError: (settled.state ?? outcome.state)?.lastError ?? null,
+      }
+      // The model provider refused the model id as Braid sent it: the provider package owns the id's form.
+      const refusal = String(observed.run.outcomeDetail ?? '')
+      if (MODEL_ID_REFUSAL.test(refusal))
+        throw new CellFailure(
+          'assertion-failed',
+          'MODEL_ID_REFUSED',
+          `the model provider refused the model id Braid sent: ${refusal}`,
+          { layer: 'provider', observed },
+        )
       throw new CellFailure('error', 'RUN_NOT_COMPLETED', `the turn ended ${outcome.run.status}`, {
-        observed: { run: runSummary(outcome.run), lastError: outcome.state?.lastError ?? null },
+        observed,
       })
+    }
     return { runId, admission, run: outcome.run, state: outcome.state, output }
   }
 }

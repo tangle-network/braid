@@ -40,21 +40,20 @@ function routerModel(runner, model) {
 }
 
 /** The endpoint, key and model for one runner's Sandbox cells; `undefined` key means the place is unreachable. */
-export function sandboxSettings(runner, environment = process.env) {
+export function sandboxSettings(runner, environment = process.env, { releaseModelId = false } = {}) {
   const name = runner.toUpperCase().replaceAll('-', '_')
+  const releaseModel =
+    text(environment.BRAID_TANGLE_SANDBOX_MODEL) ?? RELEASE_LIVE_CONFIG.BRAID_TANGLE_SANDBOX_MODEL
   return {
     runner,
     endpoint:
       text(environment.BRAID_TANGLE_SANDBOX_ENDPOINT) ??
       RELEASE_LIVE_CONFIG.BRAID_TANGLE_SANDBOX_ENDPOINT,
     secret: text(environment.BRAID_TANGLE_SANDBOX_API_KEY) ?? text(environment.TANGLE_API_KEY),
-    model:
-      text(environment[`BRAID_CAPABILITY_SANDBOX_MODEL_${name}`]) ??
-      routerModel(
-        runner,
-        text(environment.BRAID_TANGLE_SANDBOX_MODEL) ??
-          RELEASE_LIVE_CONFIG.BRAID_TANGLE_SANDBOX_MODEL,
-      ),
+    model: releaseModelId
+      ? releaseModel
+      : (text(environment[`BRAID_CAPABILITY_SANDBOX_MODEL_${name}`]) ??
+        routerModel(runner, releaseModel)),
     modelProvider: text(environment.BRAID_TANGLE_SANDBOX_MODEL_PROVIDER) ?? 'tangle-router',
     workspaceRequest: workspaceRequestFor(environment),
   }
@@ -320,8 +319,18 @@ async function plantSandboxFixture(client, runner, kind, nonce, { rpc, session, 
 }
 
 /** A retained Tangle Sandbox as a place for one cell (see `withCellSession`). */
+/**
+ * The one cell that keeps the release form of the model id. The key allows a single model, so the only
+ * model choice a Sandbox offers to test is whether the id Braid ships is accepted for each runner.
+ */
+export function keepsReleaseModelId(cell) {
+  return cell.capability === '16-switch' && cell.runner !== 'opencode'
+}
+
 export function sandboxPlace({ root, cell }, environment = process.env) {
-  const settings = sandboxSettings(cell.runner, environment)
+  const settings = sandboxSettings(cell.runner, environment, {
+    releaseModelId: keepsReleaseModelId(cell),
+  })
   if (settings.secret === undefined)
     throw new CellFailure(
       'unavailable',

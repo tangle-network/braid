@@ -254,7 +254,9 @@ async function runStructuredCell(cell, shared) {
     } else {
       // Loaded on demand: the Sandbox proofs' module graph is not needed to run Bridge cells.
       const sandbox = await import('../live-required/capability-sandbox.mjs')
-      const settings = sandbox.sandboxSettings(cell.runner)
+      const settings = sandbox.sandboxSettings(cell.runner, process.env, {
+        releaseModelId: sandbox.keepsReleaseModelId(cell),
+      })
       context.runnerModels = [settings.model]
       place = sandbox.sandboxPlace(context)
     }
@@ -437,7 +439,8 @@ export async function main(argv = process.argv.slice(2)) {
   const sha = await shortSha()
   const run = {
     schema: CAPABILITY_MATRIX_SCHEMA,
-    runId: `${runStamp(started)}-${sha}`,
+    // Two runs started in the same second from one commit would otherwise write the same results file.
+    runId: `${runStamp(started)}-${sha}-${randomBytes(2).toString('hex')}`,
     startedAt: started.toISOString(),
     command: 'pnpm test:live:capabilities',
     selectors: options.selectors,

@@ -536,16 +536,18 @@ const probes = {
 
   async '16-switch'(context, { rpc }) {
     const alternate = context.alternateTarget
+    // The first turn runs before the alternate is looked for: a place that refuses the model it was
+    // given says so here, which is a finding about model choice in its own right.
+    const first = await rpc.turn(tokenPrompt(`BPM-SWITCH-A-${context.nonce}`))
     if (alternate === undefined)
       throw new CellFailure(
         'unavailable',
         'NO_ALTERNATE_MODEL',
         'the place advertises one model for this runner, so there is nothing to switch to',
         {
-          observed: { advertised: context.runnerModels },
+          observed: { advertised: context.runnerModels, ran: first.run.model },
         },
       )
-    const first = await rpc.turn(tokenPrompt(`BPM-SWITCH-A-${context.nonce}`))
     const override = await rpc.call('set_run_override', { model: alternate.overrideModel })
     if (override.type !== 'ack') throw refusedControl('the model override', override, undefined)
     const token = `BPM-SWITCH-B-${context.nonce}`
