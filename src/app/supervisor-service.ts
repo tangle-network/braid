@@ -75,7 +75,9 @@ export class SupervisorService {
       return undefined
     }
     if (input.remoteEndpointEnv !== undefined && input.discoveryRunId !== undefined)
-      throw new Error('Choose one remote Runtime source: an environment reference or a Discovery run')
+      throw new Error(
+        'Choose one remote Runtime source: an environment reference or a Discovery run',
+      )
     if (input.remoteEndpointEnv !== undefined)
       return { kind: 'environment', name: input.remoteEndpointEnv }
     if (input.discoveryRunId !== undefined) return { kind: 'discovery', name: input.discoveryRunId }
@@ -184,18 +186,22 @@ export class SupervisorService {
     message: string,
     interrupt?: boolean,
   ): Promise<DiscoveryWorkerControlResult> {
-    return this.#remoteOperation(operationId, async (control, access) => {
-      const answer = await control.steer(
-        `discovery:${runId}`,
-        access,
-        runtimeWorkerId,
-        message,
-        interrupt,
-      )
-      return answer.delivered
-        ? { status: 'acknowledged', effect: 'delivered' }
-        : { status: 'refused', effect: answer.outcome, detail: answer.reason }
-    }, runId)
+    return this.#remoteOperation(
+      operationId,
+      async (control, access) => {
+        const answer = await control.steer(
+          `discovery:${runId}`,
+          access,
+          runtimeWorkerId,
+          message,
+          interrupt,
+        )
+        return answer.delivered
+          ? { status: 'acknowledged', effect: 'delivered' }
+          : { status: 'refused', effect: answer.outcome, detail: answer.reason }
+      },
+      runId,
+    )
   }
 
   /** Cancel one worker of an attached Discovery run; `released` means Runtime dropped it from the queue. */
@@ -205,12 +211,16 @@ export class SupervisorService {
     operationId: string,
     reason?: string,
   ): Promise<DiscoveryWorkerControlResult> {
-    return this.#remoteOperation(operationId, async (control, access) => {
-      const answer = await control.cancel(`discovery:${runId}`, access, runtimeWorkerId, reason)
-      if ('cancelled' in answer) return { status: 'acknowledged', effect: 'cancelled' }
-      if ('released' in answer) return { status: 'acknowledged', effect: 'released' }
-      return { status: 'refused', effect: answer.error, detail: answer.reason }
-    }, runId)
+    return this.#remoteOperation(
+      operationId,
+      async (control, access) => {
+        const answer = await control.cancel(`discovery:${runId}`, access, runtimeWorkerId, reason)
+        if ('cancelled' in answer) return { status: 'acknowledged', effect: 'cancelled' }
+        if ('released' in answer) return { status: 'acknowledged', effect: 'released' }
+        return { status: 'refused', effect: answer.error, detail: answer.reason }
+      },
+      runId,
+    )
   }
 
   #remoteOperation(

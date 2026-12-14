@@ -230,7 +230,11 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
             })
             assert.equal(steered.kind, 'accepted', JSON.stringify(steered))
             assert.match(JSON.stringify(steered), /"effect":"delivered"/u)
-            assert.ok(delivered.get('Surveyor')?.some((message) => message.includes('bp-disco-steer-marker')))
+            assert.ok(
+              delivered
+                .get('Surveyor')
+                ?.some((message) => message.includes('bp-disco-steer-marker')),
+            )
             // A repeated operation id returns the first answer instead of steering twice.
             await controller.dispatch({
               type: 'headless-command',
@@ -295,7 +299,9 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
   } finally {
     await durable.storage.close()
     for (const release of releases.values()) release()
-    await new Promise<void>((resolve) => (socket === undefined ? resolve() : socket.close(() => resolve())))
+    await new Promise<void>((resolve) =>
+      socket === undefined ? resolve() : socket.close(() => resolve()),
+    )
     if (previousRuntimeDir === undefined) delete process.env.XDG_RUNTIME_DIR
     else process.env.XDG_RUNTIME_DIR = previousRuntimeDir
     await rm(root, { recursive: true, force: true })

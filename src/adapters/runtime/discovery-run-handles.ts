@@ -29,7 +29,8 @@ export interface DiscoveryRunHandles {
 }
 
 export function assertDiscoveryRunId(runId: string): void {
-  if (!RUN_ID.test(runId)) throw new Error('Name a Discovery run id (letters, digits, dot, dash, underscore)')
+  if (!RUN_ID.test(runId))
+    throw new Error('Name a Discovery run id (letters, digits, dot, dash, underscore)')
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -44,7 +45,9 @@ function candidates(runId: string, environment: NodeJS.ProcessEnv): string[] {
   if (uid === undefined) throw new Error('Discovery run handles need a Unix socket on this device')
   const file = `${createHash('sha256').update(runId).digest('hex').slice(0, 32)}.sock`
   const directories = [
-    ...(environment.XDG_RUNTIME_DIR ? [join(environment.XDG_RUNTIME_DIR, 'disco', 'run-handles')] : []),
+    ...(environment.XDG_RUNTIME_DIR
+      ? [join(environment.XDG_RUNTIME_DIR, 'disco', 'run-handles')]
+      : []),
     join(tmpdir(), `disco-${uid}`, 'run-handles'),
   ]
   return directories.map((directory) => join(directory, file))
@@ -114,7 +117,9 @@ function ask(path: string, runId: string): Promise<unknown> {
     socket.once('error', () => {
       clearTimeout(timer)
       // Socket errors name paths only; the reply is never quoted because it carries credentials.
-      reject(new Error(`Discovery run ${runId} has no live supervisor serving handles on this device`))
+      reject(
+        new Error(`Discovery run ${runId} has no live supervisor serving handles on this device`),
+      )
     })
     socket.once('end', () => {
       clearTimeout(timer)

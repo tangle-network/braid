@@ -92,7 +92,9 @@ assert.match(runId, /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u)
 
 // The packed install's own handle client, used only to learn which values must never reach the evidence.
 const packageRoot = resolve(dirname(binary), '..', '..')
-const handleClient = pathToFileURL(join(packageRoot, 'dist/adapters/runtime/discovery-run-handles.js'))
+const handleClient = pathToFileURL(
+  join(packageRoot, 'dist/adapters/runtime/discovery-run-handles.js'),
+)
 const { requestDiscoveryRunHandles } = await import(handleClient.href)
 for (let attempt = 0; ; attempt += 1) {
   try {
@@ -190,8 +192,16 @@ let sequence = 0
 const call = (command, params = {}, mutating = false) => {
   sequence += 1
   const requestId = `proof-${sequence}`
-  const operationId = mutating ? `op-proof-${sequence}-${randomBytes(4).toString('hex')}` : undefined
-  const request = { version: 1, requestId, ...(operationId ? { operationId } : {}), command, params }
+  const operationId = mutating
+    ? `op-proof-${sequence}-${randomBytes(4).toString('hex')}`
+    : undefined
+  const request = {
+    version: 1,
+    requestId,
+    ...(operationId ? { operationId } : {}),
+    command,
+    params,
+  }
   rpcLog.push(JSON.stringify(request))
   const reply = new Promise((done, fail) => {
     const timer = setTimeout(() => fail(new Error(`${command} got no reply`)), 120_000)
@@ -249,7 +259,8 @@ try {
     say(`  ${'  '.repeat(node.depth)}${node.type.padEnd(10)} ${node.title}  [${node.status}]`)
 
   const [steered, cancelled] = live
-  const text = 'Operator note from Braid: start your next message with STEERED-BY-BRAID, then continue.'
+  const text =
+    'Operator note from Braid: start your next message with STEERED-BY-BRAID, then continue.'
   say(`\n[${stamp()}] → steer_worker ${label(steered)}: "${text}"`)
   const steer = await call(
     'steer_worker',
@@ -257,16 +268,28 @@ try {
     true,
   )
   say(`  ← ${steer.type} ${JSON.stringify(steer.result ?? steer.error)}`)
-  summary.steer = { worker: steered.runtimeId, reply: steer.type, result: steer.result ?? steer.error }
+  summary.steer = {
+    worker: steered.runtimeId,
+    reply: steer.type,
+    result: steer.result ?? steer.error,
+  }
 
   say(`\n[${stamp()}] → cancel_worker ${label(cancelled)}`)
   const cancel = await call(
     'cancel_worker',
-    { supervisorId: supervisor.id, workerId: cancelled.id, reason: 'bp-disco proof: cancel one node' },
+    {
+      supervisorId: supervisor.id,
+      workerId: cancelled.id,
+      reason: 'bp-disco proof: cancel one node',
+    },
     true,
   )
   say(`  ← ${cancel.type} ${JSON.stringify(cancel.result ?? cancel.error)}`)
-  summary.cancel = { worker: cancelled.runtimeId, reply: cancel.type, result: cancel.result ?? cancel.error }
+  summary.cancel = {
+    worker: cancelled.runtimeId,
+    reply: cancel.type,
+    result: cancel.result ?? cancel.error,
+  }
 
   await sleep(5_000)
   await call('refresh_supervision', { discoveryRunId: runId }, true)

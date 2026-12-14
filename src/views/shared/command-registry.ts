@@ -77,8 +77,8 @@ const INTENTS_FOR: Readonly<Record<CommandName, CommandIntentFactory>> = {
             ...(args.length > 2 ? { query: args.slice(2).join(' ') } : {}),
           }
         : args.length === 0
-        ? {}
-        : { query: args.join(' ') }),
+          ? {}
+          : { query: args.join(' ') }),
   }),
   ask: runCommandIntent('ask'),
   analyze: runCommandIntent('analyze'),
