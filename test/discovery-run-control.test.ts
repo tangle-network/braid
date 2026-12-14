@@ -63,8 +63,9 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
   const root = await mkdtemp(join(tmpdir(), 'braid-discovery-control-'))
   const workspace = join(root, 'workspace')
   await mkdir(workspace)
-  const runtimeDir = join(root, 'runtime')
-  await mkdir(runtimeDir, { mode: 0o700 })
+  // A Unix socket path is at most 107 bytes, so the runtime directory gets its own short temp name.
+  const runtimeDir = await mkdtemp(join(tmpdir(), 'bd-'))
+  await chmod(runtimeDir, 0o700)
   const key = join(root, 'database.key')
   await writeFile(key, randomBytes(32), { mode: 0o600 })
   const previousRuntimeDir = process.env.XDG_RUNTIME_DIR
@@ -305,5 +306,6 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
     if (previousRuntimeDir === undefined) delete process.env.XDG_RUNTIME_DIR
     else process.env.XDG_RUNTIME_DIR = previousRuntimeDir
     await rm(root, { recursive: true, force: true })
+    await rm(runtimeDir, { recursive: true, force: true })
   }
 })
