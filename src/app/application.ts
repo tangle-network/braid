@@ -440,6 +440,7 @@ export class BraidApplication {
           ids,
           signal,
         ),
+      queueInput: (input) => this.queueInput(input),
     })
   }
 
