@@ -5,7 +5,7 @@
 //
 // Every selected cell ends green, red (with its failing assertion and owner lane) or blocked; none is skipped.
 import { randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -103,6 +103,15 @@ function redCell(cell, reason, failure, { layer, observed, durationMs, cleanup }
   }
 }
 
+/** The frames of an error's stack that lie in this repository's scripts, as repository paths. */
+function scriptFrames(error) {
+  return String(error?.stack ?? '')
+    .split('\n')
+    .map((line) => /\/(scripts\/[^)\s]+)/u.exec(line)?.[1])
+    .filter((frame) => frame !== undefined)
+    .slice(0, 6)
+}
+
 function cellFromFailure(cell, error, durationMs) {
   if (error instanceof CellFailure) {
     return redCell(
@@ -119,13 +128,19 @@ function cellFromFailure(cell, error, durationMs) {
     )
   }
   const evidence = errorEvidence(error)
+  // A request that ran into its own time limit carries a number as its code; name it instead.
+  const timedOut = error?.name === 'TimeoutError'
   return redCell(
     cell,
     evidence.exitCode === exitCodes.unavailable ? 'unavailable' : 'error',
-    { code: evidence.code, message: evidence.message },
+    { code: timedOut ? 'REQUEST_TIMED_OUT' : evidence.code, message: evidence.message },
     {
       layer: 'instrument',
-      observed: { details: evidence.details, stderrTail: error?.stderrTail },
+      observed: {
+        details: evidence.details,
+        stderrTail: error?.stderrTail,
+        ...(timedOut ? { at: scriptFrames(error) } : {}),
+      },
       durationMs,
       cleanup: error?.cleanup,
     },
@@ -514,10 +529,11 @@ export async function main(argv = process.argv.slice(2)) {
       .map((cell) => ({ ...results.get(cell.id), assertion: capabilityOf(cell).assertion }))
     run.complete = complete
     run.counts = summarize(run.cells)
-    await writeFile(
-      join(outDirectory, `${run.runId}.json`),
-      `${JSON.stringify(evidenceValue(run), null, 2)}\n`,
-    )
+    // Written beside the file and renamed over it: a process ended during this write must not empty
+    // the record of the cells it has already run.
+    const target = join(outDirectory, `${run.runId}.json`)
+    await writeFile(`${target}.tmp`, `${JSON.stringify(evidenceValue(run), null, 2)}\n`)
+    await rename(`${target}.tmp`, target)
   }
   let bridgeCleanup
   try {
@@ -631,10 +647,11 @@ export async function main(argv = process.argv.slice(2)) {
               )
             : await runCell(cell, shared)
         results.set(cell.id, result)
+        // The record first, the line second: whoever acts on the line finds the cell in the file.
+        await writeResults(false)
         process.stderr.write(
           `${result.status.padEnd(7)} ${cell.id} ${result.failure?.code ?? ''}\n`,
         )
-        await writeResults(false)
       }
     }
   } finally {
