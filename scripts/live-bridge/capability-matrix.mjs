@@ -12,16 +12,18 @@ import { fileURLToPath } from 'node:url'
 
 import { discoverBridge } from './bridge.mjs'
 import { CELLS, capabilityOf, ownerFor, selectCells } from './capability-catalog.mjs'
-import {
-  seedWorkspace,
-  structuredNotDrivable,
-  structuredProbe,
-} from './capability-probes.mjs'
+import { seedWorkspace, structuredNotDrivable, structuredProbe } from './capability-probes.mjs'
 import { renderMarkdown, summarize } from './capability-report.mjs'
 import { CellFailure, withBridgeCellSession } from './capability-session.mjs'
 import { runCommand } from './command.mjs'
 import { loadProviderCapabilities } from './config.mjs'
-import { defaultTimeoutMs, exitCodes, repository, targetDefinitions, releaseRunnerTargetDefinitions } from './constants.mjs'
+import {
+  defaultTimeoutMs,
+  exitCodes,
+  repository,
+  targetDefinitions,
+  releaseRunnerTargetDefinitions,
+} from './constants.mjs'
 import {
   bridgeAuthToken,
   endpointForEvidence,
@@ -91,7 +93,12 @@ function cellFromFailure(cell, error, durationMs) {
       cell,
       error.reason,
       { code: error.code, message: error.message },
-      { layer: error.layer ?? 'bridge', observed: error.observed, durationMs, cleanup: error.cleanup },
+      {
+        layer: error.layer ?? 'bridge',
+        observed: error.observed,
+        durationMs,
+        cleanup: error.cleanup,
+      },
     )
   }
   const evidence = errorEvidence(error)
@@ -110,15 +117,22 @@ function cellFromFailure(cell, error, durationMs) {
 
 function runnerTarget(runner, advertised) {
   const models = advertised.filter((modelId) => modelId.startsWith(`${runner}/`))
-  const requested = process.env[`BRAID_CAPABILITY_MODEL_${runner.toUpperCase().replaceAll('-', '_')}`]
+  const requested =
+    process.env[`BRAID_CAPABILITY_MODEL_${runner.toUpperCase().replaceAll('-', '_')}`]
   const preferred = [...targetDefinitions, ...releaseRunnerTargetDefinitions]
     .filter((definition) => definition.backend === runner)
     .map((definition) => definition.modelId)
   const modelId =
-    [requested, ...preferred].find((candidate) => candidate !== undefined && models.includes(candidate)) ??
-    models[0]
+    [requested, ...preferred].find(
+      (candidate) => candidate !== undefined && models.includes(candidate),
+    ) ?? models[0]
   if (modelId === undefined) return { models }
-  const definition = { key: `cap-${runner}`, label: `${runner} capability matrix`, modelId, backend: runner }
+  const definition = {
+    key: `cap-${runner}`,
+    label: `${runner} capability matrix`,
+    modelId,
+    backend: runner,
+  }
   const other = models.find((candidate) => candidate !== modelId)
   const modelName = (id) => id.split('/').at(-1)
   return {
@@ -139,10 +153,13 @@ async function prepareBridge(evidence, tempPaths) {
   const endpoint = safeEndpoint(rawEndpoint)
   const token = bridgeAuthToken()
   if (!isLoopback(endpoint) && token === undefined)
-    throw Object.assign(new Error('a non-loopback CLI Bridge endpoint needs BRAID_CLI_BRIDGE_BEARER'), {
-      code: 'BRIDGE_CREDENTIAL_REQUIRED',
-      exitCode: exitCodes.unavailable,
-    })
+    throw Object.assign(
+      new Error('a non-loopback CLI Bridge endpoint needs BRAID_CLI_BRIDGE_BEARER'),
+      {
+        code: 'BRIDGE_CREDENTIAL_REQUIRED',
+        exitCode: exitCodes.unavailable,
+      },
+    )
   const bridgeEvidence = {}
   const bridge = await discoverBridge(endpoint, token, bridgeEvidence, repository, [], {
     launchDefinitions: ['claude-code', 'codex', 'pi', 'opencode'].map((backend) => ({
@@ -152,18 +169,32 @@ async function prepareBridge(evidence, tempPaths) {
     })),
     requireDefinitions: false,
   })
-  const root = await mkdtemp(join(process.env.BRAID_CAPABILITY_WORK_ROOT ?? tmpdir(), 'braid-capability-'))
+  const root = await mkdtemp(
+    join(process.env.BRAID_CAPABILITY_WORK_ROOT ?? tmpdir(), 'braid-capability-'),
+  )
   tempPaths.push(root)
   evidence.bridge = {
     endpoint: endpointForEvidence(endpoint),
-    identity: `${bridgeEvidence.runtimeContract?.body?.name ?? 'cli-bridge'} ${bridgeEvidence.runtimeContract?.body?.version ?? ''}`.trim(),
+    identity:
+      `${bridgeEvidence.runtimeContract?.body?.name ?? 'cli-bridge'} ${bridgeEvidence.runtimeContract?.body?.version ?? ''}`.trim(),
     capabilities: evidenceValue(bridgeEvidence.runtimeContract?.body?.capabilities),
     backends: evidenceValue(
-      (bridge.health?.body?.backends ?? []).map(({ name, state, version }) => ({ name, state, version })),
+      (bridge.health?.body?.backends ?? []).map(({ name, state, version }) => ({
+        name,
+        state,
+        version,
+      })),
     ),
     models: modelIds(bridgeEvidence.models),
   }
-  return { endpoint, token, health: bridge.health, cleanup: bridge.cleanup, root, advertised: evidence.bridge.models }
+  return {
+    endpoint,
+    token,
+    health: bridge.health,
+    cleanup: bridge.cleanup,
+    root,
+    advertised: evidence.bridge.models,
+  }
 }
 
 async function runBridgeStructuredCell(cell, shared) {
@@ -179,7 +210,12 @@ async function runBridgeStructuredCell(cell, shared) {
   }
   const runner = shared.runners[cell.runner]
   if (runner.target === undefined) {
-    return redCell(cell, 'unavailable', { code: runner.code, message: runner.message }, { layer: 'instrument', observed: runner.observed })
+    return redCell(
+      cell,
+      'unavailable',
+      { code: runner.code, message: runner.message },
+      { layer: 'instrument', observed: runner.observed },
+    )
   }
   const startedAt = Date.now()
   const nonce = randomBytes(4).toString('hex').toUpperCase()
@@ -222,7 +258,8 @@ function notDrivableElsewhere(cell) {
       'not-drivable',
       {
         code: 'NO_TERMINAL_ON_BRIDGE',
-        message: "a CLI Bridge connection offers no terminal session; Braid's /interactive exists only on a retained Tangle Sandbox connection",
+        message:
+          "a CLI Bridge connection offers no terminal session; Braid's /interactive exists only on a retained Tangle Sandbox connection",
       },
       { layer: 'bridge' },
     )
@@ -230,13 +267,20 @@ function notDrivableElsewhere(cell) {
     return redCell(
       cell,
       'not-drivable',
-      { code: 'NO_TERMINAL_CAPABILITY_DRIVER', message: 'the instrument has no per-capability PTY driver for the Sandbox terminal yet' },
+      {
+        code: 'NO_TERMINAL_CAPABILITY_DRIVER',
+        message: 'the instrument has no per-capability PTY driver for the Sandbox terminal yet',
+      },
       { layer: 'instrument' },
     )
   return redCell(
     cell,
     'not-drivable',
-    { code: 'NO_SANDBOX_DRIVER', message: 'the instrument does not drive the structured route on a retained Tangle Sandbox yet' },
+    {
+      code: 'NO_SANDBOX_DRIVER',
+      message:
+        'the instrument does not drive the structured route on a retained Tangle Sandbox yet',
+    },
     { layer: 'instrument' },
   )
 }
@@ -246,7 +290,8 @@ async function installedBraid(installRoot) {
   const packageRoot = join(installRoot, 'node_modules', '@tangle-network', 'braid')
   const metadata = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
   const entry = typeof metadata.bin === 'string' ? metadata.bin : metadata.bin?.braid
-  if (typeof entry !== 'string') throw new Error(`no braid executable is declared in ${packageRoot}`)
+  if (typeof entry !== 'string')
+    throw new Error(`no braid executable is declared in ${packageRoot}`)
   return { installRoot, binary: resolve(packageRoot, entry) }
 }
 
@@ -265,7 +310,10 @@ async function prepareInstall(directory, sha) {
     artifact: evidence.artifact,
     version: await packageVersion(packed.installRoot, '@tangle-network/braid'),
   }
-  await writeFile(join(directory, 'capability-install.json'), `${JSON.stringify(record, null, 2)}\n`)
+  await writeFile(
+    join(directory, 'capability-install.json'),
+    `${JSON.stringify(record, null, 2)}\n`,
+  )
   process.stdout.write(`${JSON.stringify(record)}\n`)
 }
 
@@ -276,12 +324,17 @@ async function shortSha() {
 }
 
 function runStamp(date) {
-  return date.toISOString().replaceAll(/[-:]/gu, '').replace(/\.\d+Z$/u, 'Z')
+  return date
+    .toISOString()
+    .replaceAll(/[-:]/gu, '')
+    .replace(/\.\d+Z$/u, 'Z')
 }
 
 async function packageVersion(installRoot, name) {
   try {
-    return JSON.parse(await readFile(join(installRoot, 'node_modules', ...name.split('/'), 'package.json'), 'utf8')).version
+    return JSON.parse(
+      await readFile(join(installRoot, 'node_modules', ...name.split('/'), 'package.json'), 'utf8'),
+    ).version
   } catch {
     return undefined
   }
@@ -299,7 +352,9 @@ export async function main(argv = process.argv.slice(2)) {
     return
   }
   if (process.env.BRAID_LIVE_CAPABILITIES !== '1') {
-    process.stderr.write('The live capability matrix is opt-in; set BRAID_LIVE_CAPABILITIES=1 to run it.\n')
+    process.stderr.write(
+      'The live capability matrix is opt-in; set BRAID_LIVE_CAPABILITIES=1 to run it.\n',
+    )
     process.exitCode = exitCodes.unavailable
     return
   }
@@ -316,12 +371,17 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const tempPaths = []
   const blocked = blockedGroups(process.env.BRAID_CAPABILITY_BLOCKED)
-  const timeoutMs = Number(process.env.BRAID_CAPABILITY_TIMEOUT_MS ?? Math.max(defaultTimeoutMs, 180_000))
+  const timeoutMs = Number(
+    process.env.BRAID_CAPABILITY_TIMEOUT_MS ?? Math.max(defaultTimeoutMs, 180_000),
+  )
   const results = new Map()
   let bridgeCleanup
   try {
     const live = cells.filter(
-      (cell) => cell.place === 'bridge' && cell.route === 'structured' && !blocked.has(`${cell.runner}/${cell.place}`),
+      (cell) =>
+        cell.place === 'bridge' &&
+        cell.route === 'structured' &&
+        !blocked.has(`${cell.runner}/${cell.place}`),
     )
     for (const cell of cells) {
       const reason = blocked.get(`${cell.runner}/${cell.place}`)
@@ -345,7 +405,10 @@ export async function main(argv = process.argv.slice(2)) {
         }
         run.provider = {
           package: '@tangle-network/agent-provider-cli-bridge',
-          version: await packageVersion(shared.packed.installRoot, '@tangle-network/agent-provider-cli-bridge'),
+          version: await packageVersion(
+            shared.packed.installRoot,
+            '@tangle-network/agent-provider-cli-bridge',
+          ),
         }
         shared.bridge = await prepareBridge(run, tempPaths)
         bridgeCleanup = shared.bridge.cleanup
@@ -378,7 +441,10 @@ export async function main(argv = process.argv.slice(2)) {
         ...run.provider,
         capabilitiesByRunner: evidenceValue(
           Object.fromEntries(
-            Object.entries(shared.runners).map(([runner, entry]) => [runner, entry.providerCapabilities ?? null]),
+            Object.entries(shared.runners).map(([runner, entry]) => [
+              runner,
+              entry.providerCapabilities ?? null,
+            ]),
           ),
         ),
       }
@@ -386,7 +452,9 @@ export async function main(argv = process.argv.slice(2)) {
       for (const cell of live) {
         const result = await runBridgeStructuredCell(cell, shared)
         results.set(cell.id, result)
-        process.stderr.write(`${result.status.padEnd(7)} ${cell.id} ${result.failure?.code ?? ''}\n`)
+        process.stderr.write(
+          `${result.status.padEnd(7)} ${cell.id} ${result.failure?.code ?? ''}\n`,
+        )
       }
     }
   } finally {
@@ -394,26 +462,37 @@ export async function main(argv = process.argv.slice(2)) {
       try {
         await bridgeCleanup()
       } catch (error) {
-        process.stderr.write(`Bridge cleanup failed: ${error instanceof Error ? error.message : String(error)}\n`)
+        process.stderr.write(
+          `Bridge cleanup failed: ${error instanceof Error ? error.message : String(error)}\n`,
+        )
       }
     }
     run.tempCleanup = evidenceValue(await removeTemp(tempPaths))
   }
-  run.cells = cells.map((cell) => ({ ...results.get(cell.id), assertion: capabilityOf(cell).assertion }))
+  run.cells = cells.map((cell) => ({
+    ...results.get(cell.id),
+    assertion: capabilityOf(cell).assertion,
+  }))
   run.finishedAt = new Date().toISOString()
   run.counts = summarize(run.cells)
   const outDirectory = resolve(
-    options.out ?? process.env.BRAID_CAPABILITY_MATRIX_OUT ?? join(repository, 'artifacts', 'verification', 'capability-matrix'),
+    options.out ??
+      process.env.BRAID_CAPABILITY_MATRIX_OUT ??
+      join(repository, 'artifacts', 'verification', 'capability-matrix'),
   )
   await mkdir(outDirectory, { recursive: true })
   const markdown = renderMarkdown(run)
-  await writeFile(join(outDirectory, `${run.runId}.json`), `${JSON.stringify(evidenceValue(run), null, 2)}\n`)
+  await writeFile(
+    join(outDirectory, `${run.runId}.json`),
+    `${JSON.stringify(evidenceValue(run), null, 2)}\n`,
+  )
   await writeFile(join(outDirectory, `${run.runId}.md`), markdown)
   process.stdout.write(markdown)
   process.stdout.write(
     `${JSON.stringify({ runId: run.runId, results: join(outDirectory, `${run.runId}.json`), counts: run.counts.all, cells: CELLS.length })}\n`,
   )
-  process.exitCode = run.counts.all.green === run.counts.all.total ? exitCodes.passed : exitCodes.failed
+  process.exitCode =
+    run.counts.all.green === run.counts.all.total ? exitCodes.passed : exitCodes.failed
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -70,7 +70,8 @@ class Planter {
   /** Create a directory tree that did not exist and remove it whole on cleanup. */
   async tree(relativeDirectory, files) {
     const directory = join(this.home, relativeDirectory)
-    if (existsSync(directory)) throw new Error(`fixture directory already exists: ${relativeDirectory}`)
+    if (existsSync(directory))
+      throw new Error(`fixture directory already exists: ${relativeDirectory}`)
     for (const [name, content] of Object.entries(files)) {
       await mkdir(dirname(join(directory, name)), { recursive: true, mode: 0o700 })
       await writeFile(join(directory, name), content, { mode: 0o600 })
@@ -82,7 +83,10 @@ class Planter {
   async append(relativePath, block) {
     const path = join(this.home, relativePath)
     const previous = existsSync(path) ? await readFile(path, 'utf8') : ''
-    return await this.file(relativePath, `${previous}${previous.endsWith('\n') || previous === '' ? '' : '\n'}${block}`)
+    return await this.file(
+      relativePath,
+      `${previous}${previous.endsWith('\n') || previous === '' ? '' : '\n'}${block}`,
+    )
   }
 
   async prepend(relativePath, block) {
@@ -146,7 +150,8 @@ const UNKNOWN = (message) => ({ unknown: message })
 const PLANTERS = {
   'claude-code': {
     memory: (p, f) => p.append('.claude/CLAUDE.md', memoryBlock(f.token)),
-    skills: (p, f) => p.tree(`.claude/skills/${f.name}`, { 'SKILL.md': skillFile(f.name, f.token) }),
+    skills: (p, f) =>
+      p.tree(`.claude/skills/${f.name}`, { 'SKILL.md': skillFile(f.name, f.token) }),
     subagents: (p, f) => p.file(`.claude/agents/${f.name}.md`, agentFile(f.name, f.token)),
     'slash-commands': async (p, f) => {
       await p.file(`.claude/commands/${f.name}.md`, commandBody(f.token))
@@ -197,8 +202,10 @@ const PLANTERS = {
   },
   pi: {
     memory: (p, f) => p.append('.pi/agent/AGENTS.md', memoryBlock(f.token)),
-    skills: (p, f) => p.tree(`.pi/agent/skills/${f.name}`, { 'SKILL.md': skillFile(f.name, f.token) }),
-    subagents: () => NOT_NATIVE('Pi ships no subagent tool; its README lists sub-agents as left to extensions'),
+    skills: (p, f) =>
+      p.tree(`.pi/agent/skills/${f.name}`, { 'SKILL.md': skillFile(f.name, f.token) }),
+    subagents: () =>
+      NOT_NATIVE('Pi ships no subagent tool; its README lists sub-agents as left to extensions'),
     'slash-commands': async (p, f) => {
       await p.file(`.pi/agent/prompts/${f.name}.md`, commandBody(f.token))
       return { invoke: `/${f.name}` }
@@ -217,8 +224,14 @@ const PLANTERS = {
       await p.tree(`.config/opencode/skills/${f.name}`, { 'SKILL.md': skillFile(f.name, f.token) })
     },
     subagents: async (p, f) => {
-      await p.file(`.config/opencode/agent/${f.name}.md`, agentFile(f.name, f.token, 'mode: subagent\n'))
-      await p.file(`.config/opencode/agents/${f.name}.md`, agentFile(f.name, f.token, 'mode: subagent\n'))
+      await p.file(
+        `.config/opencode/agent/${f.name}.md`,
+        agentFile(f.name, f.token, 'mode: subagent\n'),
+      )
+      await p.file(
+        `.config/opencode/agents/${f.name}.md`,
+        agentFile(f.name, f.token, 'mode: subagent\n'),
+      )
     },
     'slash-commands': async (p, f) => {
       await p.file(`.config/opencode/command/${f.name}.md`, commandBody(f.token))
@@ -280,7 +293,11 @@ export async function plantFixture(runner, kind, nonce, environment = process.en
       await planter.cleanup()
       return extra
     }
-    return { ...fixture, ...(typeof extra === 'object' ? extra : {}), cleanup: () => planter.cleanup() }
+    return {
+      ...fixture,
+      ...(typeof extra === 'object' ? extra : {}),
+      cleanup: () => planter.cleanup(),
+    }
   } catch (error) {
     await planter.cleanup()
     throw error

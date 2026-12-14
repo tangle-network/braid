@@ -133,10 +133,15 @@ export class CellRpc {
       text,
     })
     if (response.type !== 'ack' || typeof response.runId !== 'string')
-      throw new CellFailure('error', response.code ?? 'SEND_REJECTED', 'Braid did not admit the turn', {
-        observed: { response: evidenceValue(response) },
-        layer: 'braid',
-      })
+      throw new CellFailure(
+        'error',
+        response.code ?? 'SEND_REJECTED',
+        'Braid did not admit the turn',
+        {
+          observed: { response: evidenceValue(response) },
+          layer: 'braid',
+        },
+      )
     return { runId: response.runId, admission: response.admission }
   }
 
@@ -168,7 +173,11 @@ export class CellRpc {
    * With `approve`, pending interactions on the run are accepted so a probe about something else is not
    * stopped by a permission prompt; the answered ids are returned.
    */
-  async poll(runId, until, { timeoutMs = this.timeoutMs, approve = false, stopAtTerminal = true } = {}) {
+  async poll(
+    runId,
+    until,
+    { timeoutMs = this.timeoutMs, approve = false, stopAtTerminal = true } = {},
+  ) {
     const deadline = Date.now() + timeoutMs
     const approved = []
     let last
@@ -193,9 +202,17 @@ export class CellRpc {
   async waitTerminal(runId, options = {}) {
     const outcome = await this.poll(runId, ({ run }) => runEnded(run), options)
     if (!runEnded(outcome.run))
-      throw new CellFailure('error', 'RUN_NOT_TERMINAL', 'the run did not reach a terminal state in time', {
-        observed: { run: runSummary(outcome.run), timeoutMs: options.timeoutMs ?? this.timeoutMs },
-      })
+      throw new CellFailure(
+        'error',
+        'RUN_NOT_TERMINAL',
+        'the run did not reach a terminal state in time',
+        {
+          observed: {
+            run: runSummary(outcome.run),
+            timeoutMs: options.timeoutMs ?? this.timeoutMs,
+          },
+        },
+      )
     return outcome
   }
 

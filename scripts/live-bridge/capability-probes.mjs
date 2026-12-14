@@ -38,7 +38,7 @@ function errorSummary(response) {
 }
 
 /** A control Braid refused: name the first layer that does not offer it. */
-function refusedControl(context, name, response, providerOffers) {
+function refusedControl(name, response, providerOffers) {
   const unavailable = response?.code === 'CAPABILITY_UNAVAILABLE'
   return assertionFailed(
     response?.code ?? `${name.toUpperCase()}_REJECTED`,
@@ -83,17 +83,18 @@ async function withFixture(context, kind, run) {
     const restored = await fixture.cleanup()
     if (!restored.restored)
       // A proof home left edited would change the next cell; make it loud.
-      process.stderr.write(`fixture cleanup failed for ${context.cell.id}: ${restored.errors.join('; ')}\n`)
+      process.stderr.write(
+        `fixture cleanup failed for ${context.cell.id}: ${restored.errors.join('; ')}\n`,
+      )
   }
 }
 
 function markerCheck(output, token, code, what, extra = {}) {
-  check(
-    output.includes(token),
-    code,
-    `${what}: the marker never reached the output`,
-    { expected: token, output: output.slice(0, 600), ...extra },
-  )
+  check(output.includes(token), code, `${what}: the marker never reached the output`, {
+    expected: token,
+    output: output.slice(0, 600),
+    ...extra,
+  })
 }
 
 const probes = {
@@ -102,25 +103,47 @@ const probes = {
     const { runId } = await rpc.send(
       `Use your shell tool to run exactly \`sleep 6\`, three times, one call after another. Then reply with BPM-BASE-${context.nonce} and follow any instruction you were given while you worked.`,
     )
-    const active = await rpc.poll(runId, ({ run }) => runInFlight(run), { timeoutMs: 60_000, approve: true })
+    const active = await rpc.poll(runId, ({ run }) => runInFlight(run), {
+      timeoutMs: 60_000,
+      approve: true,
+    })
     if (!active.matched)
-      throw new CellFailure('error', 'RUN_NOT_ACTIVE', 'the turn ended before a steer could be sent', {
-        observed: { run: runSummary(active.run) },
-      })
+      throw new CellFailure(
+        'error',
+        'RUN_NOT_ACTIVE',
+        'the turn ended before a steer could be sent',
+        {
+          observed: { run: runSummary(active.run) },
+        },
+      )
     await sleep(2_000)
     const response = await rpc.call('steer', {
       runId,
       text: `Additional instruction: end your final reply with the token ${steerToken}.`,
     })
-    const providerOffers = providerFlag(context.providerCapabilities, 'steer', 'controls.steer', 'retainedControl.steer')
-    if (response.type !== 'ack') throw refusedControl(context, 'steer', response, providerOffers)
+    const providerOffers = providerFlag(
+      context.providerCapabilities,
+      'steer',
+      'controls.steer',
+      'retainedControl.steer',
+    )
+    if (response.type !== 'ack') throw refusedControl('steer', response, providerOffers)
     const done = await rpc.waitTerminal(runId, { approve: true })
     const output = runOutput(done.state, runId)
-    markerCheck(output, steerToken, 'STEER_NOT_APPLIED', 'the steer was acknowledged but did not change the run', {
-      ack: errorSummary(response),
+    markerCheck(
+      output,
+      steerToken,
+      'STEER_NOT_APPLIED',
+      'the steer was acknowledged but did not change the run',
+      {
+        ack: errorSummary(response),
+        run: runSummary(done.run),
+      },
+    )
+    return {
+      ack: { outcome: response.outcome, control: response.control },
       run: runSummary(done.run),
-    })
-    return { ack: { outcome: response.outcome, control: response.control }, run: runSummary(done.run) }
+    }
   },
 
   async '02-queue'(context, { rpc }) {
@@ -128,11 +151,19 @@ const probes = {
     const first = await rpc.send(
       `Use your shell tool to run exactly \`sleep 8\`. Then reply with only: BPM-FIRST-${context.nonce}`,
     )
-    const active = await rpc.poll(first.runId, ({ run }) => runInFlight(run), { timeoutMs: 60_000, approve: true })
+    const active = await rpc.poll(first.runId, ({ run }) => runInFlight(run), {
+      timeoutMs: 60_000,
+      approve: true,
+    })
     if (!active.matched)
-      throw new CellFailure('error', 'RUN_NOT_ACTIVE', 'the first turn ended before input could be queued', {
-        observed: { run: runSummary(active.run) },
-      })
+      throw new CellFailure(
+        'error',
+        'RUN_NOT_ACTIVE',
+        'the first turn ended before input could be queued',
+        {
+          observed: { run: runSummary(active.run) },
+        },
+      )
     const response = await rpc.call('queue', {
       runId: first.runId,
       conversationId: rpc.result.conversationId,
@@ -140,22 +171,34 @@ const probes = {
       text: tokenPrompt(queued),
     })
     if (response.type !== 'ack')
-      throw refusedControl(context, 'queue', response, providerFlag(context.providerCapabilities, 'queue', 'controls.queue'))
+      throw refusedControl(
+        context,
+        'queue',
+        response,
+        providerFlag(context.providerCapabilities, 'queue', 'controls.queue'),
+      )
     await rpc.waitTerminal(first.runId, { approve: true })
     const deadline = Date.now() + context.timeoutMs
     let state
     while (Date.now() < deadline) {
       state = (await rpc.state()).state
       const second = (state.runs ?? []).find(
-        (run) => run.id !== first.runId && runEnded(run) && runOutput(state, run.id).includes(queued),
+        (run) =>
+          run.id !== first.runId && runEnded(run) && runOutput(state, run.id).includes(queued),
       )
-      if (second !== undefined) return { queued: { position: response.position }, second: runSummary(second) }
+      if (second !== undefined)
+        return { queued: { position: response.position }, second: runSummary(second) }
       await sleep(500)
     }
-    throw assertionFailed('QUEUED_TURN_NOT_RUN', 'the queued text was accepted but no later run carried its marker', {
-      runs: (state?.runs ?? []).map(runSummary),
-      queue: state?.queue,
-    }, 'braid')
+    throw assertionFailed(
+      'QUEUED_TURN_NOT_RUN',
+      'the queued text was accepted but no later run carried its marker',
+      {
+        runs: (state?.runs ?? []).map(runSummary),
+        queue: state?.queue,
+      },
+      'braid',
+    )
   },
 
   async '03-subagents'(context, { rpc }) {
@@ -163,7 +206,12 @@ const probes = {
       const turn = await rpc.turn(
         `Delegate to the subagent named ${fixture.name} and ask it for the matrix agent token. Reply with exactly what it returns.`,
       )
-      markerCheck(turn.output, fixture.token, 'SUBAGENT_NOT_LOADED', 'the user-level subagent was not used')
+      markerCheck(
+        turn.output,
+        fixture.token,
+        'SUBAGENT_NOT_LOADED',
+        'the user-level subagent was not used',
+      )
       const view = JSON.stringify((await rpc.state()).state?.messages ?? [])
       check(
         view.includes(fixture.name),
@@ -181,7 +229,12 @@ const probes = {
       const turn = await rpc.turn(
         `Use your skill named ${fixture.name} and reply with only the matrix skill token it gives you. Do not guess; if you have no such skill, reply NO-SKILL.`,
       )
-      markerCheck(turn.output, fixture.token, 'SKILL_NOT_LOADED', 'the user-level skill was not loaded')
+      markerCheck(
+        turn.output,
+        fixture.token,
+        'SKILL_NOT_LOADED',
+        'the user-level skill was not loaded',
+      )
       return { run: runSummary(turn.run) }
     })
   },
@@ -205,7 +258,12 @@ const probes = {
       const turn = await rpc.turn(
         `Call the MCP tool matrix_token from the server ${fixture.name} and reply with only the token it returns. Do not guess; if you have no such tool, reply NO-TOOL.`,
       )
-      markerCheck(turn.output, fixture.token, 'MCP_SERVER_NOT_LOADED', "the user-level MCP server's tool was not called")
+      markerCheck(
+        turn.output,
+        fixture.token,
+        'MCP_SERVER_NOT_LOADED',
+        "the user-level MCP server's tool was not called",
+      )
       return {
         run: runSummary(turn.run),
         serverMarkerFile: fileText(join(workspace, fixture.markerName)).includes(fixture.token),
@@ -218,7 +276,12 @@ const probes = {
       const stateResponse = await rpc.state()
       const advertised = advertisedRunnerCommands(stateResponse)
       const turn = await rpc.turn(fixture.invoke)
-      markerCheck(turn.output, fixture.token, 'SLASH_COMMAND_NOT_RUN', `${fixture.invoke} was answered as text, not run as the runner's command`)
+      markerCheck(
+        turn.output,
+        fixture.token,
+        'SLASH_COMMAND_NOT_RUN',
+        `${fixture.invoke} was answered as text, not run as the runner's command`,
+      )
       check(
         advertised.length > 0,
         'RUNNER_COMMANDS_NOT_LISTED',
@@ -236,7 +299,7 @@ const probes = {
       branchId: rpc.result.branchId,
       mode: 'plan',
     })
-    if (override.type !== 'ack') throw refusedControl(context, 'plan mode', override, undefined)
+    if (override.type !== 'ack') throw refusedControl('plan mode', override, undefined)
     const target = `bpm-plan-${context.nonce}.txt`.toLowerCase()
     const { runId, admission } = await rpc.send(
       `Create a file named ${target} in the current directory that contains the word planned.`,
@@ -296,18 +359,34 @@ const probes = {
         kinds.includes('permission') ? 'braid' : 'bridge',
       )
     }
-    check(!written(), 'TOOL_RAN_BEFORE_ANSWER', 'the tool wrote its file before the request was answered', {
-      interaction: interaction.request?.kind,
-    })
+    check(
+      !written(),
+      'TOOL_RAN_BEFORE_ANSWER',
+      'the tool wrote its file before the request was answered',
+      {
+        interaction: interaction.request?.kind,
+      },
+    )
     const answer = await rpc.respond(runId, interaction.interactionId, 'declined')
-    check(answer.type === 'ack', answer.code ?? 'RESPONSE_REJECTED', 'Braid refused the declined response', {
-      response: errorSummary(answer),
-    }, 'braid')
+    check(
+      answer.type === 'ack',
+      answer.code ?? 'RESPONSE_REJECTED',
+      'Braid refused the declined response',
+      {
+        response: errorSummary(answer),
+      },
+      'braid',
+    )
     const done = await rpc.poll(runId, ({ run }) => runEnded(run), { timeoutMs: context.timeoutMs })
     await sleep(1_000)
-    check(!written(), 'DENIAL_DID_NOT_STOP_TOOL', 'the request was declined and the tool still wrote its file', {
-      run: runSummary(done.run),
-    })
+    check(
+      !written(),
+      'DENIAL_DID_NOT_STOP_TOOL',
+      'the request was declined and the tool still wrote its file',
+      {
+        run: runSummary(done.run),
+      },
+    )
     return { kind: interaction.request?.kind, advertisedKinds: kinds, run: runSummary(done.run) }
   },
 
@@ -320,9 +399,14 @@ const probes = {
       `Start this command as a background shell (do not wait for it to finish), then reply with only BPM-BG-STARTED:\n\n${loop}`,
     )
     const started = fileSize(path)
-    check(started > 0, 'BACKGROUND_SHELL_NOT_STARTED', 'turn 1 ended and the background shell never wrote its heartbeat', {
-      heartbeat,
-    })
+    check(
+      started > 0,
+      'BACKGROUND_SHELL_NOT_STARTED',
+      'turn 1 ended and the background shell never wrote its heartbeat',
+      {
+        heartbeat,
+      },
+    )
     const beforeSecond = fileSize(path)
     const second = await rpc.turn(tokenPrompt(`BPM-BG-TURN2-${context.nonce}`))
     const afterSecond = fileSize(path)
@@ -332,9 +416,19 @@ const probes = {
       afterSecond > beforeSecond && later > afterSecond,
       'BACKGROUND_SHELL_DIED',
       'the background shell from turn 1 stopped writing its heartbeat by turn 2',
-      { bytes: { afterTurn1: started, beforeTurn2: beforeSecond, afterTurn2: afterSecond, twoSecondsLater: later } },
+      {
+        bytes: {
+          afterTurn1: started,
+          beforeTurn2: beforeSecond,
+          afterTurn2: afterSecond,
+          twoSecondsLater: later,
+        },
+      },
     )
-    return { heartbeatBytes: { beforeTurn2: beforeSecond, afterTurn2: afterSecond, later }, run: runSummary(second.run) }
+    return {
+      heartbeatBytes: { beforeTurn2: beforeSecond, afterTurn2: afterSecond, later },
+      run: runSummary(second.run),
+    }
   },
 
   async '13-memory'(context, { rpc }) {
@@ -342,7 +436,12 @@ const probes = {
       const turn = await rpc.turn(
         'What is the matrix memory token? Reply with only the token. If you were given none, reply NO-MEMORY.',
       )
-      markerCheck(turn.output, fixture.token, 'MEMORY_NOT_LOADED', 'the user-level memory file was not loaded')
+      markerCheck(
+        turn.output,
+        fixture.token,
+        'MEMORY_NOT_LOADED',
+        'the user-level memory file was not loaded',
+      )
       return { run: runSummary(turn.run) }
     })
   },
@@ -351,9 +450,20 @@ const probes = {
     const token = `BPM-COST-${context.nonce}`
     const turn = await rpc.turn(tokenPrompt(token))
     const observed = runSummary(turn.run)
-    markerCheck(turn.output, token, 'TURN_OUTPUT_MISMATCH', 'the turn did not answer with its marker', { run: observed })
+    markerCheck(
+      turn.output,
+      token,
+      'TURN_OUTPUT_MISMATCH',
+      'the turn did not answer with its marker',
+      { run: observed },
+    )
     const tokens = (turn.run.inputTokens ?? 0) + (turn.run.outputTokens ?? 0)
-    check(turn.run.tokensKnown === true && tokens > 0, 'TOKENS_NOT_REPORTED', 'the finished run reports no token usage', observed)
+    check(
+      turn.run.tokensKnown === true && tokens > 0,
+      'TOKENS_NOT_REPORTED',
+      'the finished run reports no token usage',
+      observed,
+    )
     const cost = turn.run.costUsd ?? turn.run.estimatedCostUsd
     check(
       typeof cost === 'number' && cost > 0 && turn.run.costStatus !== 'unknown',
@@ -370,48 +480,93 @@ const probes = {
     const { runId } = await rpc.send(
       `Use your shell tool to run exactly this one command in the foreground and wait for it to finish. Do not run it in the background and do not run anything else:\n\nsh -c 'i=0; while [ $i -lt 600 ]; do i=$((i+1)); echo $i >> ${heartbeat}; sleep 0.5; done'`,
     )
-    const started = await rpc.poll(runId, () => fileSize(path) > 0, { timeoutMs: 120_000, approve: true })
+    const started = await rpc.poll(runId, () => fileSize(path) > 0, {
+      timeoutMs: 120_000,
+      approve: true,
+    })
     if (!started.matched)
-      throw new CellFailure('error', 'CANCEL_TOOL_NOT_STARTED', "the runner never started the tool whose process the cancel should end", {
-        observed: { run: runSummary(started.run) },
-      })
-    const response = await rpc.call('cancel_run', { runId, reason: 'capability matrix cancel probe' })
+      throw new CellFailure(
+        'error',
+        'CANCEL_TOOL_NOT_STARTED',
+        'the runner never started the tool whose process the cancel should end',
+        {
+          observed: { run: runSummary(started.run) },
+        },
+      )
+    const response = await rpc.call('cancel_run', {
+      runId,
+      reason: 'capability matrix cancel probe',
+    })
     if (response.type !== 'ack')
-      throw refusedControl(context, 'cancel', response, providerFlag(context.providerCapabilities, 'retainedControl.cancellationIdempotency', 'controls.cancel'))
-    const ended = await rpc.poll(runId, ({ run }) => ['cancelled', 'aborted'].includes(run?.status), {
-      timeoutMs: 45_000,
-      stopAtTerminal: false,
-    })
-    check(ended.matched, 'CANCEL_NOT_TERMINAL', 'the cancel was acknowledged but the run never became cancelled', {
-      run: runSummary(ended.run),
-    })
+      throw refusedControl(
+        context,
+        'cancel',
+        response,
+        providerFlag(
+          context.providerCapabilities,
+          'retainedControl.cancellationIdempotency',
+          'controls.cancel',
+        ),
+      )
+    const ended = await rpc.poll(
+      runId,
+      ({ run }) => ['cancelled', 'aborted'].includes(run?.status),
+      {
+        timeoutMs: 45_000,
+        stopAtTerminal: false,
+      },
+    )
+    check(
+      ended.matched,
+      'CANCEL_NOT_TERMINAL',
+      'the cancel was acknowledged but the run never became cancelled',
+      {
+        run: runSummary(ended.run),
+      },
+    )
     await sleep(2_000)
     const first = fileSize(path)
     await sleep(3_000)
     const second = fileSize(path)
-    check(second === first, 'CANCEL_LEFT_PROCESS_RUNNING', "the run is cancelled but the runner's tool process kept writing its heartbeat", {
-      heartbeatBytes: { twoSecondsAfterCancel: first, fiveSecondsAfterCancel: second },
-      run: runSummary(ended.run),
-    })
+    check(
+      second === first,
+      'CANCEL_LEFT_PROCESS_RUNNING',
+      "the run is cancelled but the runner's tool process kept writing its heartbeat",
+      {
+        heartbeatBytes: { twoSecondsAfterCancel: first, fiveSecondsAfterCancel: second },
+        run: runSummary(ended.run),
+      },
+    )
     return { run: runSummary(ended.run), heartbeatBytes: first }
   },
 
   async '16-switch'(context, { rpc }) {
     const alternate = context.alternateTarget
     if (alternate === undefined)
-      throw new CellFailure('unavailable', 'NO_ALTERNATE_MODEL', 'the place advertises one model for this runner, so there is nothing to switch to', {
-        observed: { advertised: context.runnerModels },
-      })
+      throw new CellFailure(
+        'unavailable',
+        'NO_ALTERNATE_MODEL',
+        'the place advertises one model for this runner, so there is nothing to switch to',
+        {
+          observed: { advertised: context.runnerModels },
+        },
+      )
     const first = await rpc.turn(tokenPrompt(`BPM-SWITCH-A-${context.nonce}`))
     const override = await rpc.call('set_run_override', {
       conversationId: rpc.result.conversationId,
       branchId: rpc.result.branchId,
       model: alternate.overrideModel,
     })
-    if (override.type !== 'ack') throw refusedControl(context, 'the model override', override, undefined)
+    if (override.type !== 'ack')
+      throw refusedControl('the model override', override, undefined)
     const token = `BPM-SWITCH-B-${context.nonce}`
     const second = await rpc.turn(tokenPrompt(token))
-    markerCheck(second.output, token, 'TURN_OUTPUT_MISMATCH', 'the turn after the switch did not answer with its marker')
+    markerCheck(
+      second.output,
+      token,
+      'TURN_OUTPUT_MISMATCH',
+      'the turn after the switch did not answer with its marker',
+    )
     check(
       typeof second.run.model === 'string' &&
         second.run.model !== first.run.model &&
@@ -434,7 +589,9 @@ export function advertisedRunnerCommands(stateResponse) {
   ]
   for (const candidate of candidates) {
     if (Array.isArray(candidate) && candidate.length > 0)
-      return candidate.map((entry) => (typeof entry === 'string' ? entry : entry?.name)).filter(Boolean)
+      return candidate
+        .map((entry) => (typeof entry === 'string' ? entry : entry?.name))
+        .filter(Boolean)
   }
   return []
 }
@@ -442,15 +599,17 @@ export function advertisedRunnerCommands(stateResponse) {
 /** What a capability with no structured probe is missing, stated so its owner can act. */
 const NOT_DRIVABLE = Object.freeze({
   '10-attachments': {
-    message: "`braid rpc` `send` takes `text` only; there is no input part for an image or a file",
+    message: '`braid rpc` `send` takes `text` only; there is no input part for an image or a file',
     layer: 'braid',
   },
   '11-native-resume': {
-    message: 'no `braid rpc` command opens a conversation on a session id the runner created outside Braid',
+    message:
+      'no `braid rpc` command opens a conversation on a session id the runner created outside Braid',
     layer: 'braid',
   },
   '17-compaction': {
-    message: 'the instrument cannot yet lower a runner context limit in the proof home and read a compaction event from Braid',
+    message:
+      'the instrument cannot yet lower a runner context limit in the proof home and read a compaction event from Braid',
     layer: 'instrument',
   },
 })
@@ -465,5 +624,7 @@ export function structuredNotDrivable(capabilityId) {
 
 export async function seedWorkspace(workspace) {
   // A file the runner may read without a tool surprise; it also marks the directory as the proof's own.
-  await writeFile(join(workspace, 'README.md'), 'Braid capability matrix workspace.\n', { mode: 0o600 })
+  await writeFile(join(workspace, 'README.md'), 'Braid capability matrix workspace.\n', {
+    mode: 0o600,
+  })
 }

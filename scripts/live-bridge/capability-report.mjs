@@ -79,7 +79,9 @@ export function renderMarkdown(run) {
     ...CAPABILITIES.map(
       (entry) =>
         `| ${entry.id} | ${columns
-          .map(({ runner, place, route }) => symbol(byId.get(cellId(entry.id, runner, place, route))))
+          .map(({ runner, place, route }) =>
+            symbol(byId.get(cellId(entry.id, runner, place, route))),
+          )
           .join(' | ')} |`,
     ),
     '',
@@ -90,7 +92,12 @@ export function renderMarkdown(run) {
     const owners = [...new Set(notGreen.map((cell) => cell.owner ?? 'lead'))].sort()
     for (const owner of owners) {
       const owned = notGreen.filter((cell) => (cell.owner ?? 'lead') === owner)
-      lines.push(`### ${owner} (${owned.length})`, '', '| Cell | Status | Failing assertion | What was observed |', '|---|---|---|---|')
+      lines.push(
+        `### ${owner} (${owned.length})`,
+        '',
+        '| Cell | Status | Failing assertion | What was observed |',
+        '|---|---|---|---|',
+      )
       for (const cell of owned) {
         lines.push(
           `| \`${cell.id}\` | ${cell.status} ${cell.reason ?? ''} | ${escapeCell(cell.assertion)} | ${escapeCell(
