@@ -5,6 +5,7 @@ import { liveRunId } from '../shared/run-selection.js'
 import type { ComposerMode } from './composer-view.js'
 import { type BraidKeymap, isTextInputSequence, matchesKeyAction } from './keyboard.js'
 import type { ModalCoordinator } from './modal-coordinator.js'
+import { pastedImageReference } from './pasted-attachment.js'
 import type { TerminalDraftController } from './terminal-drafts.js'
 import type { TerminalOverlayController } from './terminal-overlays.js'
 import type { BraidShell } from './terminal-shell.js'
@@ -82,6 +83,11 @@ export class TerminalInputController {
     if (this.#shouldSubmitBareCommand(data)) {
       this.#shell.editor.handleInput('\u001b')
       this.#shell.editor.handleInput(data)
+      return { consume: true }
+    }
+    const reference = pastedImageReference(data)
+    if (reference !== undefined && !this.#tui.hasOverlay() && !this.#interactionOpen()) {
+      this.#shell.editor.handleInput(`\u001b[200~${reference}\u001b[201~`)
       return { consume: true }
     }
     if (isTextInputSequence(data)) return undefined

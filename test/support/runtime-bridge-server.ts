@@ -60,6 +60,11 @@ export interface RuntimeBridgeServerOptions {
   /** Harness tool calls the turn streams before its text, each followed by its outcome. */
   readonly tools?: readonly RuntimeBridgeTool[]
   readonly holdStreams?: boolean
+  /**
+   * Backends, besides pi, whose route document proves the native retained contract, as the
+   * Bridge reports for a runner it keeps in one process across turns.
+   */
+  readonly nativeRetainedBackends?: readonly string[]
   readonly statusFailureStatus?: number
   /** Never answer a run status read, as a provider whose control plane hangs; close ends them. */
   readonly holdStatus?: boolean
@@ -88,6 +93,14 @@ export interface RuntimeBridgeCancellationRequest {
   readonly waitMs: number
 }
 
+/** One `POST /v1/sessions/:id/steer` body, as cli-bridge `sessions/retained/http.ts` reads it. */
+export interface RuntimeBridgeSteerRequest {
+  readonly sessionId: string
+  readonly operationId: string
+  readonly message: string
+  readonly run: Readonly<Record<string, unknown>>
+}
+
 export interface RuntimeBridgeReplayRequest {
   readonly runId: string
   readonly afterSequence: number
@@ -100,6 +113,10 @@ export interface RuntimeBridgeServer {
   readonly closedSessions: string[]
   readonly cancellations: RuntimeBridgeCancellationRequest[]
   readonly replays: RuntimeBridgeReplayRequest[]
+  /** Steers the Bridge accepted, in arrival order; a replayed operation is recorded once. */
+  readonly steers: RuntimeBridgeSteerRequest[]
+  /** Session ids refused a native session because their earlier turns ran one process per turn. */
+  readonly identityConflicts: string[]
   complete(runId?: string): void
   /** Streams one more content frame mid-turn, before the held terminal frame. */
   progress(text: string, runId?: string): void
@@ -346,8 +363,11 @@ const GROK_ACP_CAPABILITIES: AgentEnvironmentCapabilities = {
   workspace: { read: true, write: true, exec: true, git: true, upload: false, download: false },
 }
 
-function backendCapabilities(backend: string): AgentEnvironmentCapabilities {
-  if (backend === 'pi') return PI_NATIVE_CAPABILITIES
+function backendCapabilities(
+  backend: string,
+  nativeRetainedBackends: readonly string[] = [],
+): AgentEnvironmentCapabilities {
+  if (backend === 'pi' || nativeRetainedBackends.includes(backend)) return PI_NATIVE_CAPABILITIES
   return backend === 'grok' || backend === 'cursor' ? GROK_ACP_CAPABILITIES : GENERIC_CAPABILITIES
 }
 
@@ -364,6 +384,7 @@ function bridgeBackendForModel(model: string): string {
 function capabilityDocument(
   model: string,
   advertisedModels: RuntimeBridgeServerOptions['advertisedModels'],
+  nativeRetainedBackends?: readonly string[],
 ): AgentEnvironmentCapabilities | undefined {
   const backend = bridgeBackendForModel(model)
   if (advertisedModels !== undefined) {
@@ -372,7 +393,7 @@ function capabilityDocument(
     )
     if (!advertised) return undefined
   }
-  return backendCapabilities(backend)
+  return backendCapabilities(backend, nativeRetainedBackends)
 }
 
 interface RuntimeResponseFrame {
@@ -499,6 +520,11 @@ export async function startRuntimeBridgeServer(
   const closedSessions: string[] = []
   const cancellations: RuntimeBridgeCancellationRequest[] = []
   const replays: RuntimeBridgeReplayRequest[] = []
+  const steers: RuntimeBridgeSteerRequest[] = []
+  const identityConflicts: string[] = []
+  // cli-bridge binds a session id to the API that first used it (`sessions/store.ts`).
+  const oneShotSessionIds = new Set<string>()
+  const steerOperations = new Map<string, { readonly digest: string; readonly status: number }>()
   const heldStatusReads = new Set<ServerResponse>()
   interface RunCoordinates {
     readonly provider: string
@@ -698,7 +724,11 @@ export async function startRuntimeBridgeServer(
         )
         return
       }
-      const document = capabilityDocument(model, options.advertisedModels)
+      const document = capabilityDocument(
+        model,
+        options.advertisedModels,
+        options.nativeRetainedBackends,
+      )
       if (document === undefined) {
         response.writeHead(404, { 'content-type': 'application/json' })
         response.end(
@@ -944,7 +974,20 @@ export async function startRuntimeBridgeServer(
         })
         return
       }
-      if (capabilityDocument(model, options.advertisedModels) === undefined) {
+      if (oneShotSessionIds.has(id)) {
+        identityConflicts.push(id)
+        writeJson(response, 409, {
+          error: {
+            message: `session id ${JSON.stringify(id)} is already owned by the legacy session API`,
+            type: 'session_identity_conflict',
+          },
+        })
+        return
+      }
+      if (
+        capabilityDocument(model, options.advertisedModels, options.nativeRetainedBackends) ===
+        undefined
+      ) {
         writeJson(response, 404, {
           error: {
             message: `no backend matches model ${JSON.stringify(model)}`,
@@ -987,6 +1030,77 @@ export async function startRuntimeBridgeServer(
       }
       if (!closedSessions.includes(session.id)) closedSessions.push(session.id)
       writeJson(response, 200, { closed: true, session: sessionView(session) })
+      return
+    }
+    const steerMatch = /^\/v1\/sessions\/([^/]+)\/steer$/u.exec(path)
+    if (request.method === 'POST' && steerMatch !== null) {
+      // Mirrors cli-bridge `sessions/retained/control.ts` steer: the exact durable admission or 409,
+      // a run that is no longer live 404, and one outcome per operation id.
+      const sessionId = decodeURIComponent(steerMatch[1] ?? '')
+      if (!nativeSessions.has(sessionId)) {
+        writeJson(response, 404, { error: { type: 'not_found_error' } })
+        return
+      }
+      const rawBody = await readBody(request)
+      const body = JSON.parse(rawBody) as Record<string, unknown>
+      const operationId = body.operationId
+      const message = body.message
+      const ref = body.run
+      if (
+        typeof operationId !== 'string' ||
+        typeof message !== 'string' ||
+        message.length === 0 ||
+        ref === null ||
+        typeof ref !== 'object'
+      ) {
+        writeJson(response, 400, { error: { type: 'invalid_request_error' } })
+        return
+      }
+      const exact = ref as Readonly<Record<string, unknown>>
+      const runId = typeof exact.runId === 'string' ? exact.runId : ''
+      const acknowledgement = (status: string) => ({
+        operationId,
+        kind: 'steer',
+        sessionId,
+        runId,
+        status,
+        ...(status === 'accepted' ? {} : { retryable: false }),
+      })
+      const run = runs.get(runId)
+      if (
+        run === undefined ||
+        exact.sessionId !== sessionId ||
+        run.sessionId !== sessionId ||
+        run.executionId !== exact.executionId ||
+        run.digest !== exact.requestDigest ||
+        run.provider !== exact.provider ||
+        run.environmentId !== exact.environmentId
+      ) {
+        writeJson(response, 409, acknowledgement('conflict'))
+        return
+      }
+      const digest = sha256(rawBody)
+      const previous = steerOperations.get(operationId)
+      if (previous !== undefined) {
+        if (previous.digest !== digest) writeJson(response, 409, acknowledgement('conflict'))
+        else
+          writeJson(
+            response,
+            previous.status,
+            acknowledgement(previous.status === 200 ? 'accepted' : 'unknown_run'),
+          )
+        return
+      }
+      if (run.terminal) {
+        steerOperations.set(operationId, { digest, status: 404 })
+        writeJson(response, 404, acknowledgement('unknown_run'))
+        return
+      }
+      steerOperations.set(operationId, { digest, status: 200 })
+      steers.push({ sessionId, operationId, message, run: exact })
+      // The running native session takes the input; its later output shows the use.
+      progressRun(run, message)
+      writeJson(response, 200, acknowledgement('accepted'))
       return
     }
     const turnMatch = /^\/v1\/sessions\/([^/]+)\/turns$/u.exec(path)
@@ -1089,6 +1203,7 @@ export async function startRuntimeBridgeServer(
       return
     }
     const runId = requestedRunId
+    if (typeof body.session_id === 'string') oneShotSessionIds.add(body.session_id)
     const existing = runs.get(runId)
     const digest = existing?.digest ?? sha256(rawBody)
     requests.push({
@@ -1146,6 +1261,8 @@ export async function startRuntimeBridgeServer(
     closedSessions,
     cancellations,
     replays,
+    steers,
+    identityConflicts,
     complete: (runId) => {
       if (runId !== undefined) {
         const run = runs.get(runId)

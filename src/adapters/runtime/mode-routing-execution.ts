@@ -123,6 +123,10 @@ export class ModeRoutingExecutionPort implements ExecutionPort {
     return port.status(input)
   }
 
+  async runnerCommands(input: StatusInput) {
+    return (await this.#portForRecovery(input).runnerCommands?.(input)) ?? []
+  }
+
   async respondInteraction(input: {
     readonly command: InteractionResponseCommand
     readonly signal?: AbortSignal

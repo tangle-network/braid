@@ -10,7 +10,9 @@ import { isSensitiveFieldName } from '../../domain/bounded-structured.js'
 import type { BraidEventEnvelope } from '../../domain/events.js'
 import { interactionRemainingMs, interactionRequestedAt } from '../../domain/interaction-timeout.js'
 import { runOutcomeDetail } from '../../domain/provider-values.js'
+import { runnerCommandsForBranch } from '../../domain/runner-commands.js'
 import { activeRunForBranch, type BraidState, isActiveRunStatus } from '../../domain/state.js'
+import { turnTranscriptText } from '../../domain/turn-input.js'
 import { environmentView } from '../../views/shared/environment-presentation.js'
 import type { UiEvent } from '../../views/shared/intents.js'
 import type {
@@ -20,12 +22,14 @@ import type {
   InteractionOutcome,
   InteractionView,
   MessageView,
+  RunnerCommandView,
   RunView,
   TranscriptPartView,
   ViewStatus,
   WorkStripItemView,
 } from '../../views/shared/models.js'
 import { freezeView } from '../../views/shared/models.js'
+import { childTaskViews } from '../../views/shared/native-child-activity.js'
 import { runnerDisplayName } from '../../views/shared/runner-display-name.js'
 import {
   boundVisibleText,
@@ -179,6 +183,7 @@ function messagesFor(
     const run = message.role === 'assistant' && message.runId ? runs.get(message.runId) : undefined
     const outcome = run === undefined ? undefined : runOutcomeDetail(run)
     const continuedOn = run === undefined ? undefined : runnerSwitchLine(run)
+    const childTasks = run === undefined ? [] : childTaskViews(run)
     const carried = message.role === 'user' ? sentFindingsInTurnText(message.text) : undefined
     return Object.freeze({
       id: message.id,
@@ -195,6 +200,7 @@ function messagesFor(
       ...(message.partsTruncated ? { partsTruncated: true } : {}),
       ...(outcome === undefined ? {} : { outcome: sanitizeTerminalText(outcome) }),
       ...(continuedOn === undefined ? {} : { continuedOn }),
+      ...(childTasks.length === 0 ? {} : { childTasks: Object.freeze(childTasks) }),
       ...(message.role === 'assistant' && message.runId && sentFindings.has(message.runId)
         ? { reviewFindings: Object.freeze(sentFindings.get(message.runId) ?? []) }
         : {}),
@@ -519,6 +525,20 @@ function fieldsOf(request: BraidState['runs'][number]['interactions'][number]['r
   return Array.isArray(request.answerSpec?.fields) ? request.answerSpec.fields : []
 }
 
+/** The runner's advertised slash commands for the branch in view, safe to draw. */
+export function runnerCommandViews(state: BraidState): readonly RunnerCommandView[] {
+  return runnerCommandsForBranch(state, state.conversationId, state.branchId).map((command) => ({
+    name: command.name,
+    ...(command.description === undefined
+      ? {}
+      : { description: sanitizeTerminalText(command.description) }),
+    ...(command.argumentHint === undefined
+      ? {}
+      : { argumentHint: sanitizeTerminalText(command.argumentHint) }),
+    ...(command.source === undefined ? {} : { source: sanitizeTerminalText(command.source) }),
+  }))
+}
+
 function queueViews(state: BraidState): readonly {
   readonly operationId: string
   readonly runId: string
@@ -529,7 +549,7 @@ function queueViews(state: BraidState): readonly {
   return state.queuedInputs.map((entry) => ({
     operationId: entry.operationId,
     runId: entry.runId,
-    text: sanitizeTerminalText(entry.text),
+    text: sanitizeTerminalText(turnTranscriptText(entry.text, entry.attachments)),
     position: entry.position,
     status:
       state.runs.find((run) => run.id === entry.runId)?.status === 'unknown'
@@ -754,7 +774,9 @@ export function graphFor(
   )
   const remoteSupervisors = new Set(
     state.supervisors
-      .filter((record) => record.remoteEndpointEnv !== undefined)
+      .filter(
+        (record) => record.remoteEndpointEnv !== undefined || record.discoveryRunId !== undefined,
+      )
       .map((record) => record.id),
   )
   const remoteNodes = new Set([
@@ -969,6 +991,7 @@ export function toHeadlessState(
       }
     }),
     queue: queueViews(state),
+    runnerCommands: runnerCommandViews(state),
     activeRunId: state.activeRunId,
     focusedRunId: state.focusedRunId,
     activeRuns: state.activeRuns,

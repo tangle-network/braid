@@ -5,6 +5,7 @@ import {
 import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/profile-runtime.js'
 import { snapshotAgentProfile } from '@tangle-network/agent-interface/profile-snapshot'
 import type { RunAdmissionReceipt, RunCapabilities } from '../domain/receipts.js'
+import { attachmentPartTypes } from '../domain/turn-input.js'
 import type {
   ExecuteTurnInput,
   ExecutionAdmission,
@@ -100,6 +101,21 @@ export function validateExecutionContext(
       'CONTEXT_TRANSFER_UNAVAILABLE',
       branchHistoryRefusal(state, conversationId, branchId),
     )
+}
+
+/** Refuse a turn whose files or images the admitted provider would not carry to the runner. */
+export function validateAttachments(
+  attachments: ExecuteTurnInput['attachments'],
+  capabilities: RunCapabilities,
+): void {
+  if (attachments === undefined || attachments.length === 0) return
+  const carried = capabilities.inputParts ?? []
+  const refused = attachmentPartTypes(attachments).filter((type) => !carried.includes(type))
+  if (refused.length === 0) return
+  throw new AppError(
+    'ATTACHMENTS_UNSUPPORTED',
+    `This connection does not accept ${refused.join(' or ')} attachments; send the turn without them`,
+  )
 }
 
 export function validateProfile(profile: Readonly<AgentProfile>): void {

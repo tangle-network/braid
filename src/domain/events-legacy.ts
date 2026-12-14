@@ -4,8 +4,10 @@ import type { TurnUsage } from './entities.js'
 import type { AutomationRuleRecord } from './entities-runtime.js'
 import type { Digest } from './ids.js'
 import type { RunAdmissionReceipt } from './receipts.js'
+import type { RunnerCommand } from './runner-commands.js'
 import type { RuntimeEventEnvelope } from './runtime-events.js'
 import type { BraidMessagePart } from './state.js'
+import type { TurnAttachment } from './turn-input.js'
 
 export interface ProviderEventMeta {
   readonly eventId: string
@@ -210,6 +212,8 @@ export type LegacyBraidEvent =
       readonly runId: string
       readonly operationId: string
       readonly text: string
+      /** Files and images queued with the text; they travel with it when the queue drains. */
+      readonly attachments?: readonly TurnAttachment[]
       readonly position: number
       readonly conversationId?: string
       readonly branchId?: string
@@ -218,6 +222,12 @@ export type LegacyBraidEvent =
       readonly kind: 'run.queue.removed'
       readonly runId: string
       readonly operationId: string
+    }
+  | {
+      /** The provider's list of the runner's own slash commands, read after the run ended. */
+      readonly kind: 'run.commands.advertised'
+      readonly runId: string
+      readonly commands: readonly RunnerCommand[]
     }
   | {
       readonly kind: 'run.detached'

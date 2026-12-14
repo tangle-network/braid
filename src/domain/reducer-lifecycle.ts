@@ -27,6 +27,7 @@ import {
 } from './reducer-support.js'
 import { LEGACY_RUN_CAPABILITIES } from './runtime-projection.js'
 import { activeRunForBranch, type BraidState } from './state.js'
+import { turnTranscriptText } from './turn-input.js'
 
 type LifecycleEvent = Extract<
   BraidEvent,
@@ -37,6 +38,7 @@ type LifecycleEvent = Extract<
       | 'run.control.acknowledged'
       | 'run.queue.added'
       | 'run.queue.removed'
+      | 'run.commands.advertised'
       | 'run.detached'
       | 'run.reconnecting'
       | 'run.reconciled'
@@ -136,6 +138,7 @@ export function reduceLifecycleEvent(
             ...(event.conversationId === undefined ? {} : { conversationId: event.conversationId }),
             ...(event.branchId === undefined ? {} : { branchId: event.branchId }),
             text: event.text,
+            ...(event.attachments === undefined ? {} : { attachments: event.attachments }),
             position: event.position,
           },
         ],
@@ -150,6 +153,12 @@ export function reduceLifecycleEvent(
         queuedInputs: state.queuedInputs
           .filter((input) => input.operationId !== event.operationId)
           .map((input, index) => ({ ...input, position: index + 1 })),
+      }
+    case 'run.commands.advertised':
+      return {
+        ...state,
+        ...base,
+        runs: updateRun(state, event.runId, (run) => ({ ...run, runnerCommands: event.commands })),
       }
     case 'run.detached':
       return {
@@ -309,7 +318,7 @@ function reduceRequestedRun(
     state,
     userMessageId,
     'user',
-    event.text,
+    turnTranscriptText(event.text, receipt.requested.attachments),
     runId,
     turnId,
     'complete',

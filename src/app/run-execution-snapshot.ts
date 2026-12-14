@@ -54,9 +54,11 @@ export function snapshotRunExecution(
     handoff?.connectionDigest
   const selectedMode = input.mode ?? (original === undefined ? mode : original.requested.mode)
   const nativeProof = input.nativeContextBoundaryProof ?? original?.nativeContextBoundaryProof
+  const attachments = input.attachments ?? original?.requested.attachments
   const snapshot = {
     operationId: input.operationId,
     text: turnTextWithSentFindings(state, target.branchId, input.text, original?.requested.text),
+    ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
     ...target,
     profile: snapshotAgentProfile(profile),
     ...(selectedMode === undefined ? {} : { mode: selectedMode }),
