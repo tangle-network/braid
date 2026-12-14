@@ -6,7 +6,11 @@ import test from 'node:test'
 import { TuiMainScreen } from '@earendil-works/pi-tui'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import { createBraidApplication } from '../src/app/composition.js'
-import { laneStatePath, reportAttention } from '../src/bin/attention-reporters.js'
+import {
+  laneStatePath,
+  type ProgramStatusReport,
+  reportAttention,
+} from '../src/bin/attention-reporters.js'
 import {
   createInteractionRequest,
   rebindInteractionRequest,
@@ -93,12 +97,12 @@ test('a run that waits in another conversation is marked in the work strip, the 
   // The same view feeds the two readers that have no screen: the terminal Braid runs in, told
   // with Program Status Protocol reports, and a supervisor, told with the state file.
   const lane = await mkdtemp(join(tmpdir(), 'braid-attention-lane-'))
-  const reported: string[] = []
+  const reported: ProgramStatusReport[] = []
   const attention = reportAttention({
     controller,
     statePath: laneStatePath(join(lane, 'braid.json')),
   })
-  attention.attachTerminal((report) => reported.push(report.slice(7, -2)))
+  attention.attachTerminal((status) => reported.push(status))
   const view = new BraidTerminalApp({
     controller,
     tui: new TuiMainScreen(terminal),
@@ -158,31 +162,15 @@ test('a run that waits in another conversation is marked in the work strip, the 
       'Two conversations run; the one that waits for its user is marked',
     )
 
-    const value = (report: string | undefined, key: string): string | undefined => {
-      const pair = report?.split(':').find((candidate) => candidate.startsWith(`${key}=`))
-      return pair === undefined
-        ? undefined
-        : Buffer.from(pair.slice(key.length + 1), 'base64').toString('utf8')
-    }
-    const root = reported.findLast((report) => !report.includes(':id=') && report !== 'state=clear')
-    assert.ok(
-      root?.startsWith('state=blocked:kind=permission:app=braid:msg='),
-      `the terminal hears that Braid waits on a permission: ${reported.join(' | ')}`,
-    )
-    assert.equal(value(root, 'msg'), 'waiting for you: New conversation')
-    const records = new Map<string, string>()
-    for (const report of reported) {
-      const id = report.split(':').find((pair) => pair.startsWith('id='))
-      if (id !== undefined) records.set(id, report)
-    }
-    const described = (report: string): string => {
-      const kind = report.includes(':kind=permission:') ? 'permission' : 'none'
-      return `${report.split(':id=')[0]} ${kind} ${value(report, 'title')}`
-    }
     assert.deepEqual(
-      [...records.values()].map(described).sort(),
-      ['state=blocked permission New conversation', 'state=working none B conversation'],
-      'each running conversation has its own record',
+      reported.at(-1),
+      {
+        state: 'blocked',
+        app: 'braid',
+        kind: 'permission',
+        message: 'waiting for you: New conversation',
+      },
+      'the terminal hears that Braid waits on a permission, and in which conversation',
     )
     const statePath = laneStatePath(join(lane, 'braid.json'))
     const laneState = async () => {
