@@ -52,8 +52,13 @@ const RUNNERS: readonly Runner[] = [
  * prompt, answers each typed line and leaves on `quit`. Started any other way (a version or
  * sign-in probe) it has nothing to draw. Each terminal start adds a line to a file, so a test can
  * count runner processes.
+ *
+ * Told a session id, as Claude Code is, it also keeps that runner's own session record: each
+ * line becomes a turn whose answer, `noted: <line>`, is never drawn on the terminal. Those words
+ * can reach Braid's screen only through the record the Bridge reads beside the terminal.
  */
 const STAND_IN = String.raw`
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 if (!process.stdin.isTTY) process.exit(0)
@@ -62,9 +67,28 @@ fs.appendFileSync(process.env.TERMINAL_STAND_IN_STARTS, name + '\n')
 const args = process.argv.slice(2)
 const valued = new Set(['--session-id', '--model'])
 const words = args.filter((arg, index) => !arg.startsWith('--') && !valued.has(args[index - 1]))
+const sessionId = args.includes('--session-id') ? args[args.indexOf('--session-id') + 1] : undefined
+const cwd = process.cwd()
+const file = sessionId === undefined ? undefined : path.join(
+  process.env.CLAUDE_CONFIG_DIR, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), sessionId + '.jsonl')
+if (file !== undefined) fs.mkdirSync(path.dirname(file), { recursive: true })
+let turn = 0
+const record = (type, message) => fs.appendFileSync(file, JSON.stringify({
+  type, uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), cwd, sessionId, message }) + '\n')
+const note = (text) => {
+  if (file === undefined) return
+  turn += 1
+  record('user', { role: 'user', content: text })
+  record('assistant', { id: 'msg_' + turn, role: 'assistant', model: 'stand-in',
+    content: [{ type: 'text', text: 'noted: ' + text }], stop_reason: 'end_turn',
+    usage: { input_tokens: 23, output_tokens: 13 } })
+}
 const say = (text) => process.stdout.write(text + '\r\n')
 say(name + ' terminal ' + process.stdout.columns + 'x' + process.stdout.rows)
-if (words[0]) say('asked: ' + words[0])
+if (words[0]) {
+  say('asked: ' + words[0])
+  note(words[0])
+}
 process.stdin.setRawMode(true)
 process.stdin.on('end', () => process.exit(0))
 let line = ''
@@ -76,6 +100,7 @@ process.stdin.on('data', (chunk) => {
       line = ''
       if (done === 'quit') process.exit(0)
       say('heard: ' + done)
+      note(done)
     } else if (char >= ' ') line += char
   }
 })
@@ -424,11 +449,19 @@ for (const runner of RUNNERS.filter((entry) => selected?.includes(entry.harness)
         () => own.since(from).includes(TOOK_SCREEN) && COMPOSER.test(own.screen()),
       )
       await own.settled()
+      // What the runner said beside its terminal is in Braid's conversation: the Bridge read the
+      // runner's own session record and Braid journaled it. Claude Code is the runner whose
+      // record this stand-in keeps.
+      if (runner.harness === 'claude-code') {
+        await own.until('the session record never reached the conversation', () =>
+          own.screen().includes('noted: third'),
+        )
+      }
+      await capture('4-ended')
       await own.submit('/attach')
       await own.until('Braid still offers the ended session', () =>
         own.screen().includes('No retained native session'),
       )
-      await capture('4-ended')
       assert.deepEqual(
         (await readFile(bridge.starts, 'utf8')).trim().split('\n'),
         [runner.harness],
