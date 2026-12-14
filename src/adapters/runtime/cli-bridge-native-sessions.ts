@@ -1,3 +1,4 @@
+import { ConnectionError } from '../../app/connection-errors.js'
 import type { ConnectionRecord } from '../../domain/entities.js'
 import { type NativeSessionSummary, parseNativeSessions } from '../../domain/native-sessions.js'
 import type { NativeSessionsInput } from '../../ports/execution.js'
@@ -42,11 +43,29 @@ export async function listCliBridgeNativeSessions(
     runner,
     route,
   )
-  return parseNativeSessions(
-    await provider.nativeSessions({
-      cwd,
-      ...(input.limit === undefined ? {} : { limit: input.limit }),
-      ...(input.signal === undefined ? {} : { signal: input.signal }),
-    }),
+  try {
+    return parseNativeSessions(
+      await provider.nativeSessions({
+        cwd,
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      }),
+    )
+  } catch (error) {
+    throw listingRefusal(error, record)
+  }
+}
+
+/**
+ * A Bridge that keeps sessions apart from its user's own setup refuses the list. That is a
+ * fact about the connection, so it reads as one, with the Bridge's reason kept.
+ */
+function listingRefusal(error: unknown, record: Pick<ConnectionRecord, 'id' | 'name'>): unknown {
+  const refusal = error as { readonly code?: unknown; readonly message?: unknown } | null
+  if (refusal?.code !== 'capability_denied' || typeof refusal.message !== 'string') return error
+  return new ConnectionError(
+    'CONNECTION_UNSUPPORTED',
+    `${record.name} does not list the runner's sessions: ${refusal.message}`,
+    { connectionId: record.id },
   )
 }

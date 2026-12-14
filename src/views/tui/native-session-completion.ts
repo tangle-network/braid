@@ -51,8 +51,16 @@ export function nativeSessionCompleter(
 }
 
 function describe(session: NativeSessionSummary): string {
-  return [session.title, session.updatedAt]
+  return [session.title, session.updatedAt === undefined ? undefined : when(session.updatedAt)]
     .filter((part): part is string => part !== undefined)
     .map((part) => sanitizeTerminalText(part))
     .join(' · ')
+}
+
+/** A provider's timestamp to the minute in UTC; text that is no timestamp stays as given. */
+function when(updatedAt: string): string {
+  const time = Date.parse(updatedAt)
+  return Number.isNaN(time)
+    ? updatedAt
+    : `${new Date(time).toISOString().slice(0, 16).replace('T', ' ')} UTC`
 }

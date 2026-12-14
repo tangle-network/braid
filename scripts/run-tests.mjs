@@ -57,6 +57,7 @@ const scopeFiles = {
     'cli-bridge-attachments.test.js',
     'cli-bridge-context-transfer.test.js',
     'cli-bridge-native-resume.test.js',
+    'cli-bridge-native-sessions.test.js',
     'cli-bridge-plan-mode.test.js',
     'cli-bridge-runner-commands.test.js',
     'native-resume-unsupported-route.test.js',
@@ -73,6 +74,7 @@ const scopeFiles = {
   'virtual-terminal': [
     'tui-composer-attachments.test.js',
     'tui-native-resume.test.js',
+    'tui-native-session-picker.test.js',
     'tui-runner-commands.test.js',
     'tui-steer-flow.test.js',
     'tui.test.js',

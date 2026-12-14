@@ -77,6 +77,17 @@ export interface RuntimeBridgeServerOptions {
     readonly source?: string
   }>
   /**
+   * What `GET /v1/native-sessions` lists: the sessions the runner started itself in the asked
+   * working directory. Absent, the route refuses with 403 as a Bridge that isolates sessions
+   * from its user does.
+   */
+  readonly listedNativeSessions?: ReadonlyArray<{
+    readonly id: string
+    readonly cwd: string | null
+    readonly updated_at: string
+    readonly title?: string
+  }>
+  /**
    * How the Bridge answers a session create that asks to continue a runner's own session
    * (`provider_options.nativeSessionId`). Absent, it accepts as a Bridge that shares the host
    * user's setup does; cli-bridge refuses with 403 when it isolates sessions from that user.
@@ -142,6 +153,12 @@ export interface RuntimeBridgeServer {
   readonly steers: RuntimeBridgeSteerRequest[]
   /** Session ids refused a native session because their earlier turns ran one process per turn. */
   readonly identityConflicts: string[]
+  /** Each read of the runner's own session list, as the query asked it. */
+  readonly sessionLists: Array<{
+    readonly model: string | null
+    readonly cwd: string | null
+    readonly limit: string | null
+  }>
   complete(runId?: string): void
   /** Streams one more content frame mid-turn, before the held terminal frame. */
   progress(text: string, runId?: string): void
@@ -543,6 +560,7 @@ export async function startRuntimeBridgeServer(
   const requests: RuntimeBridgeRequest[] = []
   const sessions: RuntimeBridgeSession[] = []
   const closedSessions: string[] = []
+  const sessionLists: RuntimeBridgeServer['sessionLists'] = []
   const cancellations: RuntimeBridgeCancellationRequest[] = []
   const replays: RuntimeBridgeReplayRequest[] = []
   const steers: RuntimeBridgeSteerRequest[] = []
@@ -1058,6 +1076,24 @@ export async function startRuntimeBridgeServer(
       writeJson(response, 200, sessionView(session))
       return
     }
+    if (request.method === 'GET' && path === '/v1/native-sessions') {
+      sessionLists.push({
+        model: url.searchParams.get('model'),
+        cwd: url.searchParams.get('cwd'),
+        limit: url.searchParams.get('limit'),
+      })
+      if (options.listedNativeSessions === undefined) {
+        writeJson(response, 403, {
+          error: {
+            type: 'capability_denied',
+            message: 'listing the sessions a runner started needs host_configuration "user"',
+          },
+        })
+        return
+      }
+      writeJson(response, 200, { object: 'list', data: options.listedNativeSessions })
+      return
+    }
     const commandsMatch = /^\/v1\/sessions\/([^/]+)\/commands$/u.exec(path)
     if (request.method === 'GET' && commandsMatch !== null) {
       const session = nativeSessions.get(decodeURIComponent(commandsMatch[1] ?? ''))
@@ -1322,6 +1358,7 @@ export async function startRuntimeBridgeServer(
     replays,
     steers,
     identityConflicts,
+    sessionLists,
     complete: (runId) => {
       if (runId !== undefined) {
         const run = runs.get(runId)
