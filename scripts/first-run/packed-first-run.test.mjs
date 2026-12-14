@@ -1,10 +1,7 @@
-// First run as a stranger gets it: the packed Braid tarball installed with npm into a fresh
-// directory, a fresh HOME, an empty project, no `cli-bridge` on PATH, and `braid` with no
-// arguments in a real terminal. The real CLI Bridge package is installed beside Braid, as its
-// dependency will be; nothing on this path is a stand-in.
-//
-// Until `@tangle-network/cli-bridge` is on the registry, the Bridge comes from
-// BRAID_FIRST_RUN_BRIDGE (a tarball path or URL), else the pinned source below.
+// First run as a stranger gets it: the packed Braid tarball installed with one npm command into a
+// fresh directory, a fresh HOME, an empty project, no `cli-bridge` on PATH, and `braid` with no
+// arguments in a real terminal. The CLI Bridge arrives as Braid's own dependency; nothing on this
+// path is a stand-in.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
@@ -22,8 +19,6 @@ import { npmInvocation, pnpmInvocation } from '../release/platform.mjs'
 
 const run = promisify(execFile)
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const PINNED_BRIDGE =
-  'https://codeload.github.com/drewstone/cli-bridge/tar.gz/be4777157500769abaa77dee324ae1076d247030'
 const COLUMNS = 100
 const ROWS = 32
 
@@ -37,7 +32,7 @@ async function freePort() {
   return port
 }
 
-/** Pack this checkout and install it, with the Bridge, the way npm would for a user. */
+/** Pack this checkout and install it the way a user would; its dependencies bring the Bridge. */
 async function installPacked(root) {
   const packDirectory = join(root, 'pack')
   const installDirectory = join(root, 'install')
@@ -57,7 +52,6 @@ async function installPacked(root) {
     '--no-fund',
     '--package-lock=false',
     join(packDirectory, tarball),
-    process.env.BRAID_FIRST_RUN_BRIDGE?.trim() || PINNED_BRIDGE,
   ])
   await run(npm.file, npm.args, {
     cwd: installDirectory,

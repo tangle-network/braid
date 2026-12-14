@@ -23,7 +23,8 @@ interface ProductionCredentialContextOptions {
   readonly dataDirectory?: string
 }
 
-function configuredDatabaseKeyFile(configPath: string): string | undefined {
+/** The key file path a saved configuration names, if any. */
+export function configuredDatabaseKeyFile(configPath: string): string | undefined {
   const bytes = readNoFollow(configPath, MAX_CONFIG_BYTES)
   if (bytes === undefined) return undefined
   let parsed: unknown

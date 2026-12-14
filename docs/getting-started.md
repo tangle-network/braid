@@ -5,13 +5,35 @@ Choose local execution to use a coding tool on your machine, or Tangle Sandbox f
 
 ## Use a local coding agent
 
+Install and sign in to the coding tool you want to use: Claude Code, Codex, OpenCode or Pi.
+Then install Braid and open your project:
+
+```bash
+npm install --global @tangle-network/braid
+cd your-project
+braid
+```
+
+Setup finds the agents you are signed in to and preselects one with a model.
+When one is ready, setup opens on its review screen: press Enter to apply it, then type a task.
+Once setup says **selection applied**, typing goes straight to the conversation; no separate Close is needed.
+
+```text
+Find where this project handles authentication. Explain the flow and cite the files. Do not edit anything.
+```
+
+If no agent can run yet, setup lists each one with its state and the command that fixes it, such as `codex login`.
+Run that command, then choose **Retry discovery**.
+
 ### Start CLI Bridge
 
-Install and sign in to the coding tool you want to use.
-The [CLI Bridge installation guide](https://github.com/drewstone/cli-bridge#install) lists supported systems, tool requirements, and authentication flows.
-You also need [pnpm](https://pnpm.io/installation) to install and run CLI Bridge.
+Braid connects to your coding agents through [CLI Bridge](https://github.com/drewstone/cli-bridge), which is installed with Braid.
+When nothing answers at the bridge address (by default `http://127.0.0.1:3344`), Braid starts the bridge it was installed with; without that package it starts a `cli-bridge` command on your `PATH`.
+The bridge runs in the background on the loopback address, logs to `cli-bridge/cli-bridge.log` in Braid's data directory, serves Claude Code, Codex, OpenCode and Pi unless `BRIDGE_BACKENDS` is set, and keeps running after Braid exits.
+If it cannot start, setup shows the log's full path and its last line.
+Braid never starts a second bridge when one answers, and never stops one.
 
-For example, if Codex is already installed and signed in, run this in a separate terminal:
+To run a bridge yourself, for example from a checkout, start it before Braid and keep it running:
 
 ```bash
 git clone https://github.com/drewstone/cli-bridge.git
@@ -20,38 +42,8 @@ pnpm install
 BRIDGE_BACKENDS=codex pnpm start
 ```
 
-Keep that process running.
-Its default address is `http://127.0.0.1:3344`.
 Choose only backends you have installed and configured; a listed model does not establish available account quota.
-
-If a `cli-bridge` command is on your `PATH` and nothing answers at that address, Braid starts it for you.
-It runs in the background on the loopback address, logs to `cli-bridge/cli-bridge.log` in Braid's data directory, serves Claude Code, Codex, OpenCode and Pi unless `BRIDGE_BACKENDS` is set, and keeps running after Braid exits.
-Braid never starts a second bridge when one answers, and never stops one.
-
-For Pi on Linux, CLI Bridge also requires bubblewrap and its documented `fs-jail` setup.
-Use the bridge's installation guide for those requirements.
-
-### Open your project
-
-In another terminal:
-
-```bash
-npm install --global @tangle-network/braid
-cd your-project
-braid
-```
-
-Braid reads the bridge's model catalog and offers compatible profiles.
-Select a runner/model combination, choose **Local CLI Bridge**, review it, and apply the selection.
-Then enter a task.
-
-```text
-Find where this project handles authentication. Explain the flow and cite the files. Do not edit anything.
-```
-
-Braid uses the current project as the workspace.
-Review any permission request before accepting it.
-The transcript and status line show the run's activity, runner, and model.
+For Pi on Linux, CLI Bridge also requires bubblewrap and its documented `fs-jail` setup; the [CLI Bridge installation guide](https://github.com/drewstone/cli-bridge#install) covers it.
 
 ## Use a Tangle cloud sandbox
 
@@ -116,9 +108,9 @@ The [recorded coding example](examples/coding-review.md) shows the resulting cit
 The profile chooser uses workspace profiles and compatible models advertised by CLI Bridge.
 If neither source is available, setup has nothing to select.
 
-- **Local execution:** start CLI Bridge, configure a backend, and restart Braid.
-  Check the bridge's startup output for authentication or model-catalog errors.
-- **Cloud execution:** create the profile above, then pass its path with `--profile`.
+- **Local execution:** sign in to one of the agents setup lists, using the command it shows, then choose **Retry discovery**.
+  If the bridge itself failed, setup shows its log's full path and last line.
+- **Cloud execution:** run `braid --profile coding-agent` to use the bundled coding profile.
 - **Existing profile:** Braid also reads `braid.profile.json` in the workspace, or a JSON file passed with `--profile <path>`.
 
 A profile must name a compatible runner and model before it can run.
@@ -139,7 +131,17 @@ This preserves the existing conversation database.
 ## Linux has no operating-system keyring
 
 Braid needs secure storage for credentials and the conversation database key.
-On a headless machine, use the protected external key-file options described in [security and storage](07-security-and-privacy.md#local-state-encryption).
+On a Linux server or container without a keyring, the setup review says Braid will create its database key at `~/.config/braid/database.key` (under `$XDG_CONFIG_HOME` when set), readable only by you.
+Applying setup creates it and saves its path, so later launches need no flag; nothing is written before you apply.
+Setup refuses, and names the fix, when that path is a symbolic link, readable by other users, owned by someone else, or inside your project.
+To use your own key file instead, create it and pass it once:
+
+```bash
+mkdir -p ~/.config/braid && (umask 077 && head -c 32 /dev/urandom > ~/.config/braid/database.key)
+braid --database-key-file ~/.config/braid/database.key
+```
+
+Non-interactive starts such as `braid rpc` never create a key file; pass `--database-key-file` to them. [Security and storage](07-security-and-privacy.md#local-state-encryption) describes the protected key-file and file-descriptor options.
 Do not put a database key inside the agent's workspace or regenerate it for an existing database.
 
 ## Start without the setup screens
