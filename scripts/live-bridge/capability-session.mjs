@@ -408,8 +408,10 @@ export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { muta
      * the operator says the Bridge was started (BRAID_CAPABILITY_BRIDGE_HOST_CONFIGURATION); the Bridge's
      * capability document has no key for it, so each session's stored metadata is the evidence.
      */
-    async hostConfiguration(config) {
+    async hostConfiguration(config, runIds = []) {
       const declared = process.env.BRAID_CAPABILITY_BRIDGE_HOST_CONFIGURATION ?? 'not stated'
+      // A retained session is named after the Braid run that created it; an older row carries its directory.
+      const ofThisCell = new Set(runIds.map((runId) => `session-braid-${runId}`))
       try {
         const response = await fetch(new URL('/v1/sessions?limit=100', endpoint), {
           headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
@@ -418,11 +420,11 @@ export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { muta
         const body = await response.json()
         const rows = body?.data ?? body?.sessions ?? (Array.isArray(body) ? body : [])
         const sessions = rows
-          .filter((row) => row?.cwd === config.workspace)
+          .filter((row) => row?.cwd === config.workspace || ofThisCell.has(row?.id))
           .map((row) => ({
             backend: row.backend,
-            mode: row.metadata?.mode ?? null,
-            hostConfiguration: row.metadata?.host_configuration ?? 'isolated',
+            // What the Bridge states; null when its row says nothing, which is not the same as isolated.
+            hostConfiguration: row.host_configuration ?? row.metadata?.host_configuration ?? null,
           }))
         return { declared, sessions }
       } catch (error) {
@@ -592,7 +594,9 @@ export async function withCellSession(context, place, execute, { beforeSession }
       files: place.files({ config, session, result }),
       plantFixture: place.plantFixture,
       hostConfiguration:
-        place.hostConfiguration === undefined ? undefined : () => place.hostConfiguration(config),
+        place.hostConfiguration === undefined
+          ? undefined
+          : () => place.hostConfiguration(config, result.runIds),
       nativeSessions:
         place.nativeSessions === undefined ? undefined : () => place.nativeSessions(config),
       placeOffers: place.placeOffers,

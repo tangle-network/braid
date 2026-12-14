@@ -104,10 +104,12 @@ async function withFixture(context, session, kind, run) {
     ) {
       const host = await session.hostConfiguration()
       error.observed = { ...error.observed, bridgeSessions: host }
+      // Only a session the Bridge itself reports as not `user` moves the layer; no matching row is no evidence.
       if (
         host.declared === 'user' &&
         Array.isArray(host.sessions) &&
-        !host.sessions.some((entry) => entry.hostConfiguration === 'user')
+        host.sessions.length > 0 &&
+        host.sessions.every((entry) => entry.hostConfiguration === 'isolated')
       ) {
         error.layer = 'provider'
         error.message = `${error.message}; the Bridge offers the user's configuration, but the session Braid created did not get it`
