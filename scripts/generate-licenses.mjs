@@ -17,13 +17,18 @@ const raw = execFileSync('pnpm', ['list', '--prod', '--json', '--depth', 'Infini
   maxBuffer: 256 * 1024 * 1024,
 })
 const [project] = JSON.parse(raw)
+// pnpm prints a repeated package's subtree once and a childless stub elsewhere, so a path is
+// recorded at every sighting and expanded from whichever sighting carries its children.
 const installed = new Set()
+const expanded = new Set()
 const visit = (dependencies) => {
   for (const dependency of Object.values(dependencies ?? {})) {
-    if (typeof dependency?.path !== 'string' || installed.has(dependency.path)) continue
+    if (typeof dependency?.path !== 'string') continue
     installed.add(dependency.path)
-    visit(dependency.dependencies)
-    visit(dependency.optionalDependencies)
+    const children = { ...dependency.dependencies, ...dependency.optionalDependencies }
+    if (Object.keys(children).length === 0 || expanded.has(dependency.path)) continue
+    expanded.add(dependency.path)
+    visit(children)
   }
 }
 visit(project?.dependencies)
