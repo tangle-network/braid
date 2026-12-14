@@ -8,21 +8,28 @@ import type { BraidState } from '../domain/state.js'
 import type { ExecutionRunPort } from './application-ports.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
 
-/** The list is a convenience beside the run; a provider that stalls must not hold the queue. */
-const RUNNER_COMMANDS_TIMEOUT_MS = 5_000
+/**
+ * How long a provider may take to list. A Bridge answers for Claude Code by starting a
+ * short-lived runner and allows that 15 s; the caller reads the list beside the queue, never
+ * ahead of it, so the wait delays no turn.
+ */
+const RUNNER_COMMANDS_TIMEOUT_MS = 15_000
 
 type Run = BraidState['runs'][number]
 
 /**
  * After a run ends, ask its provider which slash commands the runner advertises for the run's
- * session and journal the answer when it differs from the list already shown. A provider with
- * no list, or one that fails to answer, leaves the earlier record as it was.
+ * session and journal the answer when it differs from the list already shown. A session whose
+ * list is recorded is not asked again: answering can cost the provider a runner start. A
+ * provider with no list, or one that fails to answer, leaves no record, and the next run that
+ * ends in the session asks again.
  */
 export async function recordRunnerCommands(
   context: Pick<ExecutionRunPort, 'execution' | 'currentState' | 'commitAndWait'>,
   run: Run,
 ): Promise<void> {
   if (context.execution.runnerCommands === undefined || run.providerSessionId === undefined) return
+  if (sessionListRecorded(context.currentState(), run.providerSessionId)) return
   let commands: readonly RunnerCommand[]
   try {
     commands = parseRunnerCommands(
@@ -40,4 +47,10 @@ export async function recordRunnerCommands(
   const shown = runnerCommandsForBranch(context.currentState(), run.conversationId, run.branchId)
   if (canonicalDigest(shown) === canonicalDigest(commands)) return
   await context.commitAndWait({ kind: 'run.commands.advertised', runId: run.id, commands })
+}
+
+function sessionListRecorded(state: Pick<BraidState, 'runs'>, providerSessionId: string): boolean {
+  return state.runs.some(
+    (run) => run.providerSessionId === providerSessionId && run.runnerCommands !== undefined,
+  )
 }
