@@ -10,6 +10,7 @@ import type { RetainedRunHandle } from '@tangle-network/agent-runtime/kernel'
 import { canonicalDigest } from '../../domain/canonical.js'
 import type { ExecuteTurnInput, RetainedExecutionRecoveryContext } from '../../ports/execution.js'
 import type { RetainedExecutionPlan, RetainedTurnResult } from './retained-execution-contract.js'
+import { providerTurnContent } from './turn-content.js'
 
 export interface RetainedNativeContinuation {
   readonly handle: RetainedRunHandle
@@ -46,7 +47,12 @@ export async function continueRetainedNative(
     throw new Error('Native continuation recovered another provider run')
   }
 
-  const turn = { prompt: input.text, model: plan.model }
+  const providerOptions = plan.turnOptions?.(input)
+  const turn = {
+    ...providerTurnContent(input.text, input.attachments),
+    model: plan.model,
+    ...(providerOptions === undefined ? {} : { providerOptions }),
+  }
   const turnDigest = nativeContextContinuationTurnDigest(turn)
   const material = {
     operationId: input.operationId,
@@ -121,6 +127,9 @@ export function nativeContinuationInputFromRecovery(
     runId,
     turnId: receipt.turnId,
     text: receipt.requested.text,
+    ...(receipt.requested.attachments === undefined
+      ? {}
+      : { attachments: receipt.requested.attachments }),
     profile: receipt.requested.profile,
     ...(receipt.requested.mode === undefined ? {} : { mode: receipt.requested.mode }),
     ...(receipt.requested.interactions === undefined

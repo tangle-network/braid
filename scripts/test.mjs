@@ -56,6 +56,7 @@ try {
       'scripts/release/main-lock.test.mjs',
       'scripts/release/publish-dispatch.test.mjs',
       'scripts/release/workflow-run-binding.test.mjs',
+      'scripts/first-run/packed-first-run.test.mjs',
     ])
   }
   if (!args.includes('--list')) run(process.execPath, ['scripts/test-release-evidence.mjs'])

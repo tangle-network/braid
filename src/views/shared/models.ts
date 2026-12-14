@@ -66,6 +66,18 @@ export interface TranscriptPartView {
   readonly truncated?: boolean
 }
 
+/** One child task a provider reported for a turn's run. Read only: the runner owns it. */
+export interface ChildTaskView {
+  /** The provider's child identifier, local to the run that reported it. */
+  readonly id: string
+  readonly title: string
+  readonly status: 'started' | 'running' | 'completed' | 'failed' | 'cancelled'
+  /** 1 under the turn itself, deeper under another child, 0 when the reported parent is unknown. */
+  readonly depth: number
+  readonly runner?: string
+  readonly model?: string
+}
+
 export interface MessageView {
   readonly id: string
   readonly role: 'user' | 'assistant' | 'system'
@@ -80,6 +92,8 @@ export interface MessageView {
   readonly continuedOn?: string
   /** Review findings sent into this conversation about this turn's run. */
   readonly reviewFindings?: readonly string[]
+  /** Child tasks the provider reported for this turn's run, each parent before its children. */
+  readonly childTasks?: readonly ChildTaskView[]
   /**
    * A user turn that carried sent review findings: the findings and what the person typed.
    * `text` stays the exact message the agent received.
@@ -100,6 +114,16 @@ export interface UsageView {
   readonly llmLatencyMs?: number
   readonly model?: string
   readonly elapsedMs?: number
+}
+
+/** One cost as a person reads it: the amount with its kind, and what that kind means. */
+export interface CostWording {
+  /** `$0.42` reported, `~$0.42 est.` estimated, `≥$0.42` a floor. */
+  readonly label: string
+  /** Absent for a cost the provider reported in full. */
+  readonly note?: string
+  /** A few words of the note for a status row. */
+  readonly shortNote?: string
 }
 
 export type UsageMeasurementStatus = 'complete' | 'partial' | 'unknown'
@@ -123,6 +147,8 @@ export interface SessionUsageView {
   readonly delegated: UsageTotalsView
   /** Separate totals prevent double counting until Runtime exports shared call identities. */
   readonly attribution: 'complete' | 'separate-totals'
+  /** The cost of the direct turns as every reader words it; absent when none is known. */
+  readonly cost?: CostWording
 }
 
 export interface EnvironmentView {
@@ -241,6 +267,25 @@ export interface RunView {
   readonly activityTruncated?: boolean
   readonly eventDetailsTruncated?: boolean
   readonly interactionsTruncated?: boolean
+}
+
+/** What one running conversation needs from its user: its most pressing active run. */
+export interface ConversationAttentionView {
+  readonly state: 'waiting' | 'working' | 'detached'
+  /** Why a waiting run waits; `input` is a runner at its own prompt. */
+  readonly need?: 'permission' | 'question' | 'plan' | 'input'
+  readonly runId: string
+  readonly branchId: string
+  /** The runner's own terminal owns the run; /attach opens it. */
+  readonly terminal: boolean
+}
+
+/** The state of every active run, for readers that show more than the open conversation. */
+export interface AttentionView {
+  readonly waiting: number
+  readonly working: number
+  readonly detached: number
+  readonly runs: readonly (ConversationAttentionView & { readonly conversationId: string })[]
 }
 
 export interface WorkStripItemView {
@@ -623,6 +668,13 @@ export interface HelpView {
   readonly concepts: readonly { readonly title: string; readonly text: string }[]
 }
 
+export interface RunnerCommandView {
+  readonly name: string
+  readonly description?: string
+  readonly argumentHint?: string
+  readonly source?: string
+}
+
 export interface BraidViewModel {
   readonly revision: number
   readonly workspace: string | null
@@ -650,7 +702,11 @@ export interface BraidViewModel {
     readonly archived: boolean
     readonly active: boolean
     readonly updatedAt: string
+    /** Present while a run is active in the conversation. */
+    readonly attention?: ConversationAttentionView
   }[]
+  /** Every active run's state across all conversations; absent when nothing runs. */
+  readonly attention?: AttentionView
   readonly branch: string
   /** The branch's name for people: "main", "branch 2", and so on. Never an id. */
   readonly branchLabel?: string
@@ -688,6 +744,11 @@ export interface BraidViewModel {
     readonly position: number
     readonly status: 'queued' | 'blocked' | 'unknown'
   }[]
+  /**
+   * Slash commands the runner advertises for this conversation's provider session, by name
+   * without the slash. Sending `/name` runs one; an empty list means the runner reported none.
+   */
+  readonly runnerCommands?: readonly RunnerCommandView[]
   readonly storageFailure?: string
   readonly cleanupUncertain?: string
   readonly notice?: string
@@ -719,7 +780,11 @@ export interface HeadlessState {
     readonly branchId: string
     readonly archived: boolean
     readonly updatedAt: string
+    /** Present while a run is active in the conversation. */
+    readonly attention?: ConversationAttentionView
   }[]
+  /** Every active run's state across all conversations; absent when nothing runs. */
+  readonly attention?: AttentionView
   readonly profile: Readonly<Record<string, unknown>>
   readonly runConfiguration: {
     readonly profileName: string
@@ -764,6 +829,10 @@ export interface HeadlessState {
     readonly costUsd?: number
     readonly estimatedCostUsd?: number
     readonly costStatus: NonNullable<UsageView['costStatus']>
+    /** The run's cost as the terminal words it, such as `~$0.42 est.`. */
+    readonly costLabel?: string
+    /** What the label's kind means, when it is not a provider's bill. */
+    readonly costNote?: string
     readonly promptCache?: Readonly<Record<string, number>>
     readonly llmCalls?: number
     readonly llmLatencyMs?: number
@@ -801,6 +870,8 @@ export interface HeadlessState {
     readonly position: number
     readonly status: 'queued' | 'blocked' | 'unknown'
   }[]
+  /** Slash commands the runner advertises for this conversation's provider session. */
+  readonly runnerCommands: readonly RunnerCommandView[]
   readonly activeRunId: string | null
   readonly focusedRunId?: string | null
   readonly activeRuns?: readonly {
@@ -840,6 +911,8 @@ export interface HeadlessSummary {
     readonly conversationId: string
     readonly branchId: string
   }[]
+  /** Every active run's state across all conversations; absent when nothing runs. */
+  readonly attention?: AttentionView
   readonly lastError: string | null
 }
 

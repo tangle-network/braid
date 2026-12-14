@@ -374,6 +374,12 @@ function dataFor(
         ...(supervisor.remoteEndpointEnv === undefined
           ? {}
           : { remoteEndpointEnv: supervisor.remoteEndpointEnv, controls: 'read-only' }),
+        ...(supervisor.discoveryRunId === undefined
+          ? {}
+          : {
+              discoveryRunId: supervisor.discoveryRunId,
+              controls: supervisor.remoteControl === true ? 'runtime-control' : 'read-only',
+            }),
         ...(supervisor.rootRunId === undefined ? {} : { rootRunId: supervisor.rootRunId }),
         status: supervisor.status,
         ...(supervisor.title === undefined ? {} : { title: safe(supervisor.title) }),

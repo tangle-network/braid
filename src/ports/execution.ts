@@ -22,8 +22,10 @@ import type {
   RetainedRunAdmissionRecorder,
   RunCapabilities,
 } from '../domain/run-contracts.js'
+import type { RunnerCommand } from '../domain/runner-commands.js'
 import type { BraidRuntimeEvent, RuntimeEventEnvelope } from '../domain/runtime-events.js'
 import type { RunStatus } from '../domain/state.js'
+import type { TurnAttachment } from '../domain/turn-input.js'
 
 export type { RequestedInteractions, RunCapabilities } from '../domain/receipts.js'
 
@@ -33,6 +35,8 @@ export interface ExecuteTurnInput {
   /** The durable turn identity shared by initial dispatch and recovery, when admitted. */
   readonly turnId?: string
   readonly text: string
+  /** Files and images sent with the text. A provider receives them as canonical input parts. */
+  readonly attachments?: readonly TurnAttachment[]
   readonly profile: Readonly<AgentProfile>
   /** Selected branch mode captured before admission. */
   readonly mode?: string
@@ -45,6 +49,17 @@ export interface ExecuteTurnInput {
   readonly workspaceRoot?: string
   readonly signal: AbortSignal
   readonly sessionId?: string
+  /**
+   * The provider document the session named by `sessionId` last ran under, when a run recorded
+   * one. A provider whose route for new sessions changed reads it to keep this session on the
+   * route it began on.
+   */
+  readonly sessionEnvironment?: AgentEnvironmentCapabilities
+  /**
+   * The runner's own session the provider session of this turn resumes. It is part of how that
+   * provider session is created, so every turn of the session carries the same value.
+   */
+  readonly nativeSessionId?: string
   readonly after?: string
   readonly afterSequence?: number
   readonly contextBoundary?: string
@@ -129,6 +144,12 @@ export interface ControlAcknowledgement {
   readonly operationId: string
   readonly outcome: 'accepted' | 'already-applied' | 'rejected' | 'unknown'
   readonly detail?: string
+  /**
+   * What the provider reported the run used, read by a stop before it releases the run's
+   * environment. It reaches the journal from the process that sent the stop and is kept nowhere
+   * else: after a crash between the two, the run keeps what its journal had counted.
+   */
+  readonly usage?: TurnUsage
 }
 
 export interface CancelRunInput extends RetainedExecutionRecoveryContext {
@@ -191,6 +212,32 @@ export interface ExecutionPort {
       readonly signal?: AbortSignal
     } & RetainedExecutionRecoveryContext,
   ): Promise<ProviderRunSnapshot | null>
+  /**
+   * The slash commands the runner advertises for a run's provider session, as its provider
+   * lists them. Absent, or an empty answer, means Braid offers no runner command.
+   */
+  runnerCommands?(
+    input: {
+      readonly runId: string
+      readonly providerSessionId?: string
+      readonly controlRef?: AgentExactRunControlRef
+      readonly signal?: AbortSignal
+    } & RetainedExecutionRecoveryContext,
+  ): Promise<readonly RunnerCommand[]>
+  /**
+   * Release what the provider keeps between turns for a session that will get no more turns,
+   * such as the runner process and executor slot a CLI Bridge holds for a native session.
+   * `runId` names the session's last run, which has ended. A provider that keeps nothing between
+   * turns has no close.
+   */
+  closeSession?(
+    input: {
+      readonly runId: string
+      readonly providerSessionId: string
+      readonly controlRef: AgentExactRunControlRef
+      readonly signal?: AbortSignal
+    } & RetainedExecutionRecoveryContext,
+  ): Promise<void>
   respondInteraction?(input: {
     readonly command: InteractionResponseCommand
     readonly signal?: AbortSignal

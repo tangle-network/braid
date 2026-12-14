@@ -291,6 +291,7 @@ const POST_TERMINAL_SIDEBAND_EVENT_KINDS: ReadonlySet<string> = new Set([
   'interaction.automation.audited',
   'replay.cursor.advanced',
   'run.cancel.requested',
+  'run.commands.advertised',
   'run.control.acknowledged',
   'run.control.requested',
   'run.focused',

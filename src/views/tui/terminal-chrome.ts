@@ -1,4 +1,5 @@
 import { type Component, sliceByColumn, visibleWidth } from '@earendil-works/pi-tui'
+import { attentionLabel } from '../shared/attention-projection.js'
 import type { BraidViewModel, WorkStripItemView } from '../shared/models.js'
 import { runnerDisplayName } from '../shared/runner-display-name.js'
 import { sanitizeNotification } from '../shared/sanitize.js'
@@ -81,25 +82,42 @@ export class TerminalChrome implements Component {
     const noticeRow =
       transientNotice === undefined ? undefined : fitTerminalAtomic(status, safeWidth)
     const idleHint = navigation.startsWith('/ commands') ? [] : [hint]
+    // What the conversation has cost stays in view. An estimate always says so, and says who
+    // is not billed for it when the row has room; the hint gives way to both.
+    const cost = mode === 'narrow' ? [] : costParts(this.#theme, view)
     const right = state.quitArmed
       ? [status]
       : mode === 'standard' && view.activeRunId !== undefined
         ? navigation === 'input unavailable'
-          ? [status, hint]
-          : [status]
+          ? [status, ...cost, hint]
+          : [status, ...cost]
         : view.activeRunId !== undefined || status.length > 0
-          ? [status, hint]
-          : idleHint
+          ? [status, ...cost, hint]
+          : [...cost, ...idleHint]
+    // A notice takes the status; the count of conversations that wait elsewhere stays in view.
+    const elsewhere = state.quitArmed ? '' : waitingElsewhere(view)
+    const besideNotice = elsewhere === '' ? [] : [this.#theme.warning(elsewhere)]
     const identityRow = renderTerminalContext(
       this.#theme,
       identity,
-      noticeRow === undefined ? right : [],
+      noticeRow === undefined ? right : besideNotice,
       safeWidth,
       mode === 'narrow' || state.quitArmed ? 'right' : 'left',
     )
     const identityRows = noticeRow === undefined ? [identityRow] : [identityRow, noticeRow]
     return boundedTerminalRows([...identityRows, ...workStrip], safeWidth)
   }
+}
+
+const WAITING_FOR_YOU = attentionLabel({ state: 'waiting' })
+
+function costParts(theme: BraidTheme, view: BraidViewModel): readonly string[] {
+  const cost = view.sessionUsage.cost
+  if (cost === undefined) return []
+  return [
+    terminalValuePart(theme, cost.label),
+    ...(cost.shortNote === undefined ? [] : [terminalValuePart(theme, cost.shortNote)]),
+  ]
 }
 
 function renderWorkStrip(
@@ -111,7 +129,14 @@ function renderWorkStrip(
   const items = view.workStrip
   if (items === undefined || items.length < 2) return []
   if (mode === 'narrow') {
-    return [fitTerminalAtomic(theme.muted(`work ${items.length} · /activity to switch`), width)]
+    const waiting = items.filter((item) => item.state === 'waiting').length
+    const needed = waiting === 0 ? '' : ` · ${theme.warning(`${waiting} ${WAITING_FOR_YOU}`)}`
+    return [
+      fitTerminalAtomic(
+        `${theme.muted(`work ${items.length}`)}${needed}${theme.muted(' · /activity to switch')}`,
+        width,
+      ),
+    ]
   }
   const limit = mode === 'wide' ? Math.min(items.length, 8) : Math.min(items.length, 3)
   const rows = items.slice(0, limit).map((item) => workStripItem(theme, item, mode, width))
@@ -149,7 +174,8 @@ function workStripItem(
           `${item.interactionCount} waiting interaction${item.interactionCount === 1 ? '' : 's'}`,
         )
   const actionText = actions.length === 0 ? '' : theme.muted(`actions ${actions}`)
-  const left = [`${marker} ${branch}`, theme.muted(state), theme.muted(`${runner} · ${model}`)]
+  const stateText = item.state === 'waiting' ? theme.warning(WAITING_FOR_YOU) : theme.muted(state)
+  const left = [`${marker} ${branch}`, stateText, theme.muted(`${runner} · ${model}`)]
   const full = fitTerminalColumns(left, [waiting, actionText], width, 'left')
   if (item.focused && actionText.length > 0 && !full.includes('actions ')) {
     return fitTerminalColumns(left, [actionText], width, 'left')
@@ -175,7 +201,7 @@ function boundedTerminalRows(rows: readonly string[], width: number): string[] {
 
 function statusText(theme: BraidTheme, view: BraidViewModel, value: string): string {
   const safe = sanitizeNotification(value)
-  if (value === 'outcome unverified') return theme.warning(safe)
+  if (value === 'outcome unverified' || value.includes(WAITING_FOR_YOU)) return theme.warning(safe)
   if (view.status === 'failed' || view.status === 'storage-failure') return theme.danger(safe)
   if (view.status === 'running' || view.status === 'waiting' || view.status === 'cancelling')
     return theme.warning(safe)
@@ -186,11 +212,32 @@ function statusText(theme: BraidTheme, view: BraidViewModel, value: string): str
 function conciseStatus(view: BraidViewModel, quitArmed: boolean): string {
   if (quitArmed) return 'Ctrl+C again to quit'
   if (terminalOutcomeIsUnknown(view)) return 'outcome unverified'
+  // Runs that wait in other conversations are named beside whatever this one is doing.
+  return [conversationStatus(view), waitingElsewhere(view)]
+    .filter((part) => part !== '')
+    .join(' · ')
+}
+
+/** How many other conversations hold a run that waits for the user. */
+function waitingElsewhere(view: BraidViewModel): string {
+  const conversations = new Set(
+    (view.attention?.runs ?? [])
+      .filter((run) => run.state === 'waiting' && run.conversationId !== view.conversationId)
+      .map((run) => run.conversationId),
+  )
+  return conversations.size === 0 ? '' : `${conversations.size} ${WAITING_FOR_YOU}`
+}
+
+function conversationStatus(view: BraidViewModel): string {
   const status = view.status
   if (status === 'starting') return 'starting · Ctrl+C stop'
   if (status === 'streaming' || status === 'running') return 'working · Ctrl+C stop'
-  if (status === 'waiting') return 'waiting for input'
-  if (status === 'detached') return 'running remotely'
+  if (status === 'waiting' || status === 'detached') {
+    // A runner at its own prompt is answered in its terminal, not in Braid's composer.
+    const own = view.conversations.find((conversation) => conversation.active)?.attention
+    if (own?.terminal === true && own.state === 'waiting') return `${WAITING_FOR_YOU} · /attach`
+    return status === 'waiting' ? 'waiting for input' : 'running remotely'
+  }
   if (status === 'reconnecting') return 'reconnecting'
   if (status === 'cancelling') return 'stopping'
   if (status === 'completed' || status === 'ready' || status === 'empty') return ''
@@ -231,7 +278,11 @@ function compactNavigationHint(value: string): string {
 
 function terminalOutcomeIsUnknown(view: BraidViewModel): boolean {
   if (view.activeRunId !== undefined) return false
-  const completeness = view.runs.at(-1)?.completeness
+  // The open conversation's own last run: a run still going in another conversation is not an
+  // outcome this one failed to verify.
+  const completeness = view.runs.findLast(
+    (run) => run.conversationId === undefined || run.conversationId === view.conversationId,
+  )?.completeness
   return (
     completeness === 'incomplete' ||
     completeness === 'missing-history' ||

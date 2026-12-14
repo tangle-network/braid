@@ -3,6 +3,11 @@ import { profileModelSettings } from '../../app/profile-model-settings.js'
 import { canonicalDigest } from '../../domain/canonical.js'
 import { activeRunForBranch, type BraidState } from '../../domain/state.js'
 import { type ColorMode, resolveColorMode } from '../../views/shared/appearance.js'
+import {
+  attentionViewFor,
+  conversationAttentionViewFor,
+} from '../../views/shared/attention-projection.js'
+import { costWording } from '../../views/shared/cost-presentation.js'
 import { environmentView } from '../../views/shared/environment-presentation.js'
 import { type BraidViewModel, freezeView } from '../../views/shared/models.js'
 import { sanitizeTerminalText } from '../../views/shared/sanitize.js'
@@ -18,6 +23,7 @@ import {
   MAX_VISIBLE_MESSAGES,
   messagesFor,
   queueViews,
+  runnerCommandViews,
   runViews,
   statusFor,
   workStripFor,
@@ -115,6 +121,7 @@ export function buildBraidViewModel(
   const status = storageFailure ? ('storage-failure' as const) : statusFor(state)
   const latest = state.runs.at(-1)
   const latestUsage = latest === undefined ? undefined : usageForRun(latest)
+  const latestCost = costWording(latestUsage)
   const configuration = selectedRunConfiguration(state, state.profile)
   const profile = configuration.profile
   const modelSettings = profileModelSettings(profile)
@@ -127,6 +134,7 @@ export function buildBraidViewModel(
     (conversation) => conversation.id === state.conversationId,
   )
   const selectedBranch = state.branches.find((branch) => branch.id === state.branchId)
+  const attention = attentionViewFor(state)
   const statusText = storageFailure
     ? `storage failure: ${sanitizeTerminalText(storageFailure)}`
     : cleanupUncertain
@@ -187,21 +195,27 @@ export function buildBraidViewModel(
     conversations: Object.freeze(
       state.conversations
         .filter((conversation) => conversation.deletedAt === undefined)
-        .map((conversation) => ({
-          id: conversation.id,
-          title: sanitizeTerminalText(conversation.title),
-          branchId: conversation.activeBranchId,
-          archived: conversation.archived,
-          active: conversation.id === state.conversationId,
-          updatedAt: conversation.updatedAt,
-        })),
+        .map((conversation) => {
+          const attention = conversationAttentionViewFor(state, String(conversation.id))
+          return {
+            id: conversation.id,
+            title: sanitizeTerminalText(conversation.title),
+            branchId: conversation.activeBranchId,
+            archived: conversation.archived,
+            active: conversation.id === state.conversationId,
+            updatedAt: conversation.updatedAt,
+            ...(attention === undefined ? {} : { attention }),
+          }
+        }),
     ),
+    ...(attention === undefined ? {} : { attention }),
     branch: sanitizeTerminalText(state.branchId),
     branchLabel: branchLabel(state, String(state.branchId)),
     status,
     statusText,
     queueCount: state.queuedInputs.length,
     queue: Object.freeze(queueViews(state)),
+    runnerCommands: Object.freeze(runnerCommandViews(state)),
     ...(storageFailure === undefined
       ? {}
       : { storageFailure: sanitizeTerminalText(storageFailure) }),
@@ -235,9 +249,13 @@ export function buildBraidViewModel(
               ...(latestUsage?.tokenStatus === undefined || latestUsage.tokenStatus === 'unknown'
                 ? []
                 : [{ label: 'token measurement', value: latestUsage.tokenStatus }]),
-              ...(latestUsage?.costStatus === undefined || latestUsage.costStatus === 'unknown'
-                ? []
-                : [{ label: 'cost measurement', value: latestUsage.costStatus }]),
+              ...(latestCost === undefined ? [] : [{ label: 'cost', value: latestCost.label }]),
+              // An estimate is worded for a person; any other kind keeps its measurement name.
+              ...(latestCost?.note !== undefined && latestUsage?.costStatus === 'estimated'
+                ? [{ label: 'cost note', value: latestCost.note }]
+                : latestUsage?.costStatus === undefined || latestUsage.costStatus === 'unknown'
+                  ? []
+                  : [{ label: 'cost measurement', value: latestUsage.costStatus }]),
               ...(latest.model
                 ? [{ label: 'model', value: sanitizeTerminalText(latest.model) }]
                 : []),

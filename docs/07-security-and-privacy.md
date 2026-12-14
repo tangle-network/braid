@@ -144,6 +144,12 @@ Headless environments without a credential facility must receive the database ke
 
 That source must contain 32 bytes from a cryptographically secure random generator or the equivalent hexadecimal encoding.
 
+On Linux, when no credential facility answers and the user gave no key file, descriptor, or saved key path, interactive first-run setup may create that key file itself after an on-screen confirm.
+The review screen names the full path before the confirm, and nothing is written before it.
+Setup creates the directory with mode 0700 and the file by exclusive create without following links, with mode 0600 and 32 bytes from the operating-system random source, at `$XDG_CONFIG_HOME/braid/database.key` (default `~/.config/braid/database.key`), and saves its path like `--database-key-file`.
+It refuses, naming the fix, when that path is a symbolic link, has a wider mode, belongs to another user, or lies inside the workspace, and it never overwrites a file.
+A machine with a credential facility keeps using it, and non-interactive starts such as `braid rpc` never create the file.
+
 Human passwords and other low-entropy values are not valid database keys.
 
 Passing a state key directly on the command line is rejected because process listings and shell history can expose it.

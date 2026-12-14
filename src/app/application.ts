@@ -55,6 +55,7 @@ import type {
 import type { AutomationActions } from './automation-actions.js'
 import { executeControlEffect } from './control-effects.js'
 import { createConversationActions } from './conversation-composition.js'
+import { closeProviderSessions, endedTerminalSessions } from './conversation-session-close.js'
 import { ConversationOperationCoordinator } from './conversation-operation-coordinator.js'
 import type { ConversationActions } from './conversations.js'
 import { createDurableSender } from './durable-send.js'
@@ -394,6 +395,19 @@ export class BraidApplication {
           this.#journal.runOwnership?.claim,
         )
       })
+      // A terminal session found ended just now, or ended by a process that died before it
+      // released the session, still holds the environment Braid created. The start waits for none
+      // of it.
+      void runReconciliation
+        .then(() =>
+          this.#lifecycle.isClosed()
+            ? undefined
+            : closeProviderSessions(
+                this.#portViews.restart.execution,
+                endedTerminalSessions(this.#state),
+              ),
+        )
+        .catch(() => undefined)
       this.#restartReconciliation = runReconciliation
         .then(() => this.conversations.lifecycle.reconcilePendingDeletes())
         .catch((error: unknown) => {
@@ -440,6 +454,7 @@ export class BraidApplication {
           ids,
           signal,
         ),
+      queueInput: (input) => this.queueInput(input),
     })
   }
 
@@ -577,7 +592,8 @@ export class BraidApplication {
     operationId(input.operationId, 'send')
     if (Buffer.byteLength(input.text, 'utf8') > MAX_MESSAGE_BYTES)
       throw new AppError('MESSAGE_TOO_LARGE', 'Message must not exceed 1 MiB')
-    if (!input.text.trim()) throw new AppError('EMPTY_MESSAGE', 'Message must not be empty')
+    if (!input.text.trim() && (input.attachments?.length ?? 0) === 0)
+      throw new AppError('EMPTY_MESSAGE', 'Message must not be empty')
     const pending = this.#durableSender.pending(input.operationId)
     if (pending !== undefined)
       return this.#durableSender(snapshotRunRetry(input, this.#state, pending))
@@ -717,6 +733,7 @@ export class BraidApplication {
   queueInput(input: {
     readonly operationId: string
     readonly text: string
+    readonly attachments?: NonNullable<SendInput['attachments']>
     readonly runId?: string
   }): QueueReceipt {
     return queueRunInput(this.#portViews.queue, {
@@ -871,6 +888,7 @@ export class BraidApplication {
   async continueNative(input: {
     readonly operationId: string
     readonly text: string
+    readonly attachments?: SendInput['attachments']
     readonly runId?: string
   }): Promise<SendReceipt> {
     const source =

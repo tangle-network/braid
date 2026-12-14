@@ -1,0 +1,24 @@
+
+
+
+
+
+
+
+
+    conversations
+   ─────────────────────────────────────────────────────────────────────────
+   >
+   → Second conversation             active 2026-12-14 branch ws:tmp/tmp.M
+     New conversation                waiting for you · /attach · active 20
+   ─────────────────────────────────────────────────────────────────────────
+    type to filter · enter to choose · ←/esc close · ^R rename · ^A archive
+    · ^D delete
+
+
+
+
+
+
+
+

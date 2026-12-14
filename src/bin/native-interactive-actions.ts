@@ -128,7 +128,8 @@ function availability(
   if (current.nativeInteractive === undefined) {
     return {
       available: false,
-      reason: 'Select a retained Tangle Sandbox connection with native terminal support',
+      reason:
+        'Select a Local CLI Bridge or retained Tangle Sandbox connection: those run a native terminal',
     }
   }
   const state = current.app.state()
@@ -201,7 +202,8 @@ async function present(
         runId,
       })
       const run = state.runs.find((candidate) => candidate.id === runId)
-      if (run?.status !== 'streaming') {
+      // A runner that waits for its user is live too, and is the session most worth attaching to.
+      if (run?.status !== 'streaming' && run?.status !== 'waiting') {
         execution.settle(runId, { kind: 'detached' })
         await runCompletion.catch(() => undefined)
         return {
@@ -329,11 +331,21 @@ async function presentHandle(
     holderId: options.holderId,
     ...(delegation === undefined ? {} : { delegation }),
   })
+  const cols = positiveDimension(options.terminal.columns)
+  const rows = positiveDimension(options.terminal.rows)
   const terminalSession: AgentInteractiveTerminalSession = await handle.attach({
     control,
-    cols: positiveDimension(options.terminal.columns),
-    rows: positiveDimension(options.terminal.rows),
+    cols,
+    rows,
   })
+  // A provider may start the runner at its own size and keep that size through an attach. The
+  // runner then draws for a terminal that is not this one until it is told the size.
+  if (terminalSession.ref.cols !== cols || terminalSession.ref.rows !== rows) {
+    await terminalSession.resize({ cols, rows }).catch(async (error: unknown) => {
+      await terminalSession.detach().catch(() => undefined)
+      throw error
+    })
+  }
   options.suspend()
   let pendingInput: readonly string[] = []
   try {

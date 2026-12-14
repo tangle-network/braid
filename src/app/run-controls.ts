@@ -1,6 +1,7 @@
 import { canonicalDigest } from '../domain/canonical.js'
 import type { BraidEvent } from '../domain/events.js'
 import { usageSnapshotForRun } from '../domain/run-usage.js'
+import type { TurnAttachment } from '../domain/turn-input.js'
 import type { ControlAcknowledgement } from '../ports/execution.js'
 import type { ControlEffectRequest, ControlPort, QueuePort } from './application-ports.js'
 import type { ControlOperationRecord, ControlReceipt, QueueReceipt } from './application-types.js'
@@ -11,17 +12,27 @@ import { resolveRunTarget } from './run-targets.js'
 
 export function queueRunInput(
   context: QueuePort,
-  input: { readonly operationId: string; readonly text: string; readonly runId?: string },
+  input: {
+    readonly operationId: string
+    readonly text: string
+    readonly attachments?: readonly TurnAttachment[]
+    readonly runId?: string
+  },
 ): QueueReceipt {
   if (!input.operationId) throw new AppError('OPERATION_ID_REQUIRED', 'queue requires operationId')
-  if (!input.text.trim()) throw new AppError('EMPTY_MESSAGE', 'Queued input must not be empty')
+  if (!input.text.trim() && (input.attachments?.length ?? 0) === 0)
+    throw new AppError('EMPTY_MESSAGE', 'Queued input must not be empty')
   const existing = context
     .currentState()
     .queuedInputs.find((queued) => queued.operationId === input.operationId)
   const run = resolveRunTarget(context.currentState(), input, existing?.runId)
   const runId = run.id
   if (existing) {
-    if (existing.text !== input.text || existing.runId !== runId)
+    if (
+      existing.text !== input.text ||
+      existing.runId !== runId ||
+      canonicalDigest(existing.attachments ?? []) !== canonicalDigest(input.attachments ?? [])
+    )
       throw new AppError('OPERATION_CONFLICT', `Operation ${input.operationId} has different input`)
     return {
       operationId: input.operationId,
@@ -41,6 +52,7 @@ export function queueRunInput(
     runId,
     operationId: input.operationId,
     text: input.text,
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     position,
     conversationId: run.conversationId,
     branchId: run.branchId,
@@ -286,10 +298,14 @@ async function control(
         await applyAcceptedCancellation(context, request, run, cancelStatus ?? 'cancelled', ack)
       } else if (controlKind === 'detach') {
         context.ledger.getAbort(request.runId)?.abort(new Error('Detached by user'))
+        // An event journaled while the request was in flight moved the run past the request's
+        // cursor. The run is left at the last journaled cursor: an earlier one would make the
+        // next follow read from the wrong place, or not read at all.
+        const cursor = context.findRun(request.runId).lastCursor ?? request.cursor
         const detached = context.commitAndWait({
           kind: 'run.detached',
           runId: request.runId,
-          ...(request.cursor === undefined ? {} : { cursor: request.cursor }),
+          ...(cursor === undefined ? {} : { cursor }),
           ...(ack.detail === undefined ? {} : { detail: ack.detail }),
         })
         if (detached !== undefined) await detached
@@ -439,7 +455,7 @@ async function applyAcceptedCancellation(
       status,
       finalText: pendingText,
       ...(pendingText.length === 0 ? {} : { finalTextMode: 'append' as const }),
-      usage: usageSnapshotForRun(originalRun),
+      usage: stoppedRunUsage(originalRun, acknowledgement.usage),
       reason: terminalReason,
     })
     if (finished !== undefined) await finished
@@ -448,6 +464,26 @@ async function applyAcceptedCancellation(
   context.ledger.clearExplicitlyCancelled(request.runId)
   context.ledger.clearCancellationPending(request.runId)
   context.ledger.clearCancelStatus(request.runId)
+}
+
+/**
+ * What a stopped run used. A provider that reports the whole run's usage beside the stop is
+ * believed over the journal's count, which holds only what a follow of this run had read; a cost
+ * the journal counted stays when the provider reports none.
+ */
+function stoppedRunUsage(
+  run: Parameters<typeof usageSnapshotForRun>[0],
+  reported: ControlAcknowledgement['usage'],
+): ReturnType<typeof usageSnapshotForRun> {
+  const counted = usageSnapshotForRun(run)
+  if (reported === undefined) return counted
+  const { tokensKnown: _tokensKnown, ...journaled } = counted
+  if (reported.costUsd === undefined) {
+    const { usdKnown: _usdKnown, ...tokens } = reported
+    return { ...journaled, ...tokens }
+  }
+  const { usdKnown: _usdKnown, ...kept } = journaled
+  return { ...kept, ...reported }
 }
 
 function unknownEventWithPendingText(

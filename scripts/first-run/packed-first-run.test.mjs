@@ -1,0 +1,267 @@
+// First run as a stranger gets it: the packed Braid tarball installed with one npm command into a
+// fresh directory, a fresh HOME, an empty project, no `cli-bridge` on PATH, and `braid` with no
+// arguments in a real terminal. The CLI Bridge arrives as Braid's own dependency; nothing on this
+// path is a stand-in.
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import xterm from '@xterm/headless'
+import * as pty from 'node-pty'
+import { nativeInstallEnvironment } from '../native-install-environment.mjs'
+import { npmInvocation, pnpmInvocation } from '../release/platform.mjs'
+
+const run = promisify(execFile)
+const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const COLUMNS = 100
+const ROWS = 32
+
+async function freePort() {
+  const server = createServer()
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const { port } = server.address()
+  server.close()
+  await once(server, 'close')
+  return port
+}
+
+/** Pack this checkout and install it the way a user would; its dependencies bring the Bridge. */
+async function installPacked(root) {
+  const packDirectory = join(root, 'pack')
+  const installDirectory = join(root, 'install')
+  await mkdir(packDirectory)
+  await mkdir(installDirectory)
+  const pnpm = pnpmInvocation(['pack', '--pack-destination', packDirectory])
+  await run(pnpm.file, pnpm.args, { cwd: repository, maxBuffer: 16 * 1024 * 1024 })
+  const tarball = (await readdir(packDirectory)).find((name) => name.endsWith('.tgz'))
+  assert.ok(tarball, 'pnpm pack produced no tarball')
+  await writeFile(
+    join(installDirectory, 'package.json'),
+    `${JSON.stringify({ name: 'braid-first-run', private: true })}\n`,
+  )
+  const npm = npmInvocation([
+    'install',
+    '--no-audit',
+    '--no-fund',
+    '--package-lock=false',
+    join(packDirectory, tarball),
+  ])
+  await run(npm.file, npm.args, {
+    cwd: installDirectory,
+    env: nativeInstallEnvironment(),
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  const braid = join(installDirectory, 'node_modules', '@tangle-network', 'braid')
+  return join(braid, 'dist', 'bin', 'braid.js')
+}
+
+/** Processes this check started, found by the fresh root in their command line. */
+async function processesUnder(root) {
+  const pids = []
+  for (const entry of await readdir('/proc').catch(() => [])) {
+    if (!/^\d+$/u.test(entry) || Number(entry) === process.pid) continue
+    const command = await readFile(join('/proc', entry, 'cmdline'), 'utf8').catch(() => '')
+    if (command.includes(root)) pids.push(Number(entry))
+  }
+  return pids
+}
+
+/** A stranger's shell: a fresh HOME, Node and system tools, and any extra bin directories first. */
+function strangerEnvironment(home, port, binDirectories = []) {
+  return {
+    HOME: home,
+    // No npm bin directory unless given, so no cli-bridge on PATH.
+    PATH: [...binDirectories, dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
+    TERM: 'xterm-256color',
+    LANG: 'C.UTF-8',
+    NO_COLOR: '1',
+    NODE_NO_WARNINGS: '1',
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_DATA_HOME: join(home, '.local', 'share'),
+    XDG_STATE_HOME: join(home, '.local', 'state'),
+    XDG_CACHE_HOME: join(home, '.cache'),
+    // A free loopback port instead of 3344, so a Bridge another check runs is never reused.
+    BRAID_CLI_BRIDGE_ENDPOINT: `http://127.0.0.1:${port}`,
+    ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
+  }
+}
+
+function startTerminal(binary, workspace, environment, args = []) {
+  const emulator = new xterm.Terminal({ cols: COLUMNS, rows: ROWS, allowProposedApi: true })
+  const child = pty.spawn(process.execPath, [binary, ...args], {
+    cwd: workspace,
+    env: environment,
+    cols: COLUMNS,
+    rows: ROWS,
+  })
+  let exited = false
+  child.onExit(() => {
+    exited = true
+  })
+  child.onData((chunk) => emulator.write(chunk))
+  const screen = () =>
+    Array.from(
+      { length: ROWS },
+      (_, row) =>
+        emulator.buffer.active
+          .getLine(emulator.buffer.active.viewportY + row)
+          ?.translateToString(true) ?? '',
+    ).join('\n')
+  const waitFor = async (predicate, label, timeoutMs = 90_000) => {
+    const deadline = Date.now() + timeoutMs
+    while (!predicate()) {
+      assert.ok(!exited, `braid exited before ${label}\n${screen()}`)
+      assert.ok(Date.now() < deadline, `timed out waiting for ${label}\n${screen()}`)
+      await new Promise((done) => setTimeout(done, 50))
+    }
+  }
+  return {
+    screen,
+    waitFor,
+    write: (data) => child.write(data),
+    close: () => {
+      if (!exited) child.kill()
+      emulator.dispose()
+    },
+  }
+}
+
+test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
+  timeout: 15 * 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-first-run-'))
+  let terminal
+  try {
+    const binary = await installPacked(root)
+    const home = join(root, 'home')
+    const workspace = join(root, 'project')
+    await mkdir(home)
+    await mkdir(workspace)
+    const port = await freePort()
+    const environment = strangerEnvironment(home, port)
+    const started = performance.now()
+    terminal = startTerminal(binary, workspace, environment)
+    const setupScreens = [
+      'review and start',
+      'choose an AgentProfile',
+      'Connect a coding agent',
+      'CLI Bridge must be installed',
+    ]
+    await terminal.waitFor(
+      () => setupScreens.some((text) => terminal.screen().includes(text)),
+      'the setup screen',
+    )
+    const screen = terminal.screen()
+    const setupSeconds = (performance.now() - started) / 1_000
+    assert.doesNotMatch(
+      screen,
+      /CLI Bridge must be installed/u,
+      `setup did not find the installed CLI Bridge\n${screen}`,
+    )
+    // The Bridge that answers is the real package, started by Braid into its data directory.
+    const identity = await (await fetch(`http://127.0.0.1:${port}/`)).json()
+    assert.equal(identity.name, 'cli-bridge')
+    const log = await readFile(
+      join(environment.XDG_DATA_HOME, 'braid', 'cli-bridge', 'cli-bridge.log'),
+      'utf8',
+    )
+    assert.match(log, /\[cli-bridge\] listening on http:\/\/127\.0\.0\.1:/u)
+    if (screen.includes('Connect a coding agent')) {
+      // Nothing is signed in here: setup names each agent's state and fix, never "start a bridge".
+      assert.doesNotMatch(screen, /Start CLI Bridge/u, `stale bridge advice\n${screen}`)
+      assert.match(screen, /Sign in to one agent/u, `no agent list\n${screen}`)
+      assert.match(
+        screen,
+        /(Claude Code|Codex|OpenCode|Pi): (not installed|signed out|sign-in state unknown)/u,
+        `no agent named with its state\n${screen}`,
+      )
+      assert.match(screen, /braid --profile coding-agent/u, `no cloud route named\n${screen}`)
+    }
+    const reached = setupScreens.find((text) => screen.includes(text))
+    process.stdout.write(`FIRST_RUN ${JSON.stringify({ setupSeconds, reached })}\n`)
+    terminal.close()
+
+    // The command that screen names: the bundled profile resolves from the installed package and
+    // setup offers a Tangle Sandbox for it, with no profile file in the project.
+    terminal = startTerminal(binary, workspace, environment, ['--profile', 'coding-agent'])
+    await terminal.waitFor(
+      () => terminal.screen().includes('choose an AgentProfile'),
+      'setup with the bundled profile',
+    )
+    const profileStep = terminal.screen()
+    assert.match(profileStep, /coding-agent/u, `bundled profile not listed\n${profileStep}`)
+    terminal.write('\r')
+    await terminal.waitFor(
+      () => terminal.screen().includes('Tangle Sandbox'),
+      'the connection choices for the bundled profile',
+    )
+    terminal.close()
+
+    // A stranger whose one coding CLI is OpenCode with no account: the Bridge marks a keyless model
+    // as OpenCode's default, and setup opens on review with that route chosen, so Enter is the one
+    // confirm. OpenCode's own provider is named `opencode`, the same as its runner.
+    const runnerPrefix = join(root, 'runner')
+    const opencode = npmInvocation([
+      'install',
+      '--global',
+      '--no-audit',
+      '--no-fund',
+      '--prefix',
+      runnerPrefix,
+      'opencode-ai@1.19.6',
+    ])
+    await run(opencode.file, opencode.args, {
+      env: nativeInstallEnvironment(),
+      maxBuffer: 64 * 1024 * 1024,
+    })
+    const keylessHome = join(root, 'home-keyless')
+    const keylessWorkspace = join(root, 'project-keyless')
+    await mkdir(keylessHome)
+    await mkdir(keylessWorkspace)
+    const keylessPort = await freePort()
+    const keylessStarted = performance.now()
+    terminal = startTerminal(
+      binary,
+      keylessWorkspace,
+      strangerEnvironment(keylessHome, keylessPort, [join(runnerPrefix, 'bin')]),
+    )
+    const keylessSetup = /review and start|choose an AgentProfile|Connect a coding agent/u
+    await terminal.waitFor(
+      () => keylessSetup.test(terminal.screen()),
+      'setup with keyless OpenCode',
+      180_000,
+    )
+    const review = terminal.screen()
+    const keylessSeconds = (performance.now() - keylessStarted) / 1_000
+    assert.match(review, /review and start/u, `setup did not preselect a ready route\n${review}`)
+    const catalog = await (await fetch(`http://127.0.0.1:${keylessPort}/v1/models`)).json()
+    const keylessDefault = catalog.data.find(
+      (row) => row.backend === 'opencode' && row.default === true,
+    )
+    assert.ok(keylessDefault, `the Bridge marked no OpenCode default\n${JSON.stringify(catalog)}`)
+    const chosen = keylessDefault.id.slice('opencode/'.length)
+    assert.ok(
+      review.replace(/\s+/gu, ' ').includes(chosen),
+      `setup did not choose the Bridge's keyless default ${chosen}\n${review}`,
+    )
+    process.stdout.write(`FIRST_RUN_KEYLESS ${JSON.stringify({ keylessSeconds, chosen })}\n`)
+  } finally {
+    terminal?.close()
+    // Braid never stops the Bridge it starts; this check does.
+    for (const pid of await processesUnder(root)) {
+      try {
+        process.kill(pid, 'SIGTERM')
+      } catch {
+        // Already gone.
+      }
+    }
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})

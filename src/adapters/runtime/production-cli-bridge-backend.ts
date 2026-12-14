@@ -1,5 +1,6 @@
 import type {
   AgentEnvironmentCapabilities,
+  AgentExactRunControlRef,
   AgentProfile,
   HarnessType,
 } from '@tangle-network/agent-interface'
@@ -51,6 +52,9 @@ export interface PreparedCliBridgeConnection {
   readonly bridgeModelCredential?: OriginBoundBridgeModelCredential
   readonly fetch?: typeof fetch
   readonly providerSessionId: string
+  /** The runner's own session the Bridge session resumes; sent with every create of it. */
+  readonly nativeSessionId?: string
+  readonly closeSession?: PreparedCliBridgeProviderRoute['closeSession']
   readonly provider: CliBridgeProvider
   readonly capabilities: AgentEnvironmentCapabilities
   readonly contextTransfer?: ExecuteTurnInput['contextTransfer']
@@ -64,6 +68,13 @@ export interface PreparedCliBridgeProviderRoute {
   readonly bearerToken: string
   readonly provider: CliBridgeProvider
   readonly capabilities: AgentEnvironmentCapabilities
+  /** The provider's own reading of its document: the route keeps one native session. */
+  readonly nativeSession: boolean
+  /** Ends a native session's runner process and frees the Bridge executor slot it holds. */
+  readonly closeSession?: (
+    controlRef: AgentExactRunControlRef,
+    signal?: AbortSignal,
+  ) => Promise<void>
 }
 
 export async function prepareCliBridgeConnection(
@@ -117,10 +128,20 @@ export async function prepareCliBridgeConnection(
     endpoint,
     runner,
     route,
+    input.sessionEnvironment,
+    input.mode === 'interactive',
   )
   const bridgeLocation = endpointLocation(preparedProvider.bridgeUrl)
   const createdAt = new Date().toISOString()
   const { provider, capabilities } = preparedProvider
+  // Only a native session can continue the runner's own session; one process per turn would
+  // start a new one and answer without the history the user asked for.
+  if (input.nativeSessionId !== undefined && !preparedProvider.nativeSession)
+    throw new ConnectionError(
+      'CONNECTION_UNSUPPORTED',
+      `This connection cannot resume a ${runner} session: its route keeps no native session`,
+      { connectionId },
+    )
   assertContextTransferDestination(input, provider.name, profile, runner, model)
   if (input.contextTransfer !== undefined && capabilities.contextTransfer?.attach !== true)
     throw new Error('The selected CLI Bridge deployment cannot attach an accepted context transfer')
@@ -143,6 +164,10 @@ export async function prepareCliBridgeConnection(
       ? {}
       : { contextTransferReceipt: input.contextTransferReceipt }),
     providerSessionId,
+    ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
+    ...(preparedProvider.closeSession === undefined
+      ? {}
+      : { closeSession: preparedProvider.closeSession }),
     observation: staticExecutionObservation({
       kind: bridgeLocation.location === 'local' ? 'local-process' : 'remote-service',
       provider: 'cli-bridge',
@@ -181,13 +206,25 @@ export async function prepareCliBridgeConnection(
   })
 }
 
-/** Resolve one exact Bridge route without requiring an AgentProfile. */
+/**
+ * Resolve one exact Bridge route without requiring an AgentProfile.
+ *
+ * `sessionEnvironment` is the document the turn's session last ran under. The Bridge binds a
+ * session id to the way its first turn ran and refuses to turn a session of one process per turn
+ * into a native one, so a session whose document proves no native session keeps running one
+ * process per turn. A new session takes whatever the Bridge reports for the route.
+ *
+ * `terminal` asks the Bridge whether it runs this runner's own terminal. Only a native terminal
+ * run asks: the document of a structured run stays what the route alone reports.
+ */
 export async function prepareCliBridgeProviderRoute(
   options: ProductionBackendResolverOptions,
   connectionId: ConnectionId,
   endpoint: string,
   runner: HarnessType,
   route: string,
+  sessionEnvironment?: AgentEnvironmentCapabilities,
+  terminal = false,
 ): Promise<PreparedCliBridgeProviderRoute> {
   const record = connectionRecord(connectionId, options)
   if (record.kind !== 'cli-bridge') {
@@ -195,7 +232,10 @@ export async function prepareCliBridgeProviderRoute(
   }
   const credential = await readConnectionCredential(record, options, endpoint)
   const bridgeUrl = normalizeCliBridgeProviderBaseUrl(endpoint, connectionId)
-  const { createCliBridgeProvider } = await import('@tangle-network/agent-provider-cli-bridge')
+  const bridgeProvider = await import('@tangle-network/agent-provider-cli-bridge')
+  const oneProcessPerTurn =
+    sessionEnvironment !== undefined &&
+    !bridgeProvider.cliBridgeControls(sessionEnvironment).retainedSession
   const providerFetch =
     options.bridgeModelCredential === undefined
       ? options.fetch
@@ -219,14 +259,28 @@ export async function prepareCliBridgeProviderRoute(
         }
       : {}),
     ...(providerFetch === undefined ? {} : { fetch: providerFetch }),
+    ...(terminal ? { interactiveAgent: true as const } : {}),
+    // The provider's own declaration of a route with no native session.
+    ...(oneProcessPerTurn
+      ? { capabilities: bridgeProvider.defaultCliBridgeCapabilities(runner) }
+      : {}),
   }
-  const provider = createCliBridgeProvider(providerOptions)
+  const provider = bridgeProvider.createCliBridgeProvider(providerOptions)
   const capabilities = await provider.capabilities()
+  const nativeSession = bridgeProvider.cliBridgeControls(capabilities).retainedSession
   return freezeExecution({
     bridgeUrl,
     bearerToken: credential ?? LOCAL_BRIDGE_BEARER,
     provider,
     capabilities,
+    nativeSession,
+    // One process per turn keeps nothing between turns, so only a native session has a close.
+    ...(nativeSession
+      ? {
+          closeSession: (controlRef: AgentExactRunControlRef, signal?: AbortSignal) =>
+            bridgeProvider.closeExactCliBridgeSession(providerOptions, controlRef, signal),
+        }
+      : {}),
   })
 }
 

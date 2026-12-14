@@ -17,6 +17,8 @@ import {
   productionConfigForSelection,
 } from './production-application.js'
 import { withProductionConfigMutationLock } from './production-config-mutation-lock.js'
+import { createProductionCredentialContext } from './production-credential-context.js'
+import { ensureDatabaseKeyFile } from './production-database-key.js'
 import { productionConfigPath } from './production-key-path.js'
 import { productionConnectionNeedsCredential } from './production-setup-credentials.js'
 import { loadProductionSetup, tangleConnection } from './production-setup-discovery.js'
@@ -32,7 +34,12 @@ import {
 } from './production-setup-transition.js'
 import type { ProductionStartupSetup } from './production-setup-types.js'
 import { describeProductionSelection } from './production-setup-validation.js'
-import { loadProductionStartup, type ProductionStartupLoadOptions } from './production-startup.js'
+import {
+  credentialStoreUnavailableMessage,
+  isCredentialStoreUnavailable,
+  loadProductionStartup,
+  type ProductionStartupLoadOptions,
+} from './production-startup.js'
 
 export interface ProductionSetupEditorOptions {
   readonly workspace: string
@@ -88,13 +95,15 @@ export async function createProductionSetupEditor(
     productionConfigPath(options.workspace, options.startupOptions.configPath)
   const loaded =
     options.setup === undefined ? await loadProductionStartup(options.startupOptions) : undefined
-  const startupOptions: ProductionStartupLoadOptions = {
+  let startupOptions: ProductionStartupLoadOptions = {
     ...options.startupOptions,
     ...(loaded?.databaseKeyFile === undefined ? {} : { databaseKeyFile: loaded.databaseKeyFile }),
   }
   let configured = options.setup === undefined
   let requireReplacementCredential = options.reauthenticate === true
   let profiles = options.setup?.profiles ?? options.profiles ?? []
+  // First-run discovery; Retry discovery replaces it, keeping preselection and notices current.
+  let firstRun = options.setup
   let workspaceRequest = snapshotWorkspaceRequest(
     options.setup?.workspaceRequest ?? loaded?.workspaceRequest,
   )
@@ -112,8 +121,8 @@ export async function createProductionSetupEditor(
 
   const current = (): ConfigurationDiscovery => {
     openedBytes = readNoFollow(configPath, 2 * 1024 * 1024)
-    if (!configured && options.setup !== undefined) {
-      return { ...options.setup, profiles, diagnostics }
+    if (!configured && firstRun !== undefined) {
+      return { ...firstRun, profiles, diagnostics }
     }
     if (openedBytes !== undefined) workspaceRequest = savedWorkspace(openedBytes)
     const app = options.active.current.app
@@ -156,101 +165,149 @@ export async function createProductionSetupEditor(
       : {
           onReload: async () => {
             const discovered = await loadProductionSetup(startupOptions)
+            if (firstRun !== undefined) firstRun = discovered
             profiles = discovered.profiles
             diagnostics = discovered.diagnostics
             return current()
           },
         }),
-    onCommit: async (selection, credential) => {
-      await withProductionConfigMutationLock(configPath, async (mutationLock) => {
-        const previous = options.active.current
-        await previous.app.whenDurable()
-        assertProductionSetupIdle(previous.app)
-        const revision = previous.app.state().revision
-        const assertUnchanged = () => {
-          assertProductionSetupIdle(previous.app)
-          if (options.active.current !== previous || previous.app.state().revision !== revision)
-            throw new Error(
-              'The application changed while setup was open. Reopen setup before saving.',
-            )
+    onCommit: withKeyringFix(async (selection, credential) => {
+      // The review screen stated this key file; the confirm that called this commit creates it.
+      const plannedKeyFile = configured ? undefined : firstRun?.plannedDatabaseKeyFile
+      if (plannedKeyFile !== undefined && startupOptions.databaseKeyFile === undefined) {
+        startupOptions = {
+          ...startupOptions,
+          databaseKeyFile: ensureDatabaseKeyFile(plannedKeyFile, options.workspace),
         }
-        const bytes = readNoFollow(configPath, 2 * 1024 * 1024)
-        if (openedBytes === undefined ? bytes !== undefined : !bytes?.equals(openedBytes))
-          throw new Error('The saved configuration changed. Reopen setup before saving.')
-        const connections = productionConnectionsForSelection(
-          selection,
-          options.currentCatalog().list(),
-        )
-        const setup: ProductionStartupSetup = {
-          configPath,
-          profiles,
-          connections,
-          diagnostics,
-          verification,
-          ...(workspaceRequest === undefined ? {} : { workspaceRequest }),
-        }
-        const connectionOperationId = `operation-setup-connection-${randomUUID()}`
-        verification = await transitionProductionSelection({
-          setup,
-          startupOptions,
-          selection,
-          workspace: options.workspace,
-          ...(credential === undefined ? {} : { credential }),
-          active: options.active,
-          controller: options.controller,
-          // Manual first setup keeps its authentication probe. A pending initial turn
-          // checks the connection after conversation selection, through normal admission.
-          ...(configured || options.validateOnSend
-            ? {
-                validate: async () => ({
-                  status: 'unverified' as const,
-                  detail:
-                    'Selection saved without execution; capabilities are checked when a task is submitted.',
-                }),
-              }
-            : {}),
-          openApplication: async (prepared, selectedOptions) => {
-            assertUnchanged()
-            return options.openApplication(
-              selectedOptions,
-              productionConfigForSelection(prepared, selectedOptions, connections),
-            )
-          },
-          persist: async (path, prepared, persistenceOptions) => {
-            assertUnchanged()
-            return persistProductionStartupSelection(path, prepared, {
-              ...persistenceOptions,
-              mutationLock,
+      }
+      // Startup builds a key-file credential context for --database-key-file; a key file created
+      // here has none, and without it the connection and database fall back to the OS keyring.
+      // Each commit holds its own reference, so a failed open cannot leave a closed store behind.
+      const keyContext =
+        startupOptions.databaseKeyFile === undefined ||
+        startupOptions.credentialContext !== undefined ||
+        startupOptions.credentialStore !== undefined
+          ? undefined
+          : createProductionCredentialContext({
+              workspace: options.workspace,
+              databaseKeyFile: startupOptions.databaseKeyFile,
+              ...(options.startupOptions.configPath === undefined
+                ? {}
+                : { configPath: options.startupOptions.configPath }),
             })
-          },
-          activate: async (next, prepared) => {
-            assertUnchanged()
-            if (configured) {
-              await new ProfileActionService({
-                host: {
-                  state: () => next.app.state(),
-                  configuration: next.app.configuration,
-                  runtime: next.app.runtimeSelection,
-                },
-                profiles: [prepared.profile],
-              }).select({
-                operationId: `operation-setup-profile-${randomUUID()}`,
-                ref: prepared.profile.id,
+      const commitOptions =
+        keyContext === undefined
+          ? startupOptions
+          : { ...startupOptions, credentialStore: keyContext.store, credentialContext: keyContext }
+      const releaseKeyContext = keyContext?.acquire()
+      try {
+        await withProductionConfigMutationLock(configPath, async (mutationLock) => {
+          const previous = options.active.current
+          await previous.app.whenDurable()
+          assertProductionSetupIdle(previous.app)
+          const revision = previous.app.state().revision
+          const assertUnchanged = () => {
+            assertProductionSetupIdle(previous.app)
+            if (options.active.current !== previous || previous.app.state().revision !== revision)
+              throw new Error(
+                'The application changed while setup was open. Reopen setup before saving.',
+              )
+          }
+          const bytes = readNoFollow(configPath, 2 * 1024 * 1024)
+          if (openedBytes === undefined ? bytes !== undefined : !bytes?.equals(openedBytes))
+            throw new Error('The saved configuration changed. Reopen setup before saving.')
+          const connections = productionConnectionsForSelection(
+            selection,
+            options.currentCatalog().list(),
+          )
+          const setup: ProductionStartupSetup = {
+            configPath,
+            profiles,
+            connections,
+            diagnostics,
+            verification,
+            ...(workspaceRequest === undefined ? {} : { workspaceRequest }),
+          }
+          const connectionOperationId = `operation-setup-connection-${randomUUID()}`
+          verification = await transitionProductionSelection({
+            setup,
+            startupOptions: commitOptions,
+            selection,
+            workspace: options.workspace,
+            ...(credential === undefined ? {} : { credential }),
+            active: options.active,
+            controller: options.controller,
+            // Manual first setup keeps its authentication probe. A pending initial turn
+            // checks the connection after conversation selection, through normal admission.
+            ...(configured || options.validateOnSend
+              ? {
+                  validate: async () => ({
+                    status: 'unverified' as const,
+                    detail:
+                      'Selection saved without execution; capabilities are checked when a task is submitted.',
+                  }),
+                }
+              : {}),
+            openApplication: async (prepared, selectedOptions) => {
+              assertUnchanged()
+              return options.openApplication(
+                selectedOptions,
+                productionConfigForSelection(prepared, selectedOptions, connections),
+              )
+            },
+            persist: async (path, prepared, persistenceOptions) => {
+              assertUnchanged()
+              return persistProductionStartupSelection(path, prepared, {
+                ...persistenceOptions,
+                mutationLock,
               })
-            }
-            await activateProductionConnection(
-              next.app,
-              prepared.connection.id,
-              productionConnectionsForSelection(prepared, connections),
-              connectionOperationId,
-            )
-          },
+            },
+            activate: async (next, prepared) => {
+              assertUnchanged()
+              if (configured) {
+                await new ProfileActionService({
+                  host: {
+                    state: () => next.app.state(),
+                    configuration: next.app.configuration,
+                    runtime: next.app.runtimeSelection,
+                  },
+                  profiles: [prepared.profile],
+                }).select({
+                  operationId: `operation-setup-profile-${randomUUID()}`,
+                  ref: prepared.profile.id,
+                })
+              }
+              await activateProductionConnection(
+                next.app,
+                prepared.connection.id,
+                productionConnectionsForSelection(prepared, connections),
+                connectionOperationId,
+              )
+            },
+          })
+          configured = true
+          requireReplacementCredential = false
+          workspaceRequest = snapshotWorkspaceRequest(selection.workspaceRequest)
+          openedBytes = readNoFollow(configPath, 2 * 1024 * 1024)
         })
-        configured = true
-        requireReplacementCredential = false
-        workspaceRequest = snapshotWorkspaceRequest(selection.workspaceRequest)
-        openedBytes = readNoFollow(configPath, 2 * 1024 * 1024)
-      })
-    },
+      } finally {
+        releaseKeyContext?.()
+      }
+    }),
+  }
+}
+
+/** Setup shows a commit error's message as is, so a missing keyring names its fix there. */
+function withKeyringFix<Args extends unknown[]>(
+  commit: (...args: Args) => Promise<void>,
+): (...args: Args) => Promise<void> {
+  return async (...args) => {
+    try {
+      await commit(...args)
+    } catch (error) {
+      if (isCredentialStoreUnavailable(error))
+        throw new Error(credentialStoreUnavailableMessage(), { cause: error })
+      throw error
+    }
   }
 }

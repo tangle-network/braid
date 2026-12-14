@@ -291,6 +291,11 @@ export interface BranchRecord {
   readonly overrides: RunOverrides
   readonly bindingId?: BindingId
   readonly environmentId?: EnvironmentId
+  /**
+   * The runner's own session this branch's first provider session resumes, when the conversation
+   * was opened on one. A fork starts its own session and does not carry it.
+   */
+  readonly nativeSessionId?: string
   readonly draftId: DraftId
   readonly queueId: QueueId
   readonly tipMessageId?: MessageId

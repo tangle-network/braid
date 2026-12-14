@@ -9,7 +9,9 @@ import {
 import type {
   AgentEnvironment,
   AgentEnvironmentCapabilities,
+  AgentEnvironmentEvent,
   AgentEnvironmentProvider,
+  AgentTurnResult,
 } from '@tangle-network/agent-interface/environment-provider'
 
 function digest(seed: string): `sha256:${string}` {
@@ -36,6 +38,12 @@ const capabilities: AgentEnvironmentCapabilities = {
   placement: true,
   usage: true,
   confidential: false,
+  retainedControl: {
+    exactRunIdentity: true,
+    resultIdentity: true,
+    eventIdentity: true,
+    cancellationIdempotency: true,
+  },
   interactiveAgent: {
     start: true,
     control: true,
@@ -69,8 +77,78 @@ export class InteractiveEnvironmentFixture {
   #ref: AgentInteractiveSessionRef | undefined
   #generation = 0
   #running = true
+  /** Set once the runner ended by itself, as when its user quits it inside the terminal. */
+  #exitCode: number | undefined
   readonly #promptLedger = new Map<string, AgentInteractiveSessionPromptAcknowledgement>()
   readonly #environmentId = 'interactive-fixture-environment'
+  /** What the provider observed beside the terminal, in order, each under a stable id. */
+  readonly #observed: AgentEnvironmentEvent[] = []
+  #observedWaiters: Array<() => void> = []
+  /** Usage the provider reports for the whole terminal session once asked for its result. */
+  observedUsage: AgentTurnResult['usage']
+  /** Reads of the observer stream, by the cursor each one resumed after. */
+  readonly observedReads: Array<string | undefined> = []
+  /** Reads of the observer stream open now, and the most that were ever open at once. */
+  observedOpen = 0
+  observedOpenMost = 0
+
+  /** The runner ends by itself: its user quit it inside the terminal. The stream then closes. */
+  exit(code = 0): void {
+    this.#running = false
+    this.#exitCode = code
+    for (const wake of this.#observedWaiters.splice(0)) wake()
+  }
+
+  /** The provider derives one canonical event from the runner inside the terminal. */
+  observe(type: string, data: Record<string, unknown>): string {
+    const id = `observed-${this.#observed.length + 1}`
+    this.#observed.push({ type, data, id })
+    for (const wake of this.#observedWaiters.splice(0)) wake()
+    return id
+  }
+
+  /**
+   * Events after `since` (exclusive). An empty read stays open briefly, as a live stream does, and
+   * `ended` says the process exited, which is when a provider closes the stream.
+   */
+  async observedAfter(
+    since: string | undefined,
+    holdMs = 200,
+  ): Promise<{ readonly events: readonly AgentEnvironmentEvent[]; readonly ended: boolean }> {
+    const index = since === undefined ? -1 : this.#observed.findIndex((event) => event.id === since)
+    if (since !== undefined && index < 0) throw new Error(`Unknown observer cursor: ${since}`)
+    if (index + 1 >= this.#observed.length && this.#running) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, holdMs)
+        this.#observedWaiters.push(() => {
+          clearTimeout(timer)
+          resolve()
+        })
+      })
+    }
+    return { events: this.#observed.slice(index + 1), ended: !this.#running }
+  }
+
+  /** The terminal session's result, bound to the exact run the session started with. */
+  observedResult(): AgentTurnResult {
+    const run = this.#ref?.run
+    if (run === undefined) throw new Error('the interactive process has not started')
+    // A released environment keeps nothing: usage read after the release is usage lost.
+    if (this.destroyedIds.includes(this.#environmentId)) {
+      throw new Error('the environment was released before its result was read')
+    }
+    return {
+      text: '',
+      success: true,
+      sessionId: run.sessionId,
+      ...(this.observedUsage === undefined ? {} : { usage: this.observedUsage }),
+      metadata: {
+        runId: run.runId,
+        executionId: run.executionId,
+        requestDigest: run.requestDigest,
+      },
+    }
+  }
 
   noteAttach(): 'shutdown' | 'live' {
     const plan = this.attachPlan[this.attaches] ?? 'live'
@@ -163,7 +241,9 @@ export class InteractiveEnvironmentFixture {
                   state: 'exited' as const,
                   ref,
                   endedAt: '2026-10-28T00:05:00.000Z',
-                  reason: 'stopped' as const,
+                  ...(this.#exitCode === undefined
+                    ? { reason: 'stopped' as const }
+                    : { reason: 'exited' as const, exitCode: this.#exitCode }),
                 }
           },
           attach: async () => {

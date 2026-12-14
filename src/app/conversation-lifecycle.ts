@@ -9,8 +9,13 @@ import {
 import type { BraidState } from '../domain/state.js'
 import { conversationBundle } from './conversation-records.js'
 import {
+  closeProviderSessions,
+  conversationProviderSessions,
+} from './conversation-session-close.js'
+import {
   acknowledgedOperation,
   coordinateConversationOperation,
+  normalizedNativeSessionId,
   normalizedTitle,
   operationReplay,
   parseOperation,
@@ -72,12 +77,15 @@ export class ConversationLifecycle {
     const title = normalizedTitle(input.title)
     const profileId = selectedProfile(state, input.profileId)
     const connectionId = selectedConnection(state, input.connectionId)
+    const nativeSessionId = normalizedNativeSessionId(input.nativeSessionId)
     const operationId = parseOperation(input.operationId, 'new_conversation')
     const digest = requestDigest('new_conversation', {
       title,
       profileId: profileId ?? null,
       connectionId: connectionId ?? null,
       workspaceId,
+      // Absent for an empty conversation, so an earlier operation keeps its digest.
+      ...(nativeSessionId === undefined ? {} : { nativeSessionId }),
     })
     const replay = operationReplay(state, operationId, 'conversation-create', digest)
     if (replay) return conversationForOperation(state, replay)
@@ -91,6 +99,7 @@ export class ConversationLifecycle {
       operationId,
       ...(profileId === undefined ? {} : { profileId }),
       ...(connectionId === undefined ? {} : { connectionId }),
+      ...(nativeSessionId === undefined ? {} : { nativeSessionId }),
     })
     const operation = acknowledgedOperation({
       id: operationId,
@@ -216,6 +225,7 @@ export class ConversationLifecycle {
     }
     const target = availableConversation(state, conversationId)
     deleteBlockers(state, conversationId)
+    const providerSessions = conversationProviderSessions(state, conversationId)
     const at = this.#host.now()
     const tombstone: ConversationRecord = {
       ...target,
@@ -287,6 +297,8 @@ export class ConversationLifecycle {
           }),
       operation,
     })
+    // A provider may keep a process alive for each session until told the session is over.
+    await closeProviderSessions(this.#host.execution, providerSessions)
     if (this.#host.destroy !== undefined) await this.#finishDelete(operationId, digest, tombstone)
     return tombstone
   }

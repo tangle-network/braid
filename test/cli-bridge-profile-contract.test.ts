@@ -353,27 +353,25 @@ test('retained analysis preserves requested route and measured usage without inv
         }),
       /tools|permissions/u,
     )
-    assert.doesNotThrow(() =>
-      createRuntimeTraceModelOwner({
-        profile: {
-          name: 'Codex analyst policy',
-          harness: 'codex',
-          model: { default: 'default' },
-        },
-        connection: {
-          id: createConnectionId('connection-codex-policy'),
-          kind: 'cli-bridge',
-          updatedAt: at,
-        },
-        baseUrl: bridge.endpoint,
-        model: 'codex/default',
-      }),
-    )
-    assert.equal(
-      bridge.requests.length,
-      0,
-      'a refused policy and a Codex profile both stay quiet before a model call',
-    )
+    for (const harness of ['codex', 'opencode'] as const) {
+      assert.doesNotThrow(() =>
+        createRuntimeTraceModelOwner({
+          profile: {
+            name: 'Native analyst policy',
+            harness,
+            model: { default: 'default' },
+          },
+          connection: {
+            id: createConnectionId(`connection-${harness}-policy`),
+            kind: 'cli-bridge',
+            updatedAt: at,
+          },
+          baseUrl: bridge.endpoint,
+          model: `${harness}/default`,
+        }),
+      )
+    }
+    assert.equal(bridge.requests.length, 0, 'policy validation must not start a model call')
     assert.equal(bridge.sessions.length, 0)
     const route = 'pi/openai/gpt-5'
     const owner = createRuntimeTraceModelOwner({

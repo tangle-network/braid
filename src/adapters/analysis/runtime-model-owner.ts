@@ -19,6 +19,7 @@ import type { RouterTransportConfig } from '@tangle-network/agent-runtime/kernel
 import {
   isMaterializerHarness,
   materializeProfile,
+  OPENCODE_NATIVE_TOOL_IDS,
 } from '@tangle-network/agent-profile-materialize'
 import { canonicalDigest } from '../../domain/canonical.js'
 import type { ConnectionRecord } from '../../domain/entities.js'
@@ -54,6 +55,11 @@ const ANALYST_MODEL_TOOLS = Object.freeze({
   edit: false,
   write: false,
 })
+// OpenCode disables read as a tool. Its permission rules support a deny-all default.
+const OPENCODE_ANALYST_CONTROLS = {
+  tools: Object.fromEntries(OPENCODE_NATIVE_TOOL_IDS.map((name) => [name, false])),
+  permissions: { '*': 'deny' },
+} as const
 const ANALYST_MODEL_PERMISSIONS = Object.freeze({
   read: 'deny',
   bash: 'deny',
@@ -632,8 +638,9 @@ function analystCallProfile(
     ...(prompt === undefined ? {} : { prompt }),
     ...(bridge
       ? {
-          tools: { ...ANALYST_MODEL_TOOLS },
-          permissions: { ...ANALYST_MODEL_PERMISSIONS },
+          ...(harness === 'opencode'
+            ? OPENCODE_ANALYST_CONTROLS
+            : { tools: { ...ANALYST_MODEL_TOOLS }, permissions: { ...ANALYST_MODEL_PERMISSIONS } }),
           resources: { failOnError: true },
           ...(harness === 'pi' ? { extensions: { pi: { load: [] } } } : {}),
         }
