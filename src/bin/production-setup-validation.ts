@@ -24,7 +24,7 @@ import { startupCredentialForEndpoint } from './production-setup-auth.js'
 
 /**
  * A loopback Bridge runs the harness on this machine, and a harness's first turn can install its
- * own dependencies: in a fresh Tangle Sandbox, OpenCode 1.19.6 fetched @opencode-ai/plugin from
+ * own dependencies: in a fresh Tangle Sandbox, OpenCode 1.19.6 fetched its plugin package from
  * npm for 128 s before answering (2026-12-14). Remote endpoints keep the 60 s default.
  */
 const LOCAL_BRIDGE_VALIDATION_TIMEOUT_MS = 180_000
