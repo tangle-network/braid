@@ -48,6 +48,9 @@ export async function executeRun(
       signal: abort.signal,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
       ...sessionEnvironmentInput(context.currentState(), input.sessionId),
+      ...(admission.requested.nativeSessionId === undefined
+        ? {}
+        : { nativeSessionId: admission.requested.nativeSessionId }),
       ...(currentRun?.lastCursor === undefined ? {} : { after: currentRun.lastCursor }),
       ...(currentRun === undefined ? {} : { afterSequence: currentRun.lastProviderSequence }),
       ...(input.contextPlan === undefined

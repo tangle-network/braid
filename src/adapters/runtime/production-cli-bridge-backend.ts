@@ -51,6 +51,8 @@ export interface PreparedCliBridgeConnection {
   readonly bridgeModelCredential?: OriginBoundBridgeModelCredential
   readonly fetch?: typeof fetch
   readonly providerSessionId: string
+  /** The runner's own session the Bridge session resumes; sent with every create of it. */
+  readonly nativeSessionId?: string
   readonly provider: CliBridgeProvider
   readonly capabilities: AgentEnvironmentCapabilities
   readonly contextTransfer?: ExecuteTurnInput['contextTransfer']
@@ -64,6 +66,8 @@ export interface PreparedCliBridgeProviderRoute {
   readonly bearerToken: string
   readonly provider: CliBridgeProvider
   readonly capabilities: AgentEnvironmentCapabilities
+  /** The provider's own reading of its document: the route keeps one native session. */
+  readonly nativeSession: boolean
 }
 
 export async function prepareCliBridgeConnection(
@@ -122,6 +126,14 @@ export async function prepareCliBridgeConnection(
   const bridgeLocation = endpointLocation(preparedProvider.bridgeUrl)
   const createdAt = new Date().toISOString()
   const { provider, capabilities } = preparedProvider
+  // Only a native session can continue the runner's own session; one process per turn would
+  // start a new one and answer without the history the user asked for.
+  if (input.nativeSessionId !== undefined && !preparedProvider.nativeSession)
+    throw new ConnectionError(
+      'CONNECTION_UNSUPPORTED',
+      `This connection cannot resume a ${runner} session: its route keeps no native session`,
+      { connectionId },
+    )
   assertContextTransferDestination(input, provider.name, profile, runner, model)
   if (input.contextTransfer !== undefined && capabilities.contextTransfer?.attach !== true)
     throw new Error('The selected CLI Bridge deployment cannot attach an accepted context transfer')
@@ -144,6 +156,7 @@ export async function prepareCliBridgeConnection(
       ? {}
       : { contextTransferReceipt: input.contextTransferReceipt }),
     providerSessionId,
+    ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
     observation: staticExecutionObservation({
       kind: bridgeLocation.location === 'local' ? 'local-process' : 'remote-service',
       provider: 'cli-bridge',
@@ -243,6 +256,7 @@ export async function prepareCliBridgeProviderRoute(
     bearerToken: credential ?? LOCAL_BRIDGE_BEARER,
     provider,
     capabilities,
+    nativeSession: bridgeProvider.cliBridgeControls(capabilities).retainedSession,
   })
 }
 
