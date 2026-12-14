@@ -1,4 +1,3 @@
-import { tokenUsageCostStatus } from '@tangle-network/agent-interface'
 import type { AgentEnvironmentCapabilities } from '@tangle-network/agent-interface/environment-provider'
 import type { TurnUsage } from '../../domain/entities.js'
 import { redactSensitiveText } from '../../domain/redaction.js'
@@ -87,9 +86,10 @@ export function retainedTurnUsage(
   calls?: number,
 ): TurnUsage {
   // A price the runner worked out from token rates is not a bill: a subscription seat is not
-  // billed per token. It travels as an estimate and never as `costUsd`.
+  // billed per token. It travels as an estimate and never as `costUsd`. The provider sets
+  // `estimatedCost` only beside `costStatus: "estimated"` and never beside a billed `cost`.
   const estimatedCostUsd =
-    tokenUsageCostStatus(usage) === 'estimated' ? usage?.estimatedCost : undefined
+    usage?.cost === undefined && usage?.costStatus === 'estimated' ? usage.estimatedCost : undefined
   return {
     input: usage?.inputTokens ?? 0,
     output: usage?.outputTokens ?? 0,
