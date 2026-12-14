@@ -148,8 +148,13 @@ test('a Bridge that isolates sessions from the host user says why the session ca
     // No session was made and no turn ran; the user reads the Bridge's own reason.
     assert.equal(bridge.sessions.length, 0)
     assert.equal(bridge.requests.length, 0)
-    const told = `${JSON.stringify(sent)}${JSON.stringify(settled.state)}`
-    assert.match(told, /needs host_configuration \\?"user\\?"/u, told.slice(0, 4_000))
+    const told = JSON.stringify(settled.state)
+    const at = told.search(/cli-bridge 403|"status":"failed"/u)
+    assert.match(
+      told,
+      /continuing a session the runner started needs host_configuration/u,
+      `${JSON.stringify(sent).slice(0, 160)} … ${told.slice(Math.max(0, at - 300), at + 900)}`,
+    )
     await rpc.shutdown()
   } finally {
     await rpc?.kill()
