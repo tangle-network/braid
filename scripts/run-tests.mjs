@@ -54,15 +54,23 @@ const scopeFiles = {
   ],
   contract: [
     'analysis-model-call-roundtrip.test.js',
+    'cli-bridge-attachments.test.js',
     'cli-bridge-context-transfer.test.js',
     'cli-bridge-profile-contract.test.js',
     'cli-bridge-retained-restart.test.js',
+    'cli-bridge-session-route.test.js',
+    'cli-bridge-steer.test.js',
     'conversations.test.js',
     'grok-runner.test.js',
     'nitro-confidential-attestation.test.js',
   ],
   coordination: ['cli-bridge-retained-restart.test.js', 'effect-admission.test.js'],
-  'virtual-terminal': ['tui.test.js'],
+  'virtual-terminal': [
+    'tui-composer-attachments.test.js',
+    'tui-runner-commands.test.js',
+    'tui-steer-flow.test.js',
+    'tui.test.js',
+  ],
   storage: [
     'conversation-storage.test.js',
     'effect-admission.test.js',
@@ -90,6 +98,7 @@ const scopeFiles = {
     'storage.test.js',
   ],
   performance: ['storage-performance.test.js'],
+  supervision: ['discovery-run-control.test.js', 'remote-supervision.test.js'],
   property: ['property.test.js'],
 }
 const selectedTests =

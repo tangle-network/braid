@@ -1,4 +1,6 @@
+import type { DiscoveryRunHandles } from '../adapters/runtime/discovery-run-handles.js'
 import type { RemoteSupervisorWatcher } from '../adapters/runtime/remote-supervisor.js'
+import type { RemoteSupervisorControlWatcher } from '../adapters/runtime/remote-supervisor-control.js'
 import type {
   RuntimeSupervisorController,
   SupervisorCancelResult,
@@ -13,6 +15,7 @@ import type {
 } from '../adapters/runtime/supervisor-watch.js'
 import type { AnalysisApplicationHost } from './analysis-types.js'
 import { commitRemoteSupervisorProjection } from './remote-supervisor-projection.js'
+import type { SupervisorRecord } from '../domain/entities.js'
 import {
   commitSupervisorProjection,
   type SupervisionRecords,
@@ -29,8 +32,13 @@ export class SupervisorService {
   #controllerLoad: Promise<RuntimeSupervisorController> | undefined
   #projectionQueue: Promise<void> = Promise.resolve()
   #remote: RemoteSupervisorWatcher | undefined
+  #remoteControl: RemoteSupervisorControlWatcher | undefined
+  /** Discovery handles live only in this process; the journal keeps the run id. */
+  readonly #discoveryHandles = new Map<string, DiscoveryRunHandles>()
+  /** Runtime's remote steer is not replay-safe, so a repeated operation id returns the first answer. */
+  readonly #remoteOperations = new Map<string, Promise<DiscoveryWorkerControlResult>>()
   #activeRemote:
-    | { readonly rootDir: string; readonly conversationId: string; readonly endpointEnv: string }
+    | { readonly rootDir: string; readonly conversationId: string; readonly source: RemoteSource }
     | undefined
 
   constructor(
@@ -46,7 +54,7 @@ export class SupervisorService {
   }
 
   async snapshot(input: SupervisorSnapshotRequest): Promise<SupervisionRecords> {
-    const remote = this.#remoteEndpoint(input)
+    const remote = this.#remoteSource(input)
     if (remote !== undefined) return this.#remoteSnapshot(input, remote)
     const watcher = await this.#loadWatcher()
     const raw =
@@ -60,41 +68,48 @@ export class SupervisorService {
     return this.snapshot(input)
   }
 
-  #remoteEndpoint(input: SupervisorSnapshotRequest): string | undefined {
+  #remoteSource(input: SupervisorSnapshotRequest): RemoteSource | undefined {
     if (input.runDir !== undefined) {
-      if (input.remoteEndpointEnv !== undefined)
+      if (input.remoteEndpointEnv !== undefined || input.discoveryRunId !== undefined)
         throw new Error('A durable runDir cannot be combined with a remote endpoint')
       return undefined
     }
+    if (input.remoteEndpointEnv !== undefined && input.discoveryRunId !== undefined)
+      throw new Error(
+        'Choose one remote Runtime source: an environment reference or a Discovery run',
+      )
+    if (input.remoteEndpointEnv !== undefined)
+      return { kind: 'environment', name: input.remoteEndpointEnv }
+    if (input.discoveryRunId !== undefined) return { kind: 'discovery', name: input.discoveryRunId }
     const state = this.#host.currentState()
     const selected = state.workers.find((worker) => String(worker.id) === input.workerId)
     const owner =
       selected === undefined
         ? undefined
         : state.supervisors.find((record) => record.id === selected.supervisorId)
-    const selectedEndpoint =
+    const selectedSource =
       owner?.conversationId === state.conversationId && owner?.runtimeRoot === input.rootDir
-        ? owner.remoteEndpointEnv
+        ? sourceOf(owner)
         : undefined
     const active = this.#activeRemote
+    const attached = state.supervisors.find(
+      (record) =>
+        record.runtimeRoot === input.rootDir &&
+        record.conversationId === state.conversationId &&
+        sourceOf(record) !== undefined,
+    )
     return (
-      input.remoteEndpointEnv ??
-      selectedEndpoint ??
+      selectedSource ??
       (active?.rootDir === input.rootDir && active.conversationId === state.conversationId
-        ? active.endpointEnv
+        ? active.source
         : undefined) ??
-      state.supervisors.find(
-        (record) =>
-          record.runtimeRoot === input.rootDir &&
-          record.conversationId === state.conversationId &&
-          record.remoteEndpointEnv !== undefined,
-      )?.remoteEndpointEnv
+      (attached === undefined ? undefined : sourceOf(attached))
     )
   }
 
   async #remoteSnapshot(
     input: SupervisorSnapshotRequest,
-    remoteEndpointEnv: string,
+    source: RemoteSource,
   ): Promise<SupervisionRecords> {
     const state = this.#host.currentState()
     const conversationId = state.conversationId
@@ -105,8 +120,11 @@ export class SupervisorService {
       selected === undefined
         ? undefined
         : state.supervisors.find((record) => record.id === selected.supervisorId)
+    const ownerSource = owner === undefined ? undefined : sourceOf(owner)
     const workerId =
-      owner?.remoteEndpointEnv === remoteEndpointEnv && owner.conversationId === conversationId
+      ownerSource?.kind === source.kind &&
+      ownerSource.name === source.name &&
+      owner?.conversationId === conversationId
         ? selected?.runtimeId
         : undefined
     const run = this.#projectionQueue.then(async () => {
@@ -114,19 +132,29 @@ export class SupervisorService {
         const { RemoteSupervisorWatcher } = await import('../adapters/runtime/remote-supervisor.js')
         this.#remote = new RemoteSupervisorWatcher()
       }
-      const observation = await this.#remote.snapshot(remoteEndpointEnv, workerId)
+      let projected: Parameters<typeof commitRemoteSupervisorProjection>[2]
+      let observation: Awaited<ReturnType<RemoteSupervisorWatcher['snapshot']>>
+      if (source.kind === 'discovery') {
+        const handles = await this.#askDiscovery(source.name)
+        observation = await this.#remote.read(`discovery:${source.name}`, handles.read, workerId)
+        projected = {
+          kind: 'discovery',
+          discoveryRunId: source.name,
+          remoteControl: handles.control !== undefined,
+        }
+      } else {
+        observation = await this.#remote.snapshot(source.name, workerId)
+        projected = { kind: 'environment', remoteEndpointEnv: source.name }
+      }
       if (this.#host.currentState().conversationId !== conversationId)
         throw new Error('The conversation changed during the remote read; open its graph again')
       const projection = await commitRemoteSupervisorProjection(
         this.#host,
-        { ...input, remoteEndpointEnv },
+        input,
+        projected,
         observation,
       )
-      this.#activeRemote = {
-        rootDir: input.rootDir,
-        conversationId,
-        endpointEnv: remoteEndpointEnv,
-      }
+      this.#activeRemote = { rootDir: input.rootDir, conversationId, source }
       return projection
     })
     this.#projectionQueue = run.then(
@@ -136,8 +164,102 @@ export class SupervisorService {
     return run
   }
 
+  async #askDiscovery(runId: string): Promise<DiscoveryRunHandles> {
+    const { requestDiscoveryRunHandles } = await import(
+      '../adapters/runtime/discovery-run-handles.js'
+    )
+    try {
+      const handles = await requestDiscoveryRunHandles(runId)
+      this.#discoveryHandles.set(runId, handles)
+      return handles
+    } catch (error) {
+      this.#discoveryHandles.delete(runId)
+      throw error
+    }
+  }
+
+  /** Steer one worker of an attached Discovery run through Runtime's control capability and return its answer. */
+  steerDiscoveryWorker(
+    runId: string,
+    runtimeWorkerId: string,
+    operationId: string,
+    message: string,
+    interrupt?: boolean,
+  ): Promise<DiscoveryWorkerControlResult> {
+    return this.#remoteOperation(
+      operationId,
+      async (control, access) => {
+        const answer = await control.steer(
+          `discovery:${runId}`,
+          access,
+          runtimeWorkerId,
+          message,
+          interrupt,
+        )
+        return answer.delivered
+          ? { status: 'acknowledged', effect: 'delivered' }
+          : { status: 'refused', effect: answer.outcome, detail: answer.reason }
+      },
+      runId,
+    )
+  }
+
+  /** Cancel one worker of an attached Discovery run; `released` means Runtime dropped it from the queue. */
+  cancelDiscoveryWorker(
+    runId: string,
+    runtimeWorkerId: string,
+    operationId: string,
+    reason?: string,
+  ): Promise<DiscoveryWorkerControlResult> {
+    return this.#remoteOperation(
+      operationId,
+      async (control, access) => {
+        const answer = await control.cancel(`discovery:${runId}`, access, runtimeWorkerId, reason)
+        if ('cancelled' in answer) return { status: 'acknowledged', effect: 'cancelled' }
+        if ('released' in answer) return { status: 'acknowledged', effect: 'released' }
+        return { status: 'refused', effect: answer.error, detail: answer.reason }
+      },
+      runId,
+    )
+  }
+
+  #remoteOperation(
+    operationId: string,
+    action: (
+      control: RemoteSupervisorControlWatcher,
+      access: NonNullable<DiscoveryRunHandles['control']>,
+    ) => Promise<DiscoveryWorkerControlResult>,
+    runId: string,
+  ): Promise<DiscoveryWorkerControlResult> {
+    const prior = this.#remoteOperations.get(operationId)
+    if (prior !== undefined) return prior
+    const result = (async () => {
+      const access =
+        this.#discoveryHandles.get(runId)?.control ?? (await this.#askDiscovery(runId)).control
+      if (access === undefined)
+        throw new Error('This Discovery run has not handed over a control handle')
+      if (this.#remoteControl === undefined) {
+        const { RemoteSupervisorControlWatcher } = await import(
+          '../adapters/runtime/remote-supervisor-control.js'
+        )
+        this.#remoteControl = new RemoteSupervisorControlWatcher()
+      }
+      try {
+        return await action(this.#remoteControl, access)
+      } catch (error) {
+        // A resumed or rotated run hands over a new capability; ask the socket again next time.
+        this.#discoveryHandles.delete(runId)
+        throw error
+      }
+    })()
+    this.#remoteOperations.set(operationId, result)
+    if (this.#remoteOperations.size > 256)
+      this.#remoteOperations.delete(this.#remoteOperations.keys().next().value as string)
+    return result
+  }
+
   async *watch(input: SupervisorWatchRequest): AsyncGenerator<SupervisorProjection, void, void> {
-    if (input.runDir !== undefined) this.#remoteEndpoint(input)
+    if (input.runDir !== undefined) this.#remoteSource(input)
     const watcher = await this.#loadWatcher()
     const options: SupervisorWatchOptions = {
       ...(input.runDir === undefined ? {} : { runDir: input.runDir }),
@@ -240,6 +362,22 @@ export class SupervisorService {
     })
     return this.#controllerLoad
   }
+}
+
+type RemoteSource = { readonly kind: 'environment' | 'discovery'; readonly name: string }
+
+function sourceOf(record: SupervisorRecord): RemoteSource | undefined {
+  if (record.remoteEndpointEnv !== undefined)
+    return { kind: 'environment', name: record.remoteEndpointEnv }
+  if (record.discoveryRunId !== undefined) return { kind: 'discovery', name: record.discoveryRunId }
+  return undefined
+}
+
+/** Runtime's own answer to a remote control: never request admission dressed as success. */
+export interface DiscoveryWorkerControlResult {
+  readonly status: 'acknowledged' | 'refused'
+  readonly effect: string
+  readonly detail?: string
 }
 
 export type {

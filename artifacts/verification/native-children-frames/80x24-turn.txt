@@ -1,0 +1,24 @@
+ › Inspect native children                                                      
+                                                                                
+ Offline fixture: two native children reported. Open /activity to inspect them. 
+ └ ✓ Review patch · codex                                                       
+   └ ✓ Check tests · codex                                                      
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+────────────────────────────────────────────────────────────────────────────────
+› new message                                                                   
+                                                                                
+                                                                                
+─────────────────── type / for commands · Alt+Enter · paste ────────────────────
+Braid starter · Pi · local

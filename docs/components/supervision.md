@@ -15,12 +15,22 @@ callback. Keep that handoff outside profiles, journals and recordings. Braid per
 environment reference and the explicit conversation binding. A tree already attached to one
 conversation cannot silently move to another.
 
+For a Discovery run on this device, `/graph --discovery RUN` (RPC: `refresh_supervision.discoveryRunId`) attaches
+the run by id with no exported variable. Braid asks the run's own supervisor for Runtime's read and control handles
+over its owner-only socket (contract: disco `runner/run-handles.mjs`), keeps both in process memory and journals only
+the run id. It never shells out to disco, reads a run directory or parses disco output. Reads go through
+`connectRemoteSupervisor`; steer and cancel go through `connectRemoteSupervisorControl` and are offered only while
+the run has handed over its control handle. The result is Runtime's own answer: a steer is `delivered` or names its
+refusal, and a cancel is `cancelled`, `released` (a queued worker) or `not-live`. A repeated operation id returns the
+first answer, because a remote steer is not replay-safe. A run on another machine is not covered.
+
 The existing `refresh_supervision` RPC accepts `remoteEndpointEnv` to attach the same source and
 `workerId` to select a projected agent. The graph reads the complete owned tree through
 `connectRemoteSupervisor`; selecting an agent reads only its normalized live executor events.
 Names, statuses and parent identities come from Runtime; parent edges establish structural
 manager/worker roles. Braid does not relabel a display name as an authored profile. No harness output or
-private supervisor file is parsed. Read-only remote capabilities never grant steer, cancel or attach.
+private supervisor file is parsed. Read-only remote capabilities never grant steer, cancel or attach; only a
+Discovery run's control handle grants steer and cancel, and never attach.
 The explicitly attached endpoint stays active for automatic refreshes; a selected agent always
 resolves its own endpoint and conversation. Agents omitted by a later complete tree remain in
 history with unknown status in both graph and details.
