@@ -460,6 +460,8 @@ test('a tool call whose arguments are named like secrets is journaled without th
     )
     assert.doesNotMatch(JSON.stringify(followed.events ?? []), /CANARY_/u)
     assert.equal(followed.state.runs[0]?.status, 'streaming', 'the run is still followed')
+    const cancelled = await owner.request('cancel', { runId: run.id })
+    assert.equal(cancelled.state.runs[0]?.status, 'cancelled', 'and it still takes a stop')
     await owner.request('shutdown')
   } finally {
     await owner.kill()
