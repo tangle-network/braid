@@ -749,6 +749,8 @@ export async function stopTerminalRuns({ rpc, result, prior }) {
       runId: run.id,
       statusBefore: run.status,
       cancel: answer.type === 'ack' ? 'accepted' : (answer.code ?? answer.type),
+      // Which outcome Braid gave the stop says why a run did or did not settle.
+      acknowledgement: evidenceValue(answer.acknowledgement),
       statusAfter: ended.run?.status,
     })
   }
