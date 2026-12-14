@@ -423,18 +423,23 @@
     },
     {
       "license": "MIT",
+      "name": "@tangle-network/agent-core",
+      "version": "1.0.5"
+    },
+    {
+      "license": "MIT",
       "name": "@tangle-network/agent-eval",
       "version": "3.0.6"
     },
     {
       "license": "MIT",
       "name": "@tangle-network/agent-interface",
-      "version": "5.10.36"
+      "version": "5.10.42"
     },
     {
       "license": "MIT",
       "name": "@tangle-network/agent-interface",
-      "version": "5.10.42"
+      "version": "5.10.49"
     },
     {
       "license": "MIT",
@@ -444,17 +449,12 @@
     {
       "license": "Unknown",
       "name": "@tangle-network/agent-profile-materialize",
-      "version": "1.1.323"
-    },
-    {
-      "license": "Unknown",
-      "name": "@tangle-network/agent-profile-materialize",
-      "version": "1.1.401"
+      "version": "1.1.452"
     },
     {
       "license": "MIT",
       "name": "@tangle-network/agent-provider-cli-bridge",
-      "version": "2.0.27"
+      "version": "2.0.34"
     },
     {
       "license": "MIT",

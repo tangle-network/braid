@@ -640,6 +640,7 @@ export interface HelpView {
 export interface RunnerCommandView {
   readonly name: string
   readonly description?: string
+  readonly argumentHint?: string
   readonly source?: string
 }
 
@@ -826,6 +827,8 @@ export interface HeadlessState {
     readonly position: number
     readonly status: 'queued' | 'blocked' | 'unknown'
   }[]
+  /** Slash commands the runner advertises for this conversation's provider session. */
+  readonly runnerCommands: readonly RunnerCommandView[]
   readonly activeRunId: string | null
   readonly focusedRunId?: string | null
   readonly activeRuns?: readonly {

@@ -6,6 +6,8 @@ export interface RunnerCommand {
   /** The command's name without its slash. */
   readonly name: string
   readonly description?: string
+  /** The arguments the runner says the command takes, shown after its name. */
+  readonly argumentHint?: string
   /** Where the runner loaded it from, as the provider reports it (for example `user`). */
   readonly source?: string
 }
@@ -14,6 +16,7 @@ export const MAX_RUNNER_COMMANDS = 200
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_:.-]{0,63}$/u
 const MAX_DESCRIPTION = 200
 const MAX_SOURCE = 64
+const MAX_ARGUMENT_HINT = 80
 
 /**
  * The commands in a provider's answer, each named once. An entry Braid could not send back as
@@ -26,14 +29,16 @@ export function parseRunnerCommands(value: unknown): readonly RunnerCommand[] {
   for (const entry of value) {
     if (commands.length === MAX_RUNNER_COMMANDS) break
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
-    const { name, description, source } = entry as Record<string, unknown>
+    const { name, description, argumentHint, source } = entry as Record<string, unknown>
     if (typeof name !== 'string' || !NAME.test(name) || seen.has(name)) continue
     seen.add(name)
     const shown = oneLine(description, MAX_DESCRIPTION)
     const origin = oneLine(source, MAX_SOURCE)
+    const hint = oneLine(argumentHint, MAX_ARGUMENT_HINT)
     commands.push({
       name,
       ...(shown === undefined ? {} : { description: shown }),
+      ...(hint === undefined ? {} : { argumentHint: hint }),
       ...(origin === undefined ? {} : { source: origin }),
     })
   }

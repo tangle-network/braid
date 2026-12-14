@@ -14,7 +14,7 @@ import type { ExecuteTurnInput, ExecutionPort } from '../src/ports/execution.js'
 import { DEFAULT_RUN_CAPABILITIES } from '../src/ports/execution.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
-import { VirtualTerminal } from './support/virtual-terminal.js'
+import { FlowRecording } from './support/flow-recording.js'
 
 async function waitUntil(predicate: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
   const deadline = performance.now() + timeoutMs
@@ -26,7 +26,10 @@ async function waitUntil(predicate: () => boolean, what: string, timeoutMs = 5_0
 
 const paste = (text: string): string => `\u001b[200~${text}\u001b[201~`
 
-async function openComposer(inputParts: readonly ('text' | 'file' | 'image')[] | undefined) {
+async function openComposer(
+  flow: string,
+  inputParts: readonly ('text' | 'file' | 'image')[] | undefined,
+) {
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'braid-composer-attach-')))
   const image = join(workspace, 'drawing.png')
   const notes = join(workspace, 'notes.txt')
@@ -53,7 +56,8 @@ async function openComposer(inputParts: readonly ('text' | 'file' | 'image')[] |
   }
   const app = createBraidApplication({ fixture: 'deterministic', execution })
   app.initialize(workspace)
-  const terminal = new VirtualTerminal(100, 30)
+  const recording = new FlowRecording(flow, process.env.BRAID_COMPOSER_ATTACH_CAPTURE_ROOT, 100, 30)
+  const { terminal } = recording
   const { TuiMainScreen } = await import('@earendil-works/pi-tui')
   let operation = 0
   const view = new BraidTerminalApp({
@@ -69,6 +73,7 @@ async function openComposer(inputParts: readonly ('text' | 'file' | 'image')[] |
   const done = view.start()
   return {
     app,
+    recording,
     terminal,
     view,
     turns,
@@ -85,8 +90,8 @@ async function openComposer(inputParts: readonly ('text' | 'file' | 'image')[] |
 }
 
 test('a pasted image path and an @file reference in the composer are sent as attachments', async () => {
-  const composer = await openComposer(['text', 'file', 'image'])
-  const { app, terminal, view, turns, image, notes } = composer
+  const composer = await openComposer('attach', ['text', 'file', 'image'])
+  const { app, recording, terminal, view, turns, image, notes } = composer
   try {
     // Dropping an image on the terminal pastes its path; the composer turns it into a reference.
     terminal.sendInput(paste(image))
@@ -94,6 +99,7 @@ test('a pasted image path and an @file reference in the composer are sent as att
     terminal.sendInput(paste('what does this show? See @notes.txt, and ask @nobody.'))
     const typed = `@${image} what does this show? See @notes.txt, and ask @nobody.`
     await waitUntil(() => view.editor.getText() === typed, 'the composed message')
+    await recording.frame('image-pasted-and-file-referenced')
     terminal.sendInput('\r')
 
     await waitUntil(() => turns.length === 1, 'the turn to reach the provider')
@@ -116,14 +122,18 @@ test('a pasted image path and an @file reference in the composer are sent as att
     assert.match(composer.screen(), /Attached files:/u)
     assert.match(composer.screen(), /The drawing shows a kite\./u)
     assert.equal(view.editor.getText(), '')
+    await recording.frame('turn-lists-what-was-attached')
+    await recording.finish(
+      'Composer: a pasted image path and an @file reference sent as attachments',
+    )
   } finally {
     await composer.close()
   }
 })
 
 test('the composer says why an attachment cannot be sent when the provider carries text only', async () => {
-  const composer = await openComposer(undefined)
-  const { app, terminal, view, turns, image } = composer
+  const composer = await openComposer('refused', undefined)
+  const { app, recording, terminal, view, turns, image } = composer
   try {
     terminal.sendInput(paste(image))
     await waitUntil(() => view.editor.getText() === `@${image} `, 'the pasted image reference')
@@ -136,6 +146,10 @@ test('the composer says why an attachment cannot be sent when the provider carri
     assert.equal(turns.length, 0)
     assert.equal(app.state().runs.length, 0)
     assert.equal(view.editor.getText(), `@${image}`)
+    await recording.frame('attachment-refused-with-the-reason')
+    await recording.finish(
+      'Composer: an attachment the provider cannot carry is refused with the reason',
+    )
   } finally {
     await composer.close()
   }

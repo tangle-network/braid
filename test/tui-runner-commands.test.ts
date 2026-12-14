@@ -12,7 +12,7 @@ import type { ExecuteTurnInput, ExecutionPort } from '../src/ports/execution.js'
 import { DEFAULT_RUN_CAPABILITIES } from '../src/ports/execution.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
-import { VirtualTerminal } from './support/virtual-terminal.js'
+import { FlowRecording } from './support/flow-recording.js'
 
 async function waitUntil(predicate: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
   const deadline = performance.now() + timeoutMs
@@ -23,7 +23,12 @@ async function waitUntil(predicate: () => boolean, what: string, timeoutMs = 5_0
 }
 
 const ADVERTISED = [
-  { name: 'review-pr', description: 'Review a pull request', source: 'user' },
+  {
+    name: 'review-pr',
+    description: 'Review a pull request',
+    argumentHint: '<number>',
+    source: 'user',
+  },
   { name: 'compact' },
   // Braid cannot send these back as `/name`, so it must not list them.
   { name: 'has space' },
@@ -61,7 +66,13 @@ test('the runner commands a provider reports are listed, offered and sent as typ
   const app = createBraidApplication({ fixture: 'deterministic', execution })
   app.initialize('/workspace')
   const controller = createApplicationUiController(app)
-  const terminal = new VirtualTerminal(100, 30)
+  const recording = new FlowRecording(
+    'runner-commands',
+    process.env.BRAID_RUNNER_COMMANDS_CAPTURE_ROOT,
+    100,
+    30,
+  )
+  const { terminal } = recording
   const { TuiMainScreen } = await import('@earendil-works/pi-tui')
   let operation = 0
   const view = new BraidTerminalApp({
@@ -87,7 +98,12 @@ test('the runner commands a provider reports are listed, offered and sent as typ
     await waitUntil(() => (controller.view().runnerCommands?.length ?? 0) > 0, 'the command list')
     assert.equal(asked.length, 1)
     assert.deepEqual(controller.view().runnerCommands, [
-      { name: 'review-pr', description: 'Review a pull request', source: 'user' },
+      {
+        name: 'review-pr',
+        description: 'Review a pull request',
+        argumentHint: '<number>',
+        source: 'user',
+      },
       { name: 'compact' },
     ])
 
@@ -97,7 +113,8 @@ test('the runner commands a provider reports are listed, offered and sent as typ
       () => /review-pr/u.test(screen()) && /from the runner/u.test(screen()),
       'the command in the completion list',
     )
-    assert.match(screen(), /Review a pull request/u)
+    assert.match(screen(), /<number> · Review a pull request/u)
+    await recording.frame('completion-offers-the-runner-command')
     terminal.sendInput('iew-pr 12')
     await waitUntil(() => view.editor.getText() === '/review-pr 12', 'the typed command')
     terminal.sendInput('\r')
@@ -107,6 +124,7 @@ test('the runner commands a provider reports are listed, offered and sent as typ
     assert.equal(turns[1]?.text, '/review-pr 12')
     await waitUntil(() => completed() === 2, 'the command run')
     await waitUntil(() => /REVIEW_COMMAND_RAN/u.test(screen()), 'the command output')
+    await recording.frame('command-ran-as-typed')
 
     // A name nobody advertised is still refused and reaches no runner.
     terminal.sendInput('/slashed now')
@@ -114,6 +132,8 @@ test('the runner commands a provider reports are listed, offered and sent as typ
     terminal.sendInput('\r')
     await waitUntil(() => /unknown command \/slashed/u.test(screen()), 'the refusal')
     assert.equal(turns.length, 2)
+    await recording.frame('unadvertised-name-refused')
+    await recording.finish('Runner commands: offered, sent as typed, an unadvertised name refused')
   } finally {
     view.stop()
     await done

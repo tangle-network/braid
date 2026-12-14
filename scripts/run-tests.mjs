@@ -67,6 +67,7 @@ const scopeFiles = {
   'virtual-terminal': [
     'tui-composer-attachments.test.js',
     'tui-runner-commands.test.js',
+    'tui-steer-flow.test.js',
     'tui.test.js',
   ],
   storage: [

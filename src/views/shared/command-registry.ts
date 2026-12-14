@@ -396,7 +396,13 @@ export function runnerCommandItems(commands: readonly RunnerCommandView[]): Sele
       : {
           value: `${RUNNER_COMMAND_VALUE_PREFIX}${command.name}`,
           label: `/${command.name}`,
-          description: `${command.description ?? 'runner command'} · from the runner`,
+          description: [
+            command.argumentHint,
+            command.description ?? 'runner command',
+            'from the runner',
+          ]
+            .filter((part) => part !== undefined)
+            .join(' · '),
         },
   )
 }

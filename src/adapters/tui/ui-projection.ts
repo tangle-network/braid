@@ -22,6 +22,7 @@ import type {
   InteractionOutcome,
   InteractionView,
   MessageView,
+  RunnerCommandView,
   RunView,
   TranscriptPartView,
   ViewStatus,
@@ -524,6 +525,20 @@ function fieldsOf(request: BraidState['runs'][number]['interactions'][number]['r
   return Array.isArray(request.answerSpec?.fields) ? request.answerSpec.fields : []
 }
 
+/** The runner's advertised slash commands for the branch in view, safe to draw. */
+export function runnerCommandViews(state: BraidState): readonly RunnerCommandView[] {
+  return runnerCommandsForBranch(state, state.conversationId, state.branchId).map((command) => ({
+    name: command.name,
+    ...(command.description === undefined
+      ? {}
+      : { description: sanitizeTerminalText(command.description) }),
+    ...(command.argumentHint === undefined
+      ? {}
+      : { argumentHint: sanitizeTerminalText(command.argumentHint) }),
+    ...(command.source === undefined ? {} : { source: sanitizeTerminalText(command.source) }),
+  }))
+}
+
 function queueViews(state: BraidState): readonly {
   readonly operationId: string
   readonly runId: string
@@ -974,15 +989,7 @@ export function toHeadlessState(
       }
     }),
     queue: queueViews(state),
-    runnerCommands: runnerCommandsForBranch(state, state.conversationId, state.branchId).map(
-      (command) => ({
-        name: command.name,
-        ...(command.description === undefined
-          ? {}
-          : { description: sanitizeTerminalText(command.description) }),
-        ...(command.source === undefined ? {} : { source: sanitizeTerminalText(command.source) }),
-      }),
-    ),
+    runnerCommands: runnerCommandViews(state),
     activeRunId: state.activeRunId,
     focusedRunId: state.focusedRunId,
     activeRuns: state.activeRuns,
