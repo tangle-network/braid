@@ -154,6 +154,33 @@ async function withFixture(context, session, kind, run) {
   }
 }
 
+/**
+ * How long Braid may take to record the runner's command list after a run ends: it asks the provider
+ * beside the queue and allows it 15 s.
+ */
+const RUNNER_COMMANDS_WAIT_MS = 25_000
+/** How long the reply of a subagent the runner started in the background may take to reach Braid. */
+const BACKGROUND_REPLY_WAIT_MS = 60_000
+
+/** Read Braid's state once a second until `found` returns a value or the time is up. */
+async function waitForState(rpc, timeoutMs, found) {
+  const started = Date.now()
+  for (;;) {
+    const response = await rpc.state()
+    const value = found(response)
+    const waitedMs = Date.now() - started
+    if (value !== undefined || waitedMs >= timeoutMs) return { value, response, waitedMs }
+    await sleep(1_000)
+  }
+}
+
+/** Everything Braid's conversation holds that the user did not type: answers and tool results. */
+function repliedText(response) {
+  return JSON.stringify(
+    (response?.state?.messages ?? []).filter((message) => message.role !== 'user'),
+  )
+}
+
 function markerCheck(output, token, code, what, extra = {}) {
   check(output.includes(token), code, `${what}: the marker never reached the output`, {
     expected: token,
@@ -287,12 +314,35 @@ const probes = {
     const { rpc } = session
     return await withFixture(context, session, 'subagents', async (fixture) => {
       const turn = await rpc.turn(delegationPrompt(fixture))
-      markerCheck(
-        turn.output,
-        fixture.token,
-        'SUBAGENT_NOT_LOADED',
-        'the user-level subagent was not used',
-      )
+      // A runner may start the subagent in the background and end its turn; the reply then reaches
+      // the conversation after the run. That is a started subagent, not a missing one.
+      let late
+      if (!turn.output.includes(fixture.token)) {
+        late = await waitForState(rpc, BACKGROUND_REPLY_WAIT_MS, (response) =>
+          repliedText(response).includes(fixture.token) ? true : undefined,
+        )
+        if (late.value === undefined) {
+          const started = childTaskEvidence(late.response, turn.runId, fixture.name)
+          if (started.childTasks.length > 0 || started.delegationToolParts.length > 0)
+            throw assertionFailed(
+              'SUBAGENT_REPLY_NOT_DELIVERED',
+              "the runner started the subagent and ended its turn; the subagent's reply did not reach Braid's conversation",
+              {
+                expected: fixture.token,
+                output: turn.output.slice(0, 600),
+                waitedMs: late.waitedMs,
+                childTasks: started.childTasks.slice(0, 4),
+                delegationToolParts: started.delegationToolParts,
+              },
+            )
+          markerCheck(
+            turn.output,
+            fixture.token,
+            'SUBAGENT_NOT_LOADED',
+            'the user-level subagent was not used',
+          )
+        }
+      }
       // The marker proves the subagent ran. "Braid shows the child task" is Braid's own child-task
       // list for this run; a tool call that names the subagent is not one.
       const evidence = childTaskEvidence(await rpc.state(), turn.runId, fixture.name)
@@ -316,7 +366,11 @@ const probes = {
         { subagent: fixture.name, delegationToolParts: evidence.delegationToolParts },
         'braid',
       )
-      return { run: runSummary(turn.run), childTasks: evidence.childTasks.slice(0, 4) }
+      return {
+        run: runSummary(turn.run),
+        childTasks: evidence.childTasks.slice(0, 4),
+        ...(late === undefined ? {} : { replyArrivedAfterTheTurnMs: late.waitedMs }),
+      }
     })
   },
 
@@ -374,22 +428,30 @@ const probes = {
     const { rpc } = session
     return await withFixture(context, session, 'slash-commands', async (fixture) => {
       const turn = await rpc.turn(fixture.invoke)
-      // Braid records the runner's command list when a run ends, so it is read after the turn.
-      const advertised = advertisedRunnerCommands(await rpc.state())
       markerCheck(
         turn.output,
         fixture.token,
         'SLASH_COMMAND_NOT_RUN',
         `${fixture.invoke} was answered as text, not run as the runner's command`,
       )
+      // Braid asks the provider for the runner's command list after the run ends, beside the queue,
+      // and allows it 15 s. A read right after the turn raced that and found nothing.
+      const listed = await waitForState(rpc, RUNNER_COMMANDS_WAIT_MS, (response) => {
+        const advertised = advertisedRunnerCommands(response)
+        return advertised.length > 0 ? advertised : undefined
+      })
       check(
-        advertised.length > 0,
+        listed.value !== undefined,
         'RUNNER_COMMANDS_NOT_LISTED',
         "the command ran, but Braid's state lists no commands advertised by the runner",
-        { invoked: fixture.invoke },
+        { invoked: fixture.invoke, waitedMs: listed.waitedMs },
         'braid',
       )
-      return { run: runSummary(turn.run), advertised: advertised.slice(0, 40) }
+      return {
+        run: runSummary(turn.run),
+        advertised: listed.value.slice(0, 40),
+        listedAfterMs: listed.waitedMs,
+      }
     })
   },
 
