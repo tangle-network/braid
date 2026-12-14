@@ -1,7 +1,7 @@
 <h1 align="center">Braid</h1>
 
 <p align="center">
-  <b>Run Claude Code, Codex or OpenCode from one terminal, and check what any finished run proved.</b>
+  <b>Run Claude Code, Codex, Pi or OpenCode from one terminal, and check what any finished run proved.</b>
   <br>
   Switch agents mid-conversation, or branch the conversation to try another approach.
 </p>
