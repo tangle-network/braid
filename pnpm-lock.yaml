@@ -45,8 +45,8 @@ importers:
         specifier: 15.0.3
         version: 15.0.3(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@tangle-network/agent-eval@3.0.6(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))(@tangle-network/agent-interface@5.10.49)(@tangle-network/sandbox@1.0.917(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))
       '@tangle-network/cli-bridge':
-        specifier: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.1/tangle-network-cli-bridge-0.4.1.tgz
-        version: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.1/tangle-network-cli-bridge-0.4.1.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+        specifier: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.2/tangle-network-cli-bridge-0.4.2.tgz
+        version: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.2/tangle-network-cli-bridge-0.4.2.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/sandbox':
         specifier: 1.0.917
         version: 1.0.917(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
@@ -925,9 +925,6 @@ packages:
   '@tangle-network/agent-interface@5.10.35':
     resolution: {integrity: sha512-FExAU7HjCtVmvgcQ3uIzxX/45cbtc83hDhRiHqf/wfAtBP2kxFSNIewt12RnAEqj2SWhQswbpODng9aDHkdHTA==}
 
-  '@tangle-network/agent-interface@5.10.42':
-    resolution: {integrity: sha512-K7ackQ4AQy1aac9i1cRCkdk99Lo+aWBEY34xpHwpXxly05Qfm2L5Xk/fTMP1bi8x+17LVhNQPHd2EunolGJWXw==}
-
   '@tangle-network/agent-interface@5.10.49':
     resolution: {integrity: sha512-DXJGcvc5LBPtQVy+oV7qmls+ztEZsB7Jvqrd7Hb4n3N9zQmCFTQgpNv+oQMZRyWv5S6Lnv7mlhu4ItTy2PhJpQ==}
 
@@ -994,9 +991,9 @@ packages:
   '@tangle-network/cli-agent-registry@0.15.30':
     resolution: {integrity: sha512-nlQHpwLSWlCP7E3YIv6GrepYlmaIP3hfLCCEfKbUS94hxUIUarhQw8+C5DnoSgtZw11+rSgdVO7vl2fEvXS0dw==}
 
-  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.1/tangle-network-cli-bridge-0.4.1.tgz':
-    resolution: {integrity: sha512-4PLICXrcH8/gWQuJ/RPHJhUb9hjyqoMvgKQl9F/i5Oa0b8xkcgL3jOckwKWooloJca4QVB/7zdTqZyp9uBTXHQ==, tarball: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.1/tangle-network-cli-bridge-0.4.1.tgz}
-    version: 0.4.1
+  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.2/tangle-network-cli-bridge-0.4.2.tgz':
+    resolution: {integrity: sha512-wzCEzhmR6vUmw+kmJ3zJnj7IFcQcZ0Eu6ybk/ZbgqS2nhjAe37bt/uavcWyLbL+FfdtutWwQKdOvMk/qCkEX8w==, tarball: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.2/tangle-network-cli-bridge-0.4.2.tgz}
+    version: 0.4.2
     engines: {node: '>=22.13.0'}
     hasBin: true
 
@@ -2917,12 +2914,6 @@ snapshots:
       spdx-expression-parse: 5.0.0
       zod: 4.6.7
 
-  '@tangle-network/agent-interface@5.10.42':
-    dependencies:
-      '@noble/hashes': 2.4.0
-      spdx-expression-parse: 5.0.0
-      zod: 4.6.7
-
   '@tangle-network/agent-interface@5.10.49':
     dependencies:
       '@noble/hashes': 2.4.0
@@ -2992,10 +2983,10 @@ snapshots:
 
   '@tangle-network/cli-agent-registry@0.15.30':
     dependencies:
-      '@tangle-network/agent-interface': 5.10.42
+      '@tangle-network/agent-interface': 5.10.49
       zod: 4.6.7
 
-  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.1/tangle-network-cli-bridge-0.4.1.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
+  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.2/tangle-network-cli-bridge-0.4.2.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
     dependencies:
       '@hono/node-server': 2.1.8(hono@4.13.18)
       '@tangle-network/agent-interface': 5.10.35
