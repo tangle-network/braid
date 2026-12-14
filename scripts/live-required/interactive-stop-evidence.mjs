@@ -46,7 +46,9 @@ export async function interactiveStopProviderEvidence({
   // releases the environment, so both reads complete before the sandbox is gone.
   const observe = observeProviderExit(handle, sessionRef, controlRef, timeoutMs, label, pause, now)
   const headless = session.runs().catch((error) => error)
+  const result = readSessionResult(session, controlRef.executionId, now)
   const stop = await dispatchStop()
+  result.stopped()
   const exited = await observe
   const executions = await headless
   if (executions instanceof Error) throw executions
@@ -73,6 +75,28 @@ export async function interactiveStopProviderEvidence({
       incarnationId: exited.ref.incarnationId,
       headlessExecutionCount: 0,
       journalExecutionCount: executions.length,
+      sessionResult: await result.settled,
+    },
+  }
+}
+
+/**
+ * Reads the run's session result, the read Braid makes for the terminal's cost, beside the stop:
+ * what it returned (or why it failed) and how long after the stop it answered.
+ */
+function readSessionResult(session, executionId, now, boundMs = 20_000) {
+  let stoppedAt
+  const after = () => (stoppedAt === undefined ? null : Math.round(now() - stoppedAt))
+  const settled = session
+    .result({ executionId, signal: AbortSignal.timeout(boundMs) })
+    .then(
+      (value) => ({ read: true, afterStopMs: after(), status: value?.status, usage: value?.usage }),
+      (error) => ({ read: false, afterStopMs: after(), error: safeMessage(error) }),
+    )
+  return {
+    settled,
+    stopped() {
+      stoppedAt = now()
     },
   }
 }

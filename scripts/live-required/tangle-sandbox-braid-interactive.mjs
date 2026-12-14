@@ -216,7 +216,13 @@ export function assertProviderBoundEvidence(evidence, label = 'provider-bound mu
   return evidence
 }
 
-export function assertInteractiveTelemetry(telemetry, spend, timing, environment = {}) {
+export function assertInteractiveTelemetry(
+  telemetry,
+  spend,
+  timing,
+  environment = {},
+  providerExecution = undefined,
+) {
   assert.equal(
     telemetry?.completeDisclosure,
     true,
@@ -242,7 +248,11 @@ export function assertInteractiveTelemetry(telemetry, spend, timing, environment
   )
   // The Sandbox observer's session result is where Braid reads the terminal's cost at stop.
   if (environment.BRAID_TANGLE_SANDBOX_REQUIRE_OBSERVER === '1') {
-    assert.equal(fields.tokens?.status, 'observed', 'Braid recorded no tokens for the terminal')
+    assert.equal(
+      fields.tokens?.status,
+      'observed',
+      `Braid recorded no tokens for the terminal; the session result read beside the stop: ${JSON.stringify(providerExecution?.sessionResult ?? null)}`,
+    )
   }
   return { complete: true }
 }
@@ -1604,7 +1614,7 @@ async function runProof({
         status: 'observed',
         milliseconds: performance.now() - proofStartedAt,
       }
-      assertInteractiveTelemetry(telemetry, spend, timing, environment)
+      assertInteractiveTelemetry(telemetry, spend, timing, environment, proofData.providerExecution)
       metrics = {
         usage: usageRecords.map((entry) => ({
           phase: entry.phase,
