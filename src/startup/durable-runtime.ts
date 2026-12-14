@@ -8,6 +8,7 @@ import {
 } from '../adapters/runtime/agent-runtime-execution.js'
 import { replacePrivateFile } from '../adapters/persistence/safe-file-io.js'
 import { LazyExecutionPort } from '../adapters/runtime/lazy-execution.js'
+import { NativeInteractiveRunBroker } from '../adapters/runtime/native-interactive-run-broker.js'
 import { UnavailableExecutionPort } from '../adapters/runtime/unavailable-execution.js'
 import {
   openSqliteStorage,
@@ -107,6 +108,12 @@ export async function createDurableBraidApplication(
     (connection) => connection.id === productionConfig.connectionId,
   )
   const deferProductionComposition = selectedConnection?.kind === 'cli-bridge'
+  // A composition built on first use still shares the interface's terminal rendezvous: the
+  // interface offers `/interactive` before the first run has loaded the execution ports.
+  const deferredNativeInteractive =
+    productionConfig !== undefined && deferProductionComposition
+      ? new NativeInteractiveRunBroker(productionConfig.runtimeJournalRoot ? 'offer' : undefined)
+      : undefined
   let stageStarted = performance.now()
   const production =
     productionConfig === undefined || deferProductionComposition
@@ -172,6 +179,7 @@ export async function createDurableBraidApplication(
                 return loaded.createProductionComposition(
                   productionConfig,
                   options.connectionRegistry,
+                  deferredNativeInteractive,
                 ).execution
               },
             })),
@@ -195,12 +203,11 @@ export async function createDurableBraidApplication(
     })
     reportStartupStage(options.startupObserver, 'application-create', stageStarted)
     recordStorageFailures(app, options.path)
+    const nativeInteractive = production?.nativeInteractive ?? deferredNativeInteractive
     return {
       app,
       storage,
-      ...(production?.nativeInteractive === undefined
-        ? {}
-        : { nativeInteractive: production.nativeInteractive }),
+      ...(nativeInteractive === undefined ? {} : { nativeInteractive }),
     }
   } catch (error) {
     await storage.close().catch(() => undefined)

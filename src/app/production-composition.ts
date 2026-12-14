@@ -13,6 +13,7 @@ import {
   type AgentTurnBackendResolver,
 } from '../adapters/runtime/agent-runtime-execution.js'
 import { CliBridgeRetainedExecutionPort } from '../adapters/runtime/cli-bridge-retained-execution.js'
+import { bridgeTerminalConnection } from '../adapters/runtime/cli-bridge-terminal-connection.js'
 import { ConnectionRoutingExecutionPort } from '../adapters/runtime/connection-routing-execution.js'
 import { ModeRoutingExecutionPort } from '../adapters/runtime/mode-routing-execution.js'
 import { NativeInteractiveRunBroker } from '../adapters/runtime/native-interactive-run-broker.js'
@@ -97,9 +98,55 @@ const SUPPORTED_CONNECTION_KINDS = new Set<ConnectionRecord['kind']>([
   'agent-provider',
 ])
 
+/**
+ * A CLI Bridge connection's execution: structured runs, and the runner's own terminal where the
+ * Bridge reports one for it. A Bridge that reports none refuses a terminal run with the reason;
+ * structured runs never ask.
+ */
+function cliBridgeExecution(input: {
+  readonly scopedOptions: ProductionBackendResolverOptions
+  readonly context: ReturnType<typeof createProviderContextTransferPort>
+  readonly recoveryInput: (
+    runId: string,
+    providerSessionId: string | undefined,
+    recovery: RetainedExecutionRecoveryContext,
+    signal?: AbortSignal,
+  ) => ExecuteTurnInput
+  readonly broker: NativeInteractiveRunBroker
+  readonly journalRoot: string | undefined
+}): ExecutionPort {
+  const { scopedOptions, context, recoveryInput, broker, journalRoot } = input
+  const headless = new CliBridgeRetainedExecutionPort({
+    context,
+    resolve: (turn) => resolveProductionCliBridgeConnection(scopedOptions, turn),
+    recover: ({ runId, providerSessionId, signal, ...recovery }) =>
+      resolveProductionCliBridgeConnection(
+        scopedOptions,
+        recoveryInput(runId, providerSessionId, recovery, signal),
+      ),
+  })
+  const terminal = async (turn: ExecuteTurnInput) =>
+    bridgeTerminalConnection(
+      await resolveProductionCliBridgeConnection(scopedOptions, { ...turn, mode: 'interactive' }),
+    )
+  const interactive = new TangleRetainedInteractiveExecutionPort({
+    resolve: terminal,
+    recover: terminal,
+    broker,
+    ...(journalRoot === undefined ? {} : { journalRoot }),
+  })
+  return new ModeRoutingExecutionPort({ headless, interactive })
+}
+
+/**
+ * `nativeInteractive` is the terminal rendezvous the interface already holds. Startup hands one
+ * over when it builds this composition later than the interface, as it does for a CLI Bridge
+ * connection.
+ */
 export function createProductionComposition(
   config: ProductionCompositionConfig,
   liveConnections?: ConnectionRegistry,
+  nativeInteractive?: NativeInteractiveRunBroker,
 ): ProductionComposition {
   if (!config || config.profile === undefined) {
     throw new ProductionCompositionError(
@@ -309,7 +356,9 @@ export function createProductionComposition(
       )
     },
   })
-  const broker = new NativeInteractiveRunBroker(config.runtimeJournalRoot ? 'offer' : undefined)
+  const broker =
+    nativeInteractive ??
+    new NativeInteractiveRunBroker(config.runtimeJournalRoot ? 'offer' : undefined)
   const createExecution = (connection: ConnectionRecord): ExecutionPort => {
     const scopedOptions: ProductionBackendResolverOptions = {
       ...withConfidentialVerifiers(connection, resolverOptions),
@@ -355,15 +404,8 @@ export function createProductionComposition(
       })
     }
     if (connection.kind === 'cli-bridge') {
-      return new CliBridgeRetainedExecutionPort({
-        context,
-        resolve: (input) => resolveProductionCliBridgeConnection(scopedOptions, input),
-        recover: ({ runId, providerSessionId, signal, ...recovery }) =>
-          resolveProductionCliBridgeConnection(
-            scopedOptions,
-            recoveryInput(runId, providerSessionId, recovery, signal),
-          ),
-      })
+      const journalRoot = config.runtimeJournalRoot
+      return cliBridgeExecution({ scopedOptions, context, recoveryInput, broker, journalRoot })
     }
     if (
       connection.kind === 'tangle-sandbox' &&

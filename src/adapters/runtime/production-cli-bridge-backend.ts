@@ -122,6 +122,7 @@ export async function prepareCliBridgeConnection(
     runner,
     route,
     input.sessionEnvironment,
+    input.mode === 'interactive',
   )
   const bridgeLocation = endpointLocation(preparedProvider.bridgeUrl)
   const createdAt = new Date().toISOString()
@@ -202,6 +203,9 @@ export async function prepareCliBridgeConnection(
  * session id to the way its first turn ran and refuses to turn a session of one process per turn
  * into a native one, so a session whose document proves no native session keeps running one
  * process per turn. A new session takes whatever the Bridge reports for the route.
+ *
+ * `terminal` asks the Bridge whether it runs this runner's own terminal. Only a native terminal
+ * run asks: the document of a structured run stays what the route alone reports.
  */
 export async function prepareCliBridgeProviderRoute(
   options: ProductionBackendResolverOptions,
@@ -210,6 +214,7 @@ export async function prepareCliBridgeProviderRoute(
   runner: HarnessType,
   route: string,
   sessionEnvironment?: AgentEnvironmentCapabilities,
+  terminal = false,
 ): Promise<PreparedCliBridgeProviderRoute> {
   const record = connectionRecord(connectionId, options)
   if (record.kind !== 'cli-bridge') {
@@ -244,6 +249,7 @@ export async function prepareCliBridgeProviderRoute(
         }
       : {}),
     ...(providerFetch === undefined ? {} : { fetch: providerFetch }),
+    ...(terminal ? { interactiveAgent: true as const } : {}),
     // The provider's own declaration of a route with no native session.
     ...(oneProcessPerTurn
       ? { capabilities: bridgeProvider.defaultCliBridgeCapabilities(runner) }

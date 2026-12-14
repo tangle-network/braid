@@ -128,7 +128,8 @@ function availability(
   if (current.nativeInteractive === undefined) {
     return {
       available: false,
-      reason: 'Select a retained Tangle Sandbox connection with native terminal support',
+      reason:
+        'Select a Local CLI Bridge or retained Tangle Sandbox connection: those run a native terminal',
     }
   }
   const state = current.app.state()

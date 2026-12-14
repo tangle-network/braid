@@ -37,7 +37,6 @@ import type {
   NativeInteractiveRunLease,
 } from './native-interactive-run-broker.js'
 import { safeExecutionId } from './production-backend-common.js'
-import type { PreparedTangleRetainedConnection } from './production-tangle-sandbox-backend.js'
 import { retainedExecutionKey } from './retained-execution-state.js'
 import {
   assertExactControl,
@@ -49,6 +48,7 @@ import {
   interactiveIdempotencyKey,
   interactiveMaterializationReceipt,
   interactiveRunCapabilities,
+  type PreparedTerminalConnection,
   requireAdmissionRecorder,
   requireInteractiveAdmission,
   requireRecoveryReceipt,
@@ -69,8 +69,8 @@ import {
 } from './tangle-retained-interactive-projection.js'
 
 export interface TangleRetainedInteractiveExecutionOptions {
-  readonly resolve: (input: ExecuteTurnInput) => Promise<PreparedTangleRetainedConnection>
-  readonly recover?: (input: ExecuteTurnInput) => Promise<PreparedTangleRetainedConnection>
+  readonly resolve: (input: ExecuteTurnInput) => Promise<PreparedTerminalConnection>
+  readonly recover?: (input: ExecuteTurnInput) => Promise<PreparedTerminalConnection>
   readonly broker: Pick<NativeInteractiveRunBroker, 'open' | 'settle'>
   readonly holderId?: string
   readonly workspaceBranchingProvider?: AgentWorkspaceBranchingProvider
@@ -83,7 +83,7 @@ export interface TangleRetainedInteractiveExecutionOptions {
 
 interface PreparedInteractiveConnection {
   readonly key: string
-  readonly prepared: PreparedTangleRetainedConnection
+  readonly prepared: PreparedTerminalConnection
 }
 
 type TerminalRunOutcome =
@@ -94,7 +94,7 @@ function terminalRunOutcome(outcome: NativeInteractiveRunOutcome): TerminalRunOu
   return outcome.kind === 'detached' ? undefined : outcome
 }
 
-/** Runs one exact Tangle coding-agent TUI through Runtime's durable APIs. */
+/** Runs one exact coding-agent TUI, in a Sandbox or on a CLI Bridge, through Runtime's durable APIs. */
 export const PROVIDER_EXIT_WAIT_MS = 15_000
 export const PROVIDER_EXIT_POLL_MS = 500
 export const PROVIDER_EXIT_HOLD_MS = 3_000
@@ -121,7 +121,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   readonly #holderId: string
   readonly #journalRoot: string | undefined
   readonly #prepared = new Map<string, PreparedInteractiveConnection>()
-  readonly #providers = new Map<string, PreparedTangleRetainedConnection['provider']>()
+  readonly #providers = new Map<string, PreparedTerminalConnection['provider']>()
   readonly #starting = new Map<string, Promise<RetainedInteractiveRunHandle>>()
   readonly #handles = new Map<string, RetainedInteractiveRunHandle>()
   readonly #activeRuns = new Set<string>()
@@ -458,7 +458,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   }
 
   async #start(
-    prepared: PreparedTangleRetainedConnection,
+    prepared: PreparedTerminalConnection,
     input: ExecuteTurnInput,
   ): Promise<RetainedInteractiveRunHandle> {
     const onAdmission = requireAdmissionRecorder(input.onRetainedAdmission)
@@ -467,7 +467,9 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       environment: interactiveEnvironment(prepared, input.runId),
       interactiveIdempotencyKey: interactiveIdempotencyKey(input.runId),
       ...(input.text.trim() === '' ? {} : { initialPrompt: input.text }),
-      // workspaceRoot identifies Braid's local checkout. The provider owns its remote cwd.
+      // A provider that runs the runner on this machine starts it in Braid's workspace. A remote
+      // provider owns its own working directory and is given none.
+      ...(prepared.cwd === undefined ? {} : { cwd: prepared.cwd }),
       onAdmission,
       ...this.#journal(),
       signal: input.signal,
@@ -475,7 +477,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   }
 
   async #startOnce(
-    prepared: PreparedTangleRetainedConnection,
+    prepared: PreparedTerminalConnection,
     input: ExecuteTurnInput,
   ): Promise<RetainedInteractiveRunHandle> {
     const current = this.#starting.get(input.runId)
@@ -489,7 +491,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     return starting
   }
 
-  async #prepare(input: ExecuteTurnInput): Promise<PreparedTangleRetainedConnection> {
+  async #prepare(input: ExecuteTurnInput): Promise<PreparedTerminalConnection> {
     const current = this.#prepared.get(input.runId)
     if (current !== undefined) {
       if (
@@ -510,7 +512,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   }
 
   async #recoverHandle(
-    prepared: PreparedTangleRetainedConnection,
+    prepared: PreparedTerminalConnection,
     input: TangleInteractiveRecoveryInput,
     admission: RetainedInteractiveAdmission,
   ): Promise<RetainedInteractiveRunHandle | null> {
@@ -547,6 +549,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
         ),
         interactiveIdempotencyKey: admission.interactiveIdempotencyKey,
         ...(receipt.requested.text.trim() === '' ? {} : { initialPrompt: receipt.requested.text }),
+        ...(prepared.cwd === undefined ? {} : { cwd: prepared.cwd }),
       },
       onAdmission,
       ...(input.signal === undefined ? {} : { signal: input.signal }),
@@ -589,7 +592,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   async #resolveRecovery(
     input: TangleInteractiveRecoveryInput,
     admission: RetainedInteractiveAdmission,
-  ): Promise<PreparedTangleRetainedConnection> {
+  ): Promise<PreparedTerminalConnection> {
     const receipt = input.receipt
     const profile = (
       admission.phase === 'interactive_environment'
@@ -677,7 +680,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       | { readonly handle: null }
       | {
           readonly handle: RetainedInteractiveRunHandle
-          readonly prepared: PreparedTangleRetainedConnection
+          readonly prepared: PreparedTerminalConnection
           readonly replay: InteractiveReplayPoint
         }
     >,
@@ -735,7 +738,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   async *#follow(
     runId: string,
     signal: AbortSignal | undefined,
-    prepared: PreparedTangleRetainedConnection,
+    prepared: PreparedTerminalConnection,
     handle: RetainedInteractiveRunHandle,
     lease: NativeInteractiveRunLease,
     replay: InteractiveReplayPoint,
