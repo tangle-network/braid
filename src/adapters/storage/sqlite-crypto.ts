@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import {
+  isJournalSecretFieldName,
   isSafeBooleanTelemetryField,
   isSafeNumericTelemetryField,
   isSafeTokenUsageRecord,
@@ -71,10 +72,6 @@ export function tombstone(reason: string): JsonValue {
       : 'redacted'
   return { redacted: true, reason: safeReason }
 }
-
-const SECRET_KEY =
-  /(secret|password|passphrase|token|bearer|authorization|credential|private(?:[_-]?key)?|api[-_]?key)/iu
-const SAFE_REFERENCE_SUFFIX = /(ref|name|kind)$/iu
 
 function isSafeInteractionCapabilityFlag(path: string, key: string, value: JsonValue): boolean {
   return (
@@ -280,8 +277,7 @@ export function assertPersistablePayload(value: JsonValue): void {
         continue
       }
       if (
-        SECRET_KEY.test(key) &&
-        !SAFE_REFERENCE_SUFFIX.test(key) &&
+        isJournalSecretFieldName(key) &&
         !isSecretMarker &&
         !isSafeTelemetry &&
         !isCanonicalTokenEstimate &&

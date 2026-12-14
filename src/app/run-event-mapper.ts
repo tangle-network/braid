@@ -15,6 +15,7 @@ import type {
 import type { ExecutionEnvironmentObservation } from '../domain/execution-observation.js'
 import { localInteractionId } from '../domain/interaction-identity.js'
 import { nativeChildEvent } from '../domain/native-children.js'
+import { redactToolValue } from '../domain/bounded-structured.js'
 import { redactSensitiveText, redactStructuredValue } from '../domain/redaction.js'
 import {
   providerHttpFailureDiagnostic,
@@ -51,6 +52,11 @@ function safeValue(value: unknown): unknown {
     maxItems: 128,
     maxBytes: 32 * 1024,
   })
+}
+
+/** A tool's own arguments and results, in a form the journal accepts whatever their names. */
+function safeToolValue(value: unknown): unknown {
+  return redactToolValue(value, { maxDepth: 6, maxItems: 128, maxBytes: 32 * 1024 })
 }
 
 interface SafeInteractionRequest {
@@ -288,9 +294,9 @@ function canonicalPart(part: Part, source: ProviderEventMeta): BraidMessagePart 
         // Braid's part vocabulary, the one run.tool.call and run.tool.result already write:
         // an open call is running until the run ends, a settled one is complete or failed.
         status: failed ? 'failed' : settled ? 'complete' : 'running',
-        input: safeValue(state.input),
+        input: safeToolValue(state.input),
         ...('output' in state && state.output !== undefined
-          ? { result: safeValue(state.output) }
+          ? { result: safeToolValue(state.output) }
           : {}),
         ...('error' in state && state.error !== undefined
           ? { error: providerCause(state.error) ?? 'RUNTIME_TOOL_ERROR' }
@@ -394,7 +400,7 @@ export function providerEventFor(
         ...(event.toolCallId === undefined
           ? {}
           : { callId: safePublicIdentifier(event.toolCallId) ?? 'call' }),
-        ...(event.args === undefined ? {} : { input: safeValue(event.args) }),
+        ...(event.args === undefined ? {} : { input: safeToolValue(event.args) }),
         provider,
       }
     case 'tool_result':
@@ -408,7 +414,7 @@ export function providerEventFor(
         ...(event.toolCallId === undefined
           ? {}
           : { callId: safePublicIdentifier(event.toolCallId) ?? 'call' }),
-        ...(event.result === undefined ? {} : { result: safeValue(event.result) }),
+        ...(event.result === undefined ? {} : { result: safeToolValue(event.result) }),
         provider,
       }
     case 'llm_call':
