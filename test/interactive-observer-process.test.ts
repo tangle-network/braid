@@ -19,9 +19,14 @@ interface Reply {
 }
 
 /** One real Braid process over durable storage, reaching the provider across HTTP. */
-async function braid(root: string, endpoint: string) {
+async function braid(root: string, endpoint: string, env: Record<string, string> = {}) {
   const process = fork(new URL('./support/interactive-steer-child.js', import.meta.url), [], {
-    env: { ...globalThis.process.env, STEER_TEST_ROOT: root, STEER_TEST_ENDPOINT: endpoint },
+    env: {
+      ...globalThis.process.env,
+      STEER_TEST_ROOT: root,
+      STEER_TEST_ENDPOINT: endpoint,
+      ...env,
+    },
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   })
   let stderr = ''
@@ -295,6 +300,166 @@ test('a detached native terminal run resumes its journal after the last observed
     await recovered.request('shutdown')
   } finally {
     await Promise.all(children.map((value) => value.kill()))
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a native terminal run that stays quiet past the stream idle bound stays live and journals what follows', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-quiet-'))
+  const server = await interactiveProviderServer()
+  // A runner at its prompt sends nothing until its user types: silence is its normal state.
+  const idleMs = 400
+  const owner = await braid(root, server.endpoint, { STEER_TEST_STREAM_IDLE: String(idleMs) })
+  try {
+    const started = await owner.request('send', { text: 'Wait for me.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+    const { fixture } = server
+
+    fixture.observe('status', { status: 'processing' })
+    fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-answer-1', 'message-1', 'Ready when you are.'),
+    )
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+    const before = await owner.journal(
+      'the run never showed that its runner waits for the user',
+      (reply) => reply.state.runs[0]?.status === 'waiting',
+    )
+
+    // The user thinks for five idle bounds. The process is alive the whole time.
+    const statusReads = () => server.calls.filter((call) => call === 'status').length
+    const readsBefore = statusReads()
+    await new Promise((resolve) => setTimeout(resolve, idleMs * 5))
+    const quiet = await owner.request('state')
+    assert.equal(
+      quiet.state.runs[0]?.status,
+      'waiting',
+      `a quiet live terminal must stay waiting; journal kinds ${JSON.stringify(
+        (quiet.events ?? []).map((entry) => entry.event.kind),
+      )}, error ${JSON.stringify(quiet.state.runs[0]?.error)}`,
+    )
+    assert.equal(
+      quiet.events?.length,
+      before.events?.length,
+      'proving the process alive journals nothing',
+    )
+    assert.ok(
+      statusReads() - readsBefore >= 3,
+      `the quiet follow read the process status ${statusReads() - readsBefore} times in five idle bounds`,
+    )
+
+    fixture.observe('status', { status: 'processing' })
+    fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-answer-2', 'message-2', 'Back to work.'),
+    )
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+    const resumed = await owner.journal('what the runner wrote after the quiet was lost', (reply) =>
+      parts(reply).some((part) => part.kind === 'text' && part.text === 'Back to work.'),
+    )
+    assert.deepEqual(
+      parts(resumed).flatMap((part) => (part.kind === 'text' ? [part.text] : [])),
+      ['Ready when you are.', 'Back to work.'],
+      'nothing is repeated and nothing is lost across the quiet',
+    )
+
+    await new Promise((resolve) => setTimeout(resolve, idleMs * 3))
+    fixture.observedUsage = { inputTokens: 10, outputTokens: 4, cost: 0.001 }
+    const cancelled = await owner.request('cancel', { runId: run.id })
+    assert.equal(cancelled.state.runs[0]?.status, 'cancelled')
+    const kinds = (cancelled.events ?? []).map((entry) => entry.event.kind)
+    assert.equal(kinds.filter((kind) => kind === 'run.finished').length, 1)
+    assert.deepEqual(
+      kinds.filter((kind) => kind === 'run.unknown' || kind === 'run.reconnecting'),
+      [],
+      'a live quiet terminal is never recorded as lost or reconnecting',
+    )
+    assert.equal(fixture.creates, 1, 'the quiet never starts a second process')
+    await owner.request('shutdown')
+  } finally {
+    await owner.kill()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a native terminal run whose provider answers too slowly for a while is followed again and keeps its journal', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-slow-'))
+  const server = await interactiveProviderServer()
+  const idleMs = 400
+  const owner = await braid(root, server.endpoint, { STEER_TEST_STREAM_IDLE: String(idleMs) })
+  try {
+    const started = await owner.request('send', { text: 'Wait for me.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+    const sessionId = run.providerSessionId
+    const { fixture } = server
+
+    fixture.observe('status', { status: 'processing' })
+    fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-answer-1', 'message-1', 'Ready when you are.'),
+    )
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+    await owner.journal(
+      'the run never showed that its runner waits for the user',
+      (reply) => reply.state.runs[0]?.status === 'waiting',
+    )
+
+    // Every status read now outlasts the follow's bound on it, so the follow cannot say that its
+    // process lives. The application's own, longer status read still gets an answer, and it
+    // follows the run again while the first follow is open.
+    const follows = () => server.calls.filter((call) => call === 'get').length
+    const followsBefore = follows()
+    server.delay('status', 300)
+    await owner.journal(
+      'a follow that could not prove its process alive was not noticed',
+      (reply) => reply.state.runs[0]?.status === 'reconnecting',
+    )
+    await owner.journal(
+      'the application never followed the run again',
+      () => follows() - followsBefore >= 2,
+    )
+    server.delay('status', 0)
+
+    fixture.observe('status', { status: 'processing' })
+    fixture.observe(
+      'message.part.updated',
+      textPart(sessionId, 'part-answer-2', 'message-2', 'Back to work.'),
+    )
+    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
+    const resumed = await owner.journal(
+      'what the runner wrote after the slow provider was lost',
+      (reply) =>
+        reply.state.runs[0]?.status === 'waiting' &&
+        parts(reply).some((part) => part.kind === 'text' && part.text === 'Back to work.'),
+    )
+    assert.deepEqual(
+      parts(resumed).flatMap((part) => (part.kind === 'text' ? [part.text] : [])),
+      ['Ready when you are.', 'Back to work.'],
+      'the journal resumes after its last event, with nothing repeated',
+    )
+
+    const cancelled = await owner.request('cancel', { runId: run.id })
+    assert.equal(cancelled.state.runs[0]?.status, 'cancelled')
+    const kinds = (cancelled.events ?? []).map((entry) => entry.event.kind)
+    assert.equal(kinds.filter((kind) => kind === 'run.finished').length, 1)
+    assert.deepEqual(
+      kinds.filter((kind) => kind === 'run.unknown'),
+      [],
+      'a run that was followed again is never recorded as lost',
+    )
+    assert.equal(fixture.creates, 1, 'following again starts no second process')
+    await owner.request('shutdown')
+  } finally {
+    await owner.kill()
     await server.close()
     await rm(root, { recursive: true, force: true })
   }

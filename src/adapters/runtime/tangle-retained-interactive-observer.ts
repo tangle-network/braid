@@ -300,7 +300,8 @@ function failureText(error: unknown): string {
   return text.length > 240 ? `${text.slice(0, 237)}...` : text
 }
 
-async function bounded<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+/** The promise's value, or undefined once `ms` passed without it. */
+export async function bounded<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([

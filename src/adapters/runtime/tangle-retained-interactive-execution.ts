@@ -54,7 +54,7 @@ import {
   requireRecoveryReceipt,
   type TangleInteractiveRecoveryInput,
 } from './tangle-retained-interactive-contract.js'
-import { InteractiveSessionObserver } from './tangle-retained-interactive-observer.js'
+import { bounded, InteractiveSessionObserver } from './tangle-retained-interactive-observer.js'
 import {
   type InteractiveReplayPoint,
   interactiveStatus,
@@ -77,6 +77,8 @@ export interface TangleRetainedInteractiveExecutionOptions {
   readonly confidentialAttestationVerifier?: ConfidentialAttestationVerifier
   /** Runtime observer-journal root; each run appends `<journalRoot>/<sessionId>/observer.jsonl`. */
   readonly journalRoot?: string
+  /** How often a quiet follow proves its process alive; defaults to INTERACTIVE_LIVENESS_MS. */
+  readonly livenessMs?: number
 }
 
 interface PreparedInteractiveConnection {
@@ -96,6 +98,20 @@ function terminalRunOutcome(outcome: NativeInteractiveRunOutcome): TerminalRunOu
 export const PROVIDER_EXIT_WAIT_MS = 15_000
 export const PROVIDER_EXIT_POLL_MS = 500
 export const PROVIDER_EXIT_HOLD_MS = 3_000
+/**
+ * A runner at its prompt sends nothing until its user types, and the application reads 45 s
+ * without an event as a lost stream. A quiet follow therefore reads the process status at this
+ * interval and says so. One read is bounded at a third of it, so a slow or failed read still
+ * leaves a second inside the 45 s bound; a read that hangs says nothing and the application's
+ * bound decides.
+ */
+export const INTERACTIVE_LIVENESS_MS = 15_000
+
+/** One follow of a run: how a later follow ends it, and when it has let go of the run. */
+interface InteractiveFollow {
+  readonly replaced: AbortController
+  readonly closed: Promise<void>
+}
 
 export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   readonly admissionMode = 'async' as const
@@ -113,6 +129,10 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   readonly #cancelledRuns = new Set<string>()
   /** The reader beside each terminal session this process follows. */
   readonly #observers = new Map<string, InteractiveSessionObserver>()
+  /** The follow that currently holds each run's terminal rendezvous. */
+  readonly #follows = new Map<string, InteractiveFollow>()
+  readonly #livenessMs: number
+  readonly #livenessReadMs: number
   readonly workspaceBranchingProvider?: AgentWorkspaceBranchingProvider
   readonly confidentialAttestationVerifier?: ConfidentialAttestationVerifier
 
@@ -122,6 +142,8 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     this.#broker = options.broker
     this.#holderId = options.holderId ?? 'braid'
     this.#journalRoot = options.journalRoot
+    this.#livenessMs = options.livenessMs ?? INTERACTIVE_LIVENESS_MS
+    this.#livenessReadMs = Math.max(1, Math.ceil(this.#livenessMs / 3))
     if (options.workspaceBranchingProvider !== undefined)
       this.workspaceBranchingProvider = options.workspaceBranchingProvider
     if (options.confidentialAttestationVerifier !== undefined)
@@ -662,10 +684,29 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
         }
     >,
   ): AsyncGenerator<RuntimeEventEnvelope> {
-    const lease = this.#broker.open(runId)
-    this.#activeRuns.add(runId)
+    // The application follows a run again when its stream went silent, and abandons the first
+    // stream without waiting for it. That follow still waits on the terminal, so it is told to
+    // end and lets go of the run before this one takes the rendezvous.
+    let earlier = this.#follows.get(runId)
+    while (earlier !== undefined) {
+      earlier.replaced.abort()
+      await earlier.closed
+      earlier = this.#follows.get(runId)
+    }
+    const replaced = new AbortController()
+    let release: () => void = () => undefined
+    const follow: InteractiveFollow = {
+      replaced,
+      closed: new Promise<void>((resolve) => {
+        release = resolve
+      }),
+    }
+    this.#follows.set(runId, follow)
+    let lease: NativeInteractiveRunLease | undefined
     let terminal = false
     try {
+      lease = this.#broker.open(runId)
+      this.#activeRuns.add(runId)
       const opened = await begin(lease)
       if (opened.handle === null) return
       terminal = yield* this.#follow(
@@ -675,14 +716,17 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
         opened.handle,
         lease,
         opened.replay,
+        replaced.signal,
       )
     } catch (error) {
-      lease.fail(error)
+      lease?.fail(error)
       throw error
     } finally {
-      this.#activeRuns.delete(runId)
+      if (lease !== undefined) this.#activeRuns.delete(runId)
       if (terminal) this.#forgetHandle(runId)
-      lease.close()
+      lease?.close()
+      if (this.#follows.get(runId) === follow) this.#follows.delete(runId)
+      release()
     }
   }
 
@@ -697,12 +741,22 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     handle: RetainedInteractiveRunHandle,
     lease: NativeInteractiveRunLease,
     replay: InteractiveReplayPoint,
+    replaced: AbortSignal,
   ): AsyncGenerator<RuntimeEventEnvelope, boolean> {
     if (replay.final) return true
     const position = { sequence: replay.sequence }
+    let first: RuntimeEventEnvelope | undefined
     if (position.sequence < 1) {
-      yield await observedEnvelope(runId, handle, prepared, 1)
+      first = await observedEnvelope(runId, handle, prepared, 1)
+      yield first
       position.sequence = 1
+    }
+    // The run's first event, stated again: the journal takes it as a duplicate and keeps nothing,
+    // and the application counts the stream as alive.
+    const restated = async (): Promise<RuntimeEventEnvelope | undefined> => {
+      // A follow that resumed a journaled run builds it once; without it the follow says nothing.
+      first ??= await observedEnvelope(runId, handle, prepared, 1).catch(() => undefined)
+      return first
     }
     const observer = new InteractiveSessionObserver({
       runId,
@@ -716,7 +770,16 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       if (replay.observerClosed !== true) observer.start()
       const outcome =
         (await terminalOutcome(handle, signal)) ??
-        (yield* this.#observeUntilOutcome(runId, signal, handle, lease, observer, position))
+        (yield* this.#observeUntilOutcome(
+          runId,
+          signal,
+          handle,
+          lease,
+          observer,
+          position,
+          restated,
+          replaced,
+        ))
       if (outcome === undefined) return false
       // An exit drains the reader first, so the final event is always the last one journaled.
       await observer.settle()
@@ -747,8 +810,13 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
 
   /**
    * Yields observed events while waiting for the terminal's outcome, and returns that outcome, or
-   * undefined when the run detached. A detached run takes no further event: its unread events stay
-   * with the provider, and the next follow resumes after the last journaled cursor.
+   * undefined when the run detached or a later follow took it over. A detached run takes no
+   * further event: its unread events stay with the provider, and the next follow resumes after
+   * the last journaled cursor.
+   *
+   * A follow that has nothing to yield proves its process alive at the liveness interval and
+   * states the run's first event again. It says nothing when that read fails or hangs, so a
+   * provider that stopped answering is still found by the application's own idle bound.
    */
   async *#observeUntilOutcome(
     runId: string,
@@ -757,27 +825,76 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     lease: NativeInteractiveRunLease,
     observer: InteractiveSessionObserver,
     position: { sequence: number },
+    restated: () => Promise<RuntimeEventEnvelope | undefined>,
+    replaced: AbortSignal,
   ): AsyncGenerator<RuntimeEventEnvelope, TerminalRunOutcome | undefined> {
     const settled = lease
       .outcome(signal === undefined ? undefined : { signal })
       .then((outcome) => ({ outcome }))
     // A rejected wait surfaces through the race below; this keeps it handled while unread.
     void settled.catch(() => undefined)
+    const takenOver = new Promise<'replaced'>((resolve) => {
+      if (replaced.aborted) resolve('replaced')
+      else replaced.addEventListener('abort', () => resolve('replaced'), { once: true })
+    })
+    // The reader stops on its own when the process exited or the provider serves no stream.
+    let reading = true
+    let saidAt = Date.now()
     for (;;) {
-      const step = await Promise.race([observer.ready().then(() => undefined), settled])
-      if (step !== undefined) return terminalRunOutcome(step.outcome)
-      for (const envelope of observer.take()) {
-        position.sequence = envelope.sequence
-        yield envelope
+      if (replaced.aborted) return undefined
+      const due = Math.max(0, saidAt + this.#livenessMs - Date.now())
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const quiet = new Promise<'quiet'>((resolve) => {
+        timer = setTimeout(() => resolve('quiet'), due)
+      })
+      let step: 'observed' | 'quiet' | 'replaced' | { outcome: NativeInteractiveRunOutcome }
+      try {
+        step = await Promise.race([
+          ...(reading ? [observer.ready().then(() => 'observed' as const)] : []),
+          settled,
+          takenOver,
+          quiet,
+        ])
+      } finally {
+        clearTimeout(timer)
       }
-      if (!observer.ended) continue
-      // The reader stopped on its own: the process exited, or the provider serves no stream.
+      if (step === 'replaced') return undefined
+      if (typeof step === 'object') return terminalRunOutcome(step.outcome)
+      if (step === 'observed') {
+        for (const envelope of observer.take()) {
+          position.sequence = envelope.sequence
+          saidAt = Date.now()
+          yield envelope
+        }
+        if (!observer.ended) continue
+        reading = false
+      }
       // A stop Braid sent settles the run itself, once the environment is released.
-      const exited = this.#cancelledRuns.has(runId)
-        ? undefined
-        : await terminalOutcome(handle, signal).catch(() => undefined)
-      return exited ?? terminalRunOutcome((await settled).outcome)
+      if (this.#cancelledRuns.has(runId)) {
+        saidAt = Date.now()
+        continue
+      }
+      const read = await this.#readExit(handle, signal)
+      saidAt = Date.now()
+      if (read === undefined) continue
+      if (read.exited !== undefined) return read.exited
+      const again = await restated()
+      if (again !== undefined) yield again
     }
+  }
+
+  /**
+   * Reads whether the process has exited. Undefined means no answer: the read failed, or took
+   * longer than its bound and was cancelled there, so a provider that hangs collects no reads.
+   */
+  async #readExit(
+    handle: RetainedInteractiveRunHandle,
+    signal: AbortSignal | undefined,
+  ): Promise<{ readonly exited: ProviderExitOutcome | undefined } | undefined> {
+    const limit = AbortSignal.timeout(this.#livenessReadMs)
+    const within = signal === undefined ? limit : AbortSignal.any([signal, limit])
+    const answer = terminalOutcome(handle, within).then((exited) => ({ exited }))
+    return bounded(answer.catch(() => undefined), this.#livenessReadMs)
   }
 
   #forgetHandle(runId: string): void {
