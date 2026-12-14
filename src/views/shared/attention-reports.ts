@@ -1,5 +1,6 @@
+import { NO_RECORDED_PROVIDER_CAUSE } from '../../domain/provider-values.js'
 import type { BraidViewModel, ConversationAttentionView, RunView } from './models.js'
-import { sanitizeTitle } from './sanitize.js'
+import { sanitizeNotification, sanitizeTitle } from './sanitize.js'
 
 /**
  * What Braid tells programs that cannot see its screen. Both reports are projections of the same
@@ -18,12 +19,15 @@ export interface LaneState {
   readonly conversation: string
   /**
    * The run that needs its user first, else the open conversation's active run, else its last run.
-   * `error` is one line and holds no transcript, prompt or tool output.
+   * A failed run carries `error`, its failure code when its provider gave one, and `reason`, the
+   * cause its transcript shows, or null when none was recorded. Each is one line and holds no
+   * transcript, prompt or tool output.
    */
   readonly run: {
     readonly id: string
     readonly status: 'running' | 'completed' | 'failed' | 'cancelled'
     readonly error: string | null
+    readonly reason: string | null
   } | null
   /** Present while the reported run waits for its user; `input` is a runner at its own prompt. */
   readonly attention: {
@@ -80,6 +84,17 @@ function oneLine(text: string | undefined): string | null {
 }
 
 /**
+ * Why a failed run ended, in the words its transcript shows. A code alone is no cause: a reader
+ * that gets null knows the provider recorded none, and need not parse a sentence to learn it.
+ */
+function failureReason(run: RunView | undefined): string | null {
+  const detail = run?.outcomeDetail
+  if (detail === undefined || detail.startsWith(NO_RECORDED_PROVIDER_CAUSE)) return null
+  const clean = sanitizeNotification(detail).replace(/\s+/gu, ' ').trim()
+  return clean === '' ? null : clean
+}
+
+/**
  * The state file's content. `since` is when the caller first saw the reported run wait for this
  * need; the file carries it so a reader can tell a fresh request from an old one.
  */
@@ -101,6 +116,7 @@ export function laneStateFor(
             id,
             status: laneRunStatus(run?.status),
             error: failed ? (oneLine(run?.error) ?? 'failed') : null,
+            reason: failed ? failureReason(run) : null,
           },
     attention:
       waiting === undefined
