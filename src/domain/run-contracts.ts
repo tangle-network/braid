@@ -141,6 +141,8 @@ export interface RunAdmissionReceipt {
     readonly text: string
     /** Files and images sent with the text, as canonical input parts. */
     readonly attachments?: readonly TurnAttachment[]
+    /** The runner's own session the provider session of this turn resumes. */
+    readonly nativeSessionId?: string
     readonly profile: Readonly<AgentProfile>
     readonly connectionId?: string
     readonly expectedConnectionDigest?: string
