@@ -29,7 +29,12 @@ export function syntheticUsageInstruction() {
 // The release's Sandbox agent model: GLM-5.3 weights served per token by Fireworks. The release
 // account is internal, and the Router refuses internal owners the shared Z.ai plan
 // (tangle-router lib/app-model-policy.ts), so the Sandbox proofs name this host explicitly.
-export const RELEASE_SANDBOX_MODEL_ID = 'fireworks/glm-5p3'
+//
+// It is the flash variant because the Router keeps a daily budget per Fireworks model, and the
+// one for `glm-5p3` is shared with every other internal user: a release whose proof starts after
+// that budget is spent is refused until 00:00 UTC (release run 49280753465 on 2026-12-14). The
+// proofs check tool use, steering and cleanup across turns, not answer quality.
+export const RELEASE_SANDBOX_MODEL_ID = 'fireworks/glm-5p3-flash'
 
 function pinProvider(provider) {
   return { routing: { only: [provider], allowFallbacks: false, requireModel: true } }
