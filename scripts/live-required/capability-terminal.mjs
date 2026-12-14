@@ -78,7 +78,8 @@ export class TerminalCell {
     } catch (error) {
       if (error instanceof CellFailure) throw error
       // The runner prints its model route's refusal on its own screen; no turn ran, so no verdict.
-      if (MODEL_BUDGET_REFUSAL.test(this.runtime.screen) || MODEL_BUDGET_REFUSAL.test(this.runtime.output))
+      const shown = `${this.runtime.screen}\n${this.runtime.output}`
+      if (MODEL_BUDGET_REFUSAL.test(shown))
         throw new CellFailure(
           'error',
           'MODEL_BUDGET_REACHED',

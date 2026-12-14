@@ -222,18 +222,18 @@ async function releaseSandboxes(client, result, responses) {
         sandboxes.push({ id: controlRef.environmentId, deleted: true, deletedBefore: 'release' })
         continue
       }
-      // A terminal's Sandbox that Braid's stop left behind carries the interactive ownership marks, which
-      // the cleanup above refuses. Delete it here when it is exactly one of this cell's runs' Sandboxes.
+      // A terminal's Sandbox that Braid's stop left behind carries the interactive ownership marks,
+      // which the cleanup above refuses. Delete it here when it is exactly one of this cell's own.
       const asTerminal = await deleteTerminalSandbox(client, present, result.runIds).catch(
-        (cause) => ({ deleted: false, error: cause instanceof Error ? cause.message : String(cause) }),
+        (cause) => ({ deleted: false, error: message(cause) }),
       )
       sandboxes.push(
         asTerminal.deleted
-          ? { id: controlRef.environmentId, deleted: true, deletedAs: 'terminal Sandbox of this cell' }
+          ? { id: controlRef.environmentId, deleted: true, deletedAs: 'terminal Sandbox' }
           : {
               id: controlRef.environmentId,
               deleted: false,
-              error: `${error instanceof Error ? error.message : String(error)}; as a terminal Sandbox: ${asTerminal.error}`,
+              error: `${message(error)}; as a terminal Sandbox: ${asTerminal.error}`,
             },
       )
     }
@@ -257,6 +257,10 @@ async function releaseSandboxes(client, result, responses) {
         `Sandbox not confirmed deleted: ${entry.id ?? `run ${entry.byRunId}`} (${entry.error ?? 'no confirmation'})\n`,
       )
   return { sandboxes: evidenceValue(sandboxes) }
+}
+
+function message(error) {
+  return error instanceof Error ? error.message : String(error)
 }
 
 /** Delete a Sandbox only when it is the interactive resource of one of the cell's own runs. */

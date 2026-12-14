@@ -750,10 +750,10 @@ const probes = {
         )
       throw error
     }
-    // The place does not state whether the model takes images, so a miss names the model that answered.
+    // The place does not state whether the model takes images, so a miss names the answering model.
     markerCheck(turn.output, word, 'IMAGE_NOT_DESCRIBED', 'the attached image was not read', {
       run: runSummary(turn.run),
-      modelImageInput: 'not stated by the place; a text-only model fails this cell whatever the harness does',
+      modelImageInput: 'not stated by the place; a text-only model fails this cell regardless',
     })
     // The runner can also open the file with a tool; that is not an attachment.
     const opened = toolPartsNaming(await rpc.state(), turn.runId, name)

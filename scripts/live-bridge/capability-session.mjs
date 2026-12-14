@@ -27,7 +27,8 @@ const POLL_MS = 400
 
 const MODEL_ID_REFUSAL = /model_not_allowed|not in this key's allow-list/u
 // The model route's own spending limit for the day: the turn never ran, so the cell has no verdict.
-export const MODEL_BUDGET_REFUSAL = /daily budget for \S+ is reached|budget[^.]{0,60}retry after 00:00 UTC/iu
+export const MODEL_BUDGET_REFUSAL =
+  /daily budget for \S+ is reached|budget[^.]{0,60}retry after 00:00 UTC/iu
 // The provider package compares the place's record of a session create with its own request.
 const SESSION_CREATE_MISMATCH = /has a different creation request digest/u
 const APPROVING_OPTION = /^(allow|approve|accept|once|yes)/iu
