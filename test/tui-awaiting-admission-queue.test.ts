@@ -81,7 +81,9 @@ test('composer queues follow-up input while a send is awaiting admission (no blo
     assert.doesNotMatch(terminal.getViewport().join('\n'), /←\/esc close/u)
 
     releaseAdmit()
-    await waitUntil(() => app.state().queuedInputs.some((item) => item.text.includes('fleet follow-up')))
+    await waitUntil(() =>
+      app.state().queuedInputs.some((item) => item.text.includes('fleet follow-up')),
+    )
     assert.ok(
       app.state().queuedInputs.some((item) => item.text === 'fleet follow-up while still awaiting'),
     )
