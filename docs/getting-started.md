@@ -64,33 +64,19 @@ Install Braid if you have not installed it yet:
 npm install --global @tangle-network/braid
 ```
 
-Cloud setup needs a profile even when no local bridge is running.
-In the project where you want to use Braid, create `.braid/profile.json`:
-
-```json
-{
-  "name": "Coding agent",
-  "harness": "opencode",
-  "model": {
-    "provider": "tangle-router",
-    "default": "tangle-router/glm-5.3"
-  },
-  "prompt": {
-    "instructions": ["Inspect the repository before changing it."]
-  }
-}
-```
-
-Create the `.braid` directory first if it does not exist.
-The example selects OpenCode and GLM-5.3; use a model your account can access from the [Tangle model catalog](https://router.tangle.tools/models).
-The `harness` field means the coding program that runs the task.
-It does not store an API key.
+Cloud setup needs no profile file: Braid ships a default coding profile, `coding-agent`, which runs OpenCode on GLM-5.3 through Tangle Router.
+In the project where you want to use Braid, run:
 
 ```bash
-braid --profile .braid/profile.json
+braid --profile coding-agent
 ```
 
-Select **Coding agent**, then **Tangle Sandbox**.
+Setup names this command when no coding agent runs on your machine.
+To change the runner, model or instructions, save your own profile as `.braid/profile.json` and run `braid --profile .braid/profile.json`.
+The `harness` field in a profile means the coding program that runs the task; a profile never stores an API key.
+Use a model your account can access from the [Tangle model catalog](https://router.tangle.tools/models).
+
+Select **coding-agent**, then **Tangle Sandbox**.
 Enter your key in the masked prompt.
 Review the workspace source and connection before applying them.
 A cloud workspace does not automatically receive your local files or browser sessions.

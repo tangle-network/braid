@@ -98,6 +98,7 @@ const scopeFiles = {
     'storage.test.js',
   ],
   performance: ['storage-performance.test.js'],
+  supervision: ['discovery-run-control.test.js', 'remote-supervision.test.js'],
   property: ['property.test.js'],
 }
 const selectedTests =

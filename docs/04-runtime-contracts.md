@@ -255,7 +255,9 @@ coordination `readOnly` handle is passed through a protected environment referen
 `/graph --remote-env NAME` or `refresh_supervision.remoteEndpointEnv`; its URL and headers are
 never persisted. One remote tree binds explicitly to one Braid conversation. The existing graph
 and worker details consume the tree and a selected agent's normalized executor event pages.
-Remote observation is read-only. Stream epochs, expired history, unavailable captures and failed
+A Discovery run attaches by id instead (`/graph --discovery RUN`): its supervisor hands Braid Runtime's read and
+control handles over an owner-only socket, and steer and cancel use `connectRemoteSupervisorControl`.
+Environment-reference observation is read-only. Stream epochs, expired history, unavailable captures and failed
 reads remain explicit; a saved tail is not a complete durable transcript.
 
 The published runtime exports an experimental `@tangle-network/agent-runtime/tui` module and an `agent-runtime-top` binary.

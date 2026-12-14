@@ -1,8 +1,12 @@
 import type { ProfileSourceSpec } from '../app/profile-types.js'
 import { importProfileValue } from '../app/profiles.js'
+import codingAgent from '../profiles/coding-agent.js'
 import discoveryOperator from '../profiles/discovery-operator.js'
 
-const catalog: Readonly<Record<string, unknown>> = { 'discovery-operator': discoveryOperator }
+const catalog: Readonly<Record<string, unknown>> = {
+  'coding-agent': codingAgent,
+  'discovery-operator': discoveryOperator,
+}
 
 /** Resolve bundled bytes through the existing immutable package source, without filesystem writes. */
 export function publishedProfileSource(

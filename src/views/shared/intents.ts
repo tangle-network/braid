@@ -93,6 +93,7 @@ export type BraidIntent =
       readonly surface: 'activity' | 'graph' | 'details' | 'fork' | 'help' | 'settings'
       readonly query?: string
       readonly remoteEndpointEnv?: string
+      readonly discoveryRunId?: string
     }
   | { readonly type: 'resize'; readonly columns: number; readonly rows: number }
   | {

@@ -11,9 +11,19 @@ import {
 import type { ProductionStartupLoadOptions } from './production-startup.js'
 import { startupCredentialForEndpoint } from './production-setup-auth.js'
 
+/** The Bridge's sign-in facts for one catalog route; never a credential. */
+export interface BridgeModelAuthentication {
+  readonly status: string
+  readonly authMode?: string
+  readonly fix?: string
+}
+
 export interface BridgeModel {
   readonly id: string
   readonly backend?: string
+  readonly authentication?: BridgeModelAuthentication
+  /** The Bridge marks a route as its default or recommended choice. */
+  readonly preferred?: true
 }
 
 export interface BridgeDiscoveryResult {
@@ -34,6 +44,22 @@ function refused(result: PromiseSettledResult<unknown>): boolean {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function modelAuthentication(value: unknown): BridgeModelAuthentication | undefined {
+  if (!isRecord(value) || typeof value.status !== 'string' || value.status.trim().length === 0)
+    return undefined
+  const text = (field: unknown, limit: number) =>
+    typeof field === 'string' && field.trim().length > 0
+      ? redactSensitiveText(field.trim(), limit)
+      : undefined
+  const authMode = text(value.authMode, 32)
+  const fix = text(value.fix, 200)
+  return {
+    status: value.status.trim().slice(0, 32),
+    ...(authMode === undefined ? {} : { authMode }),
+    ...(fix === undefined ? {} : { fix }),
+  }
 }
 
 function discoveryTimeout(options: ProductionStartupLoadOptions): number {
@@ -146,11 +172,16 @@ export async function discoverBridge(
   }
   const models = parsed.data.flatMap((entry): BridgeModel[] => {
     if (!isRecord(entry) || typeof entry.id !== 'string' || entry.id.trim().length === 0) return []
+    const authentication = modelAuthentication(entry.authentication)
     return [
       {
         id: entry.id.trim(),
         ...(typeof entry.backend === 'string' && entry.backend.trim().length > 0
           ? { backend: entry.backend.trim() }
+          : {}),
+        ...(authentication === undefined ? {} : { authentication }),
+        ...(entry.default === true || entry.recommended === true
+          ? { preferred: true as const }
           : {}),
       },
     ]

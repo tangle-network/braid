@@ -101,8 +101,30 @@ const COMPOSITION_ERROR_MESSAGES: Readonly<Record<ProductionCompositionErrorCode
     'The deterministic fixture cannot be combined with production configuration',
 }
 
+const CREDENTIAL_STORE_UNAVAILABLE = 'The operating-system credential facility is unavailable'
+
+/**
+ * The refusal when no keyring can hold the database key. On Linux (a server, a container, a
+ * Sandbox) it names the one-time commands: the key file must be mode 0600 and outside the
+ * project, and setup saves its path, so the flag is needed once.
+ */
+export function credentialStoreUnavailableMessage(platform: NodeJS.Platform = process.platform) {
+  if (platform !== 'linux') return CREDENTIAL_STORE_UNAVAILABLE
+  return `${CREDENTIAL_STORE_UNAVAILABLE}: no keyring answers on this machine. Create a private key file once: mkdir -p ~/.config/braid && (umask 077 && head -c 32 /dev/urandom > ~/.config/braid/database.key), then run: braid --database-key-file ~/.config/braid/database.key`
+}
+
+/** True when an error, or the error it wraps, is storage refusing for want of a keyring. */
+export function isCredentialStoreUnavailable(error: unknown): boolean {
+  for (let current = error, depth = 0; depth < 4; depth += 1) {
+    if (!isRecord(current)) return false
+    if (current.code === 'CREDENTIAL_STORE_UNAVAILABLE') return true
+    current = current.cause
+  }
+  return false
+}
+
 const RUNTIME_STARTUP_ERROR_MESSAGES: Readonly<Record<string, string>> = {
-  CREDENTIAL_STORE_UNAVAILABLE: 'The operating-system credential facility is unavailable',
+  CREDENTIAL_STORE_UNAVAILABLE: credentialStoreUnavailableMessage(),
   HEADLESS_KEY_IN_WORKSPACE:
     'Headless key files must be outside the agent workspace; use an external protected key file',
   HEADLESS_KEY_PERMISSIONS: 'The headless key file must have mode 0600',
