@@ -84,7 +84,9 @@ const note = (text) => {
     usage: { input_tokens: 23, output_tokens: 13 } })
 }
 const say = (text) => process.stdout.write(text + '\r\n')
-say(name + ' terminal ' + process.stdout.columns + 'x' + process.stdout.rows)
+const size = () => say(name + ' terminal ' + process.stdout.columns + 'x' + process.stdout.rows)
+size()
+process.stdout.on('resize', size)
 if (words[0]) {
   say('asked: ' + words[0])
   note(words[0])
@@ -384,7 +386,7 @@ for (const runner of RUNNERS.filter((entry) => selected?.includes(entry.harness)
       await own.until(`/interactive never showed the ${runner.harness} terminal`, () => {
         const shown = own.since(from)
         return (
-          shown.includes(`${runner.harness} terminal ${COLUMNS}x`) &&
+          shown.includes(`${runner.harness} terminal ${COLUMNS}x${ROWS}`) &&
           shown.includes('asked: Say hello')
         )
       })

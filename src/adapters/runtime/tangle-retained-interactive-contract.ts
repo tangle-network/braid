@@ -76,9 +76,7 @@ export function assertInteractiveProvider(prepared: PreparedTerminalConnection):
   }
 }
 
-export function interactiveRunCapabilities(
-  prepared: PreparedTerminalConnection,
-): RunCapabilities {
+export function interactiveRunCapabilities(prepared: PreparedTerminalConnection): RunCapabilities {
   const { interactions: _interactions, ...environment } = prepared.capabilities
   const steer = prepared.capabilities.interactiveAgent?.sendPrompt === true
   return Object.freeze({

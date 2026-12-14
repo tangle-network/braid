@@ -331,11 +331,21 @@ async function presentHandle(
     holderId: options.holderId,
     ...(delegation === undefined ? {} : { delegation }),
   })
+  const cols = positiveDimension(options.terminal.columns)
+  const rows = positiveDimension(options.terminal.rows)
   const terminalSession: AgentInteractiveTerminalSession = await handle.attach({
     control,
-    cols: positiveDimension(options.terminal.columns),
-    rows: positiveDimension(options.terminal.rows),
+    cols,
+    rows,
   })
+  // A provider may start the runner at its own size and keep that size through an attach. The
+  // runner then draws for a terminal that is not this one until it is told the size.
+  if (terminalSession.ref.cols !== cols || terminalSession.ref.rows !== rows) {
+    await terminalSession.resize({ cols, rows }).catch(async (error: unknown) => {
+      await terminalSession.detach().catch(() => undefined)
+      throw error
+    })
+  }
   options.suspend()
   let pendingInput: readonly string[] = []
   try {
