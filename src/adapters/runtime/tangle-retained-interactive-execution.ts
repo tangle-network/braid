@@ -94,7 +94,7 @@ function terminalRunOutcome(outcome: NativeInteractiveRunOutcome): TerminalRunOu
   return outcome.kind === 'detached' ? undefined : outcome
 }
 
-/** Runs one exact coding-agent TUI, in a Sandbox or on a CLI Bridge, through Runtime's durable APIs. */
+/** Runs one exact coding-agent TUI, in a Sandbox or on a CLI Bridge, through Runtime's APIs. */
 export const PROVIDER_EXIT_WAIT_MS = 15_000
 export const PROVIDER_EXIT_POLL_MS = 500
 export const PROVIDER_EXIT_HOLD_MS = 3_000
