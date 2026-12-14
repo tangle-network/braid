@@ -5,7 +5,8 @@
     "composer-attachments": "a pasted image path and an @file reference are sent as attachments; a provider that carries text only refuses with the reason",
     "native-resume": "/new --session <id> opens a conversation whose first turn continues a session the runner already holds; text that is not a session id is refused",
     "cost-estimate": "an estimated cost reads as an estimate on the 80-column status line and in the run summary, with words that a subscription seat is not billed per token",
-    "native-session-picker": "/new --session lists the sessions the runner started in the workspace, the start of an id narrows the list, and the picked session is the one the conversation's first turn continues"
+    "native-session-picker": "/new --session lists the sessions the runner started in the workspace, the start of an id narrows the list, and the picked session is the one the conversation's first turn continues",
+    "bridge-cost-estimate": "a Claude Code turn on a CLI Bridge connection shows the runner's price as an estimate on the 80-column status line, and the run summary says a subscription seat is not billed per token"
   },
   "sourceCommit": "5de466f7ed8c2ee8c64c849f1de113aa37c726b3",
   "recordedAt": "2026-12-14T07:04:42Z",
@@ -24,6 +25,26 @@
     "note": "each .gif is its .cast slowed about 33 times; the .cast keeps the recorded timing"
   },
   "files": [
+    {
+      "path": "bridge-cost-estimate/bridge-cost-estimate-01-bridge-estimate-on-the-status-line.txt",
+      "bytes": 588,
+      "sha256": "98cc1c3b044d060449650bcef72f60e15ca853fad04cc93e94d0b11ba98c2f20"
+    },
+    {
+      "path": "bridge-cost-estimate/bridge-cost-estimate-02-bridge-run-summary-names-the-estimate.txt",
+      "bytes": 1212,
+      "sha256": "9181461af4dc00d236ff47f652e738758b4f6db9d75f0080434fb6cf02fa51cf"
+    },
+    {
+      "path": "bridge-cost-estimate/bridge-cost-estimate.cast",
+      "bytes": 21849,
+      "sha256": "c1f65432bfa891ac8cbbc68564918153d676531122b8f1ee2724492f9d23a89b"
+    },
+    {
+      "path": "bridge-cost-estimate/bridge-cost-estimate.gif",
+      "bytes": 92020,
+      "sha256": "2e0333c31c57ce52805af9e7aac7d3b188d75f2cfa0f219450b39bbe1a60651f"
+    },
     {
       "path": "composer-attachments/attach-01-image-pasted-and-file-referenced.txt",
       "bytes": 817,
@@ -212,6 +233,14 @@
       "recordedAt": "2026-12-14T09:23:34Z",
       "gate": "sandbox-6a16f399c3c3c135b42f9ed6cd3f566c",
       "command": "BRAID_NATIVE_SESSION_PICKER_CAPTURE_ROOT=<dir>/native-session-picker node --test <test-dist>/test/tui-native-session-picker.test.js"
+    },
+    {
+      "flow": "bridge-cost-estimate",
+      "sourceCommit": "8724df5194b0ec0ff79e8ef0079a2baade2025b5",
+      "recordedAt": "2026-12-14T11:47:06Z",
+      "gate": "sandbox-c8250e44bd0ff2551108930dea2f8c98",
+      "terminal": "80x24 virtual terminal driving the real terminal app over the production composition and a CLI Bridge fixture",
+      "command": "BRAID_BRIDGE_COST_CAPTURE_ROOT=<dir>/bridge-cost-estimate node --test <test-dist>/test/tui-bridge-cost-estimate.test.js"
     }
   ]
 }

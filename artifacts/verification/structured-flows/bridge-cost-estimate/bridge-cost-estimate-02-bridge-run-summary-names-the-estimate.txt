@@ -1,0 +1,24 @@
+ runs › run run-000001                 Enter opens details and focuses controls
+────────────────────────────────────────────────────────────────────────────────
+ time: 2026-08-01T00:00:00.000Z
+ elapsed: 0.0s
+ run: run-000001
+ provider: cli-bridge
+ AgentProfile: Claude Code
+ profile digest:
+ 4b01d9cc2a9f6723f2e1cd1d39cd501a58ccbedc8bdf61bbf64d30ddcb9360ab
+ runner: claude-code
+ connection: local bridge
+ connection id: connection-local-bridge
+ execution environment: environment-2925e190f75aff9685b736d66aae25c3
+ model: claude-code/sonnet
+ usage: 2 in · 3 out · ~$0.4231 est. · 0ms
+ model calls: 1
+ token measurement: complete
+ cost: estimate, not a bill; a subscription seat is not billed per token
+ history: complete
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ ↑↓ previous/next · PgUp/PgDn page · ←/esc back · tab filter · r refresh

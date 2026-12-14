@@ -56,6 +56,7 @@ const scopeFiles = {
     'analysis-model-call-roundtrip.test.js',
     'cli-bridge-attachments.test.js',
     'cli-bridge-context-transfer.test.js',
+    'cli-bridge-cost-estimate.test.js',
     'cli-bridge-native-resume.test.js',
     'cli-bridge-native-sessions.test.js',
     'cli-bridge-plan-mode.test.js',
@@ -72,6 +73,7 @@ const scopeFiles = {
   ],
   coordination: ['cli-bridge-retained-restart.test.js', 'effect-admission.test.js'],
   'virtual-terminal': [
+    'tui-bridge-cost-estimate.test.js',
     'tui-composer-attachments.test.js',
     'tui-cost-estimate.test.js',
     'tui-native-resume.test.js',
