@@ -30,6 +30,10 @@ const PERMISSION_DIALOG =
 // What a runner prints when it compacts; the typed `/compact` itself does not match.
 const COMPACTION_SHOWN = /compact(?:ed|ion|ing)/iu
 
+// A runner's own notice that waits for Enter before it goes on (Claude Code's notice about auto mode
+// behind a gateway, for one). A person reads it and presses Enter; the cell records that it did.
+const RUNNER_NOTICE = /Enter to continue\s*·\s*Esc to cancel/iu
+
 function screenTail(runtime) {
   return runtime.screen
     .split('\n')
@@ -47,6 +51,19 @@ export class TerminalCell {
     this.timeoutMs = timeoutMs
     this.recordPath = recordPath
     this.attached = false
+    this.notices = []
+    this.noticeAt = 0
+  }
+
+  /** Press Enter on a runner's notice that waits for it, at most once every five seconds. */
+  continuePastNotice() {
+    const screen = this.runtime.screen
+    if (!this.attached || !RUNNER_NOTICE.test(screen) || PERMISSION_DIALOG.test(screen)) return
+    if (Date.now() - this.noticeAt < 5_000) return
+    this.noticeAt = Date.now()
+    const tail = screenTail(this.runtime)
+    this.notices.push((Array.isArray(tail) ? tail.join('\n') : String(tail)).slice(-600))
+    this.runtime.write('\r')
   }
 
   async #waitForMarker(what, marker, before) {
@@ -55,6 +72,7 @@ export class TerminalCell {
         what,
         async () => {
           await this.runtime.answerWorkspaceTrust()
+          this.continuePastNotice()
           if (REFUSED.test(this.runtime.screen)) {
             const screen = screenTail(this.runtime)
             // Nothing was opened: close Braid's notice so the composer is back before the process ends.
@@ -417,6 +435,7 @@ const probes = {
     let asked
     let wrote = false
     while (Date.now() < deadline) {
+      tui.continuePastNotice()
       asked = PERMISSION_DIALOG.exec(tui.since(mark))?.[0]
       if (asked !== undefined) break
       wrote = await files.exists(target)
@@ -667,7 +686,12 @@ export async function runTerminalProbe(context, prepared) {
   const tui = new TerminalCell(runtime, { timeoutMs: context.timeoutMs, recordPath })
   try {
     await runtime.waitForComposer(context.timeoutMs)
-    return await probe(context, tui, prepared)
+    const outcome = await probe(context, tui, prepared)
+    return tui.notices.length > 0 ? { ...outcome, runnerNotices: tui.notices } : outcome
+  } catch (error) {
+    if (error instanceof CellFailure && tui.notices.length > 0)
+      error.observed = { ...error.observed, runnerNotices: tui.notices }
+    throw error
   } finally {
     await tui.detach().catch(() => undefined)
     await runtime.close().catch(() => runtime.forceClose().catch(() => undefined))
