@@ -8,9 +8,14 @@ import type {
 } from '@tangle-network/agent-interface'
 import type {
   AgentEnvironment,
+  AgentEnvironmentEvent,
   AgentEnvironmentProvider,
+  AgentTurnResult,
 } from '@tangle-network/agent-interface/environment-provider'
 import { InteractiveEnvironmentFixture } from './interactive-environment-provider.js'
+
+/** Names the calling process, so a test can tell which Braid process contacted the provider. */
+const CLIENT_HEADER = 'x-braid-process'
 
 /** HTTP transport to one stateful provider process, shared by independent Braid children. */
 export async function interactiveProviderServer() {
@@ -19,13 +24,21 @@ export async function interactiveProviderServer() {
   let environment: AgentEnvironment | undefined
   const delays = new Map<string, number>()
   const calls: string[] = []
+  const callsByClient = new Map<string, string[]>()
+  /** Every call one Braid process made, by its process id. */
+  const callsFrom = (pid: number | string): readonly string[] =>
+    callsByClient.get(String(pid)) ?? []
   const server = createServer(async (request, response) => {
     try {
       const chunks: Buffer[] = []
       for await (const chunk of request) chunks.push(Buffer.from(chunk))
       const args = JSON.parse(Buffer.concat(chunks).toString()) as unknown[]
       const method = request.url?.slice(1) ?? ''
-      calls.push(method)
+      // `calls` counts control and lifecycle traffic. An owner's open observer stream reads
+      // continuously, so its reads are counted apart, in `fixture.observedReads`.
+      if (method !== 'observedAfter') calls.push(method)
+      const client = request.headers[CLIENT_HEADER]
+      if (typeof client === 'string') callsByClient.set(client, [...callsFrom(client), method])
       let result: unknown
       if (method === 'capabilities') result = await provider.capabilities()
       else if (method === 'create') {
@@ -38,6 +51,10 @@ export async function interactiveProviderServer() {
         await environment.destroy?.()
         result = null
       } else if (method === 'attach') result = fixture.noteAttach()
+      else if (method === 'observedAfter') {
+        fixture.observedReads.push(args[0] as string | undefined)
+        result = await fixture.observedAfter((args[0] as string | null) ?? undefined)
+      } else if (method === 'observedResult') result = fixture.observedResult()
       else {
         if (environment === undefined) throw new Error('No environment')
         if (method === 'startInteractive') {
@@ -63,6 +80,7 @@ export async function interactiveProviderServer() {
   return {
     fixture,
     calls,
+    callsFrom,
     endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     delay: (method: 'sendPrompt' | 'stop', ms: number) => delays.set(method, ms),
     close: () =>
@@ -77,6 +95,7 @@ export function networkInteractiveProvider(endpoint: string): AgentEnvironmentPr
   const call = async (method: string, args: unknown[], signal?: AbortSignal) => {
     const response = await fetch(`${endpoint}/${method}`, {
       method: 'POST',
+      headers: { [CLIENT_HEADER]: String(process.pid) },
       body: JSON.stringify(args),
       ...(signal === undefined ? {} : { signal }),
     })
@@ -93,6 +112,27 @@ export function networkInteractiveProvider(endpoint: string): AgentEnvironmentPr
       destroy: (options) => call('destroy', [], options?.signal).then(() => undefined),
       startInteractive: (request, options) =>
         call('startInteractive', [request], options?.signal) as never,
+      // The terminal session's own event stream and result, read by its exact run reference.
+      session: (sessionId, options) =>
+        ({
+          id: sessionId,
+          controlRef: options?.controlRef,
+          async *events(read?: { since?: string; signal?: AbortSignal }) {
+            let since = read?.since
+            for (;;) {
+              const page = (await call('observedAfter', [since ?? null], read?.signal)) as {
+                events: AgentEnvironmentEvent[]
+                ended: boolean
+              }
+              for (const event of page.events) {
+                since = event.id
+                yield event
+              }
+              if (page.ended && page.events.length === 0) return
+            }
+          },
+          result: () => call('observedResult', []) as Promise<AgentTurnResult>,
+        }) as unknown as ReturnType<NonNullable<AgentEnvironment['session']>>,
       interactive: (ref) =>
         ({
           ref,

@@ -8,8 +8,10 @@ import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import type { ProviderRunSnapshot } from '../../ports/execution.js'
 import type { NativeInteractiveRunOutcome } from '../../ports/native-interactive-execution.js'
 import type { PreparedTangleRetainedConnection } from './production-tangle-sandbox-backend.js'
+import type { RetainedTurnResult } from './retained-execution-contract.js'
 import type { TangleInteractiveRecoveryInput } from './tangle-retained-interactive-contract.js'
 import { interactiveSessionId } from './tangle-retained-interactive-contract.js'
+import type { InteractiveObserverPoint } from './tangle-retained-interactive-observer.js'
 
 export function partialInteractiveStatus(
   runId: string,
@@ -32,55 +34,91 @@ export function interactiveStatusDetail(status: AgentInteractiveSessionStatus): 
 export function interactiveStatus(
   status: AgentInteractiveSessionStatus,
   detached: boolean,
+  waiting = false,
 ): ProviderRunSnapshot['status'] {
   if (detached && status.state === 'running') return 'detached'
-  if (status.state === 'running') return 'streaming'
+  // The process runs in both cases; the provider's last observed turn says which.
+  if (status.state === 'running') return waiting ? 'waiting' : 'streaming'
   if (status.state === 'exited' && status.reason !== 'lost') return 'completed'
   return 'unknown'
 }
 
+/** The provider's own report that the process exited, and whether a stop ended it. */
+export type ProviderExitOutcome = Extract<
+  NativeInteractiveRunOutcome,
+  { readonly kind: 'exited' }
+> & { readonly stopped?: true }
+
 export async function terminalOutcome(
   handle: RetainedInteractiveRunHandle,
   signal?: AbortSignal,
-): Promise<Extract<NativeInteractiveRunOutcome, { readonly kind: 'exited' }> | undefined> {
+): Promise<ProviderExitOutcome | undefined> {
   const status = await handle.status(signal === undefined ? undefined : { signal })
   if (status.state !== 'exited') return undefined
   return {
     kind: 'exited',
     ...(status.exitCode === undefined ? {} : { exitCode: status.exitCode }),
     ...(status.exitSignal === undefined ? {} : { exitSignal: status.exitSignal }),
+    // Any Braid process may send the stop; the provider's status names it for all of them.
+    ...(status.reason === 'stopped' ? { stopped: true as const } : {}),
   }
 }
 
-export function replayBoundary(
+/** Where a terminal session's journal stands when Braid follows it again. */
+export interface InteractiveReplayPoint {
+  /** The last position already journaled for this run; zero for a new run. */
+  readonly sequence: number
+  /** The run's final event is already journaled. */
+  readonly final: boolean
+  /** Where the provider's observer stream resumes; absent when it starts from its first event. */
+  readonly observer?: InteractiveObserverPoint
+  /**
+   * Braid journaled a notice of its own after the last cursor. It writes one only when the process
+   * has exited without an observed event, so the observer stream is not read again.
+   */
+  readonly observerClosed?: true
+}
+
+/**
+ * A terminal session's journal holds the execution observation at position 1, then the provider's
+ * observer events under the provider's own cursors, then the final event. Braid's own cursors name
+ * only the first and the last, so a saved provider cursor resumes the observer stream after it.
+ */
+export function replayPoint(
   input: TangleInteractiveRecoveryInput,
   runId: string,
   handle: RetainedInteractiveRunHandle,
-): number {
-  const cursorSequence =
-    input.after === undefined
-      ? undefined
-      : sequenceFromCursor(input.after, runId, handle.ref.incarnationId)
-  if (
-    cursorSequence !== undefined &&
-    input.afterSequence !== undefined &&
-    cursorSequence !== input.afterSequence
-  ) {
-    throw new Error('Interactive replay cursor conflicts with the saved sequence')
+): InteractiveReplayPoint {
+  const own = interactiveCursorPrefix(runId, handle)
+  if (input.after === undefined) {
+    const sequence = input.afterSequence ?? 0
+    return { sequence, final: sequence >= 2 }
   }
-  return input.afterSequence ?? cursorSequence ?? 0
-}
-
-function sequenceFromCursor(cursor: string, runId: string, incarnationId: string): number {
-  const prefix = `${runId}:interactive:${incarnationId}:`
-  if (!cursor.startsWith(prefix)) {
-    throw new Error('Interactive replay cursor belongs to another process')
+  if (!input.after.startsWith(own)) {
+    if (input.after.startsWith(`${runId}:interactive:`)) {
+      throw new Error('Interactive replay cursor belongs to another process')
+    }
+    if (input.afterSequence === undefined || input.afterSequence < 2) {
+      throw new Error('Interactive replay cursor conflicts with the saved sequence')
+    }
+    return {
+      sequence: input.afterSequence,
+      final: false,
+      observer: { cursor: input.after, sequence: input.afterSequence - 1 },
+    }
   }
-  const sequence = Number(cursor.slice(prefix.length))
-  if (!Number.isSafeInteger(sequence) || sequence < 0) {
+  const cursorSequence = Number(input.after.slice(own.length))
+  if (!Number.isSafeInteger(cursorSequence) || cursorSequence < 0) {
     throw new Error('Interactive replay cursor is malformed')
   }
-  return sequence
+  const sequence = input.afterSequence ?? cursorSequence
+  if (sequence < cursorSequence || (cursorSequence !== 1 && sequence !== cursorSequence)) {
+    throw new Error('Interactive replay cursor conflicts with the saved sequence')
+  }
+  if (cursorSequence >= 2) return { sequence, final: true }
+  return sequence > cursorSequence
+    ? { sequence, final: false, observerClosed: true }
+    : { sequence, final: false }
 }
 
 export async function observedEnvelope(
@@ -108,6 +146,31 @@ export async function observedEnvelope(
   }
 }
 
+/**
+ * Journaled beside the final event when the provider's observer stream failed and never produced
+ * an event, so a terminal session with no transcript says why instead of looking idle.
+ */
+export function observerUnavailableEnvelope(
+  runId: string,
+  handle: RetainedInteractiveRunHandle,
+  sequence: number,
+  cause: string,
+): RuntimeEventEnvelope {
+  const timestamp = new Date().toISOString()
+  return {
+    runId,
+    eventId: `${runId}:interactive:${handle.ref.incarnationId}:observer-unavailable`,
+    sequence,
+    occurredAt: timestamp,
+    receivedAt: timestamp,
+    event: {
+      type: 'warning',
+      code: 'TERMINAL_OBSERVER_UNAVAILABLE',
+      message: `The terminal reported no activity to Braid: ${cause}`,
+    },
+  }
+}
+
 export function terminalEnvelope(
   runId: string,
   handle: RetainedInteractiveRunHandle,
@@ -115,6 +178,7 @@ export function terminalEnvelope(
   outcome: Exclude<NativeInteractiveRunOutcome, { readonly kind: 'detached' }>,
   sequence: number,
   cancelled: boolean,
+  usage?: RetainedTurnResult['usage'],
 ): RuntimeEventEnvelope {
   const timestamp = new Date().toISOString()
   const failed = outcome.kind === 'failed'
@@ -138,11 +202,30 @@ export function terminalEnvelope(
       status: cancelled ? 'cancelled' : failed ? 'failed' : 'completed',
       reason,
       text: '',
-      metadata: { model: prepared.model, tokensKnown: false, usdKnown: false },
+      metadata: usageMetadata(prepared.model, usage),
       ...(failed ? { error: { kind: 'backend', message: outcome.message } } : {}),
       timestamp,
     },
   }
+}
+
+/** Tokens and cost are known only when the provider reported them for the whole session. */
+function usageMetadata(model: string, usage: RetainedTurnResult['usage']): Record<string, unknown> {
+  if (usage === undefined) return { model, tokensKnown: false, usdKnown: false }
+  return {
+    model,
+    tokenUsage: {
+      input: usage.inputTokens,
+      output: usage.outputTokens,
+      ...(usage.reasoningTokens === undefined ? {} : { reasoningTokens: usage.reasoningTokens }),
+    },
+    ...(usage.tokensKnown === false ? { tokensKnown: false } : {}),
+    ...(usage.cost === undefined ? { usdKnown: false } : { costUsd: usage.cost }),
+  }
+}
+
+function interactiveCursorPrefix(runId: string, handle: RetainedInteractiveRunHandle): string {
+  return `${runId}:interactive:${handle.ref.incarnationId}:`
 }
 
 function interactiveCursor(
@@ -150,5 +233,5 @@ function interactiveCursor(
   handle: RetainedInteractiveRunHandle,
   sequence: number,
 ): string {
-  return `${runId}:interactive:${handle.ref.incarnationId}:${sequence}`
+  return `${interactiveCursorPrefix(runId, handle)}${sequence}`
 }
