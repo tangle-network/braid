@@ -4,7 +4,12 @@
 import { join } from 'node:path'
 import { readFreshStateFrame, stateFrameVersion } from '../interface-state-frame.mjs'
 import { plantFixture } from '../live-bridge/capability-fixtures.mjs'
-import { CellFailure, check, runSummary } from '../live-bridge/capability-session.mjs'
+import {
+  CellFailure,
+  check,
+  MODEL_BUDGET_REFUSAL,
+  runSummary,
+} from '../live-bridge/capability-session.mjs'
 import { sleep } from '../live-bridge/process.mjs'
 import { createPty, occurrences, waitForValue } from './interactive-terminal.mjs'
 import { exactControlRef } from './tangle-sandbox-braid-stress-support.mjs'
@@ -72,6 +77,14 @@ export class TerminalCell {
       )
     } catch (error) {
       if (error instanceof CellFailure) throw error
+      // The runner prints its model route's refusal on its own screen; no turn ran, so no verdict.
+      if (MODEL_BUDGET_REFUSAL.test(this.runtime.screen) || MODEL_BUDGET_REFUSAL.test(this.runtime.output))
+        throw new CellFailure(
+          'error',
+          'MODEL_BUDGET_REACHED',
+          `no verdict (${what}): the model route refused the turn for its daily budget`,
+          { layer: 'instrument', observed: { screen: screenTail(this.runtime) } },
+        )
       throw new CellFailure(
         'assertion-failed',
         'TERMINAL_MARKER_MISSING',
