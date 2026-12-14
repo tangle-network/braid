@@ -277,23 +277,21 @@ function runnerCommandReader(
     )
 }
 
-/** One provider session keeps one Bridge environment across every retained turn. */
 /**
  * A turn that asks for the plan interaction runs in the runner's own plan mode. Braid asks for
  * that interaction only on a plan turn of a route whose document advertises it, and the Bridge
  * returns the runner to its earlier mode on the next ordinary turn.
  */
-function cliBridgeTurnOptions(
-  input: Pick<ExecuteTurnInput, 'interactions'>,
-): { readonly permissionMode: 'plan' } | undefined {
-  return input.interactions?.plan === true ? { permissionMode: 'plan' } : undefined
-}
-
 function turnProviderOptions(interactions: ExecuteTurnInput['interactions']): {
   readonly providerOptions?: { readonly permissionMode: 'plan' }
 } {
-  const providerOptions = cliBridgeTurnOptions({ ...(interactions ? { interactions } : {}) })
-  return providerOptions === undefined ? {} : { providerOptions }
+  return interactions?.plan === true ? { providerOptions: { permissionMode: 'plan' } } : {}
+}
+
+function cliBridgeTurnOptions(
+  input: Pick<ExecuteTurnInput, 'interactions'>,
+): { readonly permissionMode: 'plan' } | undefined {
+  return turnProviderOptions(input.interactions).providerOptions
 }
 
 /**
@@ -307,6 +305,7 @@ function nativeSessionOptions(plan: CliBridgeRetainedPlan): {
   return nativeSessionId === undefined ? {} : { providerOptions: { nativeSessionId } }
 }
 
+/** One provider session keeps one Bridge environment across every retained turn. */
 function retainedEnvironmentIdempotencyKey(providerSessionId: string): string {
   return stableProviderId('environment-braid-', providerSessionId)
 }
