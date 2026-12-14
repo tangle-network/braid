@@ -104,7 +104,11 @@ async function withFixture(context, session, kind, run) {
     if (error instanceof CellFailure && fixture.planted !== undefined)
       error.observed = {
         ...error.observed,
-        fixture: { plantedAfterFirstTurnIn: fixture.runnerHome, files: fixture.planted },
+        fixture: {
+          plantedAfterFirstTurnIn: fixture.runnerHome,
+          files: fixture.planted,
+          ...(fixture.homes === undefined ? {} : { homes: fixture.homes }),
+        },
       }
     // On a Bridge that offers the user's configuration, a session that did not get it explains a
     // user-level file that never loaded: the layer that creates the session is the one to act.
@@ -782,7 +786,7 @@ const probes = {
     return { run: runSummary(turn.run), word }
   },
 
-  async '16-switch'(context, { rpc }) {
+  async '16-switch'(context, { rpc, session }) {
     const alternate = context.alternateTarget
     // The first turn runs before the alternate is looked for: a place that refuses the model it was
     // given says so here, which is a finding about model choice in its own right.
@@ -799,7 +803,28 @@ const probes = {
     const override = await rpc.call('set_run_override', { model: alternate.overrideModel })
     if (override.type !== 'ack') throw refusedControl('the model override', override, undefined)
     const token = `BPM-SWITCH-B-${context.nonce}`
-    const second = await rpc.turn(tokenPrompt(token))
+    let second
+    try {
+      second = await rpc.turn(tokenPrompt(token))
+    } catch (error) {
+      // Braid plans a model switch as a context transfer into a fresh session and refuses it unless
+      // the destination reports the whole set. A Bridge that reports none is the layer to act.
+      if (
+        error instanceof CellFailure &&
+        error.code === 'CONTEXT_TRANSFER_UNKNOWN' &&
+        session.placeOffers !== undefined
+      ) {
+        const place = await session.placeOffers()
+        error.observed = {
+          ...error.observed,
+          placeContextTransfer: place.contextTransfer ?? null,
+          placeError: place.error,
+        }
+        if (place.error === undefined && place.contextTransfer?.freshSession !== true)
+          error.layer = 'bridge'
+      }
+      throw error
+    }
     markerCheck(
       second.output,
       token,

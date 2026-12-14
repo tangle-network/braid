@@ -36,8 +36,16 @@ const RUNNER_NOTICE = /Enter to continue\s*·\s*Esc to cancel/iu
 
 // What the terminal wrote since `from`, without its control sequences: the screen shows where the
 // terminal ended, this shows whether a typed line was ever drawn on the way there.
-const CONTROL_SEQUENCE =
-  /\u001b\[[0-9;?<>=]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[()*+][0-9A-Za-z]|\u001b[@-Z\\-_]|[\u0000-\u0008\u000b-\u001a\u001c-\u001f]/gu
+const CONTROL_SEQUENCE = new RegExp(
+  [
+    '\\u001b\\[[0-9;?<>=]*[ -/]*[@-~]',
+    '\\u001b\\][^\\u0007\\u001b]*(?:\\u0007|\\u001b\\\\)',
+    '\\u001b[()*+][0-9A-Za-z]',
+    '\\u001b[@-Z\\\\-_]',
+    '[\\u0000-\\u0008\\u000b-\\u001a\\u001c-\\u001f]',
+  ].join('|'),
+  'gu',
+)
 
 function drawnSince(runtime, from) {
   return runtime.output.slice(from).replace(CONTROL_SEQUENCE, '').replace(/\s+/gu, ' ').slice(-700)
@@ -283,6 +291,7 @@ async function withTerminalFixture(context, tui, prepared, kind, run) {
           ...error.observed,
           fixture: {
             copiedInto: fixture.runnerHome,
+            ...(fixture.homes === undefined ? {} : { homes: fixture.homes }),
             files: fixture.planted,
             when: seededLate
               ? "after the runner's terminal started"
@@ -295,9 +304,11 @@ async function withTerminalFixture(context, tui, prepared, kind, run) {
         error.code = 'TERMINAL_HOME_SEEDED_LATE'
         error.layer = 'instrument'
         error.message = [
-          "the file reached the Sandbox home after the runner's terminal had started and the runner",
-          'did not pick it up; a verdict needs a way to seed that home before `/interactive` starts',
-          'the runner',
+          (fixture.homes?.runnerOwn?.length ?? 0) > 0
+            ? "the file reached the runner's own home after the runner's terminal had started"
+            : "the file was seeded in the Sandbox user's home, outside the runner's own home,",
+          'and the runner did not pick it up; a verdict needs the item in the run before',
+          '`/interactive` starts the runner, through the profile Braid sends or the workspace',
         ].join(' ')
       }
     }

@@ -462,6 +462,7 @@ export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { muta
           interactionKinds: Array.isArray(offered?.interactions?.kinds)
             ? offered.interactions.kinds
             : [],
+          contextTransfer: offered?.contextTransfer ?? offered?.environment?.contextTransfer,
         }
       } catch (error) {
         return { error: error instanceof Error ? error.message : String(error) }
