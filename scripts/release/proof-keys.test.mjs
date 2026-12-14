@@ -364,6 +364,11 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
     assert.ok(index((entry) => entry.command === 'revoke-key') > lastDispatch)
 
     assert.deepEqual(await w.hostKeyFiles(), [], 'key files stayed on the host')
+    assert.match(
+      run.output,
+      /removed this run's key files from ~\/\.braid-live-run\/\S+ on \S+/u,
+      'the run does not say that it removed its key files from the host',
+    )
     const kept = await everythingKept(w, run.output)
     for (const key of keys) {
       assert.ok(!kept.includes(key.value), `the ${key.product} key value was printed or stored`)
@@ -428,6 +433,7 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
     })
     assert.equal(sweep.status, 0, `${sweep.stdout}${sweep.stderr}`)
     assert.match(sweep.stdout, /no release run holds an unrevoked proof key/u)
+    assert.match(sweep.stdout, /removed this run's key files from /u)
     for (const key of await w.keys()) assert.ok(key.revoked_at, `${key.name} was left active`)
     assert.deepEqual(await w.hostKeyFiles(), [])
   })
