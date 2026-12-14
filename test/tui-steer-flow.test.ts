@@ -14,10 +14,15 @@ import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
 import { FlowRecording } from './support/flow-recording.js'
 
-async function waitUntil(predicate: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
-  const deadline = performance.now() + timeoutMs
+async function waitUntil(
+  predicate: () => boolean,
+  what: string,
+  screen?: () => string,
+): Promise<void> {
+  const deadline = performance.now() + 5_000
   while (!predicate()) {
-    if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${what}`)
+    if (performance.now() >= deadline)
+      throw new Error(`Timed out waiting for ${what}${screen === undefined ? '' : `\n${screen()}`}`)
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
 }
@@ -70,11 +75,16 @@ test('Alt+S steers the running turn: the provider gets the text once and the sam
   try {
     terminal.sendInput('Fix the parser bug')
     terminal.sendInput('\r')
-    await waitUntil(() => /Reading the parser\./u.test(screen()), 'the running turn')
+    // Streamed text is held back until enough follows it, so the run's state says it is running.
+    await waitUntil(
+      () => app.state().activeRunId !== null && /› queue/u.test(screen()),
+      'the running turn',
+      screen,
+    )
 
     // The composer queues by default while a run is active; Alt+S switches it to steer.
     terminal.sendInput('\u001bs')
-    await waitUntil(() => /› steer/u.test(screen()), 'the steer composer')
+    await waitUntil(() => /› steer/u.test(screen()), 'the steer composer', screen)
     terminal.sendInput('look at the tokenizer first')
     await waitUntil(
       () => view.editor.getText() === 'look at the tokenizer first',
@@ -94,6 +104,7 @@ test('Alt+S steers the running turn: the provider gets the text once and the sam
     await waitUntil(
       () => /Steered: look at the tokenizer first/u.test(screen()),
       'the steered output',
+      screen,
     )
     // One run took the guidance: nothing was queued and no second turn began.
     assert.equal(app.state().runs.length, 1)
@@ -101,6 +112,8 @@ test('Alt+S steers the running turn: the provider gets the text once and the sam
     await recording.frame('same-run-used-the-guidance')
     await recording.finish('Steer: Alt+S sends guidance to the running turn')
   } finally {
+    // A failed run of this test must not leave the turn waiting for guidance.
+    steered('the test ended')
     view.stop()
     await done
     await app.close()
