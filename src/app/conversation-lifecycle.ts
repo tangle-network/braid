@@ -9,6 +9,10 @@ import {
 import type { BraidState } from '../domain/state.js'
 import { conversationBundle } from './conversation-records.js'
 import {
+  closeProviderSessions,
+  conversationProviderSessions,
+} from './conversation-session-close.js'
+import {
   acknowledgedOperation,
   coordinateConversationOperation,
   normalizedNativeSessionId,
@@ -221,6 +225,7 @@ export class ConversationLifecycle {
     }
     const target = availableConversation(state, conversationId)
     deleteBlockers(state, conversationId)
+    const providerSessions = conversationProviderSessions(state, conversationId)
     const at = this.#host.now()
     const tombstone: ConversationRecord = {
       ...target,
@@ -292,6 +297,8 @@ export class ConversationLifecycle {
           }),
       operation,
     })
+    // A provider may keep a process alive for each session until told the session is over.
+    await closeProviderSessions(this.#host.execution, providerSessions)
     if (this.#host.destroy !== undefined) await this.#finishDelete(operationId, digest, tombstone)
     return tombstone
   }

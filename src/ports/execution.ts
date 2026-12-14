@@ -218,6 +218,20 @@ export interface ExecutionPort {
       readonly signal?: AbortSignal
     } & RetainedExecutionRecoveryContext,
   ): Promise<readonly RunnerCommand[]>
+  /**
+   * Release what the provider keeps between turns for a session that will get no more turns,
+   * such as the runner process and executor slot a CLI Bridge holds for a native session.
+   * `runId` names the session's last run, which has ended. A provider that keeps nothing between
+   * turns has no close.
+   */
+  closeSession?(
+    input: {
+      readonly runId: string
+      readonly providerSessionId: string
+      readonly controlRef: AgentExactRunControlRef
+      readonly signal?: AbortSignal
+    } & RetainedExecutionRecoveryContext,
+  ): Promise<void>
   respondInteraction?(input: {
     readonly command: InteractionResponseCommand
     readonly signal?: AbortSignal
