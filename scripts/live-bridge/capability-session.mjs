@@ -655,22 +655,33 @@ export async function withCellSession(context, place, execute, { beforeSession }
   // otherwise passed, and part of the record on a cell that failed for another reason.
   const leftRunning = (cleanup.sandboxes ?? []).filter((entry) => entry.leftAfterStop === true)
   if (leftRunning.length > 0) {
-    if (failure === undefined)
+    // An accepted stop that leaves the run unsettled is Braid's; a settled run whose Sandbox stays is
+    // the place's. The leftover outranks a failure that is no verdict (the instrument's own, or a
+    // plain error): a Sandbox someone keeps paying for is the more important thing the cell found.
+    const unsettled = (cleanup.terminalRuns ?? []).some(
+      (stop) => !SETTLED_STATUSES.includes(stop.statusAfter),
+    )
+    const noVerdictYet =
+      failure === undefined || !(failure instanceof CellFailure) || failure.layer === 'instrument'
+    if (noVerdictYet) {
+      const earlier = failure
       failure = new CellFailure(
         'assertion-failed',
         'TERMINAL_SANDBOX_LEFT_RUNNING',
-        "the runner's terminal run ended, but its Sandbox was still running when the wait ended; the matrix deleted it by id",
+        "the runner's terminal run was stopped, but its Sandbox was still running when the wait ended; the matrix deleted it by id",
         {
-          layer: 'place',
+          layer: unsettled ? 'braid' : 'place',
           observed: {
             sandboxes: leftRunning,
             stopped: cleanup.terminalRuns,
             probe: evidenceValue(outcome),
+            ...(earlier === undefined
+              ? {}
+              : { otherFailure: { code: earlier.code ?? earlier.name, message: earlier.message } }),
           },
         },
       )
-    else if (failure instanceof CellFailure)
-      failure.observed = { ...failure.observed, sandboxLeftRunning: leftRunning }
+    } else failure.observed = { ...failure.observed, sandboxLeftRunning: leftRunning }
   }
   if (failure !== undefined) {
     failure.cleanup = cleanup
