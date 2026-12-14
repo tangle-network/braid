@@ -29,7 +29,7 @@ const SHELL_PREFIX = Object.freeze({ pi: '!!', 'claude-code': '!', codex: '!', o
 const WORKSPACE_TRUST = Object.freeze([
   { prompt: /Yes,\s*I\s*trust\s*this\s*folder/u, keys: ['\u001b[B', '\r'] },
   {
-    prompt: /Trust this folder\?|Trust and continue|Do you trust the (?:files|contents) of/iu,
+    prompt: /Trust this folder\?|Trust and continue|trust the (?:files|contents) (?:in|of) this/iu,
     keys: ['\r'],
   },
 ])
