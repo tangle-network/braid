@@ -35,6 +35,20 @@ export function normalizedTitle(value: string | undefined, fallback = 'New conve
   return title
 }
 
+const NATIVE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u
+
+/** A runner's own session id as the runner prints it: one token, never free text. */
+export function normalizedNativeSessionId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const id = value.trim()
+  if (!NATIVE_SESSION_ID.test(id))
+    throw new AppError(
+      'INVALID_NATIVE_SESSION',
+      'A runner session id is one word of letters, digits, ".", "_", ":" or "-"',
+    )
+  return id
+}
+
 export function requestDigest(command: string, request: Readonly<Record<string, unknown>>) {
   return canonicalDigest({ command, request })
 }

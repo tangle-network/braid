@@ -137,6 +137,7 @@ export function createAdmissionReceipt(input: {
   readonly interactions?: RequestedInteractions
   readonly text: string
   readonly attachments?: readonly TurnAttachment[]
+  readonly nativeSessionId?: string
   readonly sessionId?: string
   readonly capabilities: RunCapabilities
   readonly provider?: string
@@ -172,6 +173,7 @@ export function createAdmissionReceipt(input: {
   const requested = {
     text,
     ...(attachments === undefined ? {} : { attachments }),
+    ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
     profile: structuredClone(profile),
     ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
     ...(input.expectedConnectionDigest === undefined
@@ -208,6 +210,7 @@ export function createAdmissionReceipt(input: {
     text,
     // Absent for a text-only turn, so every earlier receipt keeps its digest.
     ...(attachments === undefined ? {} : { attachments }),
+    ...(input.nativeSessionId === undefined ? {} : { nativeSessionId: input.nativeSessionId }),
     profileDigest,
     connectionId: input.connectionId ?? null,
     ...(input.expectedConnectionDigest === undefined

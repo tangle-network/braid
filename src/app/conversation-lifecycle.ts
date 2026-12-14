@@ -11,6 +11,7 @@ import { conversationBundle } from './conversation-records.js'
 import {
   acknowledgedOperation,
   coordinateConversationOperation,
+  normalizedNativeSessionId,
   normalizedTitle,
   operationReplay,
   parseOperation,
@@ -72,12 +73,15 @@ export class ConversationLifecycle {
     const title = normalizedTitle(input.title)
     const profileId = selectedProfile(state, input.profileId)
     const connectionId = selectedConnection(state, input.connectionId)
+    const nativeSessionId = normalizedNativeSessionId(input.nativeSessionId)
     const operationId = parseOperation(input.operationId, 'new_conversation')
     const digest = requestDigest('new_conversation', {
       title,
       profileId: profileId ?? null,
       connectionId: connectionId ?? null,
       workspaceId,
+      // Absent for an empty conversation, so an earlier operation keeps its digest.
+      ...(nativeSessionId === undefined ? {} : { nativeSessionId }),
     })
     const replay = operationReplay(state, operationId, 'conversation-create', digest)
     if (replay) return conversationForOperation(state, replay)
@@ -91,6 +95,7 @@ export class ConversationLifecycle {
       operationId,
       ...(profileId === undefined ? {} : { profileId }),
       ...(connectionId === undefined ? {} : { connectionId }),
+      ...(nativeSessionId === undefined ? {} : { nativeSessionId }),
     })
     const operation = acknowledgedOperation({
       id: operationId,
