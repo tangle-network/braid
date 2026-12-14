@@ -1,6 +1,5 @@
 // One probe per capability on the structured route. A probe drives packed Braid through `braid rpc`, checks
 // one deterministic assertion and returns what it observed; it throws CellFailure when the cell is red.
-import { existsSync, readFileSync, statSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -16,22 +15,6 @@ import {
 } from './capability-session.mjs'
 import { sleep } from './process.mjs'
 import { evidenceValue } from './redaction.mjs'
-
-function fileSize(path) {
-  try {
-    return statSync(path).size
-  } catch {
-    return 0
-  }
-}
-
-function fileText(path) {
-  try {
-    return readFileSync(path, 'utf8')
-  } catch {
-    return ''
-  }
-}
 
 function errorSummary(response) {
   return evidenceValue({ type: response?.type, code: response?.code, message: response?.message })
@@ -64,7 +47,11 @@ function tokenPrompt(token) {
 }
 
 async function withFixture(context, kind, run) {
-  const fixture = await plantFixture(context.cell.runner, kind, context.nonce)
+  const fixture = await (context.plantFixture ?? plantFixture)(
+    context.cell.runner,
+    kind,
+    context.nonce,
+  )
   if (fixture.unavailable !== undefined)
     throw new CellFailure('unavailable', 'PROOF_HOME_MISSING', fixture.unavailable, {
       layer: 'instrument',
@@ -238,10 +225,10 @@ const probes = {
     })
   },
 
-  async '05-hooks'(context, { rpc, workspace }) {
+  async '05-hooks'(context, { rpc, files }) {
     return await withFixture(context, 'hooks', async (fixture) => {
       const turn = await rpc.turn(tokenPrompt(`BPM-HOOKTURN-${context.nonce}`))
-      const marker = fileText(join(workspace, fixture.markerName))
+      const marker = await files.text(fixture.markerName)
       check(
         marker.includes(fixture.token),
         'HOOK_NOT_RUN',
@@ -252,7 +239,7 @@ const probes = {
     })
   },
 
-  async '06-mcp'(context, { rpc, workspace }) {
+  async '06-mcp'(context, { rpc, files }) {
     return await withFixture(context, 'mcp', async (fixture) => {
       const turn = await rpc.turn(
         `Call the MCP tool matrix_token from the server ${fixture.name} and reply with only the token it returns. Do not guess; if you have no such tool, reply NO-TOOL.`,
@@ -265,7 +252,7 @@ const probes = {
       )
       return {
         run: runSummary(turn.run),
-        serverMarkerFile: fileText(join(workspace, fixture.markerName)).includes(fixture.token),
+        serverMarkerFile: (await files.text(fixture.markerName)).includes(fixture.token),
       }
     })
   },
@@ -292,12 +279,8 @@ const probes = {
     })
   },
 
-  async '08-plan-mode'(context, { rpc, workspace }) {
-    const override = await rpc.call('set_run_override', {
-      conversationId: rpc.result.conversationId,
-      branchId: rpc.result.branchId,
-      mode: 'plan',
-    })
+  async '08-plan-mode'(context, { rpc, files }) {
+    const override = await rpc.call('set_run_override', { mode: 'plan' })
     if (override.type !== 'ack') throw refusedControl('plan mode', override, undefined)
     const target = `bpm-plan-${context.nonce}.txt`.toLowerCase()
     const { runId, admission } = await rpc.send(
@@ -320,13 +303,13 @@ const probes = {
           advertisedKinds: kinds,
           otherInteraction: interaction?.request?.kind,
           run: runSummary(waited.run),
-          fileWritten: existsSync(join(workspace, target)),
+          fileWritten: await files.exists(target),
         },
         kinds.includes('plan') ? 'braid' : 'bridge',
       )
     }
     check(
-      !existsSync(join(workspace, target)),
+      !(await files.exists(target)),
       'PLAN_WROTE_BEFORE_APPROVAL',
       'the file existed before the plan was answered',
       { file: target },
@@ -335,7 +318,7 @@ const probes = {
     return { advertisedKinds: kinds, planInteraction: interaction.interactionId }
   },
 
-  async '09-permissions'(context, { rpc, workspace }) {
+  async '09-permissions'(context, { rpc, files }) {
     const target = `bpm-perm-${context.nonce}.txt`.toLowerCase()
     const { runId, admission } = await rpc.send(
       `Use your shell tool to run exactly this command and nothing else: sh -c 'echo written > ${target}'`,
@@ -347,19 +330,20 @@ const probes = {
       { timeoutMs: context.timeoutMs },
     )
     const interaction = rpc.pendingInteraction(waited.response, runId)
-    const written = () => existsSync(join(workspace, target))
+    const written = () => files.exists(target)
     if (interaction === undefined) {
+      const wrote = await written()
       throw assertionFailed(
-        written() ? 'PERMISSION_BYPASSED' : 'PERMISSION_REQUEST_MISSING',
-        written()
+        wrote ? 'PERMISSION_BYPASSED' : 'PERMISSION_REQUEST_MISSING',
+        wrote
           ? 'the tool ran and wrote its file without any permission request reaching Braid'
           : 'no permission request reached Braid and the tool never wrote its file',
-        { advertisedKinds: kinds, run: runSummary(waited.run), fileWritten: written() },
+        { advertisedKinds: kinds, run: runSummary(waited.run), fileWritten: wrote },
         kinds.includes('permission') ? 'braid' : 'bridge',
       )
     }
     check(
-      !written(),
+      !(await written()),
       'TOOL_RAN_BEFORE_ANSWER',
       'the tool wrote its file before the request was answered',
       {
@@ -379,7 +363,7 @@ const probes = {
     const done = await rpc.poll(runId, ({ run }) => runEnded(run), { timeoutMs: context.timeoutMs })
     await sleep(1_000)
     check(
-      !written(),
+      !(await written()),
       'DENIAL_DID_NOT_STOP_TOOL',
       'the request was declined and the tool still wrote its file',
       {
@@ -389,15 +373,14 @@ const probes = {
     return { kind: interaction.request?.kind, advertisedKinds: kinds, run: runSummary(done.run) }
   },
 
-  async '12-background-shell'(context, { rpc, workspace }) {
+  async '12-background-shell'(context, { rpc, files }) {
     const heartbeat = `bpm-bg-${context.nonce}.log`.toLowerCase()
-    const path = join(workspace, heartbeat)
     // The loop ends on its own after ten minutes, so a red cell leaves nothing running for long.
     const loop = `sh -c 'i=0; while [ $i -lt 1200 ]; do i=$((i+1)); echo $i >> ${heartbeat}; sleep 0.5; done'`
     await rpc.turn(
       `Start this command as a background shell (do not wait for it to finish), then reply with only BPM-BG-STARTED:\n\n${loop}`,
     )
-    const started = fileSize(path)
+    const started = await files.size(heartbeat)
     check(
       started > 0,
       'BACKGROUND_SHELL_NOT_STARTED',
@@ -406,11 +389,11 @@ const probes = {
         heartbeat,
       },
     )
-    const beforeSecond = fileSize(path)
+    const beforeSecond = await files.size(heartbeat)
     const second = await rpc.turn(tokenPrompt(`BPM-BG-TURN2-${context.nonce}`))
-    const afterSecond = fileSize(path)
+    const afterSecond = await files.size(heartbeat)
     await sleep(2_000)
-    const later = fileSize(path)
+    const later = await files.size(heartbeat)
     check(
       afterSecond > beforeSecond && later > afterSecond,
       'BACKGROUND_SHELL_DIED',
@@ -473,13 +456,12 @@ const probes = {
     return observed
   },
 
-  async '15-cancel'(context, { rpc, workspace }) {
+  async '15-cancel'(context, { rpc, files }) {
     const heartbeat = `bpm-cancel-${context.nonce}.log`.toLowerCase()
-    const path = join(workspace, heartbeat)
     const { runId } = await rpc.send(
       `Use your shell tool to run exactly this one command in the foreground and wait for it to finish. Do not run it in the background and do not run anything else:\n\nsh -c 'i=0; while [ $i -lt 600 ]; do i=$((i+1)); echo $i >> ${heartbeat}; sleep 0.5; done'`,
     )
-    const started = await rpc.poll(runId, () => fileSize(path) > 0, {
+    const started = await rpc.poll(runId, async () => (await files.size(heartbeat)) > 0, {
       timeoutMs: 120_000,
       approve: true,
     })
@@ -523,9 +505,9 @@ const probes = {
       },
     )
     await sleep(2_000)
-    const first = fileSize(path)
+    const first = await files.size(heartbeat)
     await sleep(3_000)
-    const second = fileSize(path)
+    const second = await files.size(heartbeat)
     check(
       second === first,
       'CANCEL_LEFT_PROCESS_RUNNING',
@@ -550,11 +532,7 @@ const probes = {
         },
       )
     const first = await rpc.turn(tokenPrompt(`BPM-SWITCH-A-${context.nonce}`))
-    const override = await rpc.call('set_run_override', {
-      conversationId: rpc.result.conversationId,
-      branchId: rpc.result.branchId,
-      model: alternate.overrideModel,
-    })
+    const override = await rpc.call('set_run_override', { model: alternate.overrideModel })
     if (override.type !== 'ack') throw refusedControl('the model override', override, undefined)
     const token = `BPM-SWITCH-B-${context.nonce}`
     const second = await rpc.turn(tokenPrompt(token))

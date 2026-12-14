@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -142,6 +143,7 @@ export class CellRpc {
           layer: 'braid',
         },
       )
+    this.result.runIds.push(response.runId)
     return { runId: response.runId, admission: response.admission }
   }
 
@@ -242,23 +244,75 @@ function cellEnvironment(config, extra = {}) {
 }
 
 /**
- * Start packed Braid for one cell against a CLI Bridge connection, run `execute`, then stop Braid, release
- * the provider sessions it admitted and remove its credential. A failed probe still gets full cleanup.
+ * The cell's workspace files where the runner writes them. `size` answers 0 for a file that does not exist
+ * yet, so a probe can poll for a first write; `text` and `exists` are definite answers.
  */
-export async function withBridgeCellSession(context, execute, { mutateProfile } = {}) {
-  const { binary, installRoot, root, endpoint, token, target, timeoutMs, cell } = context
-  const credential = token === undefined ? undefined : createLiveCredentialReference()
-  const config = await writeTargetConfig(root, endpoint, target, credential)
-  if (mutateProfile !== undefined) {
-    const profile = mutateProfile(structuredClone(config.profile)) ?? config.profile
-    await writeFile(config.profilePath, `${JSON.stringify(profile, null, 2)}\n`, { mode: 0o600 })
-    config.profile = profile
+export function localFiles(workspace) {
+  return {
+    async size(name) {
+      try {
+        return statSync(join(workspace, name)).size
+      } catch {
+        return 0
+      }
+    },
+    async text(name) {
+      try {
+        return readFileSync(join(workspace, name), 'utf8')
+      } catch {
+        return ''
+      }
+    },
+    async exists(name) {
+      return existsSync(join(workspace, name))
+    },
   }
+}
+
+/** The local CLI Bridge as a place: the runner works in the cell's own directory on this host. */
+export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { mutateProfile } = {}) {
+  return {
+    secret: token,
+    targetKey: target.key,
+    async writeConfig(credential) {
+      const config = await writeTargetConfig(root, endpoint, target, credential)
+      if (mutateProfile !== undefined) {
+        const profile = mutateProfile(structuredClone(config.profile)) ?? config.profile
+        await writeFile(config.profilePath, `${JSON.stringify(profile, null, 2)}\n`, {
+          mode: 0o600,
+        })
+        config.profile = profile
+      }
+      return config
+    },
+    files: ({ config }) => localFiles(config.workspace),
+    async release({ responses }) {
+      return {
+        providerSessions: evidenceValue(
+          await closeOwnedProviderSessions({ endpoint, responses, token, timeoutMs }),
+        ),
+      }
+    },
+  }
+}
+
+/**
+ * Start packed Braid for one cell in one place, run `execute`, then end Braid, let the place release what
+ * the cell admitted there and remove the cell's credential. A failed probe still gets full cleanup.
+ *
+ * A place supplies `secret`, `targetKey`, `writeConfig(credential)`, `files({ config, session, result })`
+ * and `release({ session, result, responses })`, which runs after Braid has exited.
+ */
+export async function withCellSession(context, place, execute) {
+  const { binary, installRoot, timeoutMs, cell } = context
+  const credential = place.secret === undefined ? undefined : createLiveCredentialReference()
+  const config = await place.writeConfig(credential)
   const result = {
     operationNamespace: config.operationNamespace,
-    targetKey: target.key,
+    targetKey: place.targetKey,
     workspace: config.workspace,
     requests: [],
+    runIds: [],
   }
   const prefix = `cap-${cell.capability}`
   let session
@@ -272,12 +326,19 @@ export async function withBridgeCellSession(context, execute, { mutateProfile } 
         installRoot,
         config,
         credential,
-        token,
+        place.secret,
       )
     session = await RpcSession.create(binary, config.workspace, cellEnvironment(config), timeoutMs)
     await initializeTarget(session, result, classifyPackedStartup, { operationPrefix: prefix })
     const rpc = new CellRpc(session, result, prefix, timeoutMs)
-    outcome = await execute({ rpc, session, config, workspace: config.workspace, result })
+    outcome = await execute({
+      rpc,
+      session,
+      config,
+      workspace: config.workspace,
+      result,
+      files: place.files({ config, session, result }),
+    })
   } catch (error) {
     failure = error
   } finally {
@@ -311,11 +372,9 @@ export async function withBridgeCellSession(context, execute, { mutateProfile } 
       })
     }
     try {
-      cleanup.providerSessions = evidenceValue(
-        await closeOwnedProviderSessions({ endpoint, responses, token, timeoutMs }),
-      )
+      Object.assign(cleanup, await place.release({ session, result, responses }))
     } catch (error) {
-      cleanup.providerSessions = {
+      cleanup.place = {
         complete: false,
         error: error instanceof Error ? error.message : String(error),
       }
