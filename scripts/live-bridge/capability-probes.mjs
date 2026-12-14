@@ -52,6 +52,18 @@ async function interactionLayer(context, session, kind, advertisedKinds) {
   return { layer: providerKinds.includes(kind) ? 'braid' : 'provider', observed }
 }
 
+/** The short, non-secret fields of an interaction request: which tool or question it is about. */
+function interactionBrief(request) {
+  if (request === undefined || request === null) return undefined
+  const brief = {}
+  for (const key of ['kind', 'title', 'toolName', 'tool', 'name', 'action']) {
+    const value = request[key] ?? request.details?.[key]
+    if (typeof value === 'string') brief[key] = value.slice(0, 160)
+  }
+  brief.fields = Object.keys(request).sort()
+  return brief
+}
+
 function providerFlag(capabilities, ...paths) {
   for (const path of paths) {
     let value = capabilities
@@ -379,6 +391,8 @@ const probes = {
         {
           advertisedKinds: kinds,
           otherInteraction: interaction?.request?.kind,
+          // What the other interaction asked, so its owner can tell a plan shown as a permission from none.
+          otherInteractionAsked: interactionBrief(interaction?.request),
           run: runSummary(waited.run),
           fileWritten: await files.exists(target),
           ...missing.observed,
