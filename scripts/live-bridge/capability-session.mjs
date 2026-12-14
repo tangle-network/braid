@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -150,12 +150,13 @@ export class CellRpc {
     )
   }
 
-  /** Admit one turn in the cell's conversation and return its run id. */
-  async send(text) {
+  /** Admit one turn in the cell's conversation and return its run id; `parts` are canonical input parts. */
+  async send(text, { parts } = {}) {
     const response = await this.call('send', {
       conversationId: this.result.conversationId,
       branchId: this.result.branchId,
       text,
+      ...(parts === undefined ? {} : { parts }),
     })
     if (response.type !== 'ack' || typeof response.runId !== 'string')
       throw new CellFailure(
@@ -294,7 +295,7 @@ export class CellRpc {
 
   /** Run one turn to its end and require a completed run; returns the run and its assistant text. */
   async turn(text, options = {}) {
-    const { runId, admission } = await this.send(text)
+    const { runId, admission } = await this.send(text, { parts: options.parts })
     const outcome = await this.waitTerminal(runId, { approve: true, ...options })
     const output = runOutput(outcome.state, runId)
     if (outcome.run.status !== 'completed') {
@@ -361,6 +362,12 @@ export function localFiles(workspace) {
     },
     async exists(name) {
       return existsSync(join(workspace, name))
+    },
+    /** Write a file into the workspace and return its path as the runner sees it. */
+    async write(name, bytes) {
+      const path = join(workspace, name)
+      writeFileSync(path, bytes, { mode: 0o600 })
+      return path
     },
   }
 }

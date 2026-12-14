@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { plantFixture } from './capability-fixtures.mjs'
+import { imageWord, wordImage } from './capability-image.mjs'
 import {
   CellFailure,
   assertionFailed,
@@ -207,17 +208,17 @@ const probes = {
         'SUBAGENT_NOT_LOADED',
         'the user-level subagent was not used',
       )
-      // The prompt itself names the subagent, so only what the runner did counts: a tool call, result or
-      // task record outside the user's messages.
-      const evidence = childTaskEvidence((await rpc.state()).state, fixture.name)
+      // The marker proves the subagent ran. "Braid shows the child task" is Braid's own child-task
+      // list for this run; a tool call that names the subagent is not one.
+      const evidence = childTaskEvidence(await rpc.state(), turn.runId, fixture.name)
       check(
-        evidence.found.length > 0,
+        evidence.childTasks.length > 0,
         'CHILD_TASK_NOT_SHOWN',
-        "the subagent answered, but Braid's transcript shows no child task that names it",
-        { subagent: fixture.name, transcriptPartKinds: evidence.kinds },
+        'the subagent answered, but Braid lists no child task for the run',
+        { subagent: fixture.name, delegationToolParts: evidence.delegationToolParts },
         'braid',
       )
-      return { run: runSummary(turn.run), childTask: evidence.found.slice(0, 4) }
+      return { run: runSummary(turn.run), childTasks: evidence.childTasks.slice(0, 4) }
     })
   },
 
@@ -536,6 +537,47 @@ const probes = {
     return { run: runSummary(ended.run), heartbeatBytes: first }
   },
 
+  async '10-attachments'(context, { rpc, files }) {
+    // One plain turn first: a Sandbox exists only after it, and the image must sit where the runner reads.
+    await rpc.turn(tokenPrompt(`BPM-ATTACH-READY-${context.nonce}`))
+    const word = imageWord(context.nonce)
+    const name = `bpm-attachment-${context.nonce.toLowerCase()}.png`
+    const path = await files.write(name, wordImage(word))
+    let turn
+    try {
+      turn = await rpc.turn(
+        'Read the word drawn in the image attached to this message and reply with only that word in capital letters. If no image is attached to this message, reply NO-IMAGE. Do not open any file yourself.',
+        { parts: [{ type: 'image', path, mediaType: 'image/png' }] },
+      )
+    } catch (error) {
+      if (error instanceof CellFailure && error.code === 'INVALID_PARAMS')
+        throw new CellFailure(
+          'not-drivable',
+          'ATTACHMENT_INPUT_MISSING',
+          '`braid rpc` `send` takes no input parts in this build, so no image can be attached',
+          { layer: 'braid', observed: error.observed },
+        )
+      if (error instanceof CellFailure && error.code === 'ATTACHMENTS_UNSUPPORTED')
+        throw assertionFailed(
+          'ATTACHMENTS_UNSUPPORTED',
+          'the connection does not accept an image part',
+          error.observed,
+          'provider',
+        )
+      throw error
+    }
+    markerCheck(turn.output, word, 'IMAGE_NOT_DESCRIBED', 'the attached image was not read')
+    // The runner can also open the file with a tool; that is not an attachment.
+    const opened = toolPartsNaming(await rpc.state(), turn.runId, name)
+    check(
+      opened.length === 0,
+      'IMAGE_READ_BY_TOOL',
+      'the word was named, but the runner opened the image file with a tool instead of receiving it as input',
+      { toolParts: opened.slice(0, 4) },
+    )
+    return { run: runSummary(turn.run), word }
+  },
+
   async '16-switch'(context, { rpc }) {
     const alternate = context.alternateTarget
     // The first turn runs before the alternate is looked for: a place that refuses the model it was
@@ -574,29 +616,46 @@ const probes = {
 
 const DELEGATION_TOOL = /task|agent|delegat/iu
 
-/**
- * Where Braid's state records work delegated to `name`: transcript parts that are not prose and not in a
- * user message, and task records. `kinds` counts every such part so a red cell shows what Braid exposes.
- */
-export function childTaskEvidence(state, name) {
+/** The run's tool calls and results that mention `needle`, from Braid's transcript. */
+export function toolPartsNaming(response, runId, needle) {
   const found = []
-  const kinds = {}
-  for (const message of state?.messages ?? []) {
-    if (message.role === 'user') continue
+  for (const message of response?.state?.messages ?? []) {
+    if (message.role === 'user' || (message.runId !== undefined && message.runId !== runId)) continue
     for (const part of message.parts ?? []) {
-      const kind = part.kind ?? part.type ?? 'unknown'
-      if (kind === 'text' || kind === 'reasoning') continue
-      kinds[kind] = (kinds[kind] ?? 0) + 1
-      // A shell or file tool that merely opened the planted file names the subagent too; only the
-      // runner's delegation tool is a child task.
-      const toolName = part.toolName ?? part.name
-      if (DELEGATION_TOOL.test(String(toolName ?? '')) && JSON.stringify(part).includes(name))
-        found.push({ kind, toolName, status: part.status })
+      const kind = part.kind ?? part.type
+      if ((kind === 'tool' || kind === 'result') && JSON.stringify(part).includes(needle))
+        found.push({ kind, toolName: part.toolName ?? part.name, status: part.status })
     }
   }
-  for (const task of state?.tasks ?? [])
-    if (JSON.stringify(task).includes(name)) found.push({ kind: 'task', id: task.id })
-  return { found, kinds }
+  return found
+}
+
+/**
+ * Braid's child tasks for one run: `view.messages[].childTasks` on the run's assistant message and
+ * `state.runs[].nativeChildren.children`. `delegationToolParts` lists the run's tool parts that name the
+ * subagent, so a red cell shows whether the runner delegated at all.
+ */
+export function childTaskEvidence(response, runId, name) {
+  const childTasks = []
+  const delegationToolParts = []
+  const brief = (task, source) => ({ source, id: task.id, title: task.title, status: task.status })
+  for (const message of response?.view?.messages ?? []) {
+    if (message.runId !== runId) continue
+    for (const task of message.childTasks ?? [])
+      childTasks.push(brief(task, 'view.messages[].childTasks'))
+  }
+  const run = response?.state?.runs?.find((candidate) => candidate.id === runId)
+  for (const task of run?.nativeChildren?.children ?? [])
+    childTasks.push(brief(task, 'state.runs[].nativeChildren'))
+  for (const message of response?.state?.messages ?? []) {
+    if (message.role === 'user') continue
+    for (const part of message.parts ?? []) {
+      const toolName = part.toolName ?? part.name
+      if (DELEGATION_TOOL.test(String(toolName ?? '')) && JSON.stringify(part).includes(name))
+        delegationToolParts.push({ kind: part.kind ?? part.type, toolName, status: part.status })
+    }
+  }
+  return { childTasks, delegationToolParts }
 }
 
 /** Commands the runner advertises, wherever Braid's state carries them. */
@@ -618,10 +677,6 @@ export function advertisedRunnerCommands(stateResponse) {
 
 /** What a capability with no structured probe is missing, stated so its owner can act. */
 const NOT_DRIVABLE = Object.freeze({
-  '10-attachments': {
-    message: '`braid rpc` `send` takes `text` only; there is no input part for an image or a file',
-    layer: 'braid',
-  },
   '11-native-resume': {
     message:
       'no `braid rpc` command opens a conversation on a session id the runner created outside Braid',

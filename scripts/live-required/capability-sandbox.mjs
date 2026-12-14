@@ -187,6 +187,15 @@ function sandboxFiles(client, session, result) {
       )
       return output.trim() === 'yes'
     },
+    /** Write a file into the session's workspace in the Sandbox and return its path there. */
+    async write(name, bytes) {
+      const encoded = Buffer.from(bytes).toString('base64')
+      const output = await shell(
+        `printf %s ${shellQuote(encoded)} | base64 -d > ${shellQuote(name)} && printf %s "$PWD"`,
+        true,
+      )
+      return posix.join(output.trim(), name)
+    },
   }
 }
 
