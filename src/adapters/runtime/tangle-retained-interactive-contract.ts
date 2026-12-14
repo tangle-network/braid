@@ -47,6 +47,12 @@ export interface PreparedTerminalConnection {
   readonly secretNames?: readonly string[]
   /** Where the runner starts, for a provider that runs it on this machine. */
   readonly cwd?: string
+  /**
+   * True where the runner is a process of the provider's host and not of the environment:
+   * releasing the environment ends nothing there, and only a stop the provider confirms ends the
+   * run. Absent where Braid creates an environment for the run alone, as on a Tangle Sandbox.
+   */
+  readonly runnerOutlivesEnvironment?: boolean
   /** The profile a terminal start may carry, where the provider refuses every other field. */
   readonly startProfile?: (profile: Readonly<AgentProfile>) => Readonly<AgentProfile>
 }

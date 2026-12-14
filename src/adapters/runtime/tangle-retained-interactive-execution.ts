@@ -136,6 +136,8 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   readonly #journalRoot: string | undefined
   readonly #prepared = new Map<string, PreparedInteractiveConnection>()
   readonly #providers = new Map<string, PreparedTerminalConnection['provider']>()
+  /** Runs whose runner is a process of the provider's host, not of the environment. */
+  readonly #hostRunners = new Set<string>()
   readonly #starting = new Map<string, Promise<RetainedInteractiveRunHandle>>()
   readonly #handles = new Map<string, RetainedInteractiveRunHandle>()
   readonly #activeRuns = new Set<string>()
@@ -200,7 +202,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     assertInteractiveAdmissionMatchesInput(admission, input)
     const prepared = await this.#resolveRecovery(input, admission)
     assertInteractiveProvider(prepared)
-    this.#providers.set(input.runId, prepared.provider)
+    this.#rememberProvider(input.runId, prepared)
     yield* this.#session(input.runId, input.signal, async (lease) => {
       const handle = await this.#recoverHandle(prepared, input, admission)
       if (handle === null) return { handle: null }
@@ -264,7 +266,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     if (admission === undefined) return
     if (!this.#providers.has(input.runId)) {
       const prepared = await this.#resolveRecovery(input, admission)
-      this.#providers.set(input.runId, prepared.provider)
+      this.#rememberProvider(input.runId, prepared)
     }
     try {
       await this.#releaseRetainedEnvironment(
@@ -353,12 +355,17 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       }
     }
     if (beforeStart) return this.#acceptBeforeStart(input.operationId, input.runId)
+    const recorded = input.controlRef?.environmentId
     if (handle === undefined) {
       const starting = this.#starting.has(input.runId)
       if (starting) this.#cancelledRuns.add(input.runId)
       try {
         handle = (await this.#handleFor(recoveryInput)) ?? undefined
       } catch {
+        if (!starting) {
+          const released = await this.#stopByRelease(recoveryInput, recorded, controlSignal)
+          if (released !== undefined) return released
+        }
         return {
           operationId: input.operationId,
           outcome: 'unknown',
@@ -367,6 +374,8 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       }
     }
     if (handle === undefined) {
+      const released = await this.#stopByRelease(recoveryInput, recorded, controlSignal)
+      if (released !== undefined) return released
       return {
         operationId: input.operationId,
         outcome: 'unknown',
@@ -374,17 +383,33 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       }
     }
     this.#assertControl(input.runId, input.providerSessionId, input.controlRef)
-    const control = await claimRetainedInteractiveControl({
-      handle,
-      holderId: this.#holderId,
-      ...(this.#journalRoot === undefined ? {} : { delegation: 'accept' as const }),
-      ...(controlSignal === undefined ? {} : { signal: controlSignal }),
-    })
-    const material = { operationId: input.operationId, ref: handle.ref, control }
-    const acknowledgement = await handle.stop({
-      ...material,
-      requestDigest: agentInteractiveSessionStopRequestDigest(material),
-    })
+    const held = handle
+    const environmentId = held.ref.run.environmentId
+    const stop = async () => {
+      const control = await claimRetainedInteractiveControl({
+        handle: held,
+        holderId: this.#holderId,
+        ...(this.#journalRoot === undefined ? {} : { delegation: 'accept' as const }),
+        ...(controlSignal === undefined ? {} : { signal: controlSignal }),
+      })
+      const material = { operationId: input.operationId, ref: held.ref, control }
+      return held.stop({
+        ...material,
+        requestDigest: agentInteractiveSessionStopRequestDigest(material),
+      })
+    }
+    let acknowledgement: Awaited<ReturnType<typeof stop>>
+    try {
+      acknowledgement = await stop()
+    } catch (error) {
+      const released = await this.#stopByRelease(recoveryInput, environmentId, controlSignal, held)
+      if (released !== undefined) return released
+      throw error
+    }
+    if (acknowledgement.status === 'unknown') {
+      const released = await this.#stopByRelease(recoveryInput, environmentId, controlSignal, held)
+      if (released !== undefined) return released
+    }
     if (acknowledgement.status === 'accepted' || acknowledgement.status === 'replayed') {
       this.#cancelledRuns.add(input.runId)
       // Wait for the provider's own exit report while the session still exists,
@@ -429,6 +454,58 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
             : 'rejected',
       detail: acknowledgement.effect,
     }
+  }
+
+  /**
+   * Ends a run whose session cannot be reached, or does not confirm a stop, by releasing the
+   * environment Braid created for it: with the environment gone so is the runner, which is the
+   * stop its user asked for, and nothing is left for that user to pay for. The usage is read
+   * first where the session still answers. Nothing is released where the runner is a process of
+   * the provider's host, or once the stop's own deadline has passed. Undefined means the run
+   * could not be ended this way, and the stop stays unconfirmed.
+   */
+  async #stopByRelease(
+    input: TangleInteractiveRecoveryInput & { readonly operationId: string },
+    environmentId: string | undefined,
+    signal: AbortSignal | undefined,
+    handle?: RetainedInteractiveRunHandle,
+  ): Promise<ControlAcknowledgement | undefined> {
+    if (environmentId === undefined || signal?.aborted === true) return undefined
+    if (!this.#providers.has(input.runId)) {
+      const admission = interactiveAdmissionOrUndefined(input.retainedAdmission)
+      if (admission === undefined) return undefined
+      try {
+        this.#rememberProvider(input.runId, await this.#resolveRecovery(input, admission))
+      } catch {
+        return undefined
+      }
+    }
+    if (this.#hostRunners.has(input.runId)) return undefined
+    this.#cancelledRuns.add(input.runId)
+    const reader =
+      this.#observers.get(input.runId) ??
+      (handle === undefined ? undefined : this.#usageReader(input.runId, handle))
+    await reader?.settle()
+    const usage = stoppedSessionUsage(reader?.usage)
+    if (!(await this.#releaseRetainedEnvironment(input.runId, environmentId, signal))) {
+      this.#cancelledRuns.delete(input.runId)
+      return undefined
+    }
+    this.#settleCancelled(input.runId)
+    this.#forgetHandle(input.runId)
+    return {
+      operationId: input.operationId,
+      outcome: 'accepted',
+      detail: 'The session did not confirm the stop; its environment was released',
+      ...(usage === undefined ? {} : { usage }),
+    }
+  }
+
+  /** Records the provider a run uses, and whether its runner outlives the environment. */
+  #rememberProvider(runId: string, prepared: PreparedTerminalConnection): void {
+    this.#providers.set(runId, prepared.provider)
+    if (prepared.runnerOutlivesEnvironment === true) this.#hostRunners.add(runId)
+    else this.#hostRunners.delete(runId)
   }
 
   /** Reads a session's usage for a stop that no follow of this process observes. */
@@ -577,7 +654,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     }
     const prepared = await this.#resolve(input)
     assertInteractiveProvider(prepared)
-    this.#providers.set(input.runId, prepared.provider)
+    this.#rememberProvider(input.runId, prepared)
     this.#prepared.set(input.runId, {
       key: retainedExecutionKey(input, interactiveRunCapabilities(prepared)),
       prepared,
@@ -657,7 +734,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     const admission = requireInteractiveAdmission(input.retainedAdmission)
     const prepared = await this.#resolveRecovery(input, admission)
     assertInteractiveProvider(prepared)
-    this.#providers.set(input.runId, prepared.provider)
+    this.#rememberProvider(input.runId, prepared)
     const handle = await this.#recoverHandle(prepared, input, admission)
     if (handle !== null) this.#rememberHandle(input.runId, handle)
     return handle
@@ -1023,6 +1100,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     this.#handles.delete(runId)
     this.#prepared.delete(runId)
     this.#providers.delete(runId)
+    this.#hostRunners.delete(runId)
     if (!this.#activeRuns.has(runId)) this.#cancelledRuns.delete(runId)
   }
 
