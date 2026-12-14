@@ -69,13 +69,25 @@ function canonicalBridgeEndpoint(options: ProductionStartupLoadOptions): string 
 }
 
 /**
- * Reads the bridge catalog, first starting `cli-bridge` from PATH when nothing accepted a
- * connection at a loopback endpoint. Without one on PATH, the only diagnostic is the setup notice.
+ * A loopback Bridge answers /v1/models only after probing each runner's sign-in and catalog:
+ * 8.5 to 11.4 s per call in a fresh Tangle Sandbox with Bridge 0.4.1 (2026-12-14), past the 10 s
+ * default that guards remote endpoints. A refused connection still fails at once.
+ */
+const LOCAL_BRIDGE_DISCOVERY_TIMEOUT_MS = 30_000
+
+/**
+ * Reads the bridge catalog, first starting the installed Bridge (or `cli-bridge` on PATH) when
+ * nothing accepted a connection at a loopback endpoint. Without either, the only diagnostic is the
+ * setup notice.
  */
 async function discoverLocalBridge(
-  options: ProductionStartupLoadOptions,
+  startup: ProductionStartupLoadOptions,
   endpoint: string,
 ): Promise<BridgeDiscoveryResult> {
+  const options = {
+    ...startup,
+    discoveryTimeoutMs: startup.discoveryTimeoutMs ?? LOCAL_BRIDGE_DISCOVERY_TIMEOUT_MS,
+  }
   const first = await discoverBridge(options, endpoint)
   if (first.unreachable !== true) return first
   const launch = await startLocalCliBridge(endpoint, {
