@@ -494,5 +494,30 @@ export async function withCellSession(context, place, execute) {
       failure.stderrTail = String(session.stderr ?? '').slice(-2_000)
     throw failure
   }
+  // A probe that passed while its cell left something behind is not green: what stays admitted at the
+  // place (a provider session, a Sandbox, a stored credential) outlives the run.
+  const left = cleanupProblems(cleanup)
+  if (left.length > 0) {
+    const incomplete = new CellFailure(
+      'error',
+      'CLEANUP_INCOMPLETE',
+      `the probe passed, but the cell did not release everything it admitted: ${left.join('; ')}`,
+      { layer: 'instrument', observed: { left, probe: evidenceValue(outcome) } },
+    )
+    incomplete.cleanup = cleanup
+    throw incomplete
+  }
   return { observed: outcome, cleanup }
+}
+
+/** What a cell's cleanup record says is still admitted somewhere; empty when everything was released. */
+export function cleanupProblems(cleanup) {
+  const left = []
+  if (cleanup.place?.complete === false) left.push(`place release failed: ${cleanup.place.error}`)
+  for (const sandbox of cleanup.sandboxes ?? [])
+    if (sandbox.deleted !== true) left.push(`Sandbox ${sandbox.id} is not confirmed deleted`)
+  if (cleanup.credential?.removed === false)
+    left.push(`stored credential not removed: ${cleanup.credential.error}`)
+  if (cleanup.braid?.exited === false) left.push('the Braid process did not exit')
+  return left
 }

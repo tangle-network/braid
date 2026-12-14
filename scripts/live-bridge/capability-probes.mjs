@@ -207,15 +207,17 @@ const probes = {
         'SUBAGENT_NOT_LOADED',
         'the user-level subagent was not used',
       )
-      const view = JSON.stringify((await rpc.state()).state?.messages ?? [])
+      // The prompt itself names the subagent, so only what the runner did counts: a tool call, result or
+      // task record outside the user's messages.
+      const evidence = childTaskEvidence((await rpc.state()).state, fixture.name)
       check(
-        view.includes(fixture.name),
+        evidence.found.length > 0,
         'CHILD_TASK_NOT_SHOWN',
         "the subagent answered, but Braid's transcript shows no child task that names it",
-        { subagent: fixture.name },
+        { subagent: fixture.name, transcriptPartKinds: evidence.kinds },
         'braid',
       )
-      return { run: runSummary(turn.run) }
+      return { run: runSummary(turn.run), childTask: evidence.found.slice(0, 4) }
     })
   },
 
@@ -568,6 +570,33 @@ const probes = {
     )
     return { before: first.run.model, after: second.run.model }
   },
+}
+
+const DELEGATION_TOOL = /task|agent|delegat/iu
+
+/**
+ * Where Braid's state records work delegated to `name`: transcript parts that are not prose and not in a
+ * user message, and task records. `kinds` counts every such part so a red cell shows what Braid exposes.
+ */
+export function childTaskEvidence(state, name) {
+  const found = []
+  const kinds = {}
+  for (const message of state?.messages ?? []) {
+    if (message.role === 'user') continue
+    for (const part of message.parts ?? []) {
+      const kind = part.kind ?? part.type ?? 'unknown'
+      if (kind === 'text' || kind === 'reasoning') continue
+      kinds[kind] = (kinds[kind] ?? 0) + 1
+      // A shell or file tool that merely opened the planted file names the subagent too; only the
+      // runner's delegation tool is a child task.
+      const toolName = part.toolName ?? part.name
+      if (DELEGATION_TOOL.test(String(toolName ?? '')) && JSON.stringify(part).includes(name))
+        found.push({ kind, toolName, status: part.status })
+    }
+  }
+  for (const task of state?.tasks ?? [])
+    if (JSON.stringify(task).includes(name)) found.push({ kind: 'task', id: task.id })
+  return { found, kinds }
 }
 
 /** Commands the runner advertises, wherever Braid's state carries them. */
