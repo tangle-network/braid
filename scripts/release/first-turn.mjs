@@ -184,15 +184,19 @@ async function turn({ binary, environment, workspace, configPath, keyPath }) {
       .filter((message) => message.runId === runId && message.role === 'assistant')
       .map((message) => message.text)
       .join('\n')
-    // What a supervising program reads about this run, once Braid has written how it ended.
+    // What a supervising program reads about this run, once Braid has written how it ended. A
+    // failed run's cause can land a moment after its status, so a failure waits for it.
     const statePath = join(dirname(configPath), LANE_STATE_FILE)
     let laneState
     const stateDeadline = Date.now() + 15_000
     while (Date.now() < stateDeadline) {
-      laneState = existsSync(statePath)
-        ? JSON.parse(await readFile(statePath, 'utf8'))
-        : undefined
-      if (laneState?.run?.id === runId && laneState.run.status !== 'running') break
+      laneState = existsSync(statePath) ? JSON.parse(await readFile(statePath, 'utf8')) : undefined
+      const reported = laneState?.run?.id === runId ? laneState.run : undefined
+      const settled =
+        reported?.status === 'failed'
+          ? typeof reported.reason === 'string'
+          : reported !== undefined && reported.status !== 'running'
+      if (settled) break
       await new Promise((done) => setTimeout(done, 250))
     }
     await send('shutdown', { mode: 'wait' }, isAck, `op-${randomUUID()}`)
@@ -387,30 +391,30 @@ try {
   }
   assert.ok(result, `no first turn completed in ${TURN_ATTEMPTS} attempts:\n${failures.join('\n')}`)
 
-  // The turn that has to fail, in a project and a configuration of its own so its state file
-  // and its conversation are its own. The cause has to name the model that was refused.
-  const absentDirectory = join(root, 'config-absent-model')
-  const absentWorkspace = join(root, 'project-absent-model')
-  for (const directory of [absentDirectory, absentWorkspace])
-    await mkdir(directory, { mode: 0o700 })
-  const absentProfilePath = join(absentDirectory, 'profile.json')
-  await writeFile(
-    absentProfilePath,
-    JSON.stringify({
-      name: 'Braid failed turn',
-      description: 'One OpenCode turn on a model id that nobody serves',
-      version: '1.0.0',
-      harness: 'opencode',
-      model: { ...model, default: ABSENT_MODEL },
-    }),
-    { mode: 0o600 },
-  )
-  const absentConfigPath = join(absentDirectory, 'config.json')
-  await writeFile(absentConfigPath, startupConfig(absentProfilePath), { mode: 0o600 })
+  // The turn that has to fail. Each attempt gets a project and a configuration of its own, so
+  // its conversation and its state file are its own. The cause has to name the refused model.
   const refusals = []
   let failedTurn
   for (let attempt = 1; attempt <= TURN_ATTEMPTS && failedTurn === undefined; attempt++) {
     try {
+      const absentDirectory = join(root, `config-absent-model-${attempt}`)
+      const absentWorkspace = join(root, `project-absent-model-${attempt}`)
+      for (const directory of [absentDirectory, absentWorkspace])
+        await mkdir(directory, { mode: 0o700 })
+      const absentProfilePath = join(absentDirectory, 'profile.json')
+      await writeFile(
+        absentProfilePath,
+        JSON.stringify({
+          name: 'Braid failed turn',
+          description: 'One OpenCode turn on a model id that nobody serves',
+          version: '1.0.0',
+          harness: 'opencode',
+          model: { ...model, default: ABSENT_MODEL },
+        }),
+        { mode: 0o600 },
+      )
+      const absentConfigPath = join(absentDirectory, 'config.json')
+      await writeFile(absentConfigPath, startupConfig(absentProfilePath), { mode: 0o600 })
       const done = await turn({
         binary,
         environment,
@@ -421,7 +425,11 @@ try {
       const seen = `run ${done.status}, error ${JSON.stringify(done.error ?? null)}, transcript cause ${JSON.stringify(done.outcomeDetail ?? null)}, state file ${JSON.stringify(done.laneState ?? null)}`
       assert.equal(done.status, 'failed', `a turn on a model nobody serves did not fail: ${seen}`)
       const reported = done.laneState?.run
-      assert.equal(reported?.id, done.runId, `the state file does not report the failed run: ${seen}`)
+      assert.equal(
+        reported?.id,
+        done.runId,
+        `the state file does not report the failed run: ${seen}`,
+      )
       assert.equal(reported.status, 'failed', `the state file does not say the run failed: ${seen}`)
       assert.ok(
         typeof reported.reason === 'string' && reported.reason.includes(ABSENT_MODEL),

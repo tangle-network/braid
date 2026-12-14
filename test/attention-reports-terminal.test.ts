@@ -19,6 +19,7 @@ interface LaneState {
     readonly id: string
     readonly status: string
     readonly error: string | null
+    readonly reason: string | null
   } | null
   readonly attention: { readonly kind: string; readonly since: string } | null
 }
