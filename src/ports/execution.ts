@@ -22,6 +22,7 @@ import type {
   RetainedRunAdmissionRecorder,
   RunCapabilities,
 } from '../domain/run-contracts.js'
+import type { NativeSessionSummary } from '../domain/native-sessions.js'
 import type { RunnerCommand } from '../domain/runner-commands.js'
 import type { BraidRuntimeEvent, RuntimeEventEnvelope } from '../domain/runtime-events.js'
 import type { RunStatus } from '../domain/state.js'
@@ -72,6 +73,16 @@ export interface ExecuteTurnInput {
 }
 
 export type { RetainedRunAdmissionRecord, RetainedRunAdmissionRecorder }
+
+/** Which runner's own sessions to list: the selection a new conversation's first turn would use. */
+export interface NativeSessionsInput {
+  readonly profile: Readonly<AgentProfile>
+  readonly connectionId?: string
+  readonly workspaceRoot?: string
+  /** At most this many; the provider decides when absent. */
+  readonly limit?: number
+  readonly signal?: AbortSignal
+}
 
 export interface ExecutionAdmission {
   readonly capabilities?: RunCapabilities
@@ -218,6 +229,11 @@ export interface ExecutionPort {
       readonly signal?: AbortSignal
     } & RetainedExecutionRecoveryContext,
   ): Promise<readonly RunnerCommand[]>
+  /**
+   * The sessions the profile's runner started itself in the workspace, newest first, on a
+   * connection that can continue one. Absent, or a refusal, means the connection cannot.
+   */
+  nativeSessions?(input: NativeSessionsInput): Promise<readonly NativeSessionSummary[]>
   /**
    * Release what the provider keeps between turns for a session that will get no more turns,
    * such as the runner process and executor slot a CLI Bridge holds for a native session.

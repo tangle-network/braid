@@ -16,6 +16,7 @@ import {
   parseProfileId,
   type QueueId,
 } from '../domain/ids.js'
+import { NATIVE_SESSION_ID } from '../domain/native-sessions.js'
 import { redactSensitiveText } from '../domain/redaction.js'
 import type { BraidState } from '../domain/state.js'
 import { operationId as parseApplicationOperationId } from './application-guards.js'
@@ -34,8 +35,6 @@ export function normalizedTitle(value: string | undefined, fallback = 'New conve
   if (!title) throw new AppError('INVALID_TITLE', 'Conversation title must not be empty')
   return title
 }
-
-const NATIVE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u
 
 /** A runner's own session id as the runner prints it: one token, never free text. */
 export function normalizedNativeSessionId(value: string | undefined): string | undefined {
