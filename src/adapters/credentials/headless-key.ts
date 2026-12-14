@@ -1,15 +1,21 @@
+import { randomBytes } from 'node:crypto'
 import type { Stats } from 'node:fs'
 import {
   closeSync,
   constants,
+  fchmodSync,
   fstatSync,
+  fsyncSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readSync,
   realpathSync,
   statSync,
+  unlinkSync,
+  writeSync,
 } from 'node:fs'
-import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { CredentialError } from '../../ports/credentials.js'
 import { descriptorTargetPath } from '../persistence/posix-at.js'
 
@@ -284,4 +290,77 @@ export function rejectEnvironmentKeySource(value: unknown): never {
     'HEADLESS_KEY_ENV_REJECTED',
     `Environment key sources are rejected (${typeof value === 'string' ? 'string' : 'unknown'})`,
   )
+}
+
+function errorCode(error: unknown): unknown {
+  if (error === null || typeof error !== 'object') return undefined
+  return (error as { code?: unknown }).code
+}
+
+/** Fails unless an existing key file passes every check a configured key file must pass. */
+function assertUsableKeyFile(path: string, workspaceRoot: string): void {
+  readHeadlessKey({ type: 'file', path, workspaceRoot }).fill(0)
+}
+
+/**
+ * Gives a machine with no keyring its database key file, after the user confirmed it: the
+ * directory is created 0700, the file by exclusive create without following links, mode 0600,
+ * holding 32 bytes from the operating system's random source. A file already at the path is
+ * used only when it passes the checks every key file must pass; a symlink, a wider mode, another
+ * owner or a path inside the workspace is refused, and nothing is overwritten.
+ */
+export function createHeadlessKeyFile(
+  path: string,
+  workspaceRoot: string,
+): 'created' | 'existing' {
+  if (!isAbsolute(path))
+    throw new CredentialError('HEADLESS_KEY_SOURCE', 'Headless key paths must be absolute')
+  assertWorkspaceExternal(path, workspaceRoot)
+  assertWorkspaceExternal(path, canonicalWorkspaceRoot(workspaceRoot))
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  assertNoSymlinkComponents(dirname(path))
+  let existing: Stats | undefined
+  try {
+    existing = lstatSync(path)
+  } catch (error) {
+    if (errorCode(error) !== 'ENOENT') throw error
+  }
+  if (existing?.isSymbolicLink()) {
+    throw new CredentialError('HEADLESS_KEY_SYMLINK', 'Symlinked headless key paths are rejected')
+  }
+  if (existing !== undefined) {
+    assertUsableKeyFile(path, workspaceRoot)
+    return 'existing'
+  }
+  let fd: number
+  try {
+    fd = openSync(
+      path,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+      0o600,
+    )
+  } catch (error) {
+    // Another process created it first: use it only if it is a valid key file.
+    if (errorCode(error) !== 'EEXIST') throw error
+    assertUsableKeyFile(path, workspaceRoot)
+    return 'existing'
+  }
+  const key = randomBytes(32)
+  try {
+    fchmodSync(fd, 0o600)
+    let written = 0
+    while (written < key.length) written += writeSync(fd, key, written, key.length - written)
+    fsyncSync(fd)
+  } catch (error) {
+    // A partial key would refuse every later start; remove what this call created.
+    closeSync(fd)
+    fd = -1
+    unlinkSync(path)
+    throw error
+  } finally {
+    key.fill(0)
+    if (fd !== -1) closeSync(fd)
+  }
+  assertUsableKeyFile(path, workspaceRoot)
+  return 'created'
 }

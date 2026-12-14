@@ -25,6 +25,8 @@ import {
 } from './production-bridge-client.js'
 import { type BridgeDiscoveryResult, discoverBridge } from './production-bridge-discovery.js'
 import { recoverPendingConnectionCredentialRemoval } from './production-connection-credential-cleanup.js'
+import { configuredDatabaseKeyFile } from './production-credential-context.js'
+import { databaseKeyNotice, plannedDatabaseKeyFile } from './production-database-key.js'
 import { productionConfigPath, resolveProductionDatabaseKeyFile } from './production-key-path.js'
 import { projectSetupProfiles, trustedProfileSources } from './production-profile-projection.js'
 import { recoverPendingProductionCredential } from './production-setup-credentials.js'
@@ -208,7 +210,7 @@ export async function loadProductionSetup(
       : { credentialRefResolver: options.credentialRefResolver }),
   })
   const endpoint = canonicalBridgeEndpoint(options)
-  const [bridge, discovered, seats] = await Promise.all([
+  const [bridge, discovered, seats, keyFile] = await Promise.all([
     discoverLocalBridge(options, endpoint),
     discoverProfiles({
       explicit: trustedProfileSources(options),
@@ -216,6 +218,7 @@ export async function loadProductionSetup(
     }),
     // Seats describe this machine's runners, so they apply only to a loopback Bridge.
     isLoopbackEndpoint(endpoint) ? readCliBridgeSeats() : Promise.resolve(undefined),
+    plannedDatabaseKeyFile(options, configuredDatabaseKeyFile(configPath)),
   ])
   const profiles = projectSetupProfiles(options, endpoint, bridge.models, discovered)
   const now = new Date().toISOString()
@@ -237,6 +240,9 @@ export async function loadProductionSetup(
       : { initialProfileId: profiles.initialProfileId }),
     ...(reviewFirst ? { initialConnectionId: local.id, startAt: 'confirm' as const } : {}),
     ...(notices.length === 0 ? {} : { agentNotices: notices }),
+    ...(keyFile === undefined
+      ? {}
+      : { plannedDatabaseKeyFile: keyFile, databaseKeyNotice: databaseKeyNotice(keyFile) }),
     ...(workspaceRequest === undefined ? {} : { workspaceRequest }),
     verification: {
       status: 'unverified',

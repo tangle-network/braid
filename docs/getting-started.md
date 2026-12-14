@@ -130,14 +130,17 @@ This preserves the existing conversation database.
 ## Linux has no operating-system keyring
 
 Braid needs secure storage for credentials and the conversation database key.
-On a Linux server or container without a keyring, setup prints the commands that create a private key file outside your project:
+On a Linux server or container without a keyring, the setup review says Braid will create its database key at `~/.config/braid/database.key` (under `$XDG_CONFIG_HOME` when set), readable only by you.
+Applying setup creates it and saves its path, so later launches need no flag; nothing is written before you apply.
+Setup refuses, and names the fix, when that path is a symbolic link, readable by other users, owned by someone else, or inside your project.
+To use your own key file instead, create it and pass it once:
 
 ```bash
 mkdir -p ~/.config/braid && (umask 077 && head -c 32 /dev/urandom > ~/.config/braid/database.key)
 braid --database-key-file ~/.config/braid/database.key
 ```
 
-Setup saves the key file's path. [Security and storage](07-security-and-privacy.md#local-state-encryption) describes the protected key-file and file-descriptor options.
+Non-interactive starts such as `braid rpc` never create a key file; pass `--database-key-file` to them. [Security and storage](07-security-and-privacy.md#local-state-encryption) describes the protected key-file and file-descriptor options.
 Do not put a database key inside the agent's workspace or regenerate it for an existing database.
 
 ## Start without the setup screens

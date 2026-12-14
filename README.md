@@ -29,7 +29,7 @@ If no agent can run yet, setup lists each one with the command that fixes it.
 `/help` searches every command.
 
 Braid runs on macOS and Linux. It needs the Node.js version listed under `engines` in its [package.json](package.json), and says which version it needs if yours is older.
-On Linux without a keyring, such as a server or container, setup prints the commands that create a private database key file and the `--database-key-file` flag that uses it.
+On Linux without a keyring, such as a server or container, the setup review says Braid will keep its database key in `~/.config/braid/database.key`, readable only by you, and creates it when you apply.
 Braid is free, and local runs use your own agent subscriptions.
 To work in a cloud sandbox instead, [create a Tangle account](https://sandbox.tangle.tools/?utm_source=github&utm_medium=readme&utm_campaign=braid-readme) and run `braid --profile coding-agent`; [cloud setup](docs/getting-started.md#use-a-tangle-cloud-sandbox) has the details. Cloud runs bill to that account.
 

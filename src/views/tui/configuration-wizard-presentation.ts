@@ -230,8 +230,14 @@ export function configurationReviewSummaries(
   credentialPrepared: boolean,
   credentialCommitted = false,
 ): { readonly summary: readonly string[]; readonly compactSummary: readonly string[] } {
-  // Agents that cannot run yet stay visible on review, each with the command that fixes it.
-  const agents = state.step === 'confirm' ? state.agentNotices : []
+  // Review states what applying will write, then agents that cannot run yet with their fixes.
+  const agents =
+    state.step === 'confirm'
+      ? [
+          ...(state.databaseKeyNotice === undefined ? [] : [state.databaseKeyNotice]),
+          ...state.agentNotices,
+        ]
+      : []
   return {
     summary: [
       ...reviewSummary(session, state, confirmation, credentialPrepared, credentialCommitted),

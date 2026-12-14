@@ -17,6 +17,7 @@ import {
   productionConfigForSelection,
 } from './production-application.js'
 import { withProductionConfigMutationLock } from './production-config-mutation-lock.js'
+import { ensureDatabaseKeyFile } from './production-database-key.js'
 import { productionConfigPath } from './production-key-path.js'
 import { productionConnectionNeedsCredential } from './production-setup-credentials.js'
 import { loadProductionSetup, tangleConnection } from './production-setup-discovery.js'
@@ -93,7 +94,7 @@ export async function createProductionSetupEditor(
     productionConfigPath(options.workspace, options.startupOptions.configPath)
   const loaded =
     options.setup === undefined ? await loadProductionStartup(options.startupOptions) : undefined
-  const startupOptions: ProductionStartupLoadOptions = {
+  let startupOptions: ProductionStartupLoadOptions = {
     ...options.startupOptions,
     ...(loaded?.databaseKeyFile === undefined ? {} : { databaseKeyFile: loaded.databaseKeyFile }),
   }
@@ -170,6 +171,14 @@ export async function createProductionSetupEditor(
           },
         }),
     onCommit: withKeyringFix(async (selection, credential) => {
+      // The review screen stated this key file; the confirm that called this commit creates it.
+      const plannedKeyFile = configured ? undefined : firstRun?.plannedDatabaseKeyFile
+      if (plannedKeyFile !== undefined && startupOptions.databaseKeyFile === undefined) {
+        startupOptions = {
+          ...startupOptions,
+          databaseKeyFile: ensureDatabaseKeyFile(plannedKeyFile, options.workspace),
+        }
+      }
       await withProductionConfigMutationLock(configPath, async (mutationLock) => {
         const previous = options.active.current
         await previous.app.whenDurable()

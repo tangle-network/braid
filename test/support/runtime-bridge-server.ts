@@ -38,6 +38,8 @@ export interface RuntimeBridgeServerOptions {
   readonly advertisedModels?: ReadonlyArray<{
     readonly id: string
     readonly backend: string
+    /** Sign-in facts the real Bridge reports per route; setup preselects authenticated ones. */
+    readonly authentication?: { readonly status: string; readonly authMode?: string }
   }>
   readonly expectedBearer?: string
   readonly responseText?: string | ((body: Readonly<Record<string, unknown>>) => string)
