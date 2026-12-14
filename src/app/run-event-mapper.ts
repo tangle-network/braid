@@ -39,6 +39,7 @@ import {
   safePublicIdentifier,
 } from './provider-values.js'
 import type { RuntimeStreamSanitizer } from './run-stream-sanitizer.js'
+import { terminalAttentionStatusEvent } from './terminal-attention.js'
 
 function safeText(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? redactSensitiveText(value) : fallback
@@ -507,6 +508,8 @@ export function providerEventFor(
           : { detail: providerCause(event.detail) ?? 'RUNTIME_STATUS' }),
         provider,
       }
+    case 'braid.terminal.attention':
+      return terminalAttentionStatusEvent(runId, event, provider)
     case 'braid.execution.observed':
       return {
         kind: 'run.environment.observed',
