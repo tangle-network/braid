@@ -181,7 +181,8 @@ export class CellRpc {
     if (fromRun !== undefined)
       return { runId, interactionId: fromRun.request.id, request: fromRun.request }
     const listed = (state?.interactions ?? []).find(
-      (candidate) => candidate.runId === runId && candidate.request !== undefined && open(candidate),
+      (candidate) =>
+        candidate.runId === runId && candidate.request !== undefined && open(candidate),
     )
     if (listed !== undefined)
       return {
