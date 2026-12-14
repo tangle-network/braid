@@ -16,8 +16,10 @@ import {
 
 /**
  * Proves the provider ran exactly the one interactive process Braid started, and that Braid's stop
- * ended it. Interactive sessions use the interactive-control API, so `session.runs()` (the headless
- * execution list) must stay empty; the interactive status tombstone carries the exact identity,
+ * ended it. Interactive sessions use the interactive-control API, so `session.runs()` may list only
+ * the interactive run's own execution, where the Sandbox journals the terminal's events
+ * (agent-container #26312); any other execution id is a headless run beside it. The interactive
+ * status tombstone carries the exact identity,
  * and when the platform no longer serves a tombstone after release, the stop receipt's own
  * provider-observed exit (captured while the session existed) carries it instead.
  */
@@ -46,9 +48,12 @@ export async function interactiveStopProviderEvidence({
   const headless = session.runs().catch((error) => error)
   const stop = await dispatchStop()
   const exited = await observe
-  const headlessExecutions = await headless
-  if (headlessExecutions instanceof Error) throw headlessExecutions
-  assert.ok(Array.isArray(headlessExecutions), `${label} did not return the execution list`)
+  const executions = await headless
+  if (executions instanceof Error) throw executions
+  assert.ok(Array.isArray(executions), `${label} did not return the execution list`)
+  const headlessExecutions = executions.filter(
+    (execution) => execution?.executionId !== controlRef.executionId,
+  )
   assert.equal(
     headlessExecutions.length,
     0,
@@ -67,6 +72,7 @@ export async function interactiveStopProviderEvidence({
       executionId: exited.ref.run.executionId,
       incarnationId: exited.ref.incarnationId,
       headlessExecutionCount: 0,
+      journalExecutionCount: executions.length,
     },
   }
 }

@@ -216,7 +216,7 @@ export function assertProviderBoundEvidence(evidence, label = 'provider-bound mu
   return evidence
 }
 
-export function assertInteractiveTelemetry(telemetry, spend, timing) {
+export function assertInteractiveTelemetry(telemetry, spend, timing, environment = {}) {
   assert.equal(
     telemetry?.completeDisclosure,
     true,
@@ -240,6 +240,10 @@ export function assertInteractiveTelemetry(telemetry, spend, timing) {
     Number.isFinite(timing?.milliseconds) && timing.milliseconds >= 0,
     'interactive latency is not a finite measurement',
   )
+  // The Sandbox observer's session result is where Braid reads the terminal's cost at stop.
+  if (environment.BRAID_TANGLE_SANDBOX_REQUIRE_OBSERVER === '1') {
+    assert.equal(fields.tokens?.status, 'observed', 'Braid recorded no tokens for the terminal')
+  }
   return { complete: true }
 }
 
@@ -1600,7 +1604,7 @@ async function runProof({
         status: 'observed',
         milliseconds: performance.now() - proofStartedAt,
       }
-      assertInteractiveTelemetry(telemetry, spend, timing)
+      assertInteractiveTelemetry(telemetry, spend, timing, environment)
       metrics = {
         usage: usageRecords.map((entry) => ({
           phase: entry.phase,
