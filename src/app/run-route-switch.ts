@@ -22,7 +22,11 @@ import {
 } from '../domain/ids.js'
 import { persistedContextTransferRequest } from '../domain/portable-context-persistence.js'
 import type { BraidState } from '../domain/state.js'
-import type { ContextTransferExecutionPort, ExecutionPort } from '../ports/execution.js'
+import {
+  type ContextTransferExecutionPort,
+  type ExecutionPort,
+  runSupportsNativeContinuation,
+} from '../ports/execution.js'
 import type { RunExecutionSnapshot } from './application-types.js'
 import { connectionExecutionDigest } from './connections.js'
 import {
@@ -85,6 +89,8 @@ export function routeSwitchFor(
   if (sourceRun.receipt.requested.runner === runner && sourceRun.receipt.requested.model === model)
     return undefined
 
+  const liveSession = liveSessionRefusal(state, snapshot, sourceRun)
+  if (liveSession !== undefined) return { kind: 'refused', reason: liveSession }
   const generic = {
     kind: 'refused' as const,
     reason: branchHistoryRefusal(state, snapshot.conversationId, snapshot.branchId),
@@ -150,6 +156,43 @@ export function routeSwitchFor(
     ...(connection === undefined ? {} : { connection }),
     ...(workspaceRequest === undefined ? {} : { workspaceRequest }),
   }
+}
+
+/**
+ * Why this send cannot change the model of a conversation that a CLI Bridge runs as one live
+ * runner session; undefined when it can.
+ *
+ * The Bridge imports a carried conversation as a session of one process per turn, and its live
+ * session route then refuses that session's turns (409: the id is already owned by the other
+ * session API). The source run's own capability document says which way its route runs, and the
+ * same runner on the same connection runs the same way, so Braid refuses before it transfers
+ * anything. A route of one process per turn, another runner and another connection keep the
+ * transfer.
+ */
+function liveSessionRefusal(
+  state: BraidState,
+  snapshot: RunExecutionSnapshot,
+  sourceRun: BraidState['runs'][number],
+): string | undefined {
+  const sourceConnectionId =
+    sourceRun.connectionId ?? sourceRun.receipt.requested.connectionId ?? undefined
+  if (sourceConnectionId === undefined || sourceConnectionId !== snapshot.connectionId)
+    return undefined
+  const connection = state.connections.find((record) => record.id === sourceConnectionId)
+  if (connection?.kind !== 'cli-bridge') return undefined
+  const runner = snapshot.profile.harness
+  if (runner === undefined || sourceRun.receipt.requested.runner !== runner) return undefined
+  if (!runSupportsNativeContinuation(sourceRun.capabilities)) return undefined
+  const current = sourceRun.receipt.requested.model
+  const wanted = snapshot.profile.model?.default
+  return (
+    `${harnessDisplayName(runner)} on ${connection.name} runs this conversation as one live session, ` +
+    `and a live session can't change its model yet. Start a new conversation to use ` +
+    `${wanted ?? 'the other model'} (/new)` +
+    (current === undefined || current === null
+      ? ''
+      : `, or set the model back to ${current} (/model ${current}) to continue this one`)
+  )
 }
 
 /**
