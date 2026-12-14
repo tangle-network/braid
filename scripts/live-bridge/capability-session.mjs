@@ -21,6 +21,7 @@ import { evidenceValue, withoutBraidLiveSecrets, withoutBridgeSecrets } from './
 import { initializeTarget } from './target-actions.mjs'
 
 const TERMINAL_STATUSES = Object.freeze(['completed', 'failed', 'aborted', 'cancelled', 'unknown'])
+const SETTLED_STATUSES = Object.freeze(['completed', 'failed', 'aborted', 'cancelled'])
 const ACTIVE_STATUSES = Object.freeze(['running', 'waiting', 'streaming'])
 const POLL_MS = 400
 
@@ -389,6 +390,32 @@ export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { muta
       return config
     },
     files: ({ config }) => localFiles(config.workspace),
+    /**
+     * Whether the Bridge sessions this cell created got the host user's own configuration. `declared` is how
+     * the operator says the Bridge was started (BRAID_CAPABILITY_BRIDGE_HOST_CONFIGURATION); the Bridge's
+     * capability document has no key for it, so each session's stored metadata is the evidence.
+     */
+    async hostConfiguration(config) {
+      const declared = process.env.BRAID_CAPABILITY_BRIDGE_HOST_CONFIGURATION ?? 'not stated'
+      try {
+        const response = await fetch(new URL('/v1/sessions?limit=100', endpoint), {
+          headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(10_000),
+        })
+        const body = await response.json()
+        const rows = body?.data ?? body?.sessions ?? (Array.isArray(body) ? body : [])
+        const sessions = rows
+          .filter((row) => row?.cwd === config.workspace)
+          .map((row) => ({
+            backend: row.backend,
+            mode: row.metadata?.mode ?? null,
+            hostConfiguration: row.metadata?.host_configuration ?? 'isolated',
+          }))
+        return { declared, sessions }
+      } catch (error) {
+        return { declared, error: error instanceof Error ? error.message : String(error) }
+      }
+    },
     async release({ responses }) {
       return {
         providerSessions: evidenceValue(
@@ -399,6 +426,29 @@ export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { muta
   }
 }
 
+/** Ask one `braid rpc` process to end in `mode` and wait for it; returns how the process ended. */
+async function endRpc(session, prefix, result, mode) {
+  try {
+    const shutdown = {
+      ...requestBase(
+        `${prefix}-${result.operationNamespace}-shutdown`,
+        'shutdown',
+        `op-${prefix}-${result.operationNamespace}-shutdown`,
+      ),
+      params: { mode },
+    }
+    session.send(shutdown)
+    await session
+      .waitFor('shutdown acknowledgement', responseForRequest(shutdown.requestId), 30_000)
+      .catch(() => undefined)
+  } catch {
+    // The process already closed its input; close() below records how it ended.
+  }
+  return await session.close().catch((error) => ({
+    error: error instanceof Error ? error.message : String(error),
+  }))
+}
+
 /**
  * Start packed Braid for one cell in one place, run `execute`, then end Braid, let the place release what
  * the cell admitted there and remove the cell's credential. A failed probe still gets full cleanup.
@@ -406,8 +456,12 @@ export function bridgePlace({ root, endpoint, token, target, timeoutMs }, { muta
  * A place supplies `secret`, `targetKey`, `writeConfig(credential)`, `files({ config, session, result })`
  * and `release({ session, result, responses })`, which runs after Braid has exited. A place whose runner
  * home is not on this host also supplies `plantFixture(runner, kind, nonce, cellSession)`.
+ *
+ * `beforeSession({ config, environment, files })` runs before the `braid rpc` process starts, for a probe
+ * that drives another Braid process on the same state (the terminal route). What it returned or threw
+ * reaches `execute` as `prior`, so the rpc process can still stop and release what that probe started.
  */
-export async function withCellSession(context, place, execute) {
+export async function withCellSession(context, place, execute, { beforeSession } = {}) {
   const { binary, installRoot, timeoutMs, cell } = context
   const credential = place.secret === undefined ? undefined : createLiveCredentialReference()
   const config = await place.writeConfig(credential)
@@ -423,6 +477,7 @@ export async function withCellSession(context, place, execute) {
   let credentialInstallation
   let outcome
   let failure
+  let prior
   const cleanup = {}
   try {
     if (credential !== undefined)
@@ -432,6 +487,42 @@ export async function withCellSession(context, place, execute) {
         credential,
         place.secret,
       )
+    if (beforeSession !== undefined) {
+      let asides = 0
+      try {
+        prior = {
+          outcome: await beforeSession({
+            config,
+            environment: cellEnvironment(config),
+            files: place.files({ config, result }),
+            filesAt: place.filesAt,
+            plantAt: place.plantAt,
+            // One command from a second Braid process while the first keeps the runner's terminal open.
+            // Its ids differ from the later rpc process's, so neither replays the other's operation.
+            rpc: async (run) => {
+              asides += 1
+              const aside = await RpcSession.create(
+                binary,
+                config.workspace,
+                cellEnvironment(config),
+                timeoutMs,
+              )
+              try {
+                const asidePrefix = `${prefix}-aside${asides}`
+                await initializeTarget(aside, result, classifyPackedStartup, {
+                  operationPrefix: asidePrefix,
+                })
+                return await run(new CellRpc(aside, result, asidePrefix, timeoutMs))
+              } finally {
+                await endRpc(aside, `${prefix}-aside${asides}`, result, 'detach')
+              }
+            },
+          }),
+        }
+      } catch (error) {
+        prior = { failure: error }
+      }
+    }
     session = await RpcSession.create(binary, config.workspace, cellEnvironment(config), timeoutMs)
     await initializeTarget(session, result, classifyPackedStartup, { operationPrefix: prefix })
     const rpc = new CellRpc(session, result, prefix, timeoutMs)
@@ -443,32 +534,20 @@ export async function withCellSession(context, place, execute) {
       result,
       files: place.files({ config, session, result }),
       plantFixture: place.plantFixture,
+      hostConfiguration:
+        place.hostConfiguration === undefined ? undefined : () => place.hostConfiguration(config),
+      prior,
     })
   } catch (error) {
-    failure = error
+    // What the earlier probe found is the cell's verdict; a later startup error is its cleanup's problem.
+    failure = prior?.failure ?? error
+    if (prior?.failure !== undefined && error !== prior.failure)
+      cleanup.afterProbe = { error: error instanceof Error ? error.message : String(error) }
   } finally {
     const responses = session?.responses ?? []
     if (session !== undefined) {
-      try {
-        // Ask Braid to cancel whatever the probe left running, then let the process exit on its own.
-        const shutdown = {
-          ...requestBase(
-            `${prefix}-${result.operationNamespace}-shutdown`,
-            'shutdown',
-            `op-${prefix}-${result.operationNamespace}-shutdown`,
-          ),
-          params: { mode: 'cancel' },
-        }
-        session.send(shutdown)
-        await session
-          .waitFor('shutdown acknowledgement', responseForRequest(shutdown.requestId), 30_000)
-          .catch(() => undefined)
-      } catch {
-        // The process already closed its input; close() below records how it ended.
-      }
-      const closed = await session.close().catch((error) => ({
-        error: error instanceof Error ? error.message : String(error),
-      }))
+      // Ask Braid to cancel whatever the probe left running, then let the process exit on its own.
+      const closed = await endRpc(session, prefix, result, 'cancel')
       cleanup.braid = evidenceValue({
         cleanupStatus: closed.termination?.cleanupStatus,
         exited: closed.termination?.exited,
@@ -515,6 +594,62 @@ export async function withCellSession(context, place, execute) {
     throw incomplete
   }
   return { observed: outcome, cleanup }
+}
+
+/**
+ * The `execute` step of a terminal cell: name every run Braid's TUI started so the place can release it,
+ * stop the ones still open through `cancel_run`, then hand back what the terminal probe found. A probe may
+ * return `afterStop({ state })` to finish its checks on the ended run.
+ */
+export async function stopTerminalRuns({ rpc, result, prior }) {
+  const before = await rpc.state()
+  const stopped = []
+  for (const run of before.state?.runs ?? []) {
+    result.runIds.push(run.id)
+    // A detached terminal run can read `unknown` while its runner still lives, so only a settled status
+    // is left alone.
+    if (SETTLED_STATUSES.includes(run.status)) continue
+    const answer = await rpc.call('cancel_run', {
+      runId: run.id,
+      reason: 'capability matrix terminal cell complete',
+    })
+    const ended = await rpc.poll(
+      run.id,
+      ({ run: current }) => SETTLED_STATUSES.includes(current?.status),
+      { timeoutMs: 30_000, stopAtTerminal: false },
+    )
+    stopped.push({
+      runId: run.id,
+      statusBefore: run.status,
+      cancel: answer.type === 'ack' ? 'accepted' : (answer.code ?? answer.type),
+      statusAfter: ended.run?.status,
+    })
+  }
+  if (prior?.failure !== undefined) {
+    if (prior.failure instanceof CellFailure)
+      prior.failure.observed = { ...prior.failure.observed, stopped }
+    throw prior.failure
+  }
+  const { afterStop, ...found } = prior?.outcome ?? {}
+  const open = stopped.filter((entry) => !SETTLED_STATUSES.includes(entry.statusAfter))
+  if (open.length > 0)
+    throw new CellFailure(
+      'error',
+      'TERMINAL_RUN_NOT_STOPPED',
+      "the probe passed, but Braid did not stop the runner's terminal run when asked",
+      { layer: 'braid', observed: { stopped, probe: evidenceValue(found) } },
+    )
+  // A probe whose verdict needs the ended run (usage arrives when the runner exits) reads it here.
+  let verdict = {}
+  if (typeof afterStop === 'function') {
+    try {
+      verdict = await afterStop({ state: (await rpc.state()).state })
+    } catch (error) {
+      if (error instanceof CellFailure) error.observed = { ...error.observed, stopped }
+      throw error
+    }
+  }
+  return { ...found, ...verdict, stopped }
 }
 
 /** What a cell's cleanup record says is still admitted somewhere; empty when everything was released. */

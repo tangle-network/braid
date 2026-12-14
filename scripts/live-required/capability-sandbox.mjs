@@ -13,6 +13,7 @@ import { evidenceValue } from '../live-bridge/redaction.mjs'
 import { RELEASE_LIVE_CONFIG } from '../release/live-config.mjs'
 import { profileFor } from './headless.mjs'
 import { releaseProofRouting } from './model-defaults.mjs'
+import { presentSandbox } from './provider-observation.mjs'
 import {
   cleanupRetainedResourceByControlRef,
   cleanupRetainedResourceByRunId,
@@ -142,11 +143,11 @@ function controlRefs(responses, runIds) {
  * The cell's workspace files as the runner's shell in the Sandbox sees them. Before the first run exposes
  * its Sandbox, `size` answers 0 (nothing is written yet) and the definite reads refuse to guess.
  */
-function sandboxFiles(client, session, result) {
+function sandboxFiles(client, controlRefOf) {
   let located
   async function locate() {
     if (located !== undefined) return located
-    const [controlRef] = controlRefs(session.responses, result.runIds)
+    const controlRef = controlRefOf()
     if (controlRef === undefined) return undefined
     const box = await retainedBox(client, controlRef, 'Capability matrix workspace read')
     const probe = await sessionWorkspaceFilePath(box, controlRef, 'capability-matrix-probe')
@@ -209,11 +210,18 @@ async function releaseSandboxes(client, result, responses) {
       const cleanup = await cleanupRetainedResourceByControlRef(client, controlRef)
       sandboxes.push({ id: controlRef.environmentId, deleted: cleanup.confirmed === true })
     } catch (error) {
-      sandboxes.push({
-        id: controlRef.environmentId,
-        deleted: false,
-        error: error instanceof Error ? error.message : String(error),
-      })
+      // Stopping a terminal run through Braid deletes its Sandbox before this step runs; the Sandbox
+      // API then answers with a deleted record or none, which is the confirmation asked for here.
+      const present = await presentSandbox(client, controlRef.environmentId).catch(() => undefined)
+      sandboxes.push(
+        present === null
+          ? { id: controlRef.environmentId, deleted: true, deletedBefore: 'release' }
+          : {
+              id: controlRef.environmentId,
+              deleted: false,
+              error: error instanceof Error ? error.message : String(error),
+            },
+      )
     }
   }
   if (refs.length === 0) {
@@ -267,6 +275,11 @@ function stdout(observed) {
 async function plantSandboxFixture(client, runner, kind, nonce, { rpc, session, result }) {
   await rpc.turn(`Output only this token, with no punctuation or explanation: BPM-WARM-${nonce}`)
   const [controlRef] = controlRefs(session.responses, result.runIds)
+  return await plantInSandbox(client, runner, kind, nonce, controlRef)
+}
+
+/** Put one user-level fixture in the home of the Sandbox a run already created. */
+async function plantInSandbox(client, runner, kind, nonce, controlRef) {
   if (controlRef === undefined)
     throw new CellFailure(
       'error',
@@ -359,9 +372,14 @@ export function sandboxPlace({ root, cell }, environment = process.env) {
     secret: settings.secret,
     targetKey: `cap-sandbox-${cell.runner}`,
     writeConfig: (credential) => writeSandboxConfig(root, settings, credential),
-    files: ({ session, result }) => sandboxFiles(client, session, result),
+    files: ({ session, result }) =>
+      sandboxFiles(client, () => controlRefs(session.responses, result.runIds)[0]),
     plantFixture: (runner, kind, nonce, cellSession) =>
       plantSandboxFixture(client, runner, kind, nonce, cellSession),
+    // The terminal route knows the Sandbox from Braid's recorded state, before any rpc process exists.
+    filesAt: (controlRef) => sandboxFiles(client, () => controlRef),
+    plantAt: (controlRef, runner, kind, nonce) =>
+      plantInSandbox(client, runner, kind, nonce, controlRef),
     release: ({ result, responses }) => releaseSandboxes(client, result, responses),
   }
 }

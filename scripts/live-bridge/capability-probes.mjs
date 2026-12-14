@@ -74,6 +74,25 @@ async function withFixture(context, session, kind, run) {
         ...error.observed,
         fixture: { plantedAfterFirstTurnIn: fixture.runnerHome, files: fixture.planted },
       }
+    // On a Bridge that offers the user's configuration, a session that did not get it explains a
+    // user-level file that never loaded: the layer that creates the session is the one to act.
+    if (
+      error instanceof CellFailure &&
+      error.reason === 'assertion-failed' &&
+      error.layer === undefined &&
+      session.hostConfiguration !== undefined
+    ) {
+      const host = await session.hostConfiguration()
+      error.observed = { ...error.observed, bridgeSessions: host }
+      if (
+        host.declared === 'user' &&
+        Array.isArray(host.sessions) &&
+        !host.sessions.some((entry) => entry.hostConfiguration === 'user')
+      ) {
+        error.layer = 'provider'
+        error.message = `${error.message}; the Bridge offers the user's configuration, but the session Braid created did not get it`
+      }
+    }
     throw error
   } finally {
     const restored = await fixture.cleanup()
@@ -620,7 +639,8 @@ const DELEGATION_TOOL = /task|agent|delegat/iu
 export function toolPartsNaming(response, runId, needle) {
   const found = []
   for (const message of response?.state?.messages ?? []) {
-    if (message.role === 'user' || (message.runId !== undefined && message.runId !== runId)) continue
+    if (message.role === 'user' || (message.runId !== undefined && message.runId !== runId))
+      continue
     for (const part of message.parts ?? []) {
       const kind = part.kind ?? part.type
       if ((kind === 'tool' || kind === 'result') && JSON.stringify(part).includes(needle))
@@ -691,6 +711,26 @@ const NOT_DRIVABLE = Object.freeze({
 
 export function structuredProbe(capabilityId) {
   return probes[capabilityId]
+}
+
+// What the terminal route cannot type yet, said per capability so the cell names its own gap.
+const TERMINAL_NOT_SCRIPTED = Object.freeze({
+  '02-queue': 'typing a second message while the first turn runs, and reading the queued turn',
+  '08-plan-mode': "each runner's own key for plan mode and its plan dialog",
+  '09-permissions': "each runner's own permission dialog and the key that answers it",
+  '10-attachments': "each runner's own way to attach an image in its terminal",
+  '11-native-resume': "each runner's own resume picker",
+  '12-background-shell': 'a two-turn conversation with a heartbeat file read between the turns',
+  '16-switch': "each runner's own model picker",
+  '17-compaction': "each runner's own compact command and its record in Braid's journal",
+})
+
+/** Why the terminal route has no probe for a capability yet; undefined when it has one. */
+export function terminalNotDrivable(capabilityId) {
+  const missing = TERMINAL_NOT_SCRIPTED[capabilityId]
+  return missing === undefined
+    ? undefined
+    : { message: `the terminal driver does not script ${missing} yet`, layer: 'instrument' }
 }
 
 export function structuredNotDrivable(capabilityId) {
