@@ -386,6 +386,46 @@ test('a native terminal session stopped by a Braid process that does not follow 
   }
 })
 
+test('a native terminal session whose runner exits on its own releases the environment Braid created for it, after its usage is read', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-exit-release-'))
+  const server = await interactiveProviderServer()
+  const owner = await braid(root, server.endpoint)
+  try {
+    const { fixture } = server
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+
+    // The runner ends by itself, as when its user types the runner's own exit command. Nobody
+    // sends a stop, so only the run's own end can release what Braid created for it.
+    fixture.observedUsage = { inputTokens: 1_200, outputTokens: 340, cost: 0.0425 }
+    fixture.exit(0)
+    const ended = await owner.journal(
+      'the run never ended after its runner exited',
+      (reply) => reply.state.runs[0]?.status === 'completed',
+    )
+    const finished = (ended.events ?? []).flatMap((entry) =>
+      entry.event.kind === 'run.finished' ? [entry.event] : [],
+    )
+    assert.equal(finished.length, 1)
+    assert.equal(finished[0]?.usage.input, 1_200, 'the usage is read before the release')
+    assert.equal(finished[0]?.usage.costUsd, 0.0425)
+    assert.deepEqual(
+      fixture.destroyedIds,
+      [ended.state.runs[0]?.controlRef?.environmentId],
+      'the environment Braid created is released by the time the run reads as ended',
+    )
+    assert.ok(!server.calls.includes('stop'), 'the session was sent no stop')
+    await owner.request('shutdown')
+  } finally {
+    await owner.kill()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a native terminal session is left and attached again twice in one Braid process', {
   timeout: 60_000,
 }, async () => {
