@@ -719,6 +719,7 @@ export class BraidApplication {
   queueInput(input: {
     readonly operationId: string
     readonly text: string
+    readonly attachments?: SendInput['attachments']
     readonly runId?: string
   }): QueueReceipt {
     return queueRunInput(this.#portViews.queue, {

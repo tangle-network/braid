@@ -137,6 +137,7 @@ export function reduceLifecycleEvent(
             ...(event.conversationId === undefined ? {} : { conversationId: event.conversationId }),
             ...(event.branchId === undefined ? {} : { branchId: event.branchId }),
             text: event.text,
+            ...(event.attachments === undefined ? {} : { attachments: event.attachments }),
             position: event.position,
           },
         ],

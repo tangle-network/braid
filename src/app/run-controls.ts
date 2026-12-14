@@ -1,6 +1,7 @@
 import { canonicalDigest } from '../domain/canonical.js'
 import type { BraidEvent } from '../domain/events.js'
 import { usageSnapshotForRun } from '../domain/run-usage.js'
+import type { TurnAttachment } from '../domain/turn-input.js'
 import type { ControlAcknowledgement } from '../ports/execution.js'
 import type { ControlEffectRequest, ControlPort, QueuePort } from './application-ports.js'
 import type { ControlOperationRecord, ControlReceipt, QueueReceipt } from './application-types.js'
@@ -11,17 +12,27 @@ import { resolveRunTarget } from './run-targets.js'
 
 export function queueRunInput(
   context: QueuePort,
-  input: { readonly operationId: string; readonly text: string; readonly runId?: string },
+  input: {
+    readonly operationId: string
+    readonly text: string
+    readonly attachments?: readonly TurnAttachment[]
+    readonly runId?: string
+  },
 ): QueueReceipt {
   if (!input.operationId) throw new AppError('OPERATION_ID_REQUIRED', 'queue requires operationId')
-  if (!input.text.trim()) throw new AppError('EMPTY_MESSAGE', 'Queued input must not be empty')
+  if (!input.text.trim() && (input.attachments?.length ?? 0) === 0)
+    throw new AppError('EMPTY_MESSAGE', 'Queued input must not be empty')
   const existing = context
     .currentState()
     .queuedInputs.find((queued) => queued.operationId === input.operationId)
   const run = resolveRunTarget(context.currentState(), input, existing?.runId)
   const runId = run.id
   if (existing) {
-    if (existing.text !== input.text || existing.runId !== runId)
+    if (
+      existing.text !== input.text ||
+      existing.runId !== runId ||
+      canonicalDigest(existing.attachments ?? []) !== canonicalDigest(input.attachments ?? [])
+    )
       throw new AppError('OPERATION_CONFLICT', `Operation ${input.operationId} has different input`)
     return {
       operationId: input.operationId,
@@ -41,6 +52,7 @@ export function queueRunInput(
     runId,
     operationId: input.operationId,
     text: input.text,
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     position,
     conversationId: run.conversationId,
     branchId: run.branchId,

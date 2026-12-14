@@ -363,6 +363,7 @@ export async function drainQueue(context: ExecutionRunPort & SendAccess): Promis
     const receipt = context.send({
       operationId: next.operationId,
       text: next.text,
+      ...(next.attachments === undefined ? {} : { attachments: next.attachments }),
       conversationId: next.conversationId ?? completed.conversationId,
       branchId: next.branchId ?? completed.branchId,
     })

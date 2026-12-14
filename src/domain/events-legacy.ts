@@ -6,6 +6,7 @@ import type { Digest } from './ids.js'
 import type { RunAdmissionReceipt } from './receipts.js'
 import type { RuntimeEventEnvelope } from './runtime-events.js'
 import type { BraidMessagePart } from './state.js'
+import type { TurnAttachment } from './turn-input.js'
 
 export interface ProviderEventMeta {
   readonly eventId: string
@@ -210,6 +211,8 @@ export type LegacyBraidEvent =
       readonly runId: string
       readonly operationId: string
       readonly text: string
+      /** Files and images queued with the text; they travel with it when the queue drains. */
+      readonly attachments?: readonly TurnAttachment[]
       readonly position: number
       readonly conversationId?: string
       readonly branchId?: string

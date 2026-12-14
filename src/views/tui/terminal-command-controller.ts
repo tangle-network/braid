@@ -138,13 +138,14 @@ export class TerminalCommandController {
     this.#drafts.setText('')
     const operationId = this.#nextOperationId()
     const intent: BraidIntent = !active
-      ? { type: 'send', operationId, text: parsed.text }
+      ? { type: 'send', operationId, text: parsed.text, composerReferences: true }
       : steerSelected
         ? steerIntent(operationId, parsed.text, view.activeRunId)
         : {
             type: 'queue',
             operationId,
             text: parsed.text,
+            composerReferences: true,
             ...(view.activeRunId === undefined ? {} : { runId: view.activeRunId }),
           }
     void this.#dispatch(intent, rawText)

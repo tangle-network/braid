@@ -121,7 +121,11 @@ interface RunTargetParams {
 
 export interface QueueRequest extends RunControlRequestBase {
   readonly command: 'queue'
-  readonly params: RunTargetParams & { readonly text: string }
+  /** As `send`: `text`, canonical `parts`, or both. */
+  readonly params: RunTargetParams & {
+    readonly text?: string
+    readonly parts?: readonly InputPart[]
+  }
 }
 
 export interface SteerRequest extends RunControlRequestBase {

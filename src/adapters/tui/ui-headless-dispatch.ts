@@ -111,20 +111,23 @@ export async function dispatchHeadlessCommand(
     )
   }
   if (intent.command === 'queue' || intent.command === 'steer') {
-    const text = intent.params.text
-    if (typeof text !== 'string') {
-      return {
-        kind: 'error',
-        code: 'INVALID_PARAMS',
-        message: `${intent.command}.params.text must be a string`,
-        retryable: false,
-      }
+    let turn: ReturnType<typeof turnInputFrom>
+    try {
+      // A steer is text the running turn reads; only queued input carries attachments.
+      turn = turnInputFrom(
+        intent.command === 'queue' ? intent.params : { text: intent.params.text },
+        `${intent.command}.params`,
+      )
+    } catch (error) {
+      if (!(error instanceof TurnInputError)) throw error
+      return { kind: 'error', code: 'INVALID_PARAMS', message: error.message, retryable: false }
     }
     return dispatchCoreIntent(
       {
         type: intent.command,
         operationId: intent.operationId ?? '',
-        text,
+        text: turn.text,
+        ...(turn.attachments.length === 0 ? {} : { attachments: turn.attachments }),
         ...(typeof intent.params.runId === 'string' ? { runId: intent.params.runId } : {}),
       },
       context,

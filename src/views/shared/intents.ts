@@ -20,6 +20,8 @@ export type BraidIntent =
       readonly text: string
       /** Files and images sent with the text, as canonical input parts. */
       readonly attachments?: readonly TurnAttachment[]
+      /** Set by the terminal composer: each `@path` in the text that names a file is attached. */
+      readonly composerReferences?: true
       readonly conversationId?: string
       readonly branchId?: string
     }
@@ -34,6 +36,9 @@ export type BraidIntent =
       readonly type: 'queue'
       readonly operationId: string
       readonly text: string
+      readonly attachments?: readonly TurnAttachment[]
+      /** Set by the terminal composer: each `@path` in the text that names a file is attached. */
+      readonly composerReferences?: true
       readonly runId?: string
     }
   | {

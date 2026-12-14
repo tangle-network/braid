@@ -11,6 +11,7 @@ import type { BraidEventEnvelope } from '../../domain/events.js'
 import { interactionRemainingMs, interactionRequestedAt } from '../../domain/interaction-timeout.js'
 import { runOutcomeDetail } from '../../domain/provider-values.js'
 import { activeRunForBranch, type BraidState, isActiveRunStatus } from '../../domain/state.js'
+import { turnTranscriptText } from '../../domain/turn-input.js'
 import { environmentView } from '../../views/shared/environment-presentation.js'
 import type { UiEvent } from '../../views/shared/intents.js'
 import type {
@@ -532,7 +533,7 @@ function queueViews(state: BraidState): readonly {
   return state.queuedInputs.map((entry) => ({
     operationId: entry.operationId,
     runId: entry.runId,
-    text: sanitizeTerminalText(entry.text),
+    text: sanitizeTerminalText(turnTranscriptText(entry.text, entry.attachments)),
     position: entry.position,
     status:
       state.runs.find((run) => run.id === entry.runId)?.status === 'unknown'

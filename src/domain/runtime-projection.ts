@@ -12,6 +12,7 @@ import type {
   RunCapabilities,
 } from './run-contracts.js'
 import type { RuntimeEventSummary } from './runtime-events.js'
+import type { TurnAttachment } from './turn-input.js'
 
 export interface MessagePartSource {
   readonly eventId?: string
@@ -94,6 +95,7 @@ export interface QueuedInput {
   readonly conversationId?: string
   readonly branchId?: string
   readonly text: string
+  readonly attachments?: readonly TurnAttachment[]
   readonly position: number
 }
 

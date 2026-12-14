@@ -69,7 +69,13 @@ const PARAMETER_TYPES: Readonly<
   set_draft: { conversationId: 'string', branchId: 'string', text: 'string' },
   import_conversation: { content: 'string', source: 'string', title: 'string' },
   send: { conversationId: 'string', branchId: 'string', text: 'string', parts: 'record[]' },
-  queue: { runId: 'string', conversationId: 'string', branchId: 'string', text: 'string' },
+  queue: {
+    runId: 'string',
+    conversationId: 'string',
+    branchId: 'string',
+    text: 'string',
+    parts: 'record[]',
+  },
   remove_queued: { conversationId: 'string', branchId: 'string', queueId: 'string' },
   steer: { runId: 'string', conversationId: 'string', branchId: 'string', text: 'string' },
   cancel: { runId: 'string', conversationId: 'string', branchId: 'string', reason: 'string' },
@@ -184,7 +190,7 @@ const REQUIRED_PARAMETERS: Readonly<Partial<Record<HeadlessCommandName, readonly
   archive_conversation: ['conversationId', 'archived'],
   delete_conversation: ['conversationId'],
   set_draft: ['text'],
-  queue: ['text'],
+  queue: [],
   remove_queued: ['queueId'],
   steer: ['text'],
   cancel: [],
@@ -373,8 +379,9 @@ export function parseRequest(line: string): BraidRequest {
       }
       break
     case 'send':
+    case 'queue':
       try {
-        turnInputFrom(params, 'send.params')
+        turnInputFrom(params, `${command}.params`)
       } catch (error) {
         if (!(error instanceof TurnInputError)) throw error
         throw new RpcParseError('INVALID_PARAMS', error.message)
