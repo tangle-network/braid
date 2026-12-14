@@ -16,6 +16,7 @@ import { watchDetachedTerminalRuns } from '../../src/bin/detached-terminal-watch
 import { canonicalDigest } from '../../src/domain/canonical.js'
 import { createOperationId, parseDigestValue } from '../../src/domain/ids.js'
 import type { RuntimeEventEnvelope } from '../../src/domain/runtime-events.js'
+import type { ExecuteTurnInput } from '../../src/ports/execution.js'
 import { createDurableBraidApplication } from '../../src/startup/durable-runtime.js'
 import { runRpc } from '../../src/views/headless/rpc.js'
 import { BraidTerminalApp } from '../../src/views/tui/terminal-app.js'
@@ -75,11 +76,34 @@ const bounded =
         },
       })
     : execution
+/**
+ * A detach a test armed to happen at the instant the runner's next observed event arrives, as
+ * when a user presses Ctrl+] while the runner is still talking.
+ */
+let detachAsItSpeaks: (() => void) | undefined
+let armedDetach: Promise<void> | undefined
+const speaking = new Proxy(bounded, {
+  get(target, property) {
+    if (property === 'streamTurn')
+      return async function* (turn: ExecuteTurnInput) {
+        for await (const envelope of target.streamTurn(turn)) {
+          if (envelope.sequence > 1 && detachAsItSpeaks !== undefined) {
+            const detach = detachAsItSpeaks
+            detachAsItSpeaks = undefined
+            detach()
+          }
+          yield envelope
+        }
+      }
+    const value = Reflect.get(target, property, target)
+    return typeof value === 'function' ? value.bind(target) : value
+  },
+})
 const { app } = await createDurableBraidApplication({
   path: join(root, 'braid.db'),
   storageRoot: root,
   profile,
-  execution: bounded,
+  execution: speaking,
   credentialStore: new FileCredentialStore(join(root, 'credentials')),
   // A review of this process's runs answers with these claims, each quoting the run's journal.
   ...(process.env.STEER_TEST_CLAIMS === undefined
@@ -103,6 +127,11 @@ await app.whenDurable()
 const detachedTerminals = watchDetachedTerminalRuns({
   current: () => ({ app, nativeInteractive: broker }),
 })
+/**
+ * The follow of each run this process started or attached. Braid's terminal command holds it and
+ * waits for it after a detach, so a user attaches again only once the follow has let go.
+ */
+const following = new Map<string, Promise<unknown>>()
 
 /** What a user types, and what must be on screen before the next step. */
 interface ScreenStep {
@@ -242,6 +271,7 @@ process.on(
           mode: 'interactive',
         })
         await sent.admissionReady
+        following.set(sent.runId, sent.completion)
         while ((app.state().runs[0]?.lastProviderSequence ?? 0) < 1)
           await new Promise((resolve) => setTimeout(resolve, 5))
         result = { runId: sent.runId }
@@ -252,6 +282,22 @@ process.on(
       } else if (input.command === 'detach') {
         const receipt = await app.detachRun(input)
         await receipt.completion
+        await following.get(input.runId)?.catch(() => undefined)
+        following.delete(input.runId)
+      } else if (input.command === 'arm-detach') {
+        armedDetach = new Promise<void>((resolve, reject) => {
+          detachAsItSpeaks = () => {
+            app
+              .detachRun(input)
+              .then((receipt) => receipt.completion)
+              .then(() => resolve(), reject)
+          }
+        })
+        void armedDetach.catch(() => undefined)
+      } else if (input.command === 'armed-detach') {
+        await armedDetach
+        await following.get(input.runId)?.catch(() => undefined)
+        following.delete(input.runId)
       } else if (input.command === 'duplicate') {
         const event = input.event as RuntimeEventEnvelope
         await app.ingestRuntimeEvent(event)
@@ -336,6 +382,7 @@ process.on(
         result = { acknowledgement: receipt.acknowledgement }
       } else if (input.command === 'reconnect') {
         const completion = app.reconnectRun(input)
+        following.set(input.runId, completion)
         await Promise.race([
           broker.waitForHandle(input.runId),
           completion.then(() => {

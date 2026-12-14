@@ -18,6 +18,7 @@ type CancelInput = Parameters<NonNullable<ExecutionPort['cancelRun']>>[0]
 type DetachInput = Parameters<NonNullable<ExecutionPort['detachRun']>>[0]
 type SteerInput = Parameters<NonNullable<ExecutionPort['steerRun']>>[0]
 type NativeBoundaryInput = Parameters<NonNullable<ExecutionPort['nativeBoundary']>>[0]
+type CloseSessionInput = Parameters<NonNullable<ExecutionPort['closeSession']>>[0]
 
 export interface ModeRoutingExecutionOptions {
   readonly headless: ExecutionPort
@@ -125,6 +126,10 @@ export class ModeRoutingExecutionPort implements ExecutionPort {
 
   async runnerCommands(input: StatusInput) {
     return (await this.#portForRecovery(input).runnerCommands?.(input)) ?? []
+  }
+
+  async closeSession(input: CloseSessionInput) {
+    await this.#portForRecovery(input).closeSession?.(input)
   }
 
   async respondInteraction(input: {
