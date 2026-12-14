@@ -34,6 +34,15 @@ const COMPACTION_SHOWN = /compact(?:ed|ion|ing)/iu
 // behind a gateway, for one). A person reads it and presses Enter; the cell records that it did.
 const RUNNER_NOTICE = /Enter to continue\s*·\s*Esc to cancel/iu
 
+// What the terminal wrote since `from`, without its control sequences: the screen shows where the
+// terminal ended, this shows whether a typed line was ever drawn on the way there.
+const CONTROL_SEQUENCE =
+  /\u001b\[[0-9;?<>=]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[()*+][0-9A-Za-z]|\u001b[@-Z\\-_]|[\u0000-\u0008\u000b-\u001a\u001c-\u001f]/gu
+
+function drawnSince(runtime, from) {
+  return runtime.output.slice(from).replace(CONTROL_SEQUENCE, '').replace(/\s+/gu, ' ').slice(-700)
+}
+
 function screenTail(runtime) {
   return runtime.screen
     .split('\n')
@@ -66,7 +75,7 @@ export class TerminalCell {
     this.runtime.write('\r')
   }
 
-  async #waitForMarker(what, marker, before) {
+  async #waitForMarker(what, marker, before, from = this.runtime.output.length) {
     try {
       await waitForValue(
         what,
@@ -108,7 +117,13 @@ export class TerminalCell {
         'assertion-failed',
         'TERMINAL_MARKER_MISSING',
         `${what}: the marker never appeared on the terminal`,
-        { observed: { expected: marker, screen: screenTail(this.runtime) } },
+        {
+          observed: {
+            expected: marker,
+            screen: screenTail(this.runtime),
+            drawnSinceTyped: drawnSince(this.runtime, from),
+          },
+        },
       )
     }
   }
@@ -116,20 +131,22 @@ export class TerminalCell {
   /** Type `/interactive <prompt>` at Braid's composer and wait until the runner's terminal writes `marker`. */
   async open(prompt, marker) {
     const before = occurrences(this.runtime.output, marker)
+    const from = this.runtime.output.length
     const revision = this.runtime.terminalOutputRevision
     // Text first, Enter once it has rendered: one write lets the slash-command menu take the Enter.
     this.runtime.write(`/interactive ${prompt}`)
     await this.runtime.waitForTerminalQuiescence(this.timeoutMs, revision)
     this.runtime.write('\r')
     this.attached = true
-    await this.#waitForMarker("the runner's first answer in its own terminal", marker, before)
+    await this.#waitForMarker("the runner's first answer in its own terminal", marker, before, from)
   }
 
   /** Type a line into the runner's terminal and wait for `marker`. */
   async say(text, marker) {
     const before = occurrences(this.runtime.output, marker)
+    const from = this.runtime.output.length
     await this.runtime.submit(text)
-    await this.#waitForMarker("the runner's answer in its own terminal", marker, before)
+    await this.#waitForMarker("the runner's answer in its own terminal", marker, before, from)
   }
 
   /** Type a line into the runner's terminal and return at once, without waiting for an answer. */
@@ -594,7 +611,8 @@ const probes = {
   },
 
   async '17-compaction'(context, tui) {
-    const word = `bpm-word-${context.nonce.toLowerCase()}`
+    // The remembered word shares no shape with the marker: a small model answered turn 1 with the word.
+    const word = `harbor${context.nonce.toLowerCase()}`
     const stored = `bpm-stored-${context.nonce.toLowerCase()}`
     await tui.open(
       `Remember this word for later: ${word}. Reply now with exactly the uppercase version of ${stored} and nothing else.`,

@@ -164,16 +164,21 @@ export class CellRpc {
       text,
       ...(parts === undefined ? {} : { parts }),
     })
-    if (response.type !== 'ack' || typeof response.runId !== 'string')
+    if (response.type !== 'ack' || typeof response.runId !== 'string') {
+      // Braid reports that it could not reach the place's API at all: nothing was tried, so no verdict.
+      const unreachable = response.code === 'NETWORK_ERROR'
       throw new CellFailure(
         'error',
         response.code ?? 'SEND_REJECTED',
-        'Braid did not admit the turn',
+        unreachable
+          ? "no verdict: Braid could not reach the place's API when the turn was sent"
+          : 'Braid did not admit the turn',
         {
           observed: { response: evidenceValue(response) },
-          layer: 'braid',
+          layer: unreachable ? 'instrument' : 'braid',
         },
       )
+    }
     this.result.runIds.push(response.runId)
     return { runId: response.runId, admission: response.admission }
   }
