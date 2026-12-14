@@ -11,6 +11,10 @@ import type { BraidEventEnvelope } from '../../domain/events.js'
 import { interactionRemainingMs, interactionRequestedAt } from '../../domain/interaction-timeout.js'
 import { runOutcomeDetail } from '../../domain/provider-values.js'
 import { activeRunForBranch, type BraidState, isActiveRunStatus } from '../../domain/state.js'
+import {
+  attentionViewFor,
+  conversationAttentionViewFor,
+} from '../../views/shared/attention-projection.js'
 import { environmentView } from '../../views/shared/environment-presentation.js'
 import type { UiEvent } from '../../views/shared/intents.js'
 import type {
@@ -834,6 +838,7 @@ export function toHeadlessState(
   const configuration = selectedRunConfiguration(state, state.profile)
   const modelSettings = profileModelSettings(configuration.profile)
   const branch = state.branches.find((candidate) => candidate.id === state.branchId)
+  const attention = attentionViewFor(state)
   return freezeView({
     schemaVersion: state.schemaVersion,
     revision: state.revision,
@@ -843,13 +848,18 @@ export function toHeadlessState(
     branchId: state.branchId,
     conversations: state.conversations
       .filter((conversation) => conversation.deletedAt === undefined)
-      .map((conversation) => ({
-        id: conversation.id,
-        title: sanitizeTerminalText(conversation.title),
-        branchId: conversation.activeBranchId,
-        archived: conversation.archived,
-        updatedAt: conversation.updatedAt,
-      })),
+      .map((conversation) => {
+        const attention = conversationAttentionViewFor(state, String(conversation.id))
+        return {
+          id: conversation.id,
+          title: sanitizeTerminalText(conversation.title),
+          branchId: conversation.activeBranchId,
+          archived: conversation.archived,
+          updatedAt: conversation.updatedAt,
+          ...(attention === undefined ? {} : { attention }),
+        }
+      }),
+    ...(attention === undefined ? {} : { attention }),
     profile: redactStructuredValue(state.profile, undefined, {
       maxBytes: 16 * 1024 * 1024,
     }) as Readonly<Record<string, unknown>>,

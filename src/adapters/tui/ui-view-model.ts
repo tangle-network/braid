@@ -3,6 +3,10 @@ import { profileModelSettings } from '../../app/profile-model-settings.js'
 import { canonicalDigest } from '../../domain/canonical.js'
 import { activeRunForBranch, type BraidState } from '../../domain/state.js'
 import { type ColorMode, resolveColorMode } from '../../views/shared/appearance.js'
+import {
+  attentionViewFor,
+  conversationAttentionViewFor,
+} from '../../views/shared/attention-projection.js'
 import { environmentView } from '../../views/shared/environment-presentation.js'
 import { type BraidViewModel, freezeView } from '../../views/shared/models.js'
 import { sanitizeTerminalText } from '../../views/shared/sanitize.js'
@@ -127,6 +131,7 @@ export function buildBraidViewModel(
     (conversation) => conversation.id === state.conversationId,
   )
   const selectedBranch = state.branches.find((branch) => branch.id === state.branchId)
+  const attention = attentionViewFor(state)
   const statusText = storageFailure
     ? `storage failure: ${sanitizeTerminalText(storageFailure)}`
     : cleanupUncertain
@@ -187,15 +192,20 @@ export function buildBraidViewModel(
     conversations: Object.freeze(
       state.conversations
         .filter((conversation) => conversation.deletedAt === undefined)
-        .map((conversation) => ({
-          id: conversation.id,
-          title: sanitizeTerminalText(conversation.title),
-          branchId: conversation.activeBranchId,
-          archived: conversation.archived,
-          active: conversation.id === state.conversationId,
-          updatedAt: conversation.updatedAt,
-        })),
+        .map((conversation) => {
+          const attention = conversationAttentionViewFor(state, String(conversation.id))
+          return {
+            id: conversation.id,
+            title: sanitizeTerminalText(conversation.title),
+            branchId: conversation.activeBranchId,
+            archived: conversation.archived,
+            active: conversation.id === state.conversationId,
+            updatedAt: conversation.updatedAt,
+            ...(attention === undefined ? {} : { attention }),
+          }
+        }),
     ),
+    ...(attention === undefined ? {} : { attention }),
     branch: sanitizeTerminalText(state.branchId),
     branchLabel: branchLabel(state, String(state.branchId)),
     status,

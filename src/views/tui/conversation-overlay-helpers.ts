@@ -1,4 +1,5 @@
-import type { BraidViewModel } from '../shared/models.js'
+import { attentionLabel } from '../shared/attention-projection.js'
+import type { BraidViewModel, ConversationAttentionView } from '../shared/models.js'
 import { sanitizeTerminalText } from '../shared/sanitize.js'
 
 export interface ConversationItem {
@@ -18,13 +19,30 @@ export function conversationItems(view: BraidViewModel): readonly OverlaySelectI
   return [...view.conversations]
     .sort((left, right) => {
       if (left.active !== right.active) return left.active ? -1 : 1
+      // A conversation that waits for its user comes before one that only has newer activity.
+      const waiting = (item: typeof left): boolean => item.attention?.state === 'waiting'
+      if (waiting(left) !== waiting(right)) return waiting(left) ? -1 : 1
       return right.updatedAt.localeCompare(left.updatedAt)
     })
     .map((conversation) => ({
       value: conversation.id,
       label: conversation.title,
-      description: `${conversation.archived ? 'archived' : 'active'} ${conversationDate(conversation.updatedAt)} branch ws:${displayWorkspace(view.workspace)} ${conversation.branchId} ${view.workspace ?? ''}`,
+      description: `${attentionPrefix(conversation.attention)}${conversation.archived ? 'archived' : 'active'} ${conversationDate(conversation.updatedAt)} branch ws:${displayWorkspace(view.workspace)} ${conversation.branchId} ${view.workspace ?? ''}`,
     }))
+}
+
+/**
+ * What a running conversation needs, first in its row so it survives truncation at 80 columns and
+ * typing "waiting" filters the list to the conversations that need their user.
+ */
+function attentionPrefix(attention: ConversationAttentionView | undefined): string {
+  if (attention === undefined) return ''
+  const label = attentionLabel(attention)
+  if (attention.state !== 'waiting') return `${label} · `
+  if (attention.terminal) return `${label} · /attach · `
+  return attention.need === undefined || attention.need === 'input'
+    ? `${label} · `
+    : `${label} · ${attention.need} · `
 }
 
 export function branchItems(view: BraidViewModel): readonly OverlaySelectItem[] {
