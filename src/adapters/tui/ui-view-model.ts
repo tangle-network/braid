@@ -7,6 +7,7 @@ import {
   attentionViewFor,
   conversationAttentionViewFor,
 } from '../../views/shared/attention-projection.js'
+import { costWording } from '../../views/shared/cost-presentation.js'
 import { environmentView } from '../../views/shared/environment-presentation.js'
 import { type BraidViewModel, freezeView } from '../../views/shared/models.js'
 import { sanitizeTerminalText } from '../../views/shared/sanitize.js'
@@ -120,6 +121,7 @@ export function buildBraidViewModel(
   const status = storageFailure ? ('storage-failure' as const) : statusFor(state)
   const latest = state.runs.at(-1)
   const latestUsage = latest === undefined ? undefined : usageForRun(latest)
+  const latestCost = costWording(latestUsage)
   const configuration = selectedRunConfiguration(state, state.profile)
   const profile = configuration.profile
   const modelSettings = profileModelSettings(profile)
@@ -247,9 +249,13 @@ export function buildBraidViewModel(
               ...(latestUsage?.tokenStatus === undefined || latestUsage.tokenStatus === 'unknown'
                 ? []
                 : [{ label: 'token measurement', value: latestUsage.tokenStatus }]),
-              ...(latestUsage?.costStatus === undefined || latestUsage.costStatus === 'unknown'
-                ? []
-                : [{ label: 'cost measurement', value: latestUsage.costStatus }]),
+              ...(latestCost === undefined ? [] : [{ label: 'cost', value: latestCost.label }]),
+              // An estimate is worded for a person; any other kind keeps its measurement name.
+              ...(latestCost?.note !== undefined && latestUsage?.costStatus === 'estimated'
+                ? [{ label: 'cost note', value: latestCost.note }]
+                : latestUsage?.costStatus === undefined || latestUsage.costStatus === 'unknown'
+                  ? []
+                  : [{ label: 'cost measurement', value: latestUsage.costStatus }]),
               ...(latest.model
                 ? [{ label: 'model', value: sanitizeTerminalText(latest.model) }]
                 : []),
