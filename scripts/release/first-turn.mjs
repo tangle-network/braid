@@ -30,6 +30,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 // The same OpenCode the fresh-workspace first-run check installs (scripts/first-run).
 const OPENCODE = 'opencode-ai@1.19.6'
 const TURN_ATTEMPTS = 2
+// A keyless turn answers in about ten seconds. One that has not ended by now is given up, so
+// the next attempt starts while the release still waits.
+const TURN_DEADLINE_MS = 120_000
+const ENDED = ['completed', 'failed', 'cancelled', 'unknown', 'waiting']
 // No provider serves this id, so the runner refuses the turn by name.
 const ABSENT_MODEL = 'braid-first-turn-absent-model'
 const LANE_STATE_FILE = 'braid-state.json'
@@ -169,17 +173,19 @@ async function turn({ binary, environment, workspace, configPath, keyPath }) {
     assert.ok(runId, 'the send was acknowledged without a run id')
     let state
     let found
-    const deadline = Date.now() + 240_000
+    const deadline = Date.now() + TURN_DEADLINE_MS
     while (Date.now() < deadline) {
       state = await send('get_state', { projection: 'full' }, isState)
       found = state.state.runs.find((item) => item.id === runId)
-      if (
-        found &&
-        ['completed', 'failed', 'cancelled', 'unknown', 'waiting'].includes(found.status)
-      )
-        break
+      if (found && ENDED.includes(found.status)) break
       await new Promise((done) => setTimeout(done, 500))
     }
+    // A run that is still going is left behind with its process: asking this session to shut
+    // down would wait on that run. The caller's next attempt uses a project of its own.
+    assert.ok(
+      found && ENDED.includes(found.status),
+      `the run was still ${found?.status ?? 'unlisted'} after ${TURN_DEADLINE_MS / 1000} s; stderr: ${stderr}`,
+    )
     const answer = state.state.messages
       .filter((message) => message.runId === runId && message.role === 'assistant')
       .map((message) => message.text)
@@ -231,9 +237,7 @@ const root = await realpath(await mkdtemp(join(tmpdir(), 'braid-first-turn-')))
 const home = join(root, 'home')
 const prefix = join(root, 'prefix')
 const runnerPrefix = join(root, 'runner')
-const workspace = join(root, 'project')
-for (const directory of [home, prefix, runnerPrefix, workspace])
-  await mkdir(directory, { mode: 0o700 })
+for (const directory of [home, prefix, runnerPrefix]) await mkdir(directory, { mode: 0o700 })
 
 // Nothing of the caller's reaches the install: no npm configuration, cache, prefix or script
 // allowance, and no other Braid, Bridge or coding program on PATH.
@@ -364,15 +368,20 @@ try {
         },
       ],
     })
-  const configPath = join(configDirectory, 'config.json')
-  await writeFile(configPath, startupConfig(profilePath), { mode: 0o600 })
 
   // A packaging break fails every attempt the same way; the keyless model is a free public
-  // service, so one refused or slow answer gets a second attempt, and the record says so.
+  // service, so one refused, slow or unanswered turn gets a second attempt, and the record says
+  // so. Each attempt has a project and a configuration of its own: a run the first attempt left
+  // going holds its own conversation, and Braid refuses a second send into that one.
   const failures = []
   let result
   for (let attempt = 1; attempt <= TURN_ATTEMPTS && result === undefined; attempt++) {
     try {
+      const attemptDirectory = join(root, `config-first-turn-${attempt}`)
+      const workspace = join(root, `project-first-turn-${attempt}`)
+      for (const directory of [attemptDirectory, workspace]) await mkdir(directory, { mode: 0o700 })
+      const configPath = join(attemptDirectory, 'config.json')
+      await writeFile(configPath, startupConfig(profilePath), { mode: 0o600 })
       const done = await turn({ binary, environment, workspace, configPath, keyPath })
       assert.equal(
         done.status,
