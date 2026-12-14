@@ -56,6 +56,7 @@ const scopeFiles = {
     'analysis-model-call-roundtrip.test.js',
     'cli-bridge-attachments.test.js',
     'cli-bridge-context-transfer.test.js',
+    'cli-bridge-cost-estimate.test.js',
     'cli-bridge-native-resume.test.js',
     'cli-bridge-native-sessions.test.js',
     'cli-bridge-plan-mode.test.js',
