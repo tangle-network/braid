@@ -380,7 +380,12 @@ export async function composeRuns(directory, cells, now = new Date()) {
   }
   const composed = cells.map((cell) => {
     const found = newest.get(cell.id)?.cell
-    if (found !== undefined) return found
+    // Name a red cell's owner from its layer with today's table, so runs made before an ownership
+    // change read the same as runs made after it.
+    if (found !== undefined)
+      return found.status === 'red' && typeof found.layer === 'string'
+        ? { ...found, owner: ownerFor(cell, found.layer) }
+        : found
     if (cell.route === 'terminal') return notDrivableElsewhere(cell)
     return redCell(
       cell,
