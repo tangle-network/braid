@@ -11,6 +11,11 @@
 // that user's one coding program, starts the Bridge that ships inside Braid with Braid's own
 // launcher, and sends one prompt on the keyless OpenCode default through `braid rpc`. It passes
 // only when that run completed and its answer holds the marker. No credential is involved.
+//
+// The same install then runs one turn that has to fail: the same runner on a model id nobody
+// serves. A program that supervises Braid reads `braid-state.json` beside the configuration, so
+// that file must name the failed run's cause, not only its code. This is the one place the
+// runner's refusal, the Bridge, the provider package and Braid's state file meet as shipped.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -25,6 +30,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 // The same OpenCode the fresh-workspace first-run check installs (scripts/first-run).
 const OPENCODE = 'opencode-ai@1.19.6'
 const TURN_ATTEMPTS = 2
+// No provider serves this id, so the runner refuses the turn by name.
+const ABSENT_MODEL = 'braid-first-turn-absent-model'
+const LANE_STATE_FILE = 'braid-state.json'
 const retryRegistryCommand = fileURLToPath(new URL('./retry-registry-command.sh', import.meta.url))
 
 function option(name) {
@@ -176,16 +184,31 @@ async function turn({ binary, environment, workspace, configPath, keyPath }) {
       .filter((message) => message.runId === runId && message.role === 'assistant')
       .map((message) => message.text)
       .join('\n')
-    assert.equal(
-      found?.status,
-      'completed',
-      `the run ended ${found?.status}: ${JSON.stringify(found?.error ?? null)}; stderr: ${stderr}`,
-    )
-    assert.ok(answer.includes(marker), `the answer lacks the marker: ${answer.slice(0, 300)}`)
+    // What a supervising program reads about this run, once Braid has written how it ended.
+    const statePath = join(dirname(configPath), LANE_STATE_FILE)
+    let laneState
+    const stateDeadline = Date.now() + 15_000
+    while (Date.now() < stateDeadline) {
+      laneState = existsSync(statePath)
+        ? JSON.parse(await readFile(statePath, 'utf8'))
+        : undefined
+      if (laneState?.run?.id === runId && laneState.run.status !== 'running') break
+      await new Promise((done) => setTimeout(done, 250))
+    }
     await send('shutdown', { mode: 'wait' }, isAck, `op-${randomUUID()}`)
     child.stdin.end()
     assert.deepEqual(await exited, { code: 0, signal: null }, 'braid rpc did not exit cleanly')
-    return { runId, status: found.status, markerEchoed: true, turnMs: Date.now() - startedAt }
+    return {
+      runId,
+      marker,
+      answer,
+      status: found?.status,
+      error: found?.error,
+      outcomeDetail: found?.outcomeDetail,
+      laneState,
+      stderr,
+      turnMs: Date.now() - startedAt,
+    }
   } finally {
     child.kill('SIGKILL')
   }
@@ -318,13 +341,11 @@ try {
     { mode: 0o600 },
   )
   const now = new Date().toISOString()
-  const configPath = join(configDirectory, 'config.json')
-  await writeFile(
-    configPath,
+  const startupConfig = (profile) =>
     JSON.stringify({
       format: 'braid-startup-config',
       schemaVersion: 2,
-      profile: profilePath,
+      profile,
       connectionId: 'connection-first-turn-cli-bridge',
       connections: [
         {
@@ -338,9 +359,9 @@ try {
           lastHealth: { status: 'healthy', checkedAt: now },
         },
       ],
-    }),
-    { mode: 0o600 },
-  )
+    })
+  const configPath = join(configDirectory, 'config.json')
+  await writeFile(configPath, startupConfig(profilePath), { mode: 0o600 })
 
   // A packaging break fails every attempt the same way; the keyless model is a free public
   // service, so one refused or slow answer gets a second attempt, and the record says so.
@@ -348,13 +369,80 @@ try {
   let result
   for (let attempt = 1; attempt <= TURN_ATTEMPTS && result === undefined; attempt++) {
     try {
-      result = await turn({ binary, environment, workspace, configPath, keyPath })
+      const done = await turn({ binary, environment, workspace, configPath, keyPath })
+      assert.equal(
+        done.status,
+        'completed',
+        `the run ended ${done.status}: ${JSON.stringify(done.error ?? null)}; stderr: ${done.stderr}`,
+      )
+      assert.ok(
+        done.answer.includes(done.marker),
+        `the answer lacks the marker: ${done.answer.slice(0, 300)}`,
+      )
+      result = { runId: done.runId, status: done.status, markerEchoed: true, turnMs: done.turnMs }
     } catch (error) {
       failures.push(String(error?.message ?? error).slice(0, 2000))
       process.stderr.write(`first turn attempt ${attempt} failed: ${failures.at(-1)}\n`)
     }
   }
   assert.ok(result, `no first turn completed in ${TURN_ATTEMPTS} attempts:\n${failures.join('\n')}`)
+
+  // The turn that has to fail, in a project and a configuration of its own so its state file
+  // and its conversation are its own. The cause has to name the model that was refused.
+  const absentDirectory = join(root, 'config-absent-model')
+  const absentWorkspace = join(root, 'project-absent-model')
+  for (const directory of [absentDirectory, absentWorkspace])
+    await mkdir(directory, { mode: 0o700 })
+  const absentProfilePath = join(absentDirectory, 'profile.json')
+  await writeFile(
+    absentProfilePath,
+    JSON.stringify({
+      name: 'Braid failed turn',
+      description: 'One OpenCode turn on a model id that nobody serves',
+      version: '1.0.0',
+      harness: 'opencode',
+      model: { ...model, default: ABSENT_MODEL },
+    }),
+    { mode: 0o600 },
+  )
+  const absentConfigPath = join(absentDirectory, 'config.json')
+  await writeFile(absentConfigPath, startupConfig(absentProfilePath), { mode: 0o600 })
+  const refusals = []
+  let failedTurn
+  for (let attempt = 1; attempt <= TURN_ATTEMPTS && failedTurn === undefined; attempt++) {
+    try {
+      const done = await turn({
+        binary,
+        environment,
+        workspace: absentWorkspace,
+        configPath: absentConfigPath,
+        keyPath,
+      })
+      const seen = `run ${done.status}, error ${JSON.stringify(done.error ?? null)}, transcript cause ${JSON.stringify(done.outcomeDetail ?? null)}, state file ${JSON.stringify(done.laneState ?? null)}`
+      assert.equal(done.status, 'failed', `a turn on a model nobody serves did not fail: ${seen}`)
+      const reported = done.laneState?.run
+      assert.equal(reported?.id, done.runId, `the state file does not report the failed run: ${seen}`)
+      assert.equal(reported.status, 'failed', `the state file does not say the run failed: ${seen}`)
+      assert.ok(
+        typeof reported.reason === 'string' && reported.reason.includes(ABSENT_MODEL),
+        `the state file names no cause for the failed run, or one that leaves out the refused model: ${seen}`,
+      )
+      failedTurn = {
+        runId: done.runId,
+        status: done.status,
+        error: reported.error,
+        reason: reported.reason,
+        turnMs: done.turnMs,
+      }
+    } catch (error) {
+      refusals.push(String(error?.message ?? error).slice(0, 2000))
+      process.stderr.write(`failed turn attempt ${attempt}: ${refusals.at(-1)}\n`)
+    }
+  }
+  assert.ok(
+    failedTurn,
+    `no failed turn named its cause in ${TURN_ATTEMPTS} attempts:\n${refusals.join('\n')}`,
+  )
   record = {
     proof: 'braid-first-turn',
     source: registry === undefined ? 'tarball' : 'registry',
@@ -368,6 +456,7 @@ try {
     route: keyless.id,
     attempts: failures.length + 1,
     ...result,
+    failedTurn: { attempts: refusals.length + 1, ...failedTurn },
   }
 } catch (error) {
   if (bridgeLog && existsSync(bridgeLog))

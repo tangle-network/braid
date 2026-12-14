@@ -177,7 +177,7 @@ test('a run that waits in another conversation is marked in the work strip, the 
       try {
         return JSON.parse(await readFile(statePath, 'utf8')) as {
           conversation: string
-          run: { id: string; status: string; error: string | null } | null
+          run: { id: string; status: string; error: string | null; reason: string | null } | null
           attention: { kind: string } | null
         }
       } catch {
@@ -195,7 +195,7 @@ test('a run that waits in another conversation is marked in the work strip, the 
       { conversation: written?.conversation, run: written?.run, kind: written?.attention?.kind },
       {
         conversation: String(first),
-        run: { id: String(waitingRun?.id), status: 'running', error: null },
+        run: { id: String(waitingRun?.id), status: 'running', error: null, reason: null },
         kind: 'permission',
       },
       'the state file names the run that waits, though another conversation is open',

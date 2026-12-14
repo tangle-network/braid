@@ -192,6 +192,12 @@ test('Braid reports a failed run as an error with one line a supervisor can show
     const failed = await braid.state()
     assert.ok(failed?.run?.error, 'a failed run says why')
     assert.doesNotMatch(failed.run.error, /[\r\n]/u, 'in one line')
+    assert.match(
+      failed.run.reason ?? '',
+      /Deterministic fixture failure/u,
+      `and keeps the cause beside the code: ${JSON.stringify(failed.run)}`,
+    )
+    assert.doesNotMatch(failed.run.reason ?? '', /[\r\n]/u, 'also in one line')
     assert.equal(failed.attention, null)
     await braid.quit()
   } finally {
