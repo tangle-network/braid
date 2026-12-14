@@ -149,7 +149,12 @@ const PARAMETER_TYPES: Readonly<
   get_graph: { conversationId: 'string', branchId: 'string', query: 'string' },
   get_activity: { conversationId: 'string', branchId: 'string', runId: 'string' },
   get_details: { entityType: 'string', entityId: 'string' },
-  refresh_supervision: { remoteEndpointEnv: 'string', workerId: 'string', runDir: 'string' },
+  refresh_supervision: {
+    remoteEndpointEnv: 'string',
+    discoveryRunId: 'string',
+    workerId: 'string',
+    runDir: 'string',
+  },
   steer_worker: { supervisorId: 'string', workerId: 'string', text: 'string' },
   cancel_worker: { supervisorId: 'string', workerId: 'string', reason: 'string' },
   cancel_supervisor: { supervisorId: 'string', reason: 'string' },

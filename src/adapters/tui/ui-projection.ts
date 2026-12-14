@@ -754,7 +754,9 @@ export function graphFor(
   )
   const remoteSupervisors = new Set(
     state.supervisors
-      .filter((record) => record.remoteEndpointEnv !== undefined)
+      .filter(
+        (record) => record.remoteEndpointEnv !== undefined || record.discoveryRunId !== undefined,
+      )
       .map((record) => record.id),
   )
   const remoteNodes = new Set([

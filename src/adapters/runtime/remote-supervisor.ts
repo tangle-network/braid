@@ -149,12 +149,24 @@ export class RemoteSupervisorWatcher {
   >()
 
   async snapshot(endpointEnv: string, workerId?: string): Promise<RemoteSupervisorObservation> {
-    const spec = runtimeReadEndpoint(endpointEnv)
-    let connection = this.#connections.get(endpointEnv)
+    return this.read(endpointEnv, runtimeReadEndpoint(endpointEnv), workerId)
+  }
+
+  /** Read through a resolved protected endpoint, keyed by its source: an environment reference or a Discovery run. */
+  async read(
+    key: string,
+    spec: {
+      readonly url: string
+      readonly protectedHeaders: Record<string, string>
+      readonly fingerprint: string
+    },
+    workerId?: string,
+  ): Promise<RemoteSupervisorObservation> {
+    let connection = this.#connections.get(key)
     try {
       if (connection?.fingerprint !== spec.fingerprint) {
         await connection?.reader.close()
-        this.#connections.delete(endpointEnv)
+        this.#connections.delete(key)
         connection = {
           fingerprint: spec.fingerprint,
           reader: await connectRemoteSupervisor({
@@ -164,7 +176,7 @@ export class RemoteSupervisorWatcher {
           }),
           streams: new Map(),
         }
-        this.#connections.set(endpointEnv, connection)
+        this.#connections.set(key, connection)
       }
       const tree = await connection.reader.tree()
       if (workerId !== undefined && tree.nodes.some((node) => node.id === workerId)) {
@@ -226,7 +238,7 @@ export class RemoteSupervisorWatcher {
       for (const id of connection.streams.keys()) if (!ids.has(id)) connection.streams.delete(id)
       return { tree, streams: connection.streams }
     } catch {
-      this.#connections.delete(endpointEnv)
+      this.#connections.delete(key)
       await connection?.reader.close().catch(() => undefined)
       // Transport errors can contain a private capability URL. The reader's protected values never reach diagnostics.
       throw new Error(

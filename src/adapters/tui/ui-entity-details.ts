@@ -47,7 +47,7 @@ export function entityDetailsFor(
         : item.entityType === 'supervisor'
           ? supervisorDetail(supervisors.get(item.entityId))
           : item.entityType === 'worker'
-            ? workerDetail(workers.get(item.entityId))
+            ? workerDetail(workers.get(item.entityId), state)
             : item.entityType === 'environment'
               ? environmentDetail(environments.get(item.entityId))
               : undefined
@@ -108,22 +108,25 @@ function analysisDetail(record: AnalysisRecord | undefined): EntityDetailView | 
 
 function supervisorDetail(record: SupervisorRecord | undefined): EntityDetailView | undefined {
   if (record === undefined) return undefined
+  const remote = record.remoteEndpointEnv !== undefined || record.discoveryRunId !== undefined
   return {
     entityType: 'supervisor',
-    ...(record.remoteEndpointEnv === undefined ? {} : { runtimeReadOnly: true as const }),
+    ...(remote && record.remoteControl !== true ? { runtimeReadOnly: true as const } : {}),
     entityId: String(record.id),
     title: safe(record.title ?? `supervisor ${record.id}`),
     status: record.status,
     lines: [
-      ...(record.remoteEndpointEnv === undefined
+      ...(!remote
         ? []
         : [
-            `Runtime tree · read-only`,
+            record.discoveryRunId === undefined
+              ? `Runtime tree · read-only`
+              : `Discovery run ${safe(record.discoveryRunId)} · ${record.remoteControl === true ? 'steer and cancel through Runtime' : 'read-only'}`,
             `conversation: ${safe(record.conversationId ?? 'unbound')}`,
           ]),
       `id: ${safe(record.id)}`,
       `runtime id: ${safe(record.runtimeId)}`,
-      ...(record.remoteEndpointEnv === undefined
+      ...(!remote
         ? [
             `run: ${record.rootRunId === undefined ? 'unbound workspace activity' : safe(record.rootRunId)}`,
           ]
@@ -140,18 +143,24 @@ function supervisorDetail(record: SupervisorRecord | undefined): EntityDetailVie
       ...(record.driverUsage === undefined
         ? []
         : [`driver usage: ${usageLine(record.driverUsage)}`]),
-      `${record.remoteEndpointEnv === undefined ? 'started' : 'first observed'}: ${safe(record.createdAt)}`,
-      `${record.remoteEndpointEnv === undefined ? 'updated' : 'last recorded change'}: ${safe(record.updatedAt)}`,
+      `${!remote ? 'started' : 'first observed'}: ${safe(record.createdAt)}`,
+      `${!remote ? 'updated' : 'last recorded change'}: ${safe(record.updatedAt)}`,
     ],
   }
 }
 
-function workerDetail(record: WorkerRecord | undefined): EntityDetailView | undefined {
+function workerDetail(
+  record: WorkerRecord | undefined,
+  state: BraidState,
+): EntityDetailView | undefined {
   if (record === undefined) return undefined
   if (record.role !== undefined) {
+    const owner = state.supervisors.find((supervisor) => supervisor.id === record.supervisorId)
+    const controlled =
+      owner?.remoteControl === true && owner.conversationId === state.conversationId
     return {
       entityType: 'worker',
-      runtimeReadOnly: true,
+      ...(controlled ? {} : { runtimeReadOnly: true as const }),
       entityId: String(record.id),
       title: safe(record.title ?? record.runtimeId),
       status: record.status,
