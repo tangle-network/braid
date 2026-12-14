@@ -445,6 +445,8 @@ Both candidate checks and both registry checks must pass.
 
 Each of those four jobs then runs `scripts/release/first-turn.mjs`: the package installed as a new user installs it (a fresh HOME, npm prefix and cache, npm 11's default install-script policy), OpenCode as that user's one coding program, the Bridge that ships inside Braid started by Braid's own launcher, and one keyless prompt through `braid rpc` whose run must complete and echo its marker.
 A package whose `braid --version` works and whose first turn does not stops the release at the candidate, before anything is published.
+The same install then runs one turn that has to fail, on a model id nobody serves, and reads `braid-state.json` beside the configuration: the failed run's `reason` must name the refused model beside its `error` code.
+A package that reports a failed run without its cause stops the release the same way.
 
 The registry package SHA-256 must match the approved candidate.
 
