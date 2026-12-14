@@ -327,6 +327,65 @@ test('a detached native terminal run resumes its journal after the last observed
   }
 })
 
+test('a native terminal session stopped by a Braid process that does not follow it keeps the usage its provider reports', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-stop-usage-'))
+  const server = await interactiveProviderServer()
+  const children: Awaited<ReturnType<typeof braid>>[] = []
+  const open = async () => {
+    const value = await braid(root, server.endpoint)
+    children.push(value)
+    return value
+  }
+  try {
+    const { fixture } = server
+    const owner = await open()
+    const started = await owner.request('send', { text: 'Inspect the workspace.' })
+    const run = started.state.runs[0]
+    assert.ok(run?.providerSessionId)
+
+    // The user leaves the terminal and quits Braid; the runner works on and spends tokens.
+    const detached = await owner.request('detach', { runId: run.id })
+    assert.equal(detached.state.runs[0]?.status, 'detached')
+    await owner.request('shutdown')
+    fixture.observedUsage = { inputTokens: 1_200, outputTokens: 340, cost: 0.0425 }
+
+    // Another Braid process stops the session without attaching to it: nothing in that process
+    // follows the run, so the stop itself reads what the session used before it is released.
+    const other = await open()
+    const cancelled = await other.request('cancel', { runId: run.id })
+    assert.equal(cancelled.result?.acknowledgement?.outcome, 'accepted')
+    const stopped = cancelled.state.runs[0]
+    assert.equal(stopped?.status, 'cancelled')
+    assert.equal(
+      stopped?.inputTokens,
+      1_200,
+      'the stopped run carries the tokens its provider reported',
+    )
+    assert.equal(stopped?.outputTokens, 340)
+    assert.equal(stopped?.costUsd, 0.0425)
+    assert.notEqual(stopped?.tokensKnown, false, 'the tokens are known, not a floor')
+    assert.notEqual(stopped?.usdKnown, false, 'the cost is known')
+    const finished = (cancelled.events ?? []).flatMap((entry) =>
+      entry.event.kind === 'run.finished' ? [entry.event] : [],
+    )
+    assert.equal(finished.length, 1)
+    assert.equal(finished[0]?.usage.input, 1_200)
+    assert.deepEqual(
+      fixture.destroyedIds,
+      [stopped?.controlRef?.environmentId],
+      'the environment is released once',
+    )
+    assert.equal(fixture.creates, 1, 'stopping creates no second environment')
+    await other.request('shutdown')
+  } finally {
+    await Promise.all(children.map((value) => value.kill()))
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a native terminal session is left and attached again twice in one Braid process', {
   timeout: 60_000,
 }, async () => {

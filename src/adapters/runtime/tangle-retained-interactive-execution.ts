@@ -64,6 +64,7 @@ import {
   partialInteractiveStatus,
   type ProviderExitOutcome,
   replayPoint,
+  stoppedSessionUsage,
   terminalEnvelope,
   terminalOutcome,
 } from './tangle-retained-interactive-projection.js'
@@ -337,8 +338,12 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
       // and hold the terminal state briefly, so stop observers can read the
       // exact exited identity.
       await this.#awaitProviderExit(handle, controlSignal)
-      // The observer stream and the session's usage live in the environment released next.
-      await this.#observers.get(input.runId)?.settle()
+      // The observer stream and the session's usage live in the environment released next. A
+      // stop from a process that does not follow the run has no reader of its own, so it reads
+      // the usage once, without the stream.
+      const reader = this.#observers.get(input.runId) ?? this.#usageReader(input.runId, handle)
+      await reader?.settle()
+      const usage = stoppedSessionUsage(reader?.usage)
       const released = await this.#releaseRetainedEnvironment(
         input.runId,
         handle.ref.run.environmentId,
@@ -358,6 +363,7 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
         operationId: input.operationId,
         outcome: acknowledgement.status === 'replayed' ? 'already-applied' : 'accepted',
         detail: acknowledgement.effect,
+        ...(usage === undefined ? {} : { usage }),
       }
     }
     return {
@@ -370,6 +376,21 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
             : 'rejected',
       detail: acknowledgement.effect,
     }
+  }
+
+  /** Reads a session's usage for a stop that no follow of this process observes. */
+  #usageReader(
+    runId: string,
+    handle: RetainedInteractiveRunHandle,
+  ): InteractiveSessionObserver | undefined {
+    const provider = this.#providers.get(runId)
+    if (provider === undefined) return undefined
+    return new InteractiveSessionObserver({
+      runId,
+      provider,
+      ref: handle.ref,
+      exited: async () => true,
+    })
   }
 
   /**

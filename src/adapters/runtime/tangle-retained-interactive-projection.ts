@@ -4,6 +4,7 @@ import type {
   RetainedInteractiveRunHandle,
   RetainedInteractiveStartedAdmission,
 } from '@tangle-network/agent-runtime/kernel'
+import type { TurnUsage } from '../../domain/entities.js'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import type { ProviderRunSnapshot } from '../../ports/execution.js'
 import type { NativeInteractiveRunOutcome } from '../../ports/native-interactive-execution.js'
@@ -206,6 +207,18 @@ export function terminalEnvelope(
       ...(failed ? { error: { kind: 'backend', message: outcome.message } } : {}),
       timestamp,
     },
+  }
+}
+
+/** A session's usage as a stop's acknowledgement carries it; undefined when none was reported. */
+export function stoppedSessionUsage(usage: RetainedTurnResult['usage']): TurnUsage | undefined {
+  if (usage === undefined) return undefined
+  return {
+    input: usage.inputTokens,
+    output: usage.outputTokens,
+    ...(usage.tokensKnown === false ? { tokensKnown: false as const } : {}),
+    ...(usage.reasoningTokens === undefined ? {} : { reasoning: usage.reasoningTokens }),
+    ...(usage.cost === undefined ? { usdKnown: false as const } : { costUsd: usage.cost }),
   }
 }
 
