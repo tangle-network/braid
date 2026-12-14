@@ -210,13 +210,15 @@ test('real Runtime workers cross authenticated HTTP into the conversation graph,
                     ?.translateToString(true) ?? '',
               ).join('\n')
             const waitForScreen = async (predicate: () => boolean) => {
-              const deadline = Date.now() + 10_000
+              // The child's first screen took 2 s on a quiet host and 10.7 s on a loaded one.
+              // 20 s stays inside the supervised run's 25 s deadline.
+              const deadline = Date.now() + 20_000
               while (!predicate()) {
                 assert.ok(!childExited && Date.now() < deadline, screen())
                 await new Promise((resolve) => setTimeout(resolve, 20))
               }
             }
-            const watchdog = setTimeout(() => child.kill(), 15_000)
+            const watchdog = setTimeout(() => child.kill(), 23_000)
             try {
               await waitForScreen(
                 () => screen().includes('conversation graph') && screen().includes('Surveyor'),

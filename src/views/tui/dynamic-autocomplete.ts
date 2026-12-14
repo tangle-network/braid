@@ -8,6 +8,8 @@ import {
 interface DynamicCommand {
   readonly name: string
   readonly description?: string
+  /** Offers values for the words after the command, such as the runner's sessions for `/new`. */
+  readonly getArgumentCompletions?: (argumentText: string) => Promise<AutocompleteItem[] | null>
 }
 
 interface DynamicAutocompleteOptions {

@@ -16,3 +16,15 @@ export function isCanonicalIsoDateTime(value: unknown): value is string {
   const timestamp = Date.parse(value)
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value
 }
+
+/**
+ * One row of provider-reported text for a list: control characters become spaces, and text
+ * past the limit ends in an ellipsis. Undefined when nothing printable is left.
+ */
+export function oneLine(value: unknown, limit: number): string | undefined {
+  if (typeof value !== 'string') return undefined
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters never reach a terminal row
+  const text = value.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim()
+  if (text.length === 0) return undefined
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
+}

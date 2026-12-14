@@ -1,7 +1,9 @@
 import type { InteractionResponseCommand } from '@tangle-network/agent-interface'
+import { runnerSessionUnsupported } from '../../app/connection-errors.js'
 import type {
   ExecuteTurnInput,
   ExecutionPort,
+  NativeSessionsInput,
   NormalizedExecutionEvent,
   RetainedExecutionRecoveryContext,
   RunCapabilities,
@@ -130,6 +132,12 @@ export class ModeRoutingExecutionPort implements ExecutionPort {
 
   async closeSession(input: CloseSessionInput) {
     await this.#portForRecovery(input).closeSession?.(input)
+  }
+
+  /** A list belongs to no run; the structured port answers for the connection. */
+  async nativeSessions(input: NativeSessionsInput) {
+    if (this.#headless.nativeSessions === undefined) throw runnerSessionUnsupported()
+    return this.#headless.nativeSessions(input)
   }
 
   async respondInteraction(input: {

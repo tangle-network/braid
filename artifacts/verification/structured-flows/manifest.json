@@ -3,7 +3,9 @@
     "steer": "Alt+S switches the composer to steer; the guidance reaches the running turn once and the same run uses it",
     "runner-commands": "a command the runner advertises is offered, sent as typed, and an unadvertised name is refused",
     "composer-attachments": "a pasted image path and an @file reference are sent as attachments; a provider that carries text only refuses with the reason",
-    "native-resume": "/new --session <id> opens a conversation whose first turn continues a session the runner already holds; text that is not a session id is refused"
+    "native-resume": "/new --session <id> opens a conversation whose first turn continues a session the runner already holds; text that is not a session id is refused",
+    "cost-estimate": "an estimated cost reads as an estimate on the 80-column status line and in the run summary, with words that a subscription seat is not billed per token",
+    "native-session-picker": "/new --session lists the sessions the runner started in the workspace, the start of an id narrows the list, and the picked session is the one the conversation's first turn continues"
   },
   "sourceCommit": "5de466f7ed8c2ee8c64c849f1de113aa37c726b3",
   "recordedAt": "2026-12-14T07:04:42Z",
@@ -58,6 +60,31 @@
       "sha256": "1ed65c88d66095733e424f190653413cff29c81abda6d603b81f510667d997f8"
     },
     {
+      "path": "cost-estimate/cost-estimate-01-estimate-on-the-status-line.txt",
+      "bytes": 542,
+      "sha256": "b195e00dda34502b325a6d3892cc77a7ed93a3b42525641a919222c6cbbca169"
+    },
+    {
+      "path": "cost-estimate/cost-estimate-02-two-turns-total.txt",
+      "bytes": 562,
+      "sha256": "32da55b5987842362f5a697f5fe2f26509fb917dd353d5f2be75d9c5aec250c0"
+    },
+    {
+      "path": "cost-estimate/cost-estimate-03-run-summary-names-the-estimate.txt",
+      "bytes": 1097,
+      "sha256": "7c0ef22b048624e376d3365ff8bb760d957a4e8fb557c4accc274cb0c0dffe7b"
+    },
+    {
+      "path": "cost-estimate/cost-estimate.cast",
+      "bytes": 21303,
+      "sha256": "d1c537ca53ae8f7490f2e99888e9e6f124511ecd42647fb1c9db28671e17ac4c"
+    },
+    {
+      "path": "cost-estimate/cost-estimate.gif",
+      "bytes": 82122,
+      "sha256": "a03ff51cba7f28b753ba561a0394376d54c513fe69b8023a8ebd0876da1c4df5"
+    },
+    {
       "path": "native-resume/native-resume-01-conversation-opened-on-the-runner-session.txt",
       "bytes": 701,
       "sha256": "1b1be7bbcd24f9917e9f99582688fdf352feece131481bf3e0e4edbd99d4d228"
@@ -81,6 +108,41 @@
       "path": "native-resume/native-resume.gif",
       "bytes": 57251,
       "sha256": "a7a98cf063eeb7a60e9684292fbc9c60095ba864b42c757603c1ba67708390ee"
+    },
+    {
+      "path": "native-session-picker/native-session-picker-01-runner-sessions-listed.txt",
+      "bytes": 880,
+      "sha256": "a40924c7c0f135009f2b3b14dfc8cf32666a413244903e51fd3cbfc84e58d82b"
+    },
+    {
+      "path": "native-session-picker/native-session-picker-02-list-narrowed-by-the-typed-id.txt",
+      "bytes": 805,
+      "sha256": "f8d4112c121e76d2347300d491a93ee6a8117016928d7bf3de14183cb612f455"
+    },
+    {
+      "path": "native-session-picker/native-session-picker-03-picked-session-on-the-line.txt",
+      "bytes": 753,
+      "sha256": "1f62fc35479a4c874f8c6cee559ad0c1b3ec1f80df9401ea942cd96895e11448"
+    },
+    {
+      "path": "native-session-picker/native-session-picker-04-conversation-opened-on-the-picked-session.txt",
+      "bytes": 707,
+      "sha256": "047c05cb12c75f0312fe762e29cde141b31492224dddb43939ad2e92396b4c10"
+    },
+    {
+      "path": "native-session-picker/native-session-picker-05-first-turn-continued-the-picked-session.txt",
+      "bytes": 652,
+      "sha256": "ae7d114876be40f372d67cfa7fd8c0db330993b093198826c3642acc39bdb13c"
+    },
+    {
+      "path": "native-session-picker/native-session-picker.cast",
+      "bytes": 13719,
+      "sha256": "9f6b945af9eae881a70fb3610ebadd12acaf1daf148d347ae6dc6297c9992d23"
+    },
+    {
+      "path": "native-session-picker/native-session-picker.gif",
+      "bytes": 51354,
+      "sha256": "0e599a651d4f68073143664480d18ce61d7296f317a86c6b7e2eb9f773a89e5b"
     },
     {
       "path": "runner-commands/runner-commands-01-completion-offers-the-runner-command.txt",
@@ -135,6 +197,21 @@
       "recordedAt": "2026-12-14T07:35:14Z",
       "gate": "beelink1-c956b71f7a8ea8d938e353fdfd2674dc",
       "command": "BRAID_NATIVE_RESUME_CAPTURE_ROOT=<dir>/native-resume node --test <test-dist>/test/tui-native-resume.test.js"
+    },
+    {
+      "flow": "cost-estimate",
+      "sourceCommit": "4a8e04eb5cc604362feb15afe078c8ac21c32811",
+      "recordedAt": "2026-12-14T08:52:11Z",
+      "gate": "beelink2-df1d7635a6574aa5b002217fa122a2a2",
+      "terminal": "80x24 virtual terminal driving the real terminal app",
+      "command": "BRAID_COST_CAPTURE_ROOT=<dir>/cost-estimate node --test <test-dist>/test/tui-cost-estimate.test.js"
+    },
+    {
+      "flow": "native-session-picker",
+      "sourceCommit": "c42c268ba3323a4ace73eb50ac346dca150499fd",
+      "recordedAt": "2026-12-14T09:23:34Z",
+      "gate": "sandbox-6a16f399c3c3c135b42f9ed6cd3f566c",
+      "command": "BRAID_NATIVE_SESSION_PICKER_CAPTURE_ROOT=<dir>/native-session-picker node --test <test-dist>/test/tui-native-session-picker.test.js"
     }
   ]
 }

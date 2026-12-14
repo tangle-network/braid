@@ -2,6 +2,7 @@ import type { AgentExactRunControlRef } from '@tangle-network/agent-interface'
 import type {
   ContextTransferExecutionPort,
   ExecuteTurnInput,
+  ExecutionPort,
   RetainedExecutionRecoveryContext,
 } from '../../ports/execution.js'
 import { createCliBridgeRetainedPlan } from './cli-bridge-retained-run.js'
@@ -19,11 +20,14 @@ export interface CliBridgeRetainedExecutionOptions {
       readonly signal?: AbortSignal
     } & RetainedExecutionRecoveryContext,
   ) => Promise<PreparedCliBridgeConnection>
+  /** Lists the sessions the runner started itself; absent, this port offers no list. */
+  readonly nativeSessions?: NonNullable<ExecutionPort['nativeSessions']>
 }
 
 /** Braid's durable CLI-Bridge path. CLI-Bridge owns the job; the shared port owns readers. */
 export class CliBridgeRetainedExecutionPort extends RetainedExecutionPort {
   readonly context?: ContextTransferExecutionPort
+  readonly nativeSessions?: NonNullable<ExecutionPort['nativeSessions']>
 
   constructor(options: CliBridgeRetainedExecutionOptions) {
     super({
@@ -46,5 +50,6 @@ export class CliBridgeRetainedExecutionPort extends RetainedExecutionPort {
         ),
     })
     if (options.context !== undefined) this.context = options.context
+    if (options.nativeSessions !== undefined) this.nativeSessions = options.nativeSessions
   }
 }

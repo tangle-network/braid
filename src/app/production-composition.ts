@@ -12,6 +12,7 @@ import {
   AgentRuntimeExecutionPort,
   type AgentTurnBackendResolver,
 } from '../adapters/runtime/agent-runtime-execution.js'
+import { listCliBridgeNativeSessions } from '../adapters/runtime/cli-bridge-native-sessions.js'
 import { CliBridgeRetainedExecutionPort } from '../adapters/runtime/cli-bridge-retained-execution.js'
 import { bridgeTerminalConnection } from '../adapters/runtime/cli-bridge-terminal-connection.js'
 import { ConnectionRoutingExecutionPort } from '../adapters/runtime/connection-routing-execution.js'
@@ -99,12 +100,13 @@ const SUPPORTED_CONNECTION_KINDS = new Set<ConnectionRecord['kind']>([
 ])
 
 /**
- * A CLI Bridge connection's execution: structured runs, and the runner's own terminal where the
- * Bridge reports one for it. A Bridge that reports none refuses a terminal run with the reason;
- * structured runs never ask.
+ * A CLI Bridge connection's execution: structured runs, the list of sessions the runner already
+ * holds, and the runner's own terminal where the Bridge reports one for it. A Bridge that reports
+ * none refuses a terminal run with the reason; structured runs never ask.
  */
 function cliBridgeExecution(input: {
   readonly scopedOptions: ProductionBackendResolverOptions
+  readonly connection: ConnectionRecord
   readonly context: ReturnType<typeof createProviderContextTransferPort>
   readonly recoveryInput: (
     runId: string,
@@ -115,7 +117,7 @@ function cliBridgeExecution(input: {
   readonly broker: NativeInteractiveRunBroker
   readonly journalRoot: string | undefined
 }): ExecutionPort {
-  const { scopedOptions, context, recoveryInput, broker, journalRoot } = input
+  const { scopedOptions, connection, context, recoveryInput, broker, journalRoot } = input
   const headless = new CliBridgeRetainedExecutionPort({
     context,
     resolve: (turn) => resolveProductionCliBridgeConnection(scopedOptions, turn),
@@ -124,6 +126,7 @@ function cliBridgeExecution(input: {
         scopedOptions,
         recoveryInput(runId, providerSessionId, recovery, signal),
       ),
+    nativeSessions: (request) => listCliBridgeNativeSessions(scopedOptions, connection, request),
   })
   const terminal = async (turn: ExecuteTurnInput) =>
     bridgeTerminalConnection(
@@ -404,8 +407,8 @@ export function createProductionComposition(
       })
     }
     if (connection.kind === 'cli-bridge') {
-      const journalRoot = config.runtimeJournalRoot
-      return cliBridgeExecution({ scopedOptions, context, recoveryInput, broker, journalRoot })
+      const shared = { context, recoveryInput, broker, journalRoot: config.runtimeJournalRoot }
+      return cliBridgeExecution({ ...shared, scopedOptions, connection })
     }
     if (
       connection.kind === 'tangle-sandbox' &&

@@ -1,3 +1,5 @@
+import { oneLine } from './text.js'
+
 /**
  * A slash command the runner itself advertises for one provider session. Braid lists these and
  * sends one as an ordinary turn whose text starts with `/name`; it never invents one.
@@ -83,12 +85,4 @@ export function invokedRunnerCommand(
 ): RunnerCommand | undefined {
   const name = /^\/([^\s/]+)(?:\s|$)/u.exec(text)?.[1]
   return name === undefined ? undefined : commands.find((command) => command.name === name)
-}
-
-function oneLine(value: unknown, limit: number): string | undefined {
-  if (typeof value !== 'string') return undefined
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters never reach a terminal row
-  const text = value.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim()
-  if (text.length === 0) return undefined
-  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
 }

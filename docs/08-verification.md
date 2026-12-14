@@ -119,7 +119,7 @@ Errors use stable machine codes plus concise human text and never include secret
 | `list_profiles` / `select_profile` / `validate_profile` / `save_profile` | Drive canonical profile workflows |
 | `list_connections` / `upsert_connection` / `test_connection` / `select_connection` / `remove_connection` | Drive secret-free connection metadata workflows; credential bytes never enter JSONL |
 | `set_run_override` | Set runner, model, effort, or mode for the next run |
-| `new_conversation` / `list_conversations` / `open_conversation` / `rename_conversation` / `archive_conversation` / `delete_conversation` | Drive conversation navigation and lifecycle |
+| `new_conversation` / `native_sessions` / `list_conversations` / `open_conversation` / `rename_conversation` / `archive_conversation` / `delete_conversation` | Drive conversation navigation and lifecycle |
 | `set_draft` / `send` / `queue` / `remove_queued` / `steer` | Drive input and active-run behavior |
 | `respond_interaction` / `cancel_interaction` | Submit or cancel a typed interaction response with stable operation identity |
 | `automation_list` / `automation_create` / `automation_update` / `automation_dry_run` / `automation_disable` / `automation_delete` | Inspect and manage scoped, audited interaction response rules |

@@ -2,8 +2,9 @@
 // Live proof (braid-parity I4) through the packed binary's `braid rpc`: press a Discovery play on this host, attach
 // it by run id, read its worker graph, steer one worker and cancel another, and settle the run. Every answer printed
 // is Braid's acknowledgement carrying Runtime's own result. Needs only Node and an installed packed Braid.
+// It runs when loaded, so it lives here and not in scripts/live-required, whose files the release gate imports.
 //
-//   node scripts/live-required/discovery-control.mjs --binary <install>/dist/bin/braid.js --out DIR
+//   node scripts/packed-rpc/discovery-control.mjs --binary <install>/dist/bin/braid.js --out DIR
 //     (--run RUN | --play plays/<id>/play.md [--seat provider/model] [--needs COMMIT] [--set key=value]...)
 //     [--actor LANE] [--pid-file F]
 // A repeat press of a play needs --set change=<what this press changes>; disco refuses it otherwise.

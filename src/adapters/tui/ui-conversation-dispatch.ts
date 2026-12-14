@@ -237,6 +237,19 @@ export async function dispatchConversationHeadlessCommand(
       })
       return accepted(context, undefined, conversations)
     }
+    case 'native_sessions': {
+      const limit = params.limit
+      if (
+        limit !== undefined &&
+        (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1)
+      )
+        throw new Error('native_sessions.params.limit must be a positive whole number')
+      return accepted(
+        context,
+        undefined,
+        await context.app.nativeSessions(limit === undefined ? {} : { limit }),
+      )
+    }
     case 'open_conversation': {
       const operationId = requiredOperationId(intent.operationId, intent.command)
       const conversation = await context.app.conversations.lifecycle.open({

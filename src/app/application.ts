@@ -4,6 +4,7 @@ import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/prof
 import type { BraidEvent, BraidEventEnvelope } from '../domain/events.js'
 import { providerEventKey } from '../domain/events.js'
 import { assertBraidState } from '../domain/invariants.js'
+import type { NativeSessionSummary } from '../domain/native-sessions.js'
 import type {
   ContextTransferReceipt,
   NativeContextBoundaryProof,
@@ -53,6 +54,7 @@ import type {
   ShutdownReceipt,
 } from './application-types.js'
 import type { AutomationActions } from './automation-actions.js'
+import { runnerSessionUnsupported } from './connection-errors.js'
 import { executeControlEffect } from './control-effects.js'
 import { createConversationActions } from './conversation-composition.js'
 import { closeProviderSessions, endedTerminalSessions } from './conversation-session-close.js'
@@ -482,6 +484,29 @@ export class BraidApplication {
       snapshot,
       routeSwitch,
     )
+  }
+
+  /**
+   * The sessions the selected profile's runner started itself in this workspace, newest first,
+   * on the connection the next turn would use. A connection that cannot continue one refuses.
+   */
+  async nativeSessions(
+    input: { readonly limit?: number; readonly signal?: AbortSignal } = {},
+  ): Promise<readonly NativeSessionSummary[]> {
+    if (this.#execution.nativeSessions === undefined) throw runnerSessionUnsupported()
+    const configuration = effectiveRunConfiguration(
+      this.#state,
+      this.runtimeSelection.profile(),
+      {},
+    )
+    return this.#execution.nativeSessions({
+      profile: configuration.profile,
+      ...(configuration.connectionId === undefined
+        ? {}
+        : { connectionId: configuration.connectionId }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+    })
   }
 
   state(): BraidState {
