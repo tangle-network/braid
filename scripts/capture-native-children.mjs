@@ -215,6 +215,12 @@ async function capture(binary, columns, rows, artifacts) {
       (text) => text.includes('two native children reported'),
       'fixture completion',
     )
+    // The turn lists the child tasks its run reported, each child under its parent.
+    await terminal.waitForScreen(
+      (text) => /└ ✓ Review patch · codex[^\n]*\n[^\n]* {2}└ ✓ Check tests · codex/u.test(text),
+      'child tasks under their turn',
+    )
+    await saveFrame(terminal, columns, rows, 'turn', artifacts)
     await terminal.input('/activity\r')
     await terminal.waitForScreen((text) => text.includes('activity'), 'activity browser')
     await terminal.input('\t')
@@ -252,6 +258,16 @@ async function capture(binary, columns, rows, artifacts) {
     assert.equal(checker.parentId, reviewer.id)
     assert(children.every((child) => child.status === 'complete'))
     assert.equal(snapshot.view.activity.filter((item) => item.kind === 'worker').length, 0)
+    assert.deepEqual(
+      snapshot.view.messages
+        .flatMap((message) => message.childTasks ?? [])
+        .map((task) => [task.id, task.title, task.status, task.depth, task.runner]),
+      [
+        ['native-review', 'Review patch', 'completed', 1, 'codex'],
+        ['native-check', 'Check tests', 'completed', 2, 'codex'],
+      ],
+      'The turn does not list its child tasks, parent first',
+    )
     assert.equal(snapshot.state.runs[0]?.inputTokens, 10, 'Child usage changed run totals')
     assert.equal(snapshot.state.runs[0]?.outputTokens, 6, 'Child usage changed run totals')
     const semanticPath = join(outputRoot, `${columns}x${rows}-semantic.json`)
@@ -321,6 +337,7 @@ try {
         provenance: await captureProvenance(),
         keyboard: [
           'submit fixture turn',
+          'the turn lists its child tasks',
           '/activity',
           'Tab to workers',
           'Enter parent and inspect usage',

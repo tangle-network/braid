@@ -7,7 +7,12 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from '@earendil-works/pi-tui'
-import type { BraidViewModel, MessageView, TranscriptPartView } from '../shared/models.js'
+import type {
+  BraidViewModel,
+  ChildTaskView,
+  MessageView,
+  TranscriptPartView,
+} from '../shared/models.js'
 import { sanitizeDiff, sanitizeMarkdown, sanitizeTerminalText } from '../shared/sanitize.js'
 import { displayPathText } from '../shared/display-paths.js'
 import { toolCallDisplayLabel } from '../shared/tool-call-target.js'
@@ -251,6 +256,7 @@ export class TranscriptView extends Container {
     if (message.parts.length === 0 && message.text) {
       container.addChild(this.#markdown(streamingTailText(message.text, streamingTail)))
     }
+    for (const child of message.childTasks ?? []) container.addChild(this.#childTask(child))
     if (message.status === 'failed' || message.status === 'blocked') {
       container.addChild(
         new Text(this.#theme.danger(outcomeLine(message.status, message.outcome)), 1, 0),
@@ -303,6 +309,28 @@ export class TranscriptView extends Container {
     if (part.error)
       container.addChild(new Text(this.#theme.danger(this.#shownText(part.error)), 1, 0))
     return container
+  }
+
+  /** One child task under its turn: indented under its parent child, read only. */
+  #childTask(child: ChildTaskView): Text {
+    const plain = this.#theme.color === 'none'
+    const [color, symbol] =
+      child.status === 'failed'
+        ? [this.#theme.danger, plain ? 'x' : '✗']
+        : child.status === 'completed'
+          ? [this.#theme.success, plain ? 'ok' : '✓']
+          : child.status === 'cancelled'
+            ? [this.#theme.muted, '·']
+            : [this.#theme.warning, plain ? '>' : '●']
+    // The symbol carries the outcome; only a failure or a cancellation adds a word.
+    const word = child.status === 'failed' || child.status === 'cancelled' ? ` · ${child.status}` : ''
+    const agent = child.runner === undefined ? '' : ` · ${child.runner}`
+    const indent = '  '.repeat(Math.max(0, child.depth - 1))
+    return new Text(
+      `${indent}${this.#theme.muted('└ ')}${color(`${symbol} ${child.title}${agent}${word}`)}`,
+      1,
+      0,
+    )
   }
 
   #card(part: TranscriptPartView): Container {

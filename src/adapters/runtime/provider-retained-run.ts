@@ -261,10 +261,7 @@ async function recoverProviderRetainedRun(
             ? {}
             : { contextTransfer: input.receipt.requested.portableContextTransferRequest }),
           ...subscriptionTurnProfile(plan.prepared.profile),
-          ...providerTurnContent(
-            input.receipt.requested.text,
-            input.receipt.requested.attachments,
-          ),
+          ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
           turnId: admission.turnId,
           interactions: input.receipt.requested.interactions ?? {},
           ...(input.signal === undefined ? {} : { signal: input.signal }),

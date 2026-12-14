@@ -26,6 +26,7 @@ import type {
   WorkStripItemView,
 } from '../../views/shared/models.js'
 import { freezeView } from '../../views/shared/models.js'
+import { childTaskViews } from '../../views/shared/native-child-activity.js'
 import { runnerDisplayName } from '../../views/shared/runner-display-name.js'
 import {
   boundVisibleText,
@@ -179,6 +180,7 @@ function messagesFor(
     const run = message.role === 'assistant' && message.runId ? runs.get(message.runId) : undefined
     const outcome = run === undefined ? undefined : runOutcomeDetail(run)
     const continuedOn = run === undefined ? undefined : runnerSwitchLine(run)
+    const childTasks = run === undefined ? [] : childTaskViews(run)
     const carried = message.role === 'user' ? sentFindingsInTurnText(message.text) : undefined
     return Object.freeze({
       id: message.id,
@@ -195,6 +197,7 @@ function messagesFor(
       ...(message.partsTruncated ? { partsTruncated: true } : {}),
       ...(outcome === undefined ? {} : { outcome: sanitizeTerminalText(outcome) }),
       ...(continuedOn === undefined ? {} : { continuedOn }),
+      ...(childTasks.length === 0 ? {} : { childTasks: Object.freeze(childTasks) }),
       ...(message.role === 'assistant' && message.runId && sentFindings.has(message.runId)
         ? { reviewFindings: Object.freeze(sentFindings.get(message.runId) ?? []) }
         : {}),

@@ -195,10 +195,7 @@ async function recoverCliBridgeRetainedRun(
           idempotencyKey: admission.idempotencyKey,
         },
         turn: {
-          ...providerTurnContent(
-            input.receipt.requested.text,
-            input.receipt.requested.attachments,
-          ),
+          ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
           turnId: admission.turnId,
           interactions: input.receipt.requested.interactions ?? {},
           ...(input.signal === undefined ? {} : { signal: input.signal }),

@@ -66,6 +66,18 @@ export interface TranscriptPartView {
   readonly truncated?: boolean
 }
 
+/** One child task a provider reported for a turn's run. Read only: the runner owns it. */
+export interface ChildTaskView {
+  /** The provider's child identifier, local to the run that reported it. */
+  readonly id: string
+  readonly title: string
+  readonly status: 'started' | 'running' | 'completed' | 'failed' | 'cancelled'
+  /** 1 under the turn itself, deeper under another child, 0 when the reported parent is unknown. */
+  readonly depth: number
+  readonly runner?: string
+  readonly model?: string
+}
+
 export interface MessageView {
   readonly id: string
   readonly role: 'user' | 'assistant' | 'system'
@@ -80,6 +92,8 @@ export interface MessageView {
   readonly continuedOn?: string
   /** Review findings sent into this conversation about this turn's run. */
   readonly reviewFindings?: readonly string[]
+  /** Child tasks the provider reported for this turn's run, each parent before its children. */
+  readonly childTasks?: readonly ChildTaskView[]
   /**
    * A user turn that carried sent review findings: the findings and what the person typed.
    * `text` stays the exact message the agent received.
