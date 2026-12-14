@@ -87,7 +87,10 @@ export async function interactiveStopProviderEvidence({
 function readSessionResult(session, executionId, now, boundMs = 20_000) {
   let stoppedAt
   const after = () => (stoppedAt === undefined ? null : Math.round(now() - stoppedAt))
-  const settled = session.result({ executionId, signal: AbortSignal.timeout(boundMs) }).then(
+  // async: a session without result(), or one that throws before returning a promise, becomes a
+  // failed read in the evidence instead of failing the stop observation it sits beside.
+  const read = async () => session.result({ executionId, signal: AbortSignal.timeout(boundMs) })
+  const settled = read().then(
     (value) => ({ read: true, afterStopMs: after(), status: value?.status, usage: value?.usage }),
     (error) => ({ read: false, afterStopMs: after(), error: safeMessage(error) }),
   )
