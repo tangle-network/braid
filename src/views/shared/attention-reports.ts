@@ -4,7 +4,7 @@ import { sanitizeTitle } from './sanitize.js'
 /**
  * What Braid tells programs that cannot see its screen. Both reports are projections of the same
  * attention state the conversation list and the status line draw: a state file a supervisor reads
- * (`braid-state.json` beside the configuration) and the Program Status Protocol records (OSC 7501)
+ * (`braid-state.json` beside the configuration) and the Program Status Protocol record (OSC 7501)
  * a terminal keeps for the tab Braid runs in.
  */
 
@@ -114,18 +114,19 @@ export function laneStateKey(state: LaneState): string {
   return JSON.stringify([state.conversation, state.run, state.attention?.kind ?? null])
 }
 
-/** One Program Status Protocol record; the root record has the empty id. */
+/**
+ * What Braid as a whole needs, as the one Program Status Protocol record (OSC 7501) the terminal
+ * library reports. The library owns the wire format, asks the terminal whether it knows the
+ * protocol, and removes the record while Braid does not hold the screen.
+ */
 export interface ProgramStatusRecord {
   readonly state: 'idle' | 'working' | 'done' | 'blocked' | 'error'
+  readonly app: 'braid'
   /** With `blocked` only. A runner at its own prompt has no kind: the terminal cannot answer it. */
   readonly kind?: 'permission' | 'question'
-  readonly title?: string
-  readonly msg?: string
+  /** One line a tab or a notification can show; it names a conversation, never its content. */
+  readonly message?: string
 }
-
-const APP = 'braid'
-const OSC = '\u001b]7501;'
-const ST = '\u001b\\'
 
 function blockedKind(need: ConversationAttentionView['need']): ProgramStatusRecord['kind'] {
   // A plan waits for approval, as a permission does.
@@ -133,25 +134,20 @@ function blockedKind(need: ConversationAttentionView['need']): ProgramStatusReco
   return need === 'question' ? 'question' : undefined
 }
 
-function recordFor(attention: ConversationAttentionView, msg: string): ProgramStatusRecord {
-  if (attention.state !== 'waiting') return { state: 'working', msg }
-  const kind = blockedKind(attention.need)
-  return { state: 'blocked', ...(kind === undefined ? {} : { kind }), msg }
-}
-
-/** A record id segment: the protocol allows 32 of `[A-Za-z0-9_.+-]`. */
-function segment(id: string): string {
-  return id.replace(/[^A-Za-z0-9_.+-]/gu, '').slice(-32) || 'conversation'
-}
-
-/**
- * Every record Braid holds on its terminal: the root record says what Braid as a whole needs, and
- * one record under `c/` per conversation with an active run says which conversation it is.
- */
-export function programStatusRecords(
-  view: BraidViewModel,
-): ReadonlyMap<string, ProgramStatusRecord> {
-  const records = new Map<string, ProgramStatusRecord>()
+export function programStatusFor(view: BraidViewModel): ProgramStatusRecord {
+  const record = (
+    state: ProgramStatusRecord['state'],
+    message?: string,
+    kind?: ProgramStatusRecord['kind'],
+  ): ProgramStatusRecord => {
+    const line = oneLine(message)
+    return {
+      state,
+      app: 'braid',
+      ...(kind === undefined ? {} : { kind }),
+      ...(line === null ? {} : { message: line }),
+    }
+  }
   const running = view.conversations.flatMap((conversation) =>
     conversation.attention === undefined
       ? []
@@ -160,70 +156,24 @@ export function programStatusRecords(
   const waiting = running.filter(({ attention }) => attention.state === 'waiting')
   const first = waiting[0]
   if (first !== undefined) {
-    const msg =
+    const message =
       waiting.length === 1
         ? `waiting for you: ${first.conversation.title}`
         : `${waiting.length} conversations waiting for you`
-    records.set('', recordFor(first.attention, msg))
-  } else if (running.length > 0) {
-    records.set('', {
-      state: 'working',
-      msg: running.length === 1 ? 'working' : `${running.length} conversations working`,
-    })
-  } else if (view.status === 'failed' || view.status === 'expired') {
-    records.set('', { state: 'error', msg: 'the last run failed' })
-  } else if (view.status === 'completed') {
-    records.set('', { state: 'done', msg: 'the last run finished' })
-  } else records.set('', { state: 'idle' })
-  for (const { conversation, attention } of running) {
-    records.set(`c/${segment(conversation.id)}`, {
-      ...recordFor(attention, attention.state === 'waiting' ? 'waiting for you' : 'working'),
-      title: conversation.title,
-    })
+    return record('blocked', message, blockedKind(first.attention.need))
   }
-  return records
+  if (running.length > 0)
+    return record(
+      'working',
+      running.length === 1 ? 'working' : `${running.length} conversations working`,
+    )
+  if (view.status === 'failed' || view.status === 'expired')
+    return record('error', 'the last run failed')
+  if (view.status === 'completed') return record('done', 'the last run finished')
+  return record('idle')
 }
 
-/** Base64 of one line of text within the protocol's decoded size limit. */
-function encoded(text: string, maxBytes: number): string {
-  let line = oneLine(text) ?? ''
-  while (Buffer.byteLength(line, 'utf8') > maxBytes) line = line.slice(0, -1)
-  return Buffer.from(line, 'utf8').toString('base64')
+/** What changes in a record. */
+export function programStatusKey(record: ProgramStatusRecord): string {
+  return JSON.stringify([record.state, record.kind ?? null, record.message ?? null])
 }
-
-function report(id: string, record: ProgramStatusRecord): string {
-  const pairs = [
-    `state=${record.state}`,
-    ...(id === '' ? [] : [`id=${id}`]),
-    ...(record.kind === undefined ? [] : [`kind=${record.kind}`]),
-    `app=${APP}`,
-    ...(record.title === undefined ? [] : [`title=${encoded(record.title, 180)}`]),
-    ...(record.msg === undefined ? [] : [`msg=${encoded(record.msg, 240)}`]),
-  ]
-  return `${OSC}${pairs.join(':')}${ST}`
-}
-
-/**
- * The reports that bring a terminal from what it was last told to `next`. Each report replaces
- * its record, so only records that changed are sent, and a record with no conversation left
- * behind it is cleared.
- */
-export function programStatusReports(
-  sent: ReadonlyMap<string, string>,
-  next: ReadonlyMap<string, ProgramStatusRecord>,
-): { readonly reports: readonly string[]; readonly sent: ReadonlyMap<string, string> } {
-  const reports: string[] = []
-  const now = new Map<string, string>()
-  for (const [id, record] of next) {
-    const value = report(id, record)
-    now.set(id, value)
-    if (sent.get(id) !== value) reports.push(value)
-  }
-  for (const id of sent.keys()) {
-    if (!now.has(id)) reports.push(`${OSC}state=clear:id=${id}${ST}`)
-  }
-  return { reports, sent: now }
-}
-
-/** Removes every record Braid reported, for when it leaves the terminal. */
-export const PROGRAM_STATUS_CLEAR = `${OSC}state=clear${ST}`

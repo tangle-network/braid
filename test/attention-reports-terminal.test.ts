@@ -34,9 +34,14 @@ async function startBraid(environment: Record<string, string>) {
     TERM: 'xterm-256color',
     NODE_NO_WARNINGS: '1',
     BRAID_JOURNAL_PATH: join(root, 'journal'),
-    ...environment,
+    // The terminal library asks a terminal whether it knows the protocol before it reports. This
+    // pseudo-terminal answers nothing, so the library's own switch stands in for the answer.
+    PI_PROGRAM_STATUS: '1',
   }
-  delete env.BRAID_PROGRAM_STATUS
+  // Braid keeps metadata off a terminal without color; a test that wants none says so itself.
+  delete env.NO_COLOR
+  delete env.FORCE_COLOR
+  Object.assign(env, environment)
   const child = pty.spawn(
     process.execPath,
     [
@@ -74,7 +79,8 @@ async function startBraid(environment: Record<string, string>) {
     while (!(await ready())) {
       if (exited || Date.now() > deadline) {
         assert.fail(
-          `${label}; reports ${JSON.stringify(reports())}, state ${JSON.stringify(await state())}`,
+          `${label}; reports ${JSON.stringify(reports())}, state ${JSON.stringify(await state())}` +
+            `, last output ${JSON.stringify(output.slice(-240))}`,
         )
       }
       await new Promise((done) => setTimeout(done, 25))
@@ -102,7 +108,7 @@ async function startBraid(environment: Record<string, string>) {
   }
 }
 
-/** The decoded text of one base64 value in a report, such as `msg` or `title`. */
+/** The decoded text of one base64 value in a report, such as `msg`. */
 function decoded(report: string, key: string): string | undefined {
   const value = report.split(':').find((pair) => pair.startsWith(`${key}=`))
   return value === undefined
@@ -110,7 +116,7 @@ function decoded(report: string, key: string): string | undefined {
     : Buffer.from(value.slice(key.length + 1), 'base64').toString('utf8')
 }
 
-test('Braid reports working then done to its terminal and its state file, and clears its records when it leaves', {
+test('Braid reports working then done to its terminal and its state file, and clears its record when it leaves', {
   timeout: 90_000,
 }, async () => {
   const braid = await startBraid({ BRAID_FIXTURE_CHUNK_DELAY_MS: '400' })
@@ -140,10 +146,8 @@ test('Braid reports working then done to its terminal and its state file, and cl
     )
     const running = await braid.state()
     assert.equal(running?.attention, null)
-    // The conversation that runs has its own record under the root one.
-    const child = braid.reports().find((report) => report.startsWith('state=working:id=c/'))
-    assert.ok(child, `a record names the conversation that works: ${braid.reports().join(' | ')}`)
-    assert.ok((decoded(child, 'title') ?? '').length > 0, 'its title is the conversation title')
+    const working = braid.reports().find((report) => report.startsWith('state=working:app=braid'))
+    assert.equal(decoded(working ?? '', 'msg'), 'working')
 
     await braid.until('Braid never reported that the run finished', () =>
       braid.reports().some((report) => report.startsWith('state=done:app=braid')),
@@ -155,14 +159,9 @@ test('Braid reports working then done to its terminal and its state file, and cl
     const finished = await braid.state()
     assert.equal(finished?.run?.id, running?.run?.id, 'the same run is reported from start to end')
     assert.equal(finished?.run?.error, null)
-    const id = child.split(':').find((pair) => pair.startsWith('id='))
-    assert.ok(
-      braid.reports().includes(`state=clear:${id}`),
-      'the finished conversation leaves no working record behind',
-    )
 
     await braid.quit()
-    assert.equal(braid.reports().at(-1), 'state=clear', 'leaving removes every record Braid set')
+    assert.equal(braid.reports().at(-1), 'state=clear', 'leaving removes the record Braid set')
     assert.equal(
       (await braid.state())?.run?.status,
       'completed',
@@ -195,6 +194,28 @@ test('Braid reports a failed run as an error with one line a supervisor can show
     assert.doesNotMatch(failed.run.error, /[\r\n]/u, 'in one line')
     assert.equal(failed.attention, null)
     await braid.quit()
+  } finally {
+    await braid.close()
+  }
+})
+
+test('Braid sends a terminal without color no status record and still writes the state file', {
+  timeout: 90_000,
+}, async () => {
+  // No color is Braid's switch for a terminal that gets no metadata: no title, no links, no record.
+  const braid = await startBraid({ NO_COLOR: '1' })
+  try {
+    await braid.until('the state file was never written at start', async () =>
+      Boolean(await braid.state()),
+    )
+    braid.type('Summarize the workspace')
+    braid.type('\r')
+    await braid.until(
+      'the state file never showed the finished run',
+      async () => (await braid.state())?.run?.status === 'completed',
+    )
+    await braid.quit()
+    assert.deepEqual(braid.reports(), [], 'no Program Status report reached the terminal')
   } finally {
     await braid.close()
   }

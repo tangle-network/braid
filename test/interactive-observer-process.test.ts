@@ -17,8 +17,13 @@ interface Reply {
     readonly acknowledgement?: { readonly outcome: string }
     /** What the process's own screen showed at each wait of a `screen` request. */
     readonly frames?: readonly (readonly string[])[]
-    /** The Program Status Protocol reports the process wrote to that screen's terminal. */
-    readonly reports?: readonly string[]
+    /** The Program Status Protocol records the process handed to that screen's terminal. */
+    readonly reports?: readonly {
+      readonly state: string
+      readonly app?: string
+      readonly kind?: string
+      readonly message?: string
+    }[]
     /** What the process's rpc session answered a `rpc` request. */
     readonly responses?: readonly {
       readonly type: string
@@ -579,18 +584,18 @@ test('a native terminal session left at its prompt is marked waiting for its use
     )
 
     // The terminal Braid runs in and a supervisor hear the same thing, without the screen.
-    const reported = (seen.result?.reports ?? []).map((report) => report.slice(7, -2))
+    const reported = seen.result?.reports ?? []
+    const blocked = reported.find((report) => report.state === 'blocked')
     assert.ok(
-      reported.some((report) => report.startsWith('state=blocked:app=braid:msg=')),
-      `the terminal is told that Braid waits for its user: ${reported.join(' | ')}`,
+      blocked?.app === 'braid' && blocked.message?.startsWith('waiting for you: ') === true,
+      `the terminal is told that Braid waits for its user: ${JSON.stringify(reported)}`,
     )
-    assert.ok(
-      reported.some(
-        (report) => report.startsWith('state=blocked:id=c/') && !report.includes(':kind='),
-      ),
+    assert.equal(
+      blocked.kind,
+      undefined,
       'a runner at its own prompt names no kind of answer: the terminal cannot give one',
     )
-    assert.equal(reported.at(-1), 'state=clear', 'leaving the screen removes every record it set')
+    assert.deepEqual(reported.at(-1), { state: 'clear' }, 'leaving the screen removes the record')
     const lane = JSON.parse(await readFile(join(root, 'braid-state.json'), 'utf8')) as {
       conversation: string
       run: { id: string; status: string; error: string | null } | null
