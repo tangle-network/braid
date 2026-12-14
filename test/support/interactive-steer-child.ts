@@ -46,11 +46,23 @@ const execution = new TangleRetainedInteractiveExecutionPort({
   broker,
   journalRoot: join(root, 'runtime-journal'),
 })
+/** The production port with a short stream idle bound, so a quiet terminal takes milliseconds. */
+const idleMs = Number(process.env.STEER_TEST_STREAM_IDLE ?? 0)
+const bounded =
+  idleMs > 0
+    ? new Proxy(execution, {
+        get(target, property) {
+          if (property === 'streamIdleMs') return idleMs
+          const value = Reflect.get(target, property, target)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+    : execution
 const { app } = await createDurableBraidApplication({
   path: join(root, 'braid.db'),
   storageRoot: root,
   profile,
-  execution,
+  execution: bounded,
   credentialStore: new FileCredentialStore(join(root, 'credentials')),
   ...(Number(process.env.STEER_TEST_CANCEL_TIMEOUT ?? 0) > 0
     ? { cancelTimeoutMs: Number(process.env.STEER_TEST_CANCEL_TIMEOUT) }
