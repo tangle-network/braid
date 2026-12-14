@@ -74,7 +74,7 @@ async function turnOnRunnerSession(config: ProductionCompositionConfig): Promise
 
 function config(
   record: ConnectionRecord,
-  options: ProductionCompositionConfig['connectionOptions'],
+  options: NonNullable<ProductionCompositionConfig['connectionOptions']>,
   profile: Readonly<AgentProfile>,
 ): ProductionCompositionConfig {
   return { profile, connections: [record], connectionId: record.id, connectionOptions: options }
