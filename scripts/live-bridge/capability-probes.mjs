@@ -555,8 +555,7 @@ const probes = {
       branchId: rpc.result.branchId,
       model: alternate.overrideModel,
     })
-    if (override.type !== 'ack')
-      throw refusedControl('the model override', override, undefined)
+    if (override.type !== 'ack') throw refusedControl('the model override', override, undefined)
     const token = `BPM-SWITCH-B-${context.nonce}`
     const second = await rpc.turn(tokenPrompt(token))
     markerCheck(
