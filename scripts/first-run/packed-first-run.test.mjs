@@ -180,7 +180,7 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       assert.match(screen, /Sign in to one agent/u, `no agent list\n${screen}`)
       assert.match(
         screen,
-        /(Claude Code|Codex|OpenCode|Pi): (not installed · run: npm i|signed out|state unknown)/u,
+        /(Claude Code|Codex|OpenCode|Pi): (not installed|signed out|sign-in state unknown)/u,
         `no agent named with its state\n${screen}`,
       )
     }

@@ -100,13 +100,8 @@ async function discoverLocalBridge(
   }
 }
 
-/** The coding agents Braid runs, with the install command for one the Bridge finds missing. */
-const RUNNER_INSTALL: Readonly<Record<string, string>> = {
-  'claude-code': 'npm install --global @anthropic-ai/claude-code',
-  codex: 'npm install --global @openai/codex',
-  opencode: 'npm install --global opencode-ai',
-  pi: 'npm install --global @earendil-works/pi-coding-agent',
-}
+/** The runners Braid runs through the Bridge; other Bridge seats are not offered in setup. */
+const BRAID_RUNNERS = new Set(['claude-code', 'codex', 'opencode', 'pi'])
 
 function seatProblem(seat: CliBridgeSeat): string | undefined {
   switch (seat.status) {
@@ -123,8 +118,9 @@ function seatProblem(seat: CliBridgeSeat): string | undefined {
 }
 
 /**
- * One line per Braid runner that cannot run yet, naming the Bridge's fix command. A runner with
- * any usable seat (OpenCode reports one row per provider) gets no line.
+ * One line per Braid runner that cannot run yet, naming the Bridge's fix command when it gives one
+ * (the Bridge owns each runner's sign-in and install commands). A runner with any usable seat
+ * (OpenCode reports one row per provider) gets no line.
  */
 export function agentNotices(seats: readonly CliBridgeSeat[] | undefined): readonly string[] {
   if (seats === undefined) return []
@@ -135,11 +131,9 @@ export function agentNotices(seats: readonly CliBridgeSeat[] | undefined): reado
   for (const seat of seats) {
     const problem = seatProblem(seat)
     if (problem === undefined || usable.has(seat.harness) || notices.has(seat.harness)) continue
-    const install = RUNNER_INSTALL[seat.harness]
-    if (install === undefined) continue
-    const fix = seat.status === 'missing' ? install : seat.fix
+    if (!BRAID_RUNNERS.has(seat.harness)) continue
     const name = harnessDisplayName(seat.harness)
-    notices.set(seat.harness, `${name}: ${problem}${fix ? ` · run: ${fix}` : ''}`)
+    notices.set(seat.harness, `${name}: ${problem}${seat.fix ? ` · run: ${seat.fix}` : ''}`)
   }
   return [...notices.values()]
 }
