@@ -16,7 +16,9 @@ export function terminalAttentionStatusEvent(
   return {
     kind: 'run.status.changed',
     runId,
-    status: event.state === 'waiting' ? 'waiting' : 'streaming',
+    // A run read while detached stays detached; the detail alone says what its runner does.
+    status:
+      event.detached === true ? 'detached' : event.state === 'waiting' ? 'waiting' : 'streaming',
     detail: TERMINAL_ATTENTION_DETAIL[event.reason],
     provider,
   }

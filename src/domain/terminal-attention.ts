@@ -10,6 +10,11 @@ export interface BraidTerminalAttentionEvent {
   readonly state: TerminalAttentionState
   readonly reason: TerminalAttentionReason
   readonly timestamp: string
+  /**
+   * Read while nothing follows the run. The run stays detached: Braid records what the runner
+   * does and takes no control of it back.
+   */
+  readonly detached?: true
 }
 
 export type TerminalAttentionState = 'working' | 'waiting'
@@ -32,4 +37,20 @@ export const TERMINAL_ATTENTION_DETAIL: Readonly<Record<TerminalAttentionReason,
   'prompt-shown': 'TERMINAL_PROMPT_SHOWN',
   'prompt-closed': 'TERMINAL_PROMPT_CLOSED',
   'process-exited': 'TERMINAL_PROCESS_EXITED',
+}
+
+const WAITING_DETAILS: ReadonlySet<string> = new Set(
+  (['turn-completed', 'turn-failed', 'turn-cancelled', 'prompt-shown'] as const).map(
+    (reason) => TERMINAL_ATTENTION_DETAIL[reason],
+  ),
+)
+
+/**
+ * Whether a journaled terminal detail leaves the runner waiting for its user. A process that
+ * exited while nothing followed it waits too: its result is read when the user attaches.
+ */
+export function terminalDetailWaits(detail: string | undefined, detached: boolean): boolean {
+  if (detail === undefined) return false
+  if (detached && detail === TERMINAL_ATTENTION_DETAIL['process-exited']) return true
+  return WAITING_DETAILS.has(detail)
 }

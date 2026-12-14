@@ -21,6 +21,7 @@ interface StopEvidence {
     readonly executionId: string
     readonly incarnationId: string
     readonly headlessExecutionCount: number
+    readonly sessionResult: { readonly read: boolean }
   }
 }
 interface ExitStatus {
@@ -101,6 +102,11 @@ function providerDouble({ holdMs, releaseAfter }: { holdMs: number; releaseAfter
       if (state.released) throw new Error('sandbox deleted')
       return []
     },
+    // The read Braid makes for the terminal's cost; it answers only while the environment is held.
+    result: async () => {
+      if (state.released) throw new Error('sandbox deleted')
+      return { status: 'completed', usage: { inputTokens: 12, outputTokens: 3 } }
+    },
   }
   const box = { id: 'env-1', session: () => session }
   const dispatchStop = async () => {
@@ -138,6 +144,7 @@ test('the stop observer reads the exited identity while the environment is held'
   assert.equal(providerExecution.executionId, 'exec-1')
   assert.equal(providerExecution.incarnationId, 'inc-1')
   assert.equal(providerExecution.headlessExecutionCount, 0)
+  assert.equal(providerExecution.sessionResult.read, true)
 })
 
 test('observeProviderExit fails closed when the provider never reports exited', async () => {

@@ -455,7 +455,7 @@ async function applyAcceptedCancellation(
       status,
       finalText: pendingText,
       ...(pendingText.length === 0 ? {} : { finalTextMode: 'append' as const }),
-      usage: usageSnapshotForRun(originalRun),
+      usage: stoppedRunUsage(originalRun, acknowledgement.usage),
       reason: terminalReason,
     })
     if (finished !== undefined) await finished
@@ -464,6 +464,26 @@ async function applyAcceptedCancellation(
   context.ledger.clearExplicitlyCancelled(request.runId)
   context.ledger.clearCancellationPending(request.runId)
   context.ledger.clearCancelStatus(request.runId)
+}
+
+/**
+ * What a stopped run used. A provider that reports the whole run's usage beside the stop is
+ * believed over the journal's count, which holds only what a follow of this run had read; a cost
+ * the journal counted stays when the provider reports none.
+ */
+function stoppedRunUsage(
+  run: Parameters<typeof usageSnapshotForRun>[0],
+  reported: ControlAcknowledgement['usage'],
+): ReturnType<typeof usageSnapshotForRun> {
+  const counted = usageSnapshotForRun(run)
+  if (reported === undefined) return counted
+  const { tokensKnown: _tokensKnown, ...journaled } = counted
+  if (reported.costUsd === undefined) {
+    const { usdKnown: _usdKnown, ...tokens } = reported
+    return { ...journaled, ...tokens }
+  }
+  const { usdKnown: _usdKnown, ...kept } = journaled
+  return { ...kept, ...reported }
 }
 
 function unknownEventWithPendingText(

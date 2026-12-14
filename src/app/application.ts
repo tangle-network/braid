@@ -57,6 +57,7 @@ import type { AutomationActions } from './automation-actions.js'
 import { runnerSessionUnsupported } from './connection-errors.js'
 import { executeControlEffect } from './control-effects.js'
 import { createConversationActions } from './conversation-composition.js'
+import { closeProviderSessions, endedTerminalSessions } from './conversation-session-close.js'
 import { ConversationOperationCoordinator } from './conversation-operation-coordinator.js'
 import type { ConversationActions } from './conversations.js'
 import { createDurableSender } from './durable-send.js'
@@ -396,6 +397,19 @@ export class BraidApplication {
           this.#journal.runOwnership?.claim,
         )
       })
+      // A terminal session found ended just now, or ended by a process that died before it
+      // released the session, still holds the environment Braid created. The start waits for none
+      // of it.
+      void runReconciliation
+        .then(() =>
+          this.#lifecycle.isClosed()
+            ? undefined
+            : closeProviderSessions(
+                this.#portViews.restart.execution,
+                endedTerminalSessions(this.#state),
+              ),
+        )
+        .catch(() => undefined)
       this.#restartReconciliation = runReconciliation
         .then(() => this.conversations.lifecycle.reconcilePendingDeletes())
         .catch((error: unknown) => {

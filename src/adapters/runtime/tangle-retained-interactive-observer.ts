@@ -141,14 +141,24 @@ export class InteractiveSessionObserver {
     if (this.#pump !== undefined)
       await bounded(this.#pump, this.#options.tailMs ?? OBSERVER_TAIL_MS)
     this.stop()
-    const retained = this.#retained
-    if (retained === undefined) return
+    const resultMs = this.#options.resultMs ?? OBSERVER_RESULT_MS
     try {
-      const result = await bounded(retained.result(), this.#options.resultMs ?? OBSERVER_RESULT_MS)
+      // A reader that never read the stream still reads the result: the one a stop makes in a
+      // process that does not follow the run, and a follow that resumed past the stream's end.
+      const retained = this.#retained ?? (await bounded(this.#reconnect(), resultMs))
+      if (retained === undefined || retained === null) return
+      const result = await bounded(retained.result(), resultMs)
       this.#usage = result?.usage
     } catch {
       // A provider that keeps no result for a terminal session reports no usage.
     }
+  }
+
+  #reconnect(): Promise<RetainedRunHandle | null> {
+    return reconnectRetainedRun({
+      provider: this.#options.provider,
+      controlRef: this.#options.ref.run,
+    })
   }
 
   async #run(): Promise<void> {
@@ -164,10 +174,7 @@ export class InteractiveSessionObserver {
       let produced = false
       let broke = false
       try {
-        const retained = await reconnectRetainedRun({
-          provider: this.#options.provider,
-          controlRef: this.#options.ref.run,
-        })
+        const retained = await this.#reconnect()
         if (retained === null) {
           this.#failure = 'The terminal session environment no longer exists'
           return
