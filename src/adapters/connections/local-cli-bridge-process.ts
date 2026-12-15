@@ -21,6 +21,15 @@ import { appendHealthPath, stripCliBridgeVersion } from './production-connection
 export const DEFAULT_CLI_BRIDGE_ENDPOINT = 'http://127.0.0.1:3344'
 /** Backends Braid asks a bridge it starts to serve, unless BRIDGE_BACKENDS says otherwise. */
 const STARTED_BRIDGE_BACKENDS = 'claude,codex,opencode,pi'
+/**
+ * How long a Bridge Braid starts reuses a runner's readiness probe, unless
+ * BRIDGE_HEALTH_READY_CACHE_TTL_MS says otherwise. The Bridge's default, 0, runs `opencode --version`
+ * and an executor check on every `GET /v1/capabilities` and `POST /v1/sessions`: 0.42 to 0.62 s each,
+ * about 0.9 s of every task Braid sends. With 30 s they took 2 to 27 ms, and a fresh Bridge's first
+ * task went from 3.0 to 1.9 s (Sandbox gate sandbox-17ee4e44d9f98257433f28b535223949, 2026-12-15).
+ * A runner that signs out inside the window fails in its turn instead of at admission.
+ */
+const STARTED_BRIDGE_READY_CACHE_TTL_MS = '30000'
 /** The Bridge package Braid installs beside itself. */
 const CLI_BRIDGE_PACKAGE = '@tangle-network/cli-bridge'
 const SEATS_TIMEOUT_MS = 25_000
@@ -176,6 +185,8 @@ export function launchCliBridge(
         BRIDGE_PORT: target.port,
         BRIDGE_BACKENDS: environment.BRIDGE_BACKENDS?.trim() || STARTED_BRIDGE_BACKENDS,
         BRIDGE_DATA_DIR: environment.BRIDGE_DATA_DIR?.trim() || join(bridgeDirectory, 'data'),
+        BRIDGE_HEALTH_READY_CACHE_TTL_MS:
+          environment.BRIDGE_HEALTH_READY_CACHE_TTL_MS?.trim() || STARTED_BRIDGE_READY_CACHE_TTL_MS,
       },
     })
     child.once('error', () => {

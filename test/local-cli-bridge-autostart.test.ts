@@ -60,6 +60,7 @@ server.listen(port, host, () => {
     cwd: process.cwd(),
     backends: process.env.BRIDGE_BACKENDS,
     dataDir: process.env.BRIDGE_DATA_DIR,
+    readyCacheTtlMs: process.env.BRIDGE_HEALTH_READY_CACHE_TTL_MS,
     braidVariables: Object.keys(process.env).filter((key) => key.startsWith('BRAID_')),
   }))
 })
@@ -205,6 +206,7 @@ test('without the Bridge package, Local CLI Bridge starts cli-bridge from PATH',
       cwd: string
       backends: string
       dataDir: string
+      readyCacheTtlMs: string
       braidVariables: string[]
     }
     bridgePid = started.pid
@@ -215,6 +217,8 @@ test('without the Bridge package, Local CLI Bridge starts cli-bridge from PATH',
     const bridgeDirectory = join(setup.dataHome, 'braid', 'cli-bridge')
     assert.equal(started.cwd, bridgeDirectory)
     assert.equal(started.dataDir, join(bridgeDirectory, 'data'))
+    // A started Bridge reuses each runner's readiness probe for 30 s instead of rerunning it per request.
+    assert.equal(started.readyCacheTtlMs, '30000')
     assert.match(
       await readFile(join(bridgeDirectory, 'cli-bridge.log'), 'utf8'),
       /fake cli-bridge listening on 127\.0\.0\.1:/u,
