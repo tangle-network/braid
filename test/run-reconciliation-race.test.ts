@@ -75,36 +75,41 @@ test('a reconciliation whose run ended before its write applies writes nothing, 
     assert.ok(runId)
 
     const kinds: string[] = []
-    let ingested = false
+    let ingestion: Promise<unknown> | undefined
     app.subscribe((state, envelope) => {
       if (!('runId' in envelope.event) || envelope.event.runId !== runId) return
       kinds.push(envelope.event.kind)
-      if (envelope.event.kind !== 'run.reconnecting' || ingested) return
-      ingested = true
+      if (envelope.event.kind !== 'run.reconnecting' || ingestion !== undefined) return
       const run = state.runs.find((candidate) => candidate.id === runId)
-      assert.ok(run)
-      const result = app.ingestRuntimeEvent({
-        runId,
-        eventId: 'final-during-reconciliation',
-        sequence: run.lastProviderSequence + 1,
-        receivedAt: NOW,
-        event: {
-          type: 'final',
-          task: { id: runId, intent: 'reconciliation race' },
-          status: 'completed',
-          reason: 'completed',
-          text: 'done',
-          timestamp: NOW,
-        } as never,
-      })
-      assert.equal(result.accepted, true)
+      // On the asynchronous journal the result resolves once the event is durable; the commit
+      // itself is queued now, inside the reconnect's transition.
+      ingestion = Promise.resolve(
+        app.ingestRuntimeEvent({
+          runId,
+          eventId: 'final-during-reconciliation',
+          sequence: (run?.lastProviderSequence ?? 0) + 1,
+          receivedAt: NOW,
+          event: {
+            type: 'final',
+            task: { id: runId, intent: 'reconciliation race' },
+            status: 'completed',
+            reason: 'completed',
+            text: 'done',
+            timestamp: NOW,
+          } as never,
+        }),
+      )
     })
 
     await app.reconcileRun({ operationId: 'operation-reconcile-race-status', runId })
     await app.whenDurable()
 
     assert.equal(statusReads, 1)
-    assert.ok(ingested, 'the reconnect was journaled, so the final event was ingested behind it')
+    assert.deepEqual(
+      await ingestion,
+      { accepted: true, duplicate: false },
+      'the final event was ingested behind the journaled reconnect',
+    )
     assert.equal(app.storageFailure(), undefined, 'a stale reconciliation must not close Braid')
     assert.equal(app.state().runs[0]?.status, 'completed')
     assert.deepEqual(
