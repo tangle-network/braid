@@ -7,14 +7,15 @@
  * cap the Bridge holds a turn open for. No model is called.
  *
  * That self-started turn moves the native session past the boundary the Bridge recorded, so the
- * Bridge refuses the next message's continuation with `boundary_mismatch` and keeps that answer
- * for the operation. Braid must not send the refused operation again: the run ends failed with a
- * reason the person can act on. Every request Braid makes passes through a counting relay.
+ * Bridge refuses the next message (HTTP 409 `context_boundary_mismatch`), and refuses the same
+ * operation sent as a native continuation (`boundary_mismatch`). Braid must not send the refused
+ * message again in any form: the run ends failed with a reason the person can act on. Every
+ * request Braid makes passes through a counting relay.
  */
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync } from 'node:fs'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -145,7 +146,6 @@ async function startBridge(
   const port = await freePort()
   const logPath = join(root, 'bridge.log')
   await writeFile(logPath, '')
-  const { openSync, closeSync } = await import('node:fs')
   const log = openSync(logPath, 'a')
   const child = spawn(command.file, [...command.args], {
     cwd: root,
@@ -177,7 +177,9 @@ async function startBridge(
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
   child.kill('SIGKILL')
-  throw new Error(`CLI Bridge did not become healthy: ${readFileSync(logPath, 'utf8').slice(-2000)}`)
+  throw new Error(
+    `CLI Bridge did not become healthy: ${readFileSync(logPath, 'utf8').slice(-2000)}`,
+  )
 }
 
 async function bridgeApp(endpoint: string, workspace: string): Promise<BraidApplication> {
@@ -259,10 +261,15 @@ test('a continuation the Bridge refused is not sent again, and the run says why 
   const bridge = await startBridge(root, claudeBin)
   const relay = await startRelay(bridge.endpoint)
   const app = await bridgeApp(relay.endpoint, workspace)
-  const continuations = () =>
-    relay.requests.filter(
-      (request) => request.method === 'POST' && /^\/v1\/sessions\/[^/]+\/continue$/u.test(request.path),
-    )
+  // A message reaches the Bridge as a turn, or as a native continuation when recovery sends it.
+  const messagesSince = (index: number) =>
+    relay.requests
+      .slice(index)
+      .filter(
+        (request) =>
+          request.method === 'POST' &&
+          /^\/v1\/sessions\/[^/?]+\/(?:turns|continue)(?:\?|$)/u.test(request.path),
+      )
   const evidence = () =>
     JSON.stringify({
       requests: relay.requests,
@@ -288,19 +295,27 @@ test('a continuation the Bridge refused is not sent again, and the run says why 
     )
     await new Promise((resolve) => setTimeout(resolve, 500))
 
-    assert.ok(app.nativeContinuationRunId() !== undefined, `the next message continues natively; ${evidence()}`)
+    assert.ok(
+      app.nativeContinuationRunId() !== undefined,
+      `the next message continues natively; ${evidence()}`,
+    )
     const before = relay.requests.length
     const refused = await dispatchSend(app, 'operation-recall', 'what word did I ask you to keep?')
     assert.equal(refused.kind, 'accepted', evidence())
     const run = app.state().runs.at(-1)
     assert.ok(run !== undefined)
 
-    // The Bridge saw one continuation, refused it, and Braid did not send it again.
-    assert.equal(continuations().length, 1, `one continuation reached the Bridge; ${evidence()}`)
-    assert.ok(relay.requests.length > before, evidence())
+    // The Bridge saw the message once, refused it, and Braid did not send it again.
+    assert.equal(
+      messagesSince(before).length,
+      1,
+      `the refused message reached the Bridge once; ${evidence()}`,
+    )
     // The runner never received the message.
     assert.equal(
-      readFileSync(runnerLog, 'utf8').split('\n').filter((line) => line.startsWith('turn ')).length,
+      readFileSync(runnerLog, 'utf8')
+        .split('\n')
+        .filter((line) => line.startsWith('turn ')).length,
       1,
       evidence(),
     )

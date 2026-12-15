@@ -36,12 +36,12 @@ export function refusedContinuationReason(
 
 /**
  * The boundary the provider observed is in the session Braid continued, at another point: the
- * runner's own work moved it. Without an observed boundary the status alone says the same.
+ * runner's own work moved it. Without both boundaries the status alone says the same.
  */
 function sameSessionMovedOn(refusal: NativeContinuationRefusedError): boolean {
   const actual = refusal.actualBoundary
-  if (actual === undefined) return true
   const expected = refusal.expectedBoundary
+  if (actual === undefined || expected === undefined) return true
   return (
     actual.provider === expected.provider &&
     actual.environmentId === expected.environmentId &&
