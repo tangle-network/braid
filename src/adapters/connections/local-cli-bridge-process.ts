@@ -1,5 +1,13 @@
 import { execFile, spawn } from 'node:child_process'
-import { accessSync, closeSync, constants, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
+import {
+  accessSync,
+  closeSync,
+  constants,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  statSync,
+} from 'node:fs'
 import { connect } from 'node:net'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -128,7 +136,9 @@ export function resolveCliBridgeCommand(
 
 /** The environment a Bridge process inherits: everything but Braid's own settings. */
 function inheritedEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(environment).filter(([key]) => !key.startsWith('BRAID_')))
+  return Object.fromEntries(
+    Object.entries(environment).filter(([key]) => !key.startsWith('BRAID_')),
+  )
 }
 
 /** A Bridge process this Braid started; `exited` turns true if it ends or never ran. */
@@ -249,7 +259,10 @@ export async function beginLocalCliBridge(
     if (!(await refusesConnections(target))) return
     const command = resolveCliBridgeCommand(environment)
     if (command === undefined) return
-    early.bridges.set(targetKey(target), launchCliBridge(target, command, options.dataDirectory, environment))
+    early.bridges.set(
+      targetKey(target),
+      launchCliBridge(target, command, options.dataDirectory, environment),
+    )
   } catch {
     // Setup's own discovery starts the Bridge and reports why it could not.
   }

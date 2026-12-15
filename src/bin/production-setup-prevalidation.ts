@@ -3,7 +3,10 @@ import type {
   ProductionSetupVerification,
   ProductionStartupLoadOptions,
 } from './production-setup-types.js'
-import { productionValidationKey, validateProductionSelection } from './production-setup-validation.js'
+import {
+  productionValidationKey,
+  validateProductionSelection,
+} from './production-setup-validation.js'
 
 type Validate = (
   options: ProductionStartupLoadOptions,

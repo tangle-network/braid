@@ -123,15 +123,18 @@ export async function transitionProductionSelection(
       ))(),
     (async () => options.openApplication(prepared.selection, prepared.startupOptions))(),
   ])
-  if (validated.status === 'rejected' || opened.status === 'rejected') {
+  if (opened.status === 'rejected') {
     // The validation's reason comes first: it is the one the person can act on.
-    const failure = validated.status === 'rejected' ? validated.reason : opened.reason
-    return opened.status === 'fulfilled'
-      ? closeAfterFailure(opened.value, failure, prepared.rollback)
-      : failBeforeOpen(prepared.rollback, failure)
+    return failBeforeOpen(
+      prepared.rollback,
+      validated.status === 'rejected' ? validated.reason : opened.reason,
+    )
+  }
+  const next = opened.value
+  if (validated.status === 'rejected') {
+    return closeAfterFailure(next, validated.reason, prepared.rollback)
   }
   const verification = validated.value
-  const next = opened.value
   let persistence: ProductionStartupPersistence
   try {
     persistence = await (options.persist ?? persistProductionStartupSelection)(
