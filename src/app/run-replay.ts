@@ -18,15 +18,18 @@ import {
 import { isProviderUnreachable, runtimeFailure } from './provider-values.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
 import {
+  endsProviderRun,
   IdleArm,
   type PumpOutcome,
   pumpWithIdleBound,
+  resultIdleMs,
   STALLED,
   stallDetail,
   statusTimeoutMs,
   streamIdleMs,
   withinDeadline,
 } from './run-stall.js'
+import { coalesceReadyEvents } from './run-stream-coalescing.js'
 
 interface RecoveryReconnectInput extends ReconnectInput {
   readonly priorFailureDetail?: string
@@ -81,12 +84,16 @@ export async function reconnectRun(
   try {
     // Each pass replays from the committed cursor. A pass that goes silent asks the provider
     // again, so a quiet long tool call keeps replaying while a lost provider ends as unknown.
-    // Every step is bounded (stream idle, then one status read), so a reconnect re-attaches or
-    // settles within streamIdleMs + statusTimeoutMs of the replay starting.
+    // Every step is bounded (stream idle, then status reads for at most one more idle bound), so
+    // a reconnect re-attaches or settles within 2 x streamIdleMs + statusTimeoutMs of the replay
+    // starting. A provider that ended the run is replayed under the result bound instead, since
+    // its exact result follows the last event.
     // A provider that refuses the connection is asked again within ProviderReachability's window:
     // a Bridge restart keeps the run, and the next pass replays it from the committed cursor.
     let probeFirst = input.stallDetail !== undefined
     let terminalProbes = 0
+    let providerEnded = false
+    const patience = new StatusPatience(streamIdleMs(context.execution))
     const stopped = () => abort.signal.aborted || context.ledger.isDetached(run.id)
     for (;;) {
       if (probeFirst) {
@@ -96,11 +103,14 @@ export async function reconnectRun(
         const retry =
           verdict.kind === 'unreachable' || (verdict.kind === 'unknown' && reachability.active)
         if (retry && !stopped() && (await reachability.wait(abort.signal))) continue
+        if (verdict.kind === 'unanswered' && !stopped() && patience.again()) continue
         if (verdict.kind !== 'live' && verdict.kind !== 'terminal') {
           await commitUnknownIfLive(context, run.id, `provider stream lost; ${verdict.detail}`)
           break
         }
+        patience.reset()
         attached()
+        providerEnded = verdict.kind === 'terminal'
         if (verdict.kind === 'terminal') {
           // A terminal provider whose replay also stalls yields its result from the status read.
           terminalProbes += 1
@@ -119,7 +129,7 @@ export async function reconnectRun(
       let outcome: PumpOutcome
       try {
         // Only a newly committed event resets the window; a live status read alone does not.
-        outcome = await replayFromCursor(context, run.id, abort, () => {
+        outcome = await replayFromCursor(context, run.id, abort, providerEnded, () => {
           reachability.reset()
           attached()
         })
@@ -193,13 +203,11 @@ function withPriorFailure(prior: string | undefined, detail: string): string {
   return prior === undefined ? detail : `${prior}; ${detail}`
 }
 
-const ALWAYS_ARMED = new IdleArm()
-ALWAYS_ARMED.arm()
-
 async function replayFromCursor(
   context: ReplayPort,
   runId: string,
   abort: AbortController,
+  providerEnded: boolean,
   attached: () => void,
 ): Promise<PumpOutcome> {
   // The cursor is read at each pass: events committed by an earlier, stalled pass count.
@@ -207,27 +215,35 @@ async function replayFromCursor(
   const reconnect = context.execution.reconnect?.bind(context.execution)
   if (reconnect === undefined) return 'ended'
   let sawTerminal = false
+  const idle = new IdleArm()
+  if (providerEnded) idle.settle(resultIdleMs(context.execution))
+  else idle.arm()
+  // A replay re-sends the backlog of a long reasoning stream at once. Merged and read with a
+  // turn of the event loop between groups, as the live stream is, it cannot hold requests,
+  // output drains and timers behind its commits.
+  const replay = reconnect({
+    runId: run.id,
+    ...(run.lastCursor === undefined ? {} : { after: run.lastCursor }),
+    afterSequence: run.lastProviderSequence,
+    ...(run.providerSessionId === undefined ? {} : { providerSessionId: run.providerSessionId }),
+    ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
+    ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
+    onRetainedAdmission: async (admission) => {
+      const committed = context.commitAndWait({
+        kind: 'run.retained.admitted',
+        runId: run.id,
+        admission,
+      })
+      if (committed !== undefined) await committed
+    },
+    signal: abort.signal,
+  })
   const outcome = await pumpWithIdleBound(
-    reconnect({
-      runId: run.id,
-      ...(run.lastCursor === undefined ? {} : { after: run.lastCursor }),
-      afterSequence: run.lastProviderSequence,
-      ...(run.providerSessionId === undefined ? {} : { providerSessionId: run.providerSessionId }),
-      ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
-      ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
-      onRetainedAdmission: async (admission) => {
-        const committed = context.commitAndWait({
-          kind: 'run.retained.admitted',
-          runId: run.id,
-          admission,
-        })
-        if (committed !== undefined) await committed
-      },
-      signal: abort.signal,
-    }),
+    coalesceReadyEvents(replay),
     streamIdleMs(context.execution),
-    ALWAYS_ARMED,
+    idle,
     async (envelope) => {
+      if (endsProviderRun(envelope.event)) idle.settle(resultIdleMs(context.execution))
       const result = await context.ingestRuntimeEvent(envelope)
       // A newly committed event proves the stream re-attached; a re-sent duplicate proves less.
       if (result.accepted) attached()
@@ -257,6 +273,7 @@ type ProviderVerdict =
   | { readonly kind: 'terminal' }
   | { readonly kind: 'lost'; readonly detail: string }
   | { readonly kind: 'unreachable'; readonly detail: string }
+  | { readonly kind: 'unanswered'; readonly detail: string }
   | { readonly kind: 'unknown'; readonly detail: string }
 
 /**
@@ -301,6 +318,28 @@ class ProviderReachability {
   }
 }
 
+/**
+ * A status read that outlives its deadline says the provider is slow, not that the run is gone:
+ * a CLI Bridge storing a long reasoning stream recorded an OpenCode event 42 s after it happened
+ * (camera run, 2026-12-15) while its run went on. Braid asks again until one stream idle bound
+ * has passed since the first unanswered read; each read keeps its own deadline.
+ */
+class StatusPatience {
+  #since: number | undefined
+
+  constructor(readonly windowMs: number) {}
+
+  again(): boolean {
+    const now = performance.now()
+    this.#since ??= now
+    return now - this.#since < this.windowMs
+  }
+
+  reset(): void {
+    this.#since = undefined
+  }
+}
+
 /** Ask the provider about the exact run before replaying or giving up on it. */
 async function probeProvider(
   context: ReplayPort,
@@ -321,6 +360,7 @@ async function probeProvider(
         ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
         ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
         signal,
+        statusOnly: true,
       }),
       statusTimeoutMs(context.execution),
     )
@@ -337,7 +377,7 @@ async function probeProvider(
             : `status read failed (${failure.code})`,
     }
   }
-  if (snapshot === STALLED) return { kind: 'lost', detail: 'the status read timed out' }
+  if (snapshot === STALLED) return { kind: 'unanswered', detail: 'the status read timed out' }
   if (snapshot === null) return { kind: 'lost', detail: 'the provider has no record of the run' }
   if (
     snapshot.runId !== run.id ||

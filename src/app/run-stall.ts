@@ -9,8 +9,17 @@ import type { ExecutionPort } from '../ports/execution.js'
  * limit, and two minutes after the provider run ends Braid must no longer say `streaming`.
  */
 export const DEFAULT_STREAM_IDLE_MS = 45_000
-/** A status read that outlives this deadline counts as a lost provider. */
+/** A status read that outlives this deadline is unanswered; it is asked again before giving up. */
 export const DEFAULT_STATUS_TIMEOUT_MS = 15_000
+
+/**
+ * Once the provider reports its run ended, the stream's next item is the run's exact result.
+ * A provider may build it by reading the whole run again (the CLI Bridge provider 2.0.40 replays
+ * every event since the first, 17 s for 10,255 events under load on 2026-12-15), and the retained
+ * adapter bounds that read itself at 60 s. This bound only ends a stream that never yields again,
+ * so it sits above the adapter's: the adapter's own timeout is the cause a person reads.
+ */
+export const DEFAULT_RESULT_IDLE_MS = 75_000
 
 export const STALLED = Symbol('stalled')
 
@@ -20,6 +29,10 @@ export function streamIdleMs(execution: ExecutionPort): number {
 
 export function statusTimeoutMs(execution: ExecutionPort): number {
   return execution.statusTimeoutMs ?? DEFAULT_STATUS_TIMEOUT_MS
+}
+
+export function resultIdleMs(execution: ExecutionPort): number {
+  return Math.max(execution.resultIdleMs ?? DEFAULT_RESULT_IDLE_MS, streamIdleMs(execution))
 }
 
 /** Settles with the promise, or with `STALLED` once `ms` pass; the timer never outlives either. */
@@ -50,6 +63,7 @@ export type PumpOutcome = 'ended' | 'stopped' | 'stalled'
  */
 export class IdleArm {
   #armed = false
+  #settledMs: number | undefined
   #release!: () => void
   readonly whenArmed = new Promise<void>((resolve) => {
     this.#release = resolve
@@ -60,6 +74,23 @@ export class IdleArm {
   arm(): void {
     this.#armed = true
     this.#release()
+  }
+
+  /**
+   * The provider reported the run ended, so the stream now reads its exact result: from here the
+   * wait for the next item is bounded by `ms`, not by the stream idle bound.
+   */
+  settle(ms: number): void {
+    this.#settledMs = ms
+    this.arm()
+  }
+
+  get settled(): boolean {
+    return this.#settledMs !== undefined
+  }
+
+  boundFor(idleMs: number): number {
+    return this.#settledMs ?? idleMs
   }
 }
 
@@ -100,14 +131,14 @@ async function nextWithin<T>(
   arm: IdleArm,
 ): Promise<T | typeof STALLED> {
   pending.catch(() => undefined)
-  if (arm.armed) return withinDeadline(pending, idleMs)
+  if (arm.armed) return withinDeadline(pending, arm.boundFor(idleMs))
   let timer: ReturnType<typeof setTimeout> | undefined
   let settled = false
   const deadline = arm.whenArmed.then<T | typeof STALLED>(() => {
     // The first event may finish this wait before its handler arms the stream.
     if (settled) return pending
     return new Promise<typeof STALLED>((resolve) => {
-      timer = setTimeout(() => resolve(STALLED), idleMs)
+      timer = setTimeout(() => resolve(STALLED), arm.boundFor(idleMs))
     })
   })
   try {
@@ -116,6 +147,13 @@ async function nextWithin<T>(
     settled = true
     clearTimeout(timer)
   }
+}
+
+const ENDING_STATUSES: ReadonlySet<unknown> = new Set(['completed', 'failed', 'cancelled'])
+
+/** A provider status that ends its run: the stream's next item is the run's exact result. */
+export function endsProviderRun(event: { readonly type: string }): boolean {
+  return event.type === 'status' && ENDING_STATUSES.has((event as { status?: unknown }).status)
 }
 
 export function stallDetail(execution: ExecutionPort): string {

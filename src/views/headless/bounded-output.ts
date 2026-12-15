@@ -57,11 +57,18 @@ export class BoundedOutputQueue {
     if (typeof this.#target.once !== 'function')
       throw new Error('OUTPUT_BACKPRESSURE_UNAVAILABLE: output has no drain notification')
     await new Promise<void>((resolve, reject) => {
+      let drained = false
+      // After the thread was busy past the deadline, the timer runs before the I/O callbacks
+      // that report the drain. The verdict waits until those callbacks have run, so a reader
+      // that kept up is never reported as stalled (camera run 2026-12-15: 3 turns ended this way).
       const timer = setTimeout(() => {
-        reject(new Error('OUTPUT_BACKPRESSURE_TIMEOUT: output did not drain'))
+        setImmediate(() => {
+          if (!drained) reject(new Error('OUTPUT_BACKPRESSURE_TIMEOUT: output did not drain'))
+        })
       }, MAX_DRAIN_WAIT_MS)
       try {
         this.#target.once?.('drain', () => {
+          drained = true
           clearTimeout(timer)
           resolve()
         })
