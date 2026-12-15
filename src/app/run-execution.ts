@@ -16,7 +16,14 @@ import { continuesTerminal, recoverPendingFinal } from './run-final-recovery.js'
 import { coalesceReadyEvents } from './run-stream-coalescing.js'
 import { reconnectRun } from './run-replay.js'
 import { recordRunnerCommands } from './run-runner-commands.js'
-import { IdleArm, pumpWithIdleBound, stallDetail, streamIdleMs } from './run-stall.js'
+import {
+  endsProviderRun,
+  IdleArm,
+  pumpWithIdleBound,
+  resultIdleMs,
+  stallDetail,
+  streamIdleMs,
+} from './run-stall.js'
 
 export async function executeRun(
   context: ExecutionRunPort,
@@ -101,6 +108,7 @@ export async function executeRun(
         }
         if (terminalSeen) return 'stop'
         idle.arm()
+        if (endsProviderRun(event)) idle.settle(resultIdleMs(context.execution))
         if (isRuntimeEventEnvelope(runtimeEvent)) {
           const result = await context.ingestRuntimeEvent(runtimeEvent)
           if (result.accepted && runtimeEvent.event.type === 'final') {

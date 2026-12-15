@@ -148,6 +148,8 @@ if (nativeStorageRequired) {
 const isolatedTestFiles = new Set([
   'cli-bridge-retained-restart.test.js',
   'production-composition.test.js',
+  // Measures how long braid rpc takes to answer while it replays a backlog.
+  'rpc-replay-recovery.test.js',
   'security.test.js',
   'storage-performance.test.js',
 ])
