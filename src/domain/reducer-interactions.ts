@@ -214,12 +214,20 @@ export function reduceInteractionEvent(
       return {
         ...state,
         ...base,
-        runs: updateRun(state, event.runId, (run) =>
-          addActivity(
-            { ...withProviderProgress({ ...run, status }, event.provider) },
+        runs: updateRun(state, event.runId, (run) => {
+          // A provider that reports its run failed names the cause in the status. The run's final
+          // may never follow, because its stream can end at the failure, so the run keeps that
+          // cause until a final names its own.
+          const cause =
+            status === 'failed' && event.detail !== undefined && run.terminalReason === undefined
+              ? reserveText(run, event.detail)
+              : undefined
+          const failed = cause === undefined ? run : { ...cause.run, terminalReason: cause.value }
+          return addActivity(
+            { ...withProviderProgress({ ...failed, status }, event.provider) },
             activity(event, 'status', event.status, event.detail),
-          ),
-        ),
+          )
+        }),
       }
     }
     case 'run.provider.event': {
