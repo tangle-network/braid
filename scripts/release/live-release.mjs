@@ -368,7 +368,13 @@ async function observe(keyDir) {
     process.exit(2)
   }
   const accountLive = listed.length
-  const { settled, live, foreign, foreignKeys, newestAgeMin: ageMin } = accountSettle(
+  const {
+    settled,
+    live,
+    foreign,
+    foreignKeys,
+    newestAgeMin: ageMin,
+  } = accountSettle(
     listed.map((box) => (typeof box?.toJSON === 'function' ? box.toJSON() : box)),
     { apiKeyId },
   )
