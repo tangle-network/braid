@@ -356,7 +356,10 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
     // :deploy-check lane. A --commit run reaches only the account observation's gates; the candidate
     // and live-run gates (Driver.gate) run in the PR flow and take the same lane from RELEASE_GATE_LANE.
     const admissions = calls.filter((entry) => entry.tool === 'gate-admission')
-    assert.ok(admissions.some((entry) => entry.observe), JSON.stringify(admissions))
+    assert.ok(
+      admissions.some((entry) => entry.observe),
+      JSON.stringify(admissions),
+    )
     for (const entry of admissions) {
       assert.equal(entry.dev, false, JSON.stringify(entry))
       assert.match(String(entry.lane), /:deploy-check$/u, JSON.stringify(entry))
