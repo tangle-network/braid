@@ -11,6 +11,7 @@ import type {
 } from '../app/configuration-session.js'
 import { compactWorkspaceRepositoryUrl } from '../app/workspace-request.js'
 import { canonicalDigest } from '../domain/canonical.js'
+import { FREE_QUOTA_SETUP_STEP, isFreeQuotaRefusal } from '../views/shared/free-quota.js'
 import {
   DEFAULT_MODEL_VALIDATION_TIMEOUT_MS,
   displayBridgeEndpoint,
@@ -88,7 +89,7 @@ function providerFailure(endpoint: string, model: string, status: number, body: 
     )
   }
   return new Error(
-    `CLI Bridge model validation at ${endpoint} failed for ${model} with HTTP ${status}${detail === undefined ? '' : ` (${detail})`}. Retry after the bridge reports a runnable backend.`,
+    `CLI Bridge model validation at ${endpoint} failed for ${model} with HTTP ${status}${detail === undefined ? '' : ` (${detail})`}. ${isFreeQuotaRefusal(body) ? FREE_QUOTA_SETUP_STEP : 'Retry after the bridge reports a runnable backend.'}`,
   )
 }
 
@@ -210,7 +211,7 @@ export async function validateProductionSelection(
     if (!response.ok) throw providerFailure(selectedEndpoint, model, response.status, response.body)
     if (!isExactValidationMarker(response.body)) {
       throw new Error(
-        `CLI Bridge model validation at ${selectedEndpoint} returned HTTP ${response.status} without the exact OK completion for ${model}; retry after the bridge returns the requested validation marker.`,
+        `CLI Bridge model validation at ${selectedEndpoint} returned HTTP ${response.status} without the exact OK completion for ${model}${isFreeQuotaRefusal(response.body) ? `. ${FREE_QUOTA_SETUP_STEP}` : '; retry after the bridge returns the requested validation marker.'}`,
       )
     }
     return {

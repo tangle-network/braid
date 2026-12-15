@@ -15,6 +15,7 @@ import type {
 } from '../shared/models.js'
 import { sanitizeDiff, sanitizeMarkdown, sanitizeTerminalText } from '../shared/sanitize.js'
 import { displayPathText } from '../shared/display-paths.js'
+import { FREE_QUOTA_SESSION_STEP, isFreeQuotaRefusal } from '../shared/free-quota.js'
 import { toolCallDisplayLabel } from '../shared/tool-call-target.js'
 import { SafeMarkdown } from './safe-markdown.js'
 import type { BraidTheme } from './theme.js'
@@ -279,6 +280,9 @@ export class TranscriptView extends Container {
     } else if (message.status === 'streaming') {
       container.addChild(new Text(this.#theme.warning(this.#theme.progress('working')), 1, 0))
     }
+    // The refusal names OpenCode's subscription; the step names the paid route Braid already has.
+    if (isFreeQuotaRefusal(message.outcome))
+      container.addChild(new Text(this.#theme.warning(FREE_QUOTA_SESSION_STEP), 1, 0))
     for (const finding of message.reviewFindings ?? [])
       container.addChild(
         new HangingText(this.#theme.muted('↳ '), this.#theme.muted(reviewFindingLine(finding)), 1),
