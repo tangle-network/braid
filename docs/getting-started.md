@@ -59,7 +59,9 @@ npm install --global @tangle-network/braid
 ```
 
 Cloud setup needs no profile file: Braid ships a default coding profile, `coding-agent`, which runs OpenCode on GLM-5.3 through Tangle Router.
-In the project where you want to use Braid, run:
+In the project where you want to use Braid, run `braid`, choose **← change connection**, then **Tangle Sandbox**.
+Setup selects `coding-agent` for the sandbox unless you chose another profile first, and the key prompt names where to create a key.
+To start from that profile directly, run:
 
 ```bash
 braid --profile coding-agent

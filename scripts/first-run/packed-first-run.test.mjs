@@ -258,10 +258,99 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     )
     process.stdout.write(`FIRST_RUN_KEYLESS ${JSON.stringify({ keylessSeconds, chosen })}\n`)
 
+    // The same stranger picks the paid route, Tangle Sandbox. Setup moves to the bundled profile,
+    // which runs through Tangle Router and bills their account. Carrying the keyless route into the
+    // sandbox ran it on the sandbox's shared free quota: "Free usage exceeded" on 2026-12-15.
+    const keys = async (...chunks) => {
+      for (const chunk of chunks) {
+        terminal.write(chunk)
+        await new Promise((done) => setTimeout(done, 150))
+      }
+    }
+    const flat = () => terminal.screen().replace(/\s+/gu, ' ')
+    await keys('\u001b[B', '\r')
+    await terminal.waitFor(() => flat().includes('choose a connection'), 'the connection list')
+    await keys('Tangle Sandbox', '\r')
+    await terminal.waitFor(() => flat().includes('workspace · cloud sandbox'), 'the workspace form')
+    await keys('\r', '\r', '\r')
+    await terminal.waitFor(() => flat().includes('credential · Tangle Sandbox'), 'the key prompt')
+    // The prompt names the key and where to create one, so this path needs no docs.
+    assert.match(flat(), /Tangle API key/u, `the key prompt names no key\n${terminal.screen()}`)
+    assert.match(
+      flat().replace(/ /gu, ''),
+      /https:\/\/sandbox\.tangle\.tools\//u,
+      `the key prompt names no place to create one\n${terminal.screen()}`,
+    )
+    // Setup stores the key without calling Tangle; nothing here reaches the network.
+    await keys('not-a-tangle-key', '\r')
+    await terminal.waitFor(
+      () => flat().includes('review and start') && flat().includes('Tangle Sandbox'),
+      'the review of the Sandbox choice',
+    )
+    const cloudReview = flat()
+    assert.match(
+      cloudReview,
+      /coding-agent · OpenCode · glm-5\.3 · Tangle Sandbox/u,
+      `Tangle Sandbox kept a route that bills nothing to the account\n${terminal.screen()}`,
+    )
+    assert.ok(
+      !cloudReview.includes(chosen.split('/').at(-1)),
+      `the keyless route went to the sandbox\n${cloudReview}`,
+    )
+    // Back on this machine, the keyless route returns: the profile follows the connection until
+    // the user picks one.
+    await keys('\u001b[B', '\u001b[B', '\r')
+    await terminal.waitFor(
+      () => flat().includes('choose a connection'),
+      'the connection list again',
+    )
+    await keys('Local CLI Bridge', '\r')
+    await terminal.waitFor(
+      () => flat().includes('review and start') && flat().includes(chosen),
+      'the review of the local route',
+    )
+    // Tangle Inference runs only direct-chat profiles: setup moves to the bundled one rather than
+    // carrying a coding runner the first task would refuse (CONNECTION_MODEL_HARNESS_MISMATCH).
+    await keys('\u001b[B', '\r')
+    await terminal.waitFor(() => flat().includes('choose a connection'), 'the connection list')
+    await keys('Tangle Inference', '\r')
+    await terminal.waitFor(() => flat().includes('credential · Tangle Inference'), 'its key prompt')
+    assert.match(
+      flat().replace(/ /gu, ''),
+      /TangleRouterAPIkey.*https:\/\/router\.tangle\.tools\//u,
+      `the Inference key prompt names no key source\n${terminal.screen()}`,
+    )
+    await keys('not-a-tangle-key', '\r')
+    await terminal.waitFor(
+      () => flat().includes('review and start') && flat().includes('Tangle Inference'),
+      'the review of the Inference choice',
+    )
+    assert.match(
+      flat(),
+      /router-chat · .{0,40}glm-5\.3 · Tangle Inference/u,
+      `Tangle Inference kept a profile it cannot run\n${terminal.screen()}`,
+    )
+
+    // Another stranger with the same one coding CLI only reads the review, then presses Enter.
+    terminal.close()
+    const readerHome = join(root, 'home-reader')
+    const readerWorkspace = join(root, 'project-reader')
+    await mkdir(readerHome)
+    await mkdir(readerWorkspace)
+    terminal = startTerminal(
+      binary,
+      readerWorkspace,
+      strangerEnvironment(readerHome, await freePort(), [join(runnerPrefix, 'bin')]),
+    )
+    await terminal.waitFor(
+      () => flat().includes('review and start') && flat().includes(chosen),
+      'the review of the keyless route for a stranger who only reads it',
+      180_000,
+    )
     // The review is on screen and nobody has confirmed. Braid validates the preselected agent now,
     // with a real model turn through the Bridge it started, so reading the screen hides that turn.
     // The Bridge records one `chat <runner>` span for each turn it served, answered or refused.
-    const spans = join(keylessHome, '.local', 'share', 'braid', 'cli-bridge', 'data', 'traces')
+    const spans = join(readerHome, '.local', 'share', 'braid', 'cli-bridge', 'data', 'traces')
     const servedTurns = async () =>
       (await readFile(join(spans, 'spans.jsonl'), 'utf8').catch(() => ''))
         .split('\n')
@@ -285,13 +374,12 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     const validatedSeconds = (performance.now() - reviewShown) / 1_000
     assert.equal(beforeConfirm.length, 1, 'one validation turn before the confirm')
     assert.match(terminal.screen(), /review and start/u, 'the review stays until the confirm')
-    const config = join(keylessWorkspace, '.braid', 'config.json')
+    const config = join(readerWorkspace, '.braid', 'config.json')
     await assert.rejects(readFile(config), { code: 'ENOENT' }, 'saved before the confirm')
 
     // The one confirm uses that finished validation and runs no second turn. What follows is the
     // validation's own outcome. A pass saves the selection and opens the composer. A refusal (the
     // keyless model's shared quota can be spent) shows its reason and saves nothing.
-    const flat = () => terminal.screen().replace(/\s+/gu, ' ')
     const confirmed = performance.now()
     terminal.write('\r')
     await terminal.waitFor(

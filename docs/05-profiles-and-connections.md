@@ -435,6 +435,9 @@ Sandbox turns reach the router through the sandbox sidecar and are outside this 
 
 The run preview distinguishes inference routing from sandbox placement and does not claim a workspace exists.
 
+Tangle inference runs only `cli-base` profiles.
+First-run setup therefore selects the bundled `router-chat` profile, GLM-5.3 through Tangle Router as a direct chat, when the user picks this connection before choosing a profile.
+
 Usage and cost display only provider-reported values and label unavailable pricing.
 
 ## Tangle sandbox connection
@@ -448,6 +451,10 @@ The setup preview shows repository, ref, image or environment, CPU, memory, disk
 Connection health proves authentication and provider reachability but does not create a sandbox.
 
 New setup records default to ephemeral lifecycle.
+
+First-run setup selects the bundled `coding-agent` profile, OpenCode on GLM-5.3 through Tangle Router, when the user picks this connection before choosing a profile.
+The local first-run route, often keyless OpenCode, would otherwise run inside the sandbox on its shared free quota and bill no model use to the account.
+The key prompt of either Tangle connection names the key it takes and where to create one.
 
 A connection configuration can set retained lifecycle with an idle limit from 60 through 604,800 seconds.
 
