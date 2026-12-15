@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { closeSync, existsSync, openSync, readFileSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -26,6 +26,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { defineAgentProfile } from '@tangle-network/agent-interface'
 import { resolveCliBridgeCommand } from '../src/adapters/connections/local-cli-bridge-process.js'
+import { CLI_BRIDGE_OBSERVED_BOUNDARY_CONTINUATION } from '../src/adapters/runtime/cli-bridge-retained-run.js'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import type { BraidApplication } from '../src/app/application.js'
 import { createBraidApplication } from '../src/app/composition.js'
@@ -80,12 +81,20 @@ readline.createInterface({ input: process.stdin }).on('line', (raw) => {
   emit({ type: 'command_lifecycle', command_uuid: message.uuid, state: 'completed' })
   if (turns !== 1 || !${JSON.stringify(selfStart)}) return
   // The turn Claude Code takes by itself when a background task ends after the caller's turn.
-  setTimeout(() => {
-    init()
-    answer('The background check finished.')
-    fs.appendFileSync(log, 'self-started turn\n')
-  }, 300)
+  setTimeout(selfStartedTurn, 300)
 })
+function selfStartedTurn() {
+  init()
+  answer('The background check finished.')
+  fs.appendFileSync(log, 'self-started turn\n')
+}
+// The test asks this session's runner for another turn of its own by creating this file.
+const again = log + '.move.' + session
+setInterval(() => {
+  if (!fs.existsSync(again)) return
+  fs.rmSync(again)
+  selfStartedTurn()
+}, 50).unref()
 `
 }
 
@@ -327,6 +336,8 @@ async function conversation(options: {
             request.method === 'POST' &&
             /^\/v1\/sessions\/[^/?]+\/(?:turns|continue)(?:\?|$)/u.test(request.path),
         ),
+    /** The runner of the native session `session` takes another turn of its own, outside Braid. */
+    moveRunnerAgain: (session: string) => writeFileSync(`${runnerLog}.move.${session}`, ''),
     async restartBridge() {
       await stopBridge(bridge.child)
       bridge = await startBridge(root, claudeBin, bridge.port)
@@ -483,6 +494,117 @@ test('after the Bridge loses the session in a restart, the next message runs in 
     assert.ok(next !== undefined && next.id !== refusedRun.id, chat.evidence())
     assert.equal(next.status, 'completed', chat.evidence())
     assert.notEqual(next.providerSessionId, answered?.providerSessionId, chat.evidence())
+    assert.deepEqual(
+      chat.runnerTurns(),
+      ['remember the word heron', 'what word did I ask you to keep?'],
+      chat.evidence(),
+    )
+  } finally {
+    await chat.close()
+  }
+})
+
+test('after the runner takes turns outside Braid, a Bridge that admits the observed boundary continues the same session from there', {
+  timeout: 180_000,
+}, async () => {
+  const chat = await conversation({ selfStart: true })
+  try {
+    const root = (await fetch(`${chat.relay.endpoint}/`).then((response) => response.json())) as {
+      readonly capabilities?: { readonly nativeContinuation?: unknown }
+    }
+    assert.equal(
+      root.capabilities?.nativeContinuation,
+      CLI_BRIDGE_OBSERVED_BOUNDARY_CONTINUATION,
+      'the installed CLI Bridge advertises continuing from the boundary it observed',
+    )
+    const first = await dispatchSend(chat.app, 'operation-heron', 'remember the word heron')
+    assert.equal(first.kind, 'accepted', chat.evidence())
+    const answered = chat.app.state().runs.at(-1)
+    assert.ok(answered?.status === 'completed', chat.evidence())
+
+    await until(() => chat.runnerLines().includes('self-started turn'), 'the self-started turn')
+    await new Promise((resolve) => setTimeout(resolve, 500))
+
+    const refused = await dispatchSend(
+      chat.app,
+      'operation-recall',
+      'what word did I ask you to keep?',
+    )
+    assert.equal(refused.kind, 'accepted', chat.evidence())
+    const refusedRun = chat.app.state().runs.at(-1)
+    assert.ok(refusedRun !== undefined)
+    assert.deepEqual(chat.runnerTurns(), ['remember the word heron'], chat.evidence())
+    assertRefused(
+      chat,
+      refusedRun.id,
+      'Claude Code ran a turn on its own outside Braid after its last reply, so this message did not run. Send it again to continue from where Claude Code is now.',
+      { status: 'boundary_mismatch', next: 'continue-from-actual' },
+    )
+    // The journal keeps where the session was and where the provider observed it.
+    const record = refusedRun.nativeContinuationRefusal
+    assert.equal(record?.expectedBoundary?.sessionId, answered.providerSessionId, chat.evidence())
+    assert.equal(record?.actualBoundary?.sessionId, answered.providerSessionId, chat.evidence())
+    assert.equal(record?.actualBoundary?.runId, record?.expectedBoundary?.runId, chat.evidence())
+    assert.notDeepEqual(
+      record?.actualBoundary?.boundary,
+      record?.expectedBoundary?.boundary,
+      chat.evidence(),
+    )
+
+    // The runner moves on again before the message is sent again: the continuation is refused
+    // the same way, naming where the session is now, and still continues from there.
+    assert.ok(answered.harnessSessionId !== undefined, chat.evidence())
+    chat.moveRunnerAgain(answered.harnessSessionId)
+    await until(
+      () => chat.runnerLines().split('self-started turn').length === 3,
+      `the second turn outside Braid; ${chat.evidence()}`,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    const refusedAgain = await dispatchSend(
+      chat.app,
+      'operation-recall-moved-again',
+      'what word did I ask you to keep?',
+    )
+    assert.equal(refusedAgain.kind, 'accepted', chat.evidence())
+    const refusedAgainRun = chat.app.state().runs.at(-1)
+    assert.ok(refusedAgainRun !== undefined && refusedAgainRun.id !== refusedRun.id)
+    assert.deepEqual(chat.runnerTurns(), ['remember the word heron'], chat.evidence())
+    assertRefused(
+      chat,
+      refusedAgainRun.id,
+      'Claude Code ran a turn on its own outside Braid after its last reply, so this message did not run. Send it again to continue from where Claude Code is now.',
+      { status: 'boundary_mismatch', next: 'continue-from-actual' },
+    )
+    assert.notDeepEqual(
+      refusedAgainRun.nativeContinuationRefusal?.actualBoundary?.boundary,
+      record?.actualBoundary?.boundary,
+      chat.evidence(),
+    )
+
+    // Sending again continues the same native session from the observed boundary.
+    const before = chat.relay.requests.length
+    const again = await dispatchSend(
+      chat.app,
+      'operation-recall-again',
+      'what word did I ask you to keep?',
+    )
+    assert.equal(again.kind, 'accepted', chat.evidence())
+    const next = chat.app.state().runs.at(-1)
+    assert.ok(next !== undefined && next.id !== refusedRun.id, chat.evidence())
+    assert.equal(next.status, 'completed', chat.evidence())
+    assert.equal(next.providerSessionId, answered.providerSessionId, chat.evidence())
+    // The runtime admits a native continuation and then runs it: both requests name /continue.
+    const sent = chat.messagesSince(before)
+    assert.ok(
+      sent.length > 0 && sent.every((request) => /\/continue(?:\?|$)/u.test(request.path)),
+      chat.evidence(),
+    )
+    assert.ok(
+      !chat.relay.requests
+        .slice(before)
+        .some((request) => request.method === 'POST' && request.path === '/v1/sessions'),
+      `no new provider session; ${chat.evidence()}`,
+    )
     assert.deepEqual(
       chat.runnerTurns(),
       ['remember the word heron', 'what word did I ask you to keep?'],
