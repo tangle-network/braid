@@ -1,8 +1,13 @@
 import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
 import { type BraidRuntimeEvent, isRuntimeEventEnvelope } from '../domain/runtime-events.js'
 import { activeRunForBranch } from '../domain/state.js'
-import type { ExecuteTurnInput } from '../ports/execution.js'
+import {
+  type ExecuteTurnInput,
+  isNativeContinuationRefusal,
+  type NativeContinuationRefusedError,
+} from '../ports/execution.js'
 import type { ExecutionRunPort, SendAccess } from './application-ports.js'
+import { refusedContinuationReason } from './native-continuation-refusal.js'
 import { type RuntimeFailure, runtimeFailure } from './provider-values.js'
 import { sessionEnvironmentInput } from './run-continuation.js'
 import { eventIdFor, providerMeta } from './run-event-mapper.js'
@@ -141,6 +146,10 @@ export async function executeRun(
     if (terminalSeen) throw error
     // The run is already terminal, so reconnection refuses it; read its final result once here.
     if (awaitingFinal && !abort.signal.aborted) await recoverPendingFinal(context, admission.runId)
+    if (isNativeContinuationRefusal(error) && !abort.signal.aborted) {
+      await finishRefusedContinuation(context, admission, error)
+      return
+    }
     await finishAfterError(context, input, admission, abort, failure)
   } finally {
     context.ledger.deleteAbort(admission.runId)
@@ -326,6 +335,27 @@ async function finishAfterError(
       ...(failure.cause === undefined ? {} : { reason: failure.cause }),
     })
   }
+}
+
+/**
+ * The provider refused the continuation and keeps that answer for the operation, so reconnecting
+ * would send the same refused operation again. The run ends failed with the plain reason.
+ */
+async function finishRefusedContinuation(
+  context: ExecutionRunPort,
+  admission: import('../domain/receipts.js').RunAdmissionReceipt,
+  refusal: NativeContinuationRefusedError,
+): Promise<void> {
+  if (context.isTerminal(context.findRun(admission.runId).status)) return
+  await commitRequiredRecovery(context, {
+    kind: 'run.finished',
+    runId: admission.runId,
+    status: 'failed',
+    finalText: '',
+    usage: UNKNOWN_TURN_USAGE,
+    error: refusal.code,
+    reason: refusedContinuationReason(refusal, admission),
+  })
 }
 
 async function commitRequiredRecovery(
