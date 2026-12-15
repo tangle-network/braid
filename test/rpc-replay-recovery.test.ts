@@ -27,6 +27,12 @@ const PIECES = Number(process.env.REPLAY_PIECES ?? 6_000)
 // The same bound as the long reasoning stream proof: one slow durable write, never a backlog.
 const RESPONSIVE_MS = 3_000
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'unknown'])
+// The Bridge must advertise the run's model and serve its backend as a native retained session,
+// as cli-bridge does for OpenCode, or Braid takes the generic path these cases do not cover.
+const nativeRetained = {
+  advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
+  nativeRetainedBackends: [harness],
+}
 
 function piece(index: number): string {
   return `${String(index % 10_000).padStart(7, '0')} `
@@ -57,6 +63,7 @@ test('a turn that replays a long whole-text backlog keeps braid rpc answering an
   const bearer = randomBytes(24).toString('hex')
   const bridge = await startRuntimeBridgeServer({
     expectedBearer: bearer,
+    ...nativeRetained,
     holdStreams: true,
     responseText: 'START ',
   })
@@ -111,6 +118,7 @@ test('a turn whose result read outlasts the stream idle bound completes instead 
   const resultReadDelayMs = 50_000
   const bridge = await startRuntimeBridgeServer({
     expectedBearer: bearer,
+    ...nativeRetained,
     holdStreams: true,
     responseText: 'ANSWER',
     resultReadDelayMs,
@@ -150,6 +158,7 @@ test('a turn the Bridge ends at the output cap fails with that cause and the pro
   const bearer = randomBytes(24).toString('hex')
   const bridge = await startRuntimeBridgeServer({
     expectedBearer: bearer,
+    ...nativeRetained,
     holdStreams: true,
     responseText: 'Thinking about the impeller.',
   })
