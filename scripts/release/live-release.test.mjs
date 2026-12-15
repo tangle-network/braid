@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  accountSettle,
   keyExpiryWarning,
   linesForReport,
   selectSettleBoxes,
@@ -104,6 +105,35 @@ test('an aged braid box alone is SETTLED', () => {
   }
   const decision = settleFromBoxes(selectSettleBoxes([ownOld]), { now })
   assert.equal(decision.settled, true)
+})
+
+test("live evidence waits while another holder's recent boxes are on the account", () => {
+  // Braid 0.3.30, 2026-12-15: the 10:02Z reading read SETTLED live=0 accountLive=4 and released
+  // live evidence. The 4 were a lane's Terminal-Bench boxes under its own key; LIVE-07 counts the
+  // whole account's active Sandboxes and failed twice as they came and went.
+  const at = Date.parse('2026-12-15T10:02:01Z')
+  const release = { apiKeyId: 'key_fz33u5RnO6Fgc-p6', now: at }
+  const lane = ['09:43', '09:47', '09:51', '09:55'].map((time, index) => ({
+    id: `sandbox-us1-lane${index}`,
+    createdAt: `2026-12-15T${time}:00Z`,
+    apiKeyId: 'key_QdBk197RyvHIdfeE',
+    metadata: {},
+  }))
+  assert.equal(settleFromBoxes(selectSettleBoxes(lane, release), release).settled, true)
+  const busy = accountSettle(lane, release)
+  assert.equal(busy.settled, false)
+  assert.equal(busy.live.length, 0)
+  assert.equal(busy.foreign.length, 4)
+  assert.equal(busy.foreignKeys, 'key_QdBk197RyvHIdfeE')
+
+  assert.equal(accountSettle([], release).settled, true)
+  const standing = lane.map((box) => ({ ...box, createdAt: '2026-12-15T08:30:00Z' }))
+  assert.equal(accountSettle(standing, release).settled, true)
+
+  const unreadable = { id: 'sandbox-us1-unknown', metadata: { owner: 'deploy-platform' } }
+  const held = accountSettle([unreadable], release)
+  assert.equal(held.settled, false)
+  assert.equal(held.foreignKeys, 'unattributed')
 })
 
 test('keyExpiryWarning fires under 48h and when already expired', () => {

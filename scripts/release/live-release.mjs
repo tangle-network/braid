@@ -80,6 +80,7 @@ async function operatorModelArguments(environment) {
 const KEY_FILES = { router: 'router.key', sandbox: 'sandbox.key' }
 const MINUTE = 60_000
 const SETTLED_AGE_MINUTES = 10
+const FOREIGN_RECENT_MINUTES = 60
 const KEY_EXPIRY_WARN_HOURS = 48
 /** Braid live proofs stamp `metadata.owner === 'braid'` on boxes they create. */
 const BRAID_RELEASE_OWNER = 'braid'
@@ -133,6 +134,44 @@ export function selectSettleBoxes(boxes, { apiKeyId } = {}) {
   if (apiKeyId && list.some((box) => creatingKeyId(box) !== undefined))
     return list.filter((box) => creatingKeyId(box) === apiKeyId)
   return list.filter(isBraidReleaseBox)
+}
+
+/**
+ * Boxes another holder created on the release-proof account within the last hour. LIVE-07
+ * counts the whole account's active Sandboxes, so any of them starting or stopping during live
+ * evidence fails the release (0.3.30, 2026-12-15: a lane's Terminal-Bench boxes on the same
+ * account). Older foreign boxes are standing ones that do not move the count. A box with no
+ * readable creation time counts as recent.
+ */
+export function recentForeignBoxes(
+  boxes,
+  ownIds,
+  { now = Date.now(), withinMinutes = FOREIGN_RECENT_MINUTES } = {},
+) {
+  return (Array.isArray(boxes) ? boxes : []).filter(
+    (box) =>
+      !ownIds.has(box.id) && !(now - new Date(box.createdAt).getTime() >= withinMinutes * MINUTE),
+  )
+}
+
+/**
+ * The account observation's verdict: this release's own boxes have settled and no other holder
+ * has started a box in the last hour.
+ */
+export function accountSettle(boxes, { apiKeyId, now = Date.now() } = {}) {
+  const live = selectSettleBoxes(boxes, { apiKeyId })
+  const own = settleFromBoxes(live, { now })
+  const foreign = recentForeignBoxes(boxes, new Set(live.map((box) => box.id)), { now })
+  const foreignKeys =
+    [...new Set(foreign.map((box) => creatingKeyId(box) ?? 'unattributed'))].sort().join(',') ||
+    'none'
+  return {
+    settled: own.settled && foreign.length === 0,
+    live,
+    foreign,
+    foreignKeys,
+    newestAgeMin: own.newestAgeMin,
+  }
 }
 
 /** Settle decision used by observe(); exported for red/green unit tests. */
@@ -329,11 +368,10 @@ async function observe(keyDir) {
     process.exit(2)
   }
   const accountLive = listed.length
-  const live = selectSettleBoxes(
+  const { settled, live, foreign, foreignKeys, newestAgeMin: ageMin } = accountSettle(
     listed.map((box) => (typeof box?.toJSON === 'function' ? box.toJSON() : box)),
     { apiKeyId },
   )
-  const { settled, newestAgeMin: ageMin } = settleFromBoxes(live)
   const ids = createHash('sha256')
     .update(
       live
@@ -354,7 +392,7 @@ async function observe(keyDir) {
     if (warning) console.log(`KEY_WARN ${role}: ${warning}`)
   }
   console.log(
-    `${settled ? 'SETTLED' : 'BUSY'} ids=${ids} active=${usage.activeSandboxes} live=${live.length} accountLive=${accountLive} newestAgeMin=${ageMin.toFixed(1)} at=${now()}`,
+    `${settled ? 'SETTLED' : 'BUSY'} ids=${ids} active=${usage.activeSandboxes} live=${live.length} accountLive=${accountLive} foreign=${foreign.length} foreignKeys=${foreignKeys} newestAgeMin=${ageMin.toFixed(1)} at=${now()}`,
   )
   process.exit(settled ? 0 : 1)
 }
@@ -570,9 +608,12 @@ class Driver {
     }
     while (Date.now() < this.deadline) {
       const a = await this.observe()
+      this.lastObservation = this.settleLine(a) ?? a
       this.log(`observe ${a}`)
       const settled = this.settleLine(a)?.startsWith('SETTLED')
-      await sleep(settled && !/\blive=0\b/.test(a) ? 5 * MINUTE : 30_000)
+      // Another holder's boxes take minutes to go: read again in 5 min, not every 30 s.
+      const foreign = /\bforeign=[1-9]/.test(a)
+      await sleep(foreign || (settled && !/\blive=0\b/.test(a)) ? 5 * MINUTE : 30_000)
       if (!settled) continue
       const b = await this.observe()
       this.log(`observe ${b}`)
@@ -1151,7 +1192,7 @@ class Driver {
       const settled = await this.waitSettled()
       if (settled === undefined)
         this.finish(
-          `candidate ${candidate.id} passed; account never settled for live evidence; not published`,
+          `candidate ${candidate.id} passed; account never settled for live evidence (last: ${this.lastObservation}); not published`,
         )
       evidence = await this.dispatch('release-live-evidence.yml', {
         commit,
