@@ -65,6 +65,8 @@ export async function* streamRetainedExecution(input: {
     signal.throwIfAborted()
     const providerSequence = Math.max(0, input.afterSequence - 1)
     let terminalStatusSeen = input.afterTerminalStatus === true
+    // The Bridge names a failed turn's cause in its error frame, which arrives as this status.
+    let streamedFailure: string | undefined
     try {
       for await (const envelope of input.handle.events({
         ...(input.after === undefined
@@ -73,8 +75,11 @@ export async function* streamRetainedExecution(input: {
         signal,
       })) {
         sequence = envelope.sequence + 1
-        if (envelope.event.type === 'status' && TERMINAL_STREAM_STATUSES.has(envelope.event.status))
+        const event = envelope.event
+        if (event.type === 'status' && TERMINAL_STREAM_STATUSES.has(event.status)) {
           terminalStatusSeen = true
+          if (event.status === 'failed' && event.detail) streamedFailure = event.detail
+        }
         yield { ...envelope, runId: input.runId, sequence }
       }
     } catch (error) {
@@ -98,6 +103,9 @@ export async function* streamRetainedExecution(input: {
     } finally {
       clearTimeout(timer)
     }
+    // A failed result read back without its error keeps the cause the stream already named.
+    if (!result.success && result.error === undefined && streamedFailure !== undefined)
+      result = { ...result, error: streamedFailure }
     sequence += 1
     yield input.plan.projectFinal({ runId: input.runId, sequence, result })
   } finally {

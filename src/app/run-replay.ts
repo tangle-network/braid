@@ -392,6 +392,13 @@ async function probeProvider(
   return context.isTerminal(snapshot.status) ? { kind: 'terminal' } : { kind: 'live' }
 }
 
+/** An ended run whose status-only read carries neither its result nor its failure. */
+function awaitsResult(context: ReplayPort, snapshot: ProviderRunSnapshot | null): boolean {
+  if (snapshot === null || !context.isTerminal(snapshot.status)) return false
+  if (snapshot.status !== 'completed' && snapshot.status !== 'failed') return false
+  return snapshot.finalText === undefined && snapshot.error === undefined
+}
+
 async function commitUnknownIfLive(
   context: ReplayPort,
   runId: string,
@@ -420,24 +427,30 @@ export async function reconcileRun(
     return structuredClone(context.currentState())
   }
   const status = context.execution.status.bind(context.execution)
+  const read = (statusOnly: boolean) =>
+    status({
+      runId: run.id,
+      ...(run.providerSessionId === undefined ? {} : { providerSessionId: run.providerSessionId }),
+      ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
+      ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+      ...(statusOnly ? { statusOnly } : {}),
+    })
   const reachability = new ProviderReachability()
   let snapshot: ProviderRunSnapshot | null | typeof STALLED
+  let stalledRead = 'the provider status read timed out'
   for (;;) {
     try {
       // The same deadline as the watchdog's probe: a status read that never answers is a lost
       // provider, so a reconnect or reconcile cannot wait on it forever.
-      snapshot = await withinDeadline(
-        status({
-          runId: run.id,
-          ...(run.providerSessionId === undefined
-            ? {}
-            : { providerSessionId: run.providerSessionId }),
-          ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
-          ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
-          ...(input.signal === undefined ? {} : { signal: input.signal }),
-        }),
-        statusTimeoutMs(context.execution),
-      )
+      snapshot = await withinDeadline(read(true), statusTimeoutMs(context.execution))
+      // A provider can build an ended run's result by reading the whole run again (the CLI
+      // Bridge provider replays every event since the first), which can outlast a status read.
+      // Its run already answered as ended, so only that read gets the longer result bound.
+      if (snapshot !== STALLED && awaitsResult(context, snapshot)) {
+        stalledRead = 'the provider result read timed out'
+        snapshot = await withinDeadline(read(false), resultIdleMs(context.execution))
+      }
       break
     } catch (error) {
       if (isProviderUnreachable(error) && (await reachability.wait(input.signal))) continue
@@ -458,7 +471,7 @@ export async function reconcileRun(
       await context.commitAndWait({
         kind: 'run.unknown',
         runId: run.id,
-        detail: withPriorFailure(input.priorFailureDetail, 'the provider status read timed out'),
+        detail: withPriorFailure(input.priorFailureDetail, stalledRead),
       })
     return structuredClone(context.currentState())
   }
