@@ -27,6 +27,7 @@ import {
   loadProductionStartup,
   type ProductionStartupLoadOptions,
 } from '../src/bin/production-startup.js'
+import type { ConnectionRecord } from '../src/domain/entities.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
 import { FakeTangleRetainedSandbox } from './support/tangle-retained-sandbox.js'
@@ -61,7 +62,16 @@ test('a configured user whose keyless route ran out of free quota reaches coding
       model: { default: 'opencode/big-pickle', provider: 'opencode' },
     }),
   )
-  const connection = tangleConnection('tangle-sandbox', '2026-12-15T00:00:00.000Z')
+  // Retained, so the run takes the dispatch path the SDK double serves.
+  const sandboxDefaults = tangleConnection('tangle-sandbox', '2026-12-15T00:00:00.000Z')
+  const connection: ConnectionRecord = {
+    ...sandboxDefaults,
+    providerOptions: {
+      ...sandboxDefaults.providerOptions,
+      lifecycle: 'retained',
+      idleTtlSeconds: 1800,
+    },
+  }
   const fetcher: typeof fetch = async () => {
     throw new Error('This proof must not call an external provider')
   }
