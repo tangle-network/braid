@@ -65,6 +65,10 @@ async function launch(): Promise<number> {
   }
   const { enableCompileCache } = await import('node:module')
   enableCompileCache()
+  // First-run setup waits seconds for the local Bridge; start it before loading the application.
+  await import('./first-run-bridge.js')
+    .then(({ beginFirstRunBridge }) => beginFirstRunBridge(options))
+    .catch(() => undefined)
   const { runBraid } = await import('./braid-runtime.js')
   return runBraid(options)
 }
