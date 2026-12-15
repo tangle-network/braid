@@ -13,6 +13,8 @@ Braid now installs CLI Bridge 0.4.8. The 0.3.29 release run was still waiting fo
 
 - **Every task reaches the runner about 0.9 s sooner.** Braid starts its Bridge with a 30 s cache for each runner's readiness check, which otherwise ran `opencode --version` and an executor check before every session and capability request. In a Tangle Sandbox gate, the first task of a fresh Bridge went from 3.0 to 1.9 s to its first answer, and later tasks from 1.5 to 0.45 s (with the Bridge's session claim, cli-bridge #541, in the next Bridge release). A runner that signs out inside those 30 s fails inside its turn instead of before it.
 
+- **First-run setup asks the Bridge for each runner's sign-in state** (#422). It used to start a second Bridge process to read it. A first-run start now runs 5 OpenCode processes instead of 8 and 16 to 18 CPU-seconds instead of 27 to 29. In a Tangle Sandbox gate, braid to the setup screen went from 7.1-7.9 s to 4.2-7.0 s. An older Bridge that does not serve the route still gets the old read.
+
 ## Long sessions
 
 - **A runner that keeps working after its reply no longer strands the conversation** (CLI Bridge #535).
