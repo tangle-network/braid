@@ -2268,7 +2268,7 @@ test('setup validation refused for a spent free quota names the paid Tangle rout
       assert.match(error.message, /HTTP 429 \(rate_limited: Free usage exceeded/u)
       assert.match(
         error.message,
-        /free quota is spent\. Choose ← change connection → Tangle Sandbox to run coding-agent on your Tangle account \(key from https:\/\/sandbox\.tangle\.tools\/\)/u,
+        /free quota is spent\. To run on your Tangle account: ← change AgentProfile, choose coding-agent, then Tangle Sandbox \(key from https:\/\/sandbox\.tangle\.tools\/\)/u,
       )
       assert.doesNotMatch(error.message, /Retry after the bridge reports a runnable backend/u)
       return true
