@@ -778,11 +778,25 @@ export function providerEventsForRun(responses, runId) {
     if (VISIBLE_PROVIDER_KINDS.has(kind)) {
       assertProviderIdentity(response, runId, kind, eventId, expectedControlRef)
     }
+    // A coalesced event (src/app/run-stream-coalescing.ts) covers firstProviderSequence..providerSequence.
+    const firstProviderSequence = provider.firstProviderSequence
+    if (
+      firstProviderSequence !== undefined &&
+      (!Number.isSafeInteger(firstProviderSequence) ||
+        firstProviderSequence < 1 ||
+        firstProviderSequence >= providerSequence)
+    ) {
+      throw new MissingIntegrationError(
+        `Braid emitted ${kind} with an invalid first provider sequence`,
+        { runId, kind, eventId },
+      )
+    }
     const payload = eventParts(response)?.payload
     events.push({
       kind,
       eventId,
       providerSequence,
+      ...(firstProviderSequence === undefined ? {} : { firstProviderSequence }),
       ...(cursor === undefined ? {} : { cursor }),
       ...(record(payload?.part)?.kind === undefined
         ? {}
@@ -867,14 +881,17 @@ function assertContiguousReplay(responses, runId, acknowledgedSequence, phase) {
     freshEvents.length > 0,
     `${phase} replay exposed no provider sequence after the acknowledged cursor`,
   )
+  // Since #428 a replay is coalesced like the live stream, so one event may cover a range. No sequence
+  // after the cursor may be missing or repeated: each event's range starts right after the previous one.
+  const coveredFrom = (event) => event.firstProviderSequence ?? event.providerSequence
   assert.equal(
-    freshEvents[0].providerSequence,
+    coveredFrom(freshEvents[0]),
     acknowledgedSequence + 1,
     `${phase} replay provider sequences after the cursor were not contiguous`,
   )
   for (let index = 1; index < freshEvents.length; index += 1) {
     assert.equal(
-      freshEvents[index].providerSequence,
+      coveredFrom(freshEvents[index]),
       freshEvents[index - 1].providerSequence + 1,
       `${phase} replay provider sequences after the cursor were not contiguous`,
     )
