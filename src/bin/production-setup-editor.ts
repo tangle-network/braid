@@ -1,10 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readNoFollow } from '../adapters/persistence/safe-file.js'
 import type { BraidApplication } from '../app/application.js'
-import {
-  type ConfigurationSelection,
-  ConfigurationSession,
-} from '../app/configuration-session.js'
+import { type ConfigurationSelection, ConfigurationSession } from '../app/configuration-session.js'
 import { ConnectionRegistry } from '../app/connections.js'
 import type { ProductionCompositionConfig } from '../app/production-composition.js'
 import { ProfileActionService } from '../app/profile-actions.js'
