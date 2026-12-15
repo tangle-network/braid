@@ -304,6 +304,27 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       () => flat().includes('review and start') && flat().includes(chosen),
       'the review of the local route',
     )
+    // Tangle Inference runs only direct-chat profiles: setup moves to the bundled one rather than
+    // carrying a coding runner the first task would refuse (CONNECTION_MODEL_HARNESS_MISMATCH).
+    await keys('\u001b[B', '\r')
+    await terminal.waitFor(() => flat().includes('choose a connection'), 'the connection list')
+    await keys('Tangle Inference', '\r')
+    await terminal.waitFor(() => flat().includes('credential · Tangle Inference'), 'its key prompt')
+    assert.match(
+      flat().replace(/ /gu, ''),
+      /TangleRouterAPIkey.*https:\/\/router\.tangle\.tools\//u,
+      `the Inference key prompt names no key source\n${terminal.screen()}`,
+    )
+    await keys('not-a-tangle-key', '\r')
+    await terminal.waitFor(
+      () => flat().includes('review and start') && flat().includes('Tangle Inference'),
+      'the review of the Inference choice',
+    )
+    assert.match(
+      flat(),
+      /router-chat · .{0,40}glm-5\.3 · Tangle Inference/u,
+      `Tangle Inference kept a profile it cannot run\n${terminal.screen()}`,
+    )
   } finally {
     terminal?.close()
     // Braid never stops the Bridge it starts; this check does.

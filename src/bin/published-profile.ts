@@ -2,10 +2,12 @@ import type { ProfileSourceSpec } from '../app/profile-types.js'
 import { importProfileValue } from '../app/profiles.js'
 import codingAgent from '../profiles/coding-agent.js'
 import discoveryOperator from '../profiles/discovery-operator.js'
+import routerChat from '../profiles/router-chat.js'
 
 const catalog: Readonly<Record<string, unknown>> = {
   'coding-agent': codingAgent,
   'discovery-operator': discoveryOperator,
+  'router-chat': routerChat,
 }
 
 /** Resolve bundled bytes through the existing immutable package source, without filesystem writes. */

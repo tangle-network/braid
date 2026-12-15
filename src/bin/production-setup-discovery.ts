@@ -192,8 +192,14 @@ export function tangleConnection(
   }
 }
 
-/** Braid's bundled profile for Tangle Sandbox: OpenCode on GLM-5.3 through Tangle Router. */
-const CLOUD_PROFILE = 'coding-agent'
+/**
+ * Braid's bundled profile for each Tangle connection: OpenCode on GLM-5.3 through Tangle Router in a
+ * Sandbox, and GLM-5.3 as a direct chat on Tangle Inference, which runs only `cli-base` profiles.
+ */
+const CLOUD_PROFILES = {
+  'tangle-sandbox': 'coding-agent',
+  'tangle-inference': 'router-chat',
+} as const
 
 /** Composes first-run setup from independently bounded bridge and profile services. */
 export async function loadProductionSetup(
@@ -225,42 +231,52 @@ export async function loadProductionSetup(
       : { credentialRefResolver: options.credentialRefResolver }),
   })
   const endpoint = canonicalBridgeEndpoint(options)
-  const cloudProfile =
-    options.profileReference === undefined ? publishedProfileSource(CLOUD_PROFILE) : undefined
+  const cloudSources =
+    options.profileReference === undefined
+      ? Object.entries(CLOUD_PROFILES).flatMap(([kind, name]) => {
+          const source = publishedProfileSource(name)
+          return source === undefined ? [] : [{ kind: kind as keyof typeof CLOUD_PROFILES, source }]
+        })
+      : []
   const [bridge, discovered, cloud, seats, keyFile] = await Promise.all([
     discoverLocalBridge(options, endpoint),
     discoverProfiles({
       explicit: trustedProfileSources(options),
       resolverContext: { workspaceRoot: options.workspace },
     }),
-    cloudProfile === undefined
-      ? undefined
-      : discoverProfiles({
-          explicit: [cloudProfile],
-          resolverContext: { workspaceRoot: options.workspace },
-        }),
+    discoverProfiles({
+      explicit: cloudSources.map(({ source }) => source),
+      resolverContext: { workspaceRoot: options.workspace },
+    }),
     // Seats describe this machine's runners, so they apply only to a loopback Bridge.
     isLoopbackEndpoint(endpoint) ? readCliBridgeSeats() : Promise.resolve(undefined),
     plannedDatabaseKeyFile(options, configuredDatabaseKeyFile(configPath)),
   ])
   const projected = projectSetupProfiles(options, endpoint, bridge.models, discovered)
-  // Setup also offers the bundled profile that a Tangle Sandbox runs through Tangle Router, billed
-  // to the account, and selects it for that connection. It joins a list that already has a choice,
-  // so the preselected route and the no-agent recovery screen stay as they were.
-  const cloudRecord = cloud?.profiles[0]
-  const offerCloud =
-    cloudRecord !== undefined &&
-    projected.profiles.length > 0 &&
-    !projected.profiles.some((record) => record.digest === cloudRecord.digest)
-  const profiles = offerCloud
-    ? { ...projected, profiles: [...projected.profiles, cloudRecord] }
-    : projected
+  // Setup also offers each Tangle connection's bundled profile, which runs through Tangle Router
+  // billed to the account, and selects it for that connection. They join a list that already has a
+  // choice, so the preselected route and the no-agent recovery screen stay as they were.
+  const cloudChoices =
+    projected.profiles.length === 0
+      ? []
+      : cloudSources.flatMap(({ kind, source }) => {
+          const record = cloud.profiles.find(
+            (candidate) => candidate.source.reference === source.reference,
+          )
+          return record === undefined ||
+            projected.profiles.some((profile) => profile.digest === record.digest)
+            ? []
+            : [{ kind, record }]
+        })
+  const profiles = {
+    ...projected,
+    profiles: [...projected.profiles, ...cloudChoices.map(({ record }) => record)],
+  }
   const now = new Date().toISOString()
   const workspaceRequest = snapshotWorkspaceRequest(options.workspaceRequest)
   const local = cliBridgeConnection(endpoint, bridge.health)
   const notices = agentNotices(seats)
   const reviewFirst = profiles.initialReady === true && bridge.health.status === 'healthy'
-  const cloudProfileId = offerCloud ? cloudRecord.id : undefined
   return {
     configPath,
     profiles: profiles.profiles,
@@ -274,9 +290,13 @@ export async function loadProductionSetup(
       ? {}
       : { initialProfileId: profiles.initialProfileId }),
     ...(reviewFirst ? { initialConnectionId: local.id, startAt: 'confirm' as const } : {}),
-    ...(cloudProfileId === undefined
+    ...(cloudChoices.length === 0
       ? {}
-      : { connectionProfiles: { 'tangle-sandbox': cloudProfileId } }),
+      : {
+          connectionProfiles: Object.fromEntries(
+            cloudChoices.map(({ kind, record }) => [kind, record.id]),
+          ),
+        }),
     ...(notices.length === 0 ? {} : { agentNotices: notices }),
     ...(keyFile === undefined
       ? {}
