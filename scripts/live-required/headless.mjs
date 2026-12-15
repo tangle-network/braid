@@ -59,7 +59,7 @@ export function profileFor({ kind, model, runner, modelProvider }) {
     description: 'Protected release flow profile',
     version: '1.0.0',
     harness: runner,
-    model: { provider: modelProvider, default: model, reasoningEffort: 'none' },
+    model: { provider: modelProvider, default: model },
     prompt: {
       instructions: ['Follow the release prompt exactly and return the requested marker.'],
     },
