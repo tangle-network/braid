@@ -22,8 +22,8 @@ Measured live on the release-proof account: on Tangle Sandbox with `coding-agent
   - Nothing is saved or activated without a passing check of exactly the selection you apply. A changed selection gets its own check.
 - **The setup screen arrives sooner** (#420). On a first run Braid now starts the local Bridge before loading its own modules, so Braid's share of the setup screen fell from 1.4 to 2.3 s to 0.17 to 0.27 s in the same runs.
 
+- **A spent free quota now leads to the paid route** (#421). When OpenCode's keyless route answers "Free usage exceeded, subscribe to Go", Braid adds a next step. The step names the bundled Tangle profile and Setup's Tangle connection. Setup opened from the command palette after a restart also offers both bundled Tangle profiles now; before, its list held only the active profile.
+
 ## Known issues
 
-- Changing the connection from the command palette after setup still keeps the current profile (fix in progress).
-- When the keyless OpenCode route's free quota is spent, its error still names OpenCode's subscription, not a Tangle sign-in (fix in progress).
 - A release's first-turn check can stall when OpenCode's free model does not answer (board #11489).
