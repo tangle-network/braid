@@ -21,6 +21,11 @@ const run = promisify(execFile)
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const COLUMNS = 100
 const ROWS = 32
+/**
+ * A harness's first turn on a clean machine can install its own dependencies before answering
+ * (OpenCode 1.19.6 took 128 s in a fresh Tangle Sandbox on 2026-12-14), so the wait is long.
+ */
+const VALIDATION_TURN_TIMEOUT_MS = 240_000
 
 async function freePort() {
   const server = createServer()
@@ -252,6 +257,66 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       `setup did not choose the Bridge's keyless default ${chosen}\n${review}`,
     )
     process.stdout.write(`FIRST_RUN_KEYLESS ${JSON.stringify({ keylessSeconds, chosen })}\n`)
+
+    // The review is on screen and nobody has confirmed. Braid validates the preselected agent now,
+    // with a real model turn through the Bridge it started, so reading the screen hides that turn.
+    // The Bridge records one `chat <runner>` span for each turn it served, answered or refused.
+    const spans = join(keylessHome, '.local', 'share', 'braid', 'cli-bridge', 'data', 'traces')
+    const servedTurns = async () =>
+      (await readFile(join(spans, 'spans.jsonl'), 'utf8').catch(() => ''))
+        .split('\n')
+        .filter((line) => line.trim().length > 0)
+        .map((line) => JSON.parse(line))
+        .filter((span) => typeof span.name === 'string' && span.name.startsWith('chat '))
+    const waitForTurns = async (count, label) => {
+      const deadline = Date.now() + VALIDATION_TURN_TIMEOUT_MS
+      for (;;) {
+        const turns = await servedTurns()
+        if (turns.length >= count) return turns
+        assert.ok(Date.now() < deadline, `timed out waiting for ${label}\n${terminal.screen()}`)
+        await new Promise((done) => setTimeout(done, 100))
+      }
+    }
+    const reviewShown = performance.now()
+    const beforeConfirm = await waitForTurns(
+      1,
+      'the validation turn of the preselected agent while its review is on screen',
+    )
+    const validatedSeconds = (performance.now() - reviewShown) / 1_000
+    assert.equal(beforeConfirm.length, 1, 'one validation turn before the confirm')
+    assert.match(terminal.screen(), /review and start/u, 'the review stays until the confirm')
+    const config = join(keylessWorkspace, '.braid', 'config.json')
+    await assert.rejects(readFile(config), { code: 'ENOENT' }, 'saved before the confirm')
+
+    // The one confirm uses that finished validation and runs no second turn. What follows is the
+    // validation's own outcome. A pass saves the selection and opens the composer. A refusal (the
+    // keyless model's shared quota can be spent) shows its reason and saves nothing.
+    const flat = () => terminal.screen().replace(/\s+/gu, ' ')
+    const confirmed = performance.now()
+    terminal.write('\r')
+    await terminal.waitFor(
+      () => /selection applied|model validation at/u.test(flat()),
+      'the outcome of the confirm',
+      120_000,
+    )
+    const confirmSeconds = (performance.now() - confirmed) / 1_000
+    const outcome = flat()
+    const turnsAtOutcome = await servedTurns()
+    assert.equal(turnsAtOutcome.length, 1, `the confirm ran its own validation turn\n${outcome}`)
+    const passed = /selection applied/u.test(outcome)
+    if (passed) {
+      assert.match(outcome, /verified: Bounded model validation succeeded/u, outcome)
+      const saved = await readFile(config, 'utf8')
+      assert.ok(saved.includes(chosen.split('/').at(-1)), `not the validated agent\n${saved}`)
+    } else {
+      await assert.rejects(readFile(config), { code: 'ENOENT' }, 'saved without a passing turn')
+      // The next confirm follows whatever the person fixed, so it runs a new turn.
+      terminal.write('\r')
+      await waitForTurns(2, 'a new validation turn for the confirm after a refusal')
+    }
+    process.stdout.write(
+      `FIRST_RUN_CONFIRM ${JSON.stringify({ passed, validatedSeconds, confirmSeconds })}\n`,
+    )
   } finally {
     terminal?.close()
     // Braid never stops the Bridge it starts; this check does.

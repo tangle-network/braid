@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readNoFollow } from '../adapters/persistence/safe-file.js'
 import type { BraidApplication } from '../app/application.js'
+import { type ConfigurationSelection, ConfigurationSession } from '../app/configuration-session.js'
 import { ConnectionRegistry } from '../app/connections.js'
 import type { ProductionCompositionConfig } from '../app/production-composition.js'
 import { ProfileActionService } from '../app/profile-actions.js'
@@ -22,6 +23,7 @@ import { ensureDatabaseKeyFile } from './production-database-key.js'
 import { productionConfigPath } from './production-key-path.js'
 import { productionConnectionNeedsCredential } from './production-setup-credentials.js'
 import { loadProductionSetup, tangleConnection } from './production-setup-discovery.js'
+import { createProductionSetupValidations } from './production-setup-prevalidation.js'
 import {
   persistProductionStartupSelection,
   productionConnectionsForSelection,
@@ -86,10 +88,31 @@ function savedWorkspace(bytes: Buffer): Readonly<WorkspaceRequest> | undefined {
   return snapshotWorkspaceRequest(document.workspaceRequest)
 }
 
+export interface ProductionSetupEditor extends TerminalConfigurationOptions {
+  /**
+   * The interface is about to draw setup. On a first run that opens on review, the preselected
+   * agent's validation starts now, so the model turn runs while the person reads the screen.
+   */
+  readonly reviewShown: () => void
+  /** Ends a validation still in flight when the interface closes. */
+  readonly close: () => void
+}
+
+/** The selection a first-run review opens on, exactly as the wizard's own session builds it. */
+function preselectedReview(discovery: ConfigurationDiscovery): ConfigurationSelection | undefined {
+  if (discovery.startAt !== 'confirm') return undefined
+  try {
+    const session = new ConfigurationSession(discovery)
+    return session.state.step === 'confirm' ? session.previewSelection() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Reuses the startup transaction and existing editors; it does not own a persistence path. */
 export async function createProductionSetupEditor(
   options: ProductionSetupEditorOptions,
-): Promise<TerminalConfigurationOptions> {
+): Promise<ProductionSetupEditor> {
   const configPath =
     options.setup?.configPath ??
     productionConfigPath(options.workspace, options.startupOptions.configPath)
@@ -118,6 +141,20 @@ export async function createProductionSetupEditor(
     tangleConnection('tangle-sandbox', now),
   ]
   let openedBytes: Buffer | undefined
+  const validations = createProductionSetupValidations()
+  // Only where the confirm itself would validate: a first setup with no task already pending.
+  const validatesOnConfirm = () => !configured && options.validateOnSend !== true
+  const beginPreselectedValidation = (): void => {
+    if (!validatesOnConfirm() || firstRun === undefined || options.reauthenticate === true) return
+    const selection = preselectedReview({ ...firstRun, profiles, diagnostics })
+    // A connection that still needs its credential typed is validated with it, on the confirm.
+    if (
+      selection === undefined ||
+      productionConnectionNeedsCredential(startupOptions, selection.connection)
+    )
+      return
+    validations.begin(startupOptions, selection)
+  }
 
   const current = (): ConfigurationDiscovery => {
     openedBytes = readNoFollow(configPath, 2 * 1024 * 1024)
@@ -153,6 +190,8 @@ export async function createProductionSetupEditor(
   return {
     ...current(),
     current,
+    reviewShown: beginPreselectedValidation,
+    close: () => validations.close(),
     openOnStart: options.setup !== undefined,
     ...(options.onCancel === undefined ? {} : { onCancel: options.onCancel }),
     requiresCredential: (connection) =>
@@ -168,6 +207,9 @@ export async function createProductionSetupEditor(
             if (firstRun !== undefined) firstRun = discovered
             profiles = discovered.profiles
             diagnostics = discovered.diagnostics
+            // Retry follows a fix on this machine, so an earlier failure says nothing now.
+            validations.forgetFailures()
+            beginPreselectedValidation()
             return current()
           },
         }),
@@ -237,17 +279,16 @@ export async function createProductionSetupEditor(
             ...(credential === undefined ? {} : { credential }),
             active: options.active,
             controller: options.controller,
-            // Manual first setup keeps its authentication probe. A pending initial turn
-            // checks the connection after conversation selection, through normal admission.
-            ...(configured || options.validateOnSend
-              ? {
-                  validate: async () => ({
-                    status: 'unverified' as const,
-                    detail:
-                      'Selection saved without execution; capabilities are checked when a task is submitted.',
-                  }),
-                }
-              : {}),
+            // Manual first setup keeps its authentication probe, begun for a preselected agent
+            // when its review was drawn. A pending initial turn checks the connection after
+            // conversation selection, through normal admission.
+            validate: validatesOnConfirm()
+              ? validations.validate
+              : async () => ({
+                  status: 'unverified' as const,
+                  detail:
+                    'Selection saved without execution; capabilities are checked when a task is submitted.',
+                }),
             openApplication: async (prepared, selectedOptions) => {
               assertUnchanged()
               return options.openApplication(
@@ -286,6 +327,8 @@ export async function createProductionSetupEditor(
             },
           })
           configured = true
+          // Later saves do not validate, so a request begun for another selection has no reader.
+          validations.close()
           requireReplacementCredential = false
           workspaceRequest = snapshotWorkspaceRequest(selection.workspaceRequest)
           openedBytes = readNoFollow(configPath, 2 * 1024 * 1024)

@@ -16,6 +16,8 @@ braid
 
 Setup finds the agents you are signed in to and preselects one with a model.
 When one is ready, setup opens on its review screen: press Enter to apply it, then type a task.
+While that screen is up, Braid checks the preselected agent with one short model request ("Reply with exactly OK"), so Enter applies it without a further wait once the check has passed.
+A different choice is checked when you press Enter, and nothing is saved until the choice you apply has passed its own check.
 Once setup says **selection applied**, typing goes straight to the conversation; no separate Close is needed.
 
 ```text
