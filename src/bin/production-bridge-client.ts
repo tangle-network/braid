@@ -5,8 +5,9 @@ import {
 } from '../adapters/connections/production-connection-endpoints.js'
 import { redactSensitiveText } from '../domain/redaction.js'
 
+export { DEFAULT_CLI_BRIDGE_ENDPOINT } from '../adapters/connections/local-cli-bridge-process.js'
+
 export const DEFAULT_BRIDGE_DISCOVERY_TIMEOUT_MS = 10_000
-export const DEFAULT_CLI_BRIDGE_ENDPOINT = 'http://127.0.0.1:3344'
 export const DEFAULT_MODEL_VALIDATION_TIMEOUT_MS = 60_000
 export const MAX_BRIDGE_DISCOVERY_BODY_BYTES = 1024 * 1024
 export const MAX_MODEL_VALIDATION_BODY_BYTES = 1024 * 1024
@@ -14,6 +15,7 @@ export const MAX_MODEL_VALIDATION_BODY_BYTES = 1024 * 1024
 export type BridgeRequestErrorCode =
   | 'BRIDGE_ENDPOINT_INVALID'
   | 'BRIDGE_TIMEOUT'
+  | 'BRIDGE_REQUEST_ABANDONED'
   | 'BRIDGE_UNREACHABLE'
   | 'BRIDGE_RESPONSE_TOO_LARGE'
   | 'BRIDGE_RESPONSE_UNREADABLE'
@@ -43,6 +45,8 @@ export interface BridgeRequestOptions {
   /** An in-memory bearer token; it is never part of a connection record or error. */
   readonly auth?: string
   readonly timeoutMs: number
+  /** Ends the request early when its caller no longer wants the answer. */
+  readonly signal?: AbortSignal
   readonly maxBodyBytes: number
   readonly init?: Omit<RequestInit, 'signal' | 'headers'> & {
     readonly headers?: Readonly<Record<string, string>>
@@ -183,6 +187,9 @@ export async function requestBridge(options: BridgeRequestOptions): Promise<Brid
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), timeoutMs)
   timeout.unref?.()
+  const abandon = () => controller.abort()
+  if (options.signal?.aborted) abandon()
+  else options.signal?.addEventListener('abort', abandon, { once: true })
   const auth = authorizationHeader(options.auth)
   try {
     let response: Response
@@ -197,6 +204,14 @@ export async function requestBridge(options: BridgeRequestOptions): Promise<Brid
         signal: controller.signal,
       })
     } catch (error) {
+      if (options.signal?.aborted) {
+        throw new ProductionBridgeRequestError(
+          'BRIDGE_REQUEST_ABANDONED',
+          endpoint,
+          `The CLI Bridge request to ${endpoint} was abandoned before it answered`,
+          error,
+        )
+      }
       if (controller.signal.aborted) {
         throw new ProductionBridgeRequestError(
           'BRIDGE_TIMEOUT',
@@ -216,6 +231,7 @@ export async function requestBridge(options: BridgeRequestOptions): Promise<Brid
     return { status: response.status, ok: response.ok, body }
   } finally {
     clearTimeout(timeout)
+    options.signal?.removeEventListener('abort', abandon)
   }
 }
 

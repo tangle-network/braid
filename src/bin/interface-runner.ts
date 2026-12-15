@@ -274,11 +274,13 @@ async function runReportedInterface(
   try {
     if (!signals.interrupted()) {
       const startupInput = input.startupPreview?.adopt().input ?? []
+      if (configuration?.openOnStart === true) setupEditor?.reviewShown()
       await view.start(startupInput)
       // A latched store never settles its run, so waiting for idle would keep the process alive.
       if (!storageExit.failed()) await active.current.app.waitForIdle()
     }
   } finally {
+    setupEditor?.close()
     storageExit.dispose()
     await detachedTerminals.dispose()
     await signals.settle()
