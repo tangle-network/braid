@@ -510,10 +510,7 @@ export async function reconcileRun(
   )
   const reconciliationFrom = context.findRun(run.id).status
   // The run's own stream can end it between the reconnect and this read.
-  if (
-    !reconnecting ||
-    (context.isTerminal(reconciliationFrom) && reconciliationFrom !== 'unknown')
-  )
+  if (!reconnecting || (context.isTerminal(reconciliationFrom) && reconciliationFrom !== 'unknown'))
     return structuredClone(context.currentState())
   const unchanged = whileRunStatus(run.id, (status) => status === reconciliationFrom)
   const evidence = canonicalDigest({

@@ -66,9 +66,9 @@ test('a reconciliation whose run ended before its write applies writes nothing, 
   try {
     app.initialize('/workspace')
     await app.whenDurable()
-    void app.send({ operationId: 'operation-reconcile-race', text: 'work' }).completion.catch(
-      () => undefined,
-    )
+    void app
+      .send({ operationId: 'operation-reconcile-race', text: 'work' })
+      .completion.catch(() => undefined)
     await waitFor(() => streaming)
     await app.whenDurable()
     const runId = app.state().runs[0]?.id
@@ -114,9 +114,9 @@ test('a reconciliation whose run ended before its write applies writes nothing, 
     )
 
     // Braid still writes: a second turn is admitted after the race.
-    void app.send({ operationId: 'operation-after-race', text: 'next' }).completion.catch(
-      () => undefined,
-    )
+    void app
+      .send({ operationId: 'operation-after-race', text: 'next' })
+      .completion.catch(() => undefined)
     await waitFor(() => app.state().runs.length === 2)
     await app.whenDurable()
     assert.equal(app.storageFailure(), undefined)
