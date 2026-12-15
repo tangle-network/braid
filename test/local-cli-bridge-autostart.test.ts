@@ -41,15 +41,15 @@ const host = process.env.BRIDGE_HOST
 const port = Number(process.env.BRIDGE_PORT)
 const record = process.env.FAKE_BRIDGE_RECORD
 const server = createServer((request, response) => {
-  response.writeHead(200, { 'content-type': 'application/json' })
-  if (request.url === '/health') {
-    response.end(JSON.stringify({ status: 'ok', backends: [{ name: 'pi', state: 'ready' }] }))
-  } else if (request.url === '/v1/models') {
-    response.end(JSON.stringify({ data: [{ id: 'pi/openai/gpt-5', backend: 'pi' }] }))
-  } else {
-    response.writeHead(404)
-    response.end('{}')
-  }
+  // Any other route, such as /v1/seats, gets the 404 a Bridge without it answers.
+  const body =
+    request.url === '/health'
+      ? { status: 'ok', backends: [{ name: 'pi', state: 'ready' }] }
+      : request.url === '/v1/models'
+        ? { data: [{ id: 'pi/openai/gpt-5', backend: 'pi' }] }
+        : undefined
+  response.writeHead(body === undefined ? 404 : 200, { 'content-type': 'application/json' })
+  response.end(JSON.stringify(body ?? {}))
 })
 server.listen(port, host, () => {
   console.log('fake cli-bridge listening on ' + host + ':' + port)

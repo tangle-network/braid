@@ -3,14 +3,14 @@
 // arguments in a real terminal. The CLI Bridge arrives as Braid's own dependency; nothing on this
 // path is a stand-in.
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import xterm from '@xterm/headless'
 import * as pty from 'node-pty'
@@ -26,6 +26,15 @@ const ROWS = 32
  * (OpenCode 1.19.6 took 128 s in a fresh Tangle Sandbox on 2026-12-14), so the wait is long.
  */
 const VALIDATION_TURN_TIMEOUT_MS = 240_000
+/**
+ * The Bridge Braid 0.3.28 and 0.3.29 install. It has no `GET /v1/seats`, and one an earlier Braid
+ * started can still hold the port when a newer Braid runs.
+ */
+const BRIDGE_WITHOUT_SEATS_ROUTE =
+  'https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.6/tangle-network-cli-bridge-0.4.6.tgz'
+/** Each agent that cannot run yet, named with its state, as setup words it from the seat rows. */
+const AGENT_NOTICE =
+  /(Claude Code|Codex|OpenCode|Pi): (not installed|signed out|sign-in state unknown)/u
 
 async function freePort() {
   const server = createServer()
@@ -76,6 +85,29 @@ async function processesUnder(root) {
     if (command.includes(root)) pids.push(Number(entry))
   }
   return pids
+}
+
+/**
+ * Every Node process of one stranger's run loads this first (through NODE_OPTIONS, which Braid
+ * passes to what it starts), and one started as `cli-bridge --seats` writes a line, so the check
+ * sees whether Braid ran that second Bridge process. It changes nothing a process does.
+ */
+async function seatsCommandWitness(directory) {
+  const log = join(directory, 'seats-commands.log')
+  const hook = join(directory, 'seats-witness.mjs')
+  await writeFile(
+    hook,
+    [
+      "import { appendFileSync } from 'node:fs'",
+      `if (process.argv.includes('--seats')) appendFileSync(${JSON.stringify(log)}, \`\${process.pid}\\n\`)`,
+      '',
+    ].join('\n'),
+  )
+  const runs = async () => {
+    const text = await readFile(log, 'utf8').catch(() => '')
+    return text.split('\n').filter((line) => line !== '').length
+  }
+  return { environment: { NODE_OPTIONS: `--import=${pathToFileURL(hook).href}` }, runs }
 }
 
 /** A stranger's shell: a fresh HOME, Node and system tools, and any extra bin directories first. */
@@ -150,7 +182,8 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     await mkdir(home)
     await mkdir(workspace)
     const port = await freePort()
-    const environment = strangerEnvironment(home, port)
+    const seatsCommand = await seatsCommandWitness(await mkdtemp(join(root, 'witness-')))
+    const environment = { ...strangerEnvironment(home, port), ...seatsCommand.environment }
     const started = performance.now()
     terminal = startTerminal(binary, workspace, environment)
     const setupScreens = [
@@ -178,15 +211,21 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       'utf8',
     )
     assert.match(log, /\[cli-bridge\] listening on http:\/\/127\.0\.0\.1:/u)
+    // Setup asks the Bridge it started for each agent's sign-in state (`GET /v1/seats`). A second
+    // Bridge process, `cli-bridge --seats`, would load the server again and redo OpenCode's reads.
+    assert.equal(
+      await seatsCommand.runs(),
+      0,
+      'Braid ran `cli-bridge --seats` beside the Bridge it started',
+    )
+    const seatsRoute = await fetch(`http://127.0.0.1:${port}/v1/seats`)
+    assert.equal(seatsRoute.status, 200, 'the packaged Bridge does not answer GET /v1/seats')
+    assert.ok(Array.isArray(await seatsRoute.json()), 'GET /v1/seats answered no seat rows')
     if (screen.includes('Connect a coding agent')) {
       // Nothing is signed in here: setup names each agent's state and fix, never "start a bridge".
       assert.doesNotMatch(screen, /Start CLI Bridge/u, `stale bridge advice\n${screen}`)
       assert.match(screen, /Sign in to one agent/u, `no agent list\n${screen}`)
-      assert.match(
-        screen,
-        /(Claude Code|Codex|OpenCode|Pi): (not installed|signed out|sign-in state unknown)/u,
-        `no agent named with its state\n${screen}`,
-      )
+      assert.match(screen, AGENT_NOTICE, `no agent named with its state\n${screen}`)
       assert.match(screen, /braid --profile coding-agent/u, `no cloud route named\n${screen}`)
     }
     const reached = setupScreens.find((text) => screen.includes(text))
@@ -231,12 +270,12 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     await mkdir(keylessHome)
     await mkdir(keylessWorkspace)
     const keylessPort = await freePort()
+    const keylessSeatsCommand = await seatsCommandWitness(await mkdtemp(join(root, 'witness-')))
     const keylessStarted = performance.now()
-    terminal = startTerminal(
-      binary,
-      keylessWorkspace,
-      strangerEnvironment(keylessHome, keylessPort, [join(runnerPrefix, 'bin')]),
-    )
+    terminal = startTerminal(binary, keylessWorkspace, {
+      ...strangerEnvironment(keylessHome, keylessPort, [join(runnerPrefix, 'bin')]),
+      ...keylessSeatsCommand.environment,
+    })
     const keylessSetup = /review and start|choose an AgentProfile|Connect a coding agent/u
     await terminal.waitFor(
       () => keylessSetup.test(terminal.screen()),
@@ -246,6 +285,17 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     const review = terminal.screen()
     const keylessSeconds = (performance.now() - keylessStarted) / 1_000
     assert.match(review, /review and start/u, `setup did not preselect a ready route\n${review}`)
+    // The review names each agent that cannot run yet, from the seats the Bridge answered.
+    assert.match(
+      review.replace(/\s+/gu, ' '),
+      AGENT_NOTICE,
+      `the review names no agent that cannot run\n${review}`,
+    )
+    assert.equal(
+      await keylessSeatsCommand.runs(),
+      0,
+      'Braid ran `cli-bridge --seats` beside the Bridge it started',
+    )
     const catalog = await (await fetch(`http://127.0.0.1:${keylessPort}/v1/models`)).json()
     const keylessDefault = catalog.data.find(
       (row) => row.backend === 'opencode' && row.default === true,
@@ -404,6 +454,75 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     }
     process.stdout.write(
       `FIRST_RUN_CONFIRM ${JSON.stringify({ passed, validatedSeconds, confirmSeconds })}\n`,
+    )
+
+    // A Bridge an earlier Braid started outlives it and still holds the port: the real Bridge
+    // package that Braid shipped before `GET /v1/seats` existed. It answers that route with 404, so
+    // setup reads the seats once with `cli-bridge --seats` from the package installed beside Braid,
+    // and the review still names each agent that cannot run.
+    terminal.close()
+    terminal = undefined
+    const olderPrefix = join(root, 'older-bridge')
+    await mkdir(olderPrefix)
+    const olderInstall = npmInvocation([
+      'install',
+      '--no-audit',
+      '--no-fund',
+      '--package-lock=false',
+      '--prefix',
+      olderPrefix,
+      BRIDGE_WITHOUT_SEATS_ROUTE,
+    ])
+    await run(olderInstall.file, olderInstall.args, {
+      env: nativeInstallEnvironment(),
+      maxBuffer: 64 * 1024 * 1024,
+    })
+    const olderHome = join(root, 'home-older-bridge')
+    const olderWorkspace = join(root, 'project-older-bridge')
+    await mkdir(olderHome)
+    await mkdir(olderWorkspace)
+    const olderPort = await freePort()
+    const olderSeatsCommand = await seatsCommandWitness(await mkdtemp(join(root, 'witness-')))
+    const olderEnvironment = {
+      ...strangerEnvironment(olderHome, olderPort, [join(runnerPrefix, 'bin')]),
+      ...olderSeatsCommand.environment,
+    }
+    const olderBin = join(olderPrefix, 'node_modules', '@tangle-network', 'cli-bridge', 'bin')
+    const olderBridge = spawn(process.execPath, [join(olderBin, 'cli-bridge.mjs')], {
+      cwd: olderHome,
+      detached: true,
+      stdio: 'ignore',
+      env: {
+        ...olderEnvironment,
+        BRIDGE_HOST: '127.0.0.1',
+        BRIDGE_PORT: String(olderPort),
+        BRIDGE_BACKENDS: 'claude,codex,opencode,pi',
+        BRIDGE_DATA_DIR: join(olderHome, 'bridge-data'),
+      },
+    })
+    olderBridge.unref()
+    const olderDeadline = Date.now() + 90_000
+    for (;;) {
+      const health = await fetch(`http://127.0.0.1:${olderPort}/health`).catch(() => undefined)
+      await health?.body?.cancel()
+      if (health !== undefined) break
+      assert.ok(Date.now() < olderDeadline, 'the older Bridge did not answer /health in 90 s')
+      await new Promise((done) => setTimeout(done, 100))
+    }
+    const olderSeats = await fetch(`http://127.0.0.1:${olderPort}/v1/seats`)
+    await olderSeats.body?.cancel()
+    assert.equal(olderSeats.status, 404, 'the older Bridge answers GET /v1/seats')
+    terminal = startTerminal(binary, olderWorkspace, olderEnvironment)
+    await terminal.waitFor(
+      () => flat().includes('review and start'),
+      'the review with a Bridge that has no GET /v1/seats',
+      180_000,
+    )
+    assert.match(flat(), AGENT_NOTICE, `the review names no agent that cannot run\n${flat()}`)
+    assert.equal(
+      await olderSeatsCommand.runs(),
+      1,
+      'setup did not read the seats once with `cli-bridge --seats` after the 404',
     )
   } finally {
     terminal?.close()
