@@ -30,8 +30,15 @@ export interface StateReader {
 export interface JournalWriter {
   readonly commit: (event: BraidEvent) => void
   readonly commitAndWait: (event: BraidEvent) => void | Promise<void>
-  /** Commits related events without allowing another transition between them. */
-  readonly commitBatchAndWait?: (events: readonly BraidEvent[]) => Promise<void>
+  /**
+   * Commits related events without allowing another transition between them. With `admit`, they
+   * commit only if it holds on the state they apply to, after every queued and foreign transition;
+   * resolves whether they were committed.
+   */
+  readonly commitBatchAndWait?: (
+    events: readonly BraidEvent[],
+    admit?: (state: BraidState) => boolean,
+  ) => Promise<boolean>
   /** Retry one recovery event after a durable write has already failed. */
   readonly commitAndWaitRecovery?: (event: BraidEvent) => void | Promise<void>
 }

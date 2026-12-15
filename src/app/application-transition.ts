@@ -67,11 +67,11 @@ function commitEventInternal(host: TransitionHost, event: BraidEvent, recovery: 
 }
 
 export function commitEventAndWait(host: TransitionHost, event: BraidEvent): Promise<void> {
-  return commitEventsInternal(host, [event], false)
+  return commitEventsInternal(host, [event], false).then(() => undefined)
 }
 
 export function commitEventAndWaitRecovery(host: TransitionHost, event: BraidEvent): Promise<void> {
-  return commitEventsInternal(host, [event], true)
+  return commitEventsInternal(host, [event], true).then(() => undefined)
 }
 
 export function commitEventsAndWaitAtRevision(
@@ -81,7 +81,21 @@ export function commitEventsAndWaitAtRevision(
 ): Promise<void> {
   if (events.length === 0) return Promise.resolve()
   assertExpectedRevision(host.state(), expectedRevision)
-  return commitEventsInternal(host, events, false, expectedRevision)
+  return commitEventsInternal(host, events, false, expectedRevision).then(() => undefined)
+}
+
+/**
+ * Commits events as one transition only while `admit` holds on the state they apply to, which
+ * includes every transition queued before them and every one another Braid process journaled.
+ * A reconciliation reads a run's status, then commits: this keeps that read from going stale.
+ */
+export function commitEventsAndWaitWhen(
+  host: TransitionHost,
+  events: readonly BraidEvent[],
+  admit?: (state: BraidState) => boolean,
+): Promise<boolean> {
+  if (events.length === 0) return Promise.resolve(true)
+  return commitEventsInternal(host, events, false, undefined, admit)
 }
 
 function assertExpectedRevision(state: BraidState, expectedRevision: number | undefined): void {
@@ -112,14 +126,16 @@ function commitEventsInternal(
   events: readonly BraidEvent[],
   recovery: boolean,
   expectedRevision?: number,
-): Promise<void> {
+  admit?: (state: BraidState) => boolean,
+): Promise<boolean> {
   if (host.readOnly === true) return Promise.reject(readOnlyRefusal())
   if (!host.asynchronous) {
+    if (admit !== undefined && !admit(host.state())) return Promise.resolve(false)
     for (const event of events) {
       if (recovery) commitEventRecovery(host, event)
       else commitEvent(host, event)
     }
-    return Promise.resolve()
+    return Promise.resolve(true)
   }
   const predecessor = recovery
     ? host.transitionTail().catch(() => undefined)
@@ -127,7 +143,7 @@ function commitEventsInternal(
   const task = predecessor.then(async () => {
     const failure = host.storageFailure()
     if (!recovery && failure !== undefined) throw failure
-    await commitApplicationEventsAsync(
+    const result = await commitApplicationEventsAsync(
       {
         state: host.state(),
         journal: host.journal,
@@ -138,11 +154,16 @@ function commitEventsInternal(
       },
       events,
       (state) => assertExpectedRevision(state, expectedRevision),
+      admit,
     )
+    return result.committed
   })
-  const next = task.catch((error: unknown) => {
-    if (!isRevisionError(error)) host.markStorageFailure(error)
-  })
+  const next = task.then(
+    () => undefined,
+    (error: unknown) => {
+      if (!isRevisionError(error)) host.markStorageFailure(error)
+    },
+  )
   host.setTransitionTail(next)
   return task
 }

@@ -6,6 +6,7 @@ import type { ControlAcknowledgement } from '../ports/execution.js'
 import type { ControlEffectRequest, ControlPort, QueuePort } from './application-ports.js'
 import type { ControlOperationRecord, ControlReceipt, QueueReceipt } from './application-types.js'
 import { AppError } from './errors.js'
+import { commitWhile, whileRunStatus } from './run-guarded-commit.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
 import { isStoppableRun, isTerminal } from './run-status.js'
 import { resolveRunTarget } from './run-targets.js'
@@ -429,36 +430,46 @@ async function applyAcceptedCancellation(
     context.ledger.isCancellationPending(request.runId) &&
     (run.status === 'unknown' || run.status === 'failed')
   ) {
-    const reconciled = context.commitAndWait({
-      kind: 'run.reconciled',
-      runId: request.runId,
-      operationId: request.operationId,
-      status,
-      from: run.status,
-      to: status,
-      correction: 'cancellation-confirmed',
-      evidence: canonicalDigest({
-        kind: 'provider-cancellation-confirmed',
-        operationId: request.operationId,
-        runId: request.runId,
-        outcome: acknowledgement.outcome,
-        detail: acknowledgement.detail ?? null,
-      }),
-      detail: terminalReason,
-    })
-    if (reconciled !== undefined) await reconciled
+    await commitWhile(
+      context,
+      [
+        {
+          kind: 'run.reconciled',
+          runId: request.runId,
+          operationId: request.operationId,
+          status,
+          from: run.status,
+          to: status,
+          correction: 'cancellation-confirmed',
+          evidence: canonicalDigest({
+            kind: 'provider-cancellation-confirmed',
+            operationId: request.operationId,
+            runId: request.runId,
+            outcome: acknowledgement.outcome,
+            detail: acknowledgement.detail ?? null,
+          }),
+          detail: terminalReason,
+        },
+      ],
+      whileRunStatus(request.runId, (current) => current === run.status),
+    )
   } else if (!context.isTerminal(run.status)) {
     const pendingText = context.streamSanitizer.finish(request.runId, 'text')
-    const finished = context.commitAndWait({
-      kind: 'run.finished',
-      runId: request.runId,
-      status,
-      finalText: pendingText,
-      ...(pendingText.length === 0 ? {} : { finalTextMode: 'append' as const }),
-      usage: stoppedRunUsage(originalRun, acknowledgement.usage),
-      reason: terminalReason,
-    })
-    if (finished !== undefined) await finished
+    await commitWhile(
+      context,
+      [
+        {
+          kind: 'run.finished',
+          runId: request.runId,
+          status,
+          finalText: pendingText,
+          ...(pendingText.length === 0 ? {} : { finalTextMode: 'append' as const }),
+          usage: stoppedRunUsage(originalRun, acknowledgement.usage),
+          reason: terminalReason,
+        },
+      ],
+      whileRunStatus(request.runId, (current) => !context.isTerminal(current)),
+    )
     context.streamSanitizer.reset(request.runId)
   }
   context.ledger.clearExplicitlyCancelled(request.runId)

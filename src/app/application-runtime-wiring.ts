@@ -4,7 +4,7 @@ import {
   buildApplicationPortRuntime,
   type ApplicationPortRuntimeInput,
 } from './application-port-runtime.js'
-import { commitEventsAndWaitAtRevision, type TransitionHost } from './application-transition.js'
+import { commitEventsAndWaitWhen, type TransitionHost } from './application-transition.js'
 import type { AppSubscriber } from './application-types.js'
 
 /** Pure wiring for the application's narrow ports; it owns no state. */
@@ -67,7 +67,7 @@ export function wireApplicationRuntime(
     profile: input.profile,
     commit: input.commit,
     commitAndWait: input.commitAndWait,
-    commitBatchAndWait: (events) => commitEventsAndWaitAtRevision(transition, events),
+    commitBatchAndWait: (events, admit) => commitEventsAndWaitWhen(transition, events, admit),
     commitAndWaitRecovery: input.commitAndWaitRecovery,
     execution: input.execution,
     ledger: input.ledger,
