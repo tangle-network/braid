@@ -43,8 +43,7 @@ async function settle(
     const asked = performance.now()
     const value = await rpc.full()
     slowestMs = Math.max(slowestMs, performance.now() - asked)
-    if (value.state.runs.some((run) => TERMINAL.has(run.status)))
-      return { state: value, slowestMs }
+    if (value.state.runs.some((run) => TERMINAL.has(run.status))) return { state: value, slowestMs }
     if (performance.now() >= deadline)
       throw new Error(`no run ended in ${deadlineMs} ms: ${JSON.stringify(value.state.runs)}`)
     await sleep(50)
