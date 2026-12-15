@@ -113,6 +113,11 @@ export interface RuntimeBridgeServerOptions {
   readonly statusRunId?: string
   /** Answer a run event replay with this HTTP status, as a provider past its retained window. */
   readonly replayFailureStatus?: number
+  /**
+   * Hold each read of an ended run's events from the first one this long before answering, as a
+   * Bridge does while it replays a long run's whole store for the provider's result read.
+   */
+  readonly resultReadDelayMs?: number
   readonly cancellation?: {
     readonly mode?: 'acknowledged' | 'rejected'
     readonly delayMs?: number
@@ -170,6 +175,14 @@ export interface RuntimeBridgeServer {
   complete(runId?: string): void
   /** Streams one more content frame mid-turn, before the held terminal frame. */
   progress(text: string, runId?: string): void
+  /** Ends the turn with the Bridge's error frame instead of its terminal frame, as a failed run. */
+  fail(error: { readonly type: string; readonly message: string }, runId?: string): void
+  /** Stores one more content frame mid-turn without sending it: only a replay delivers it. */
+  stash(text: string, runId?: string): void
+  /** Drops every live reader's connection without the end-of-stream marker. */
+  dropReaders(runId?: string): void
+  /** Answers the next `count` run status reads only after `delayMs`. */
+  slowStatusReads(count: number, delayMs: number): void
   close(): Promise<void>
 }
 
@@ -591,7 +604,7 @@ export async function startRuntimeBridgeServer(
     readonly frames: RuntimeResponseFrame[]
     readonly pendingFrames: RuntimeResponseFrame[]
     readonly readers: Set<ServerResponse>
-    status: 'running' | 'done' | 'cancelled'
+    status: 'running' | 'done' | 'cancelled' | 'error'
     terminal: boolean
   }
   const runs = new Map<string, RetainedFixtureRun>()
@@ -705,7 +718,23 @@ export async function startRuntimeBridgeServer(
     finishReaders(run)
   }
 
-  const progressRun = (run: RetainedFixtureRun, text: string): void => {
+  const failRun = (
+    run: RetainedFixtureRun,
+    error: { readonly type: string; readonly message: string },
+  ): void => {
+    if (run.terminal) return
+    run.pendingFrames.splice(0)
+    const id = run.frames.length + 1
+    // As cli-bridge `src/streaming/sse.ts` writes a failed turn: the error object, then [DONE].
+    const frame = { id, wire: `id: ${id}\ndata: ${JSON.stringify({ error })}\n\n` }
+    run.frames.push(frame)
+    run.status = 'error'
+    run.terminal = true
+    for (const reader of run.readers) reader.write(frame.wire)
+    finishReaders(run)
+  }
+
+  const progressRun = (run: RetainedFixtureRun, text: string, deliver = true): void => {
     if (run.terminal) return
     const frame = contentFrame(run.frames.length + 1, text)
     run.frames.push(frame)
@@ -714,8 +743,20 @@ export async function startRuntimeBridgeServer(
       return { id, wire: pending.wire.replace(/^id: \d+/u, `id: ${id}`) }
     })
     run.pendingFrames.push(...held)
-    for (const reader of run.readers) reader.write(frame.wire)
+    if (deliver) for (const reader of run.readers) reader.write(frame.wire)
   }
+
+  // Close answers a delayed read at once, so no held connection keeps the server open.
+  const delayedReads = new Map<ReturnType<typeof setTimeout>, () => void>()
+  const later = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        delayedReads.delete(timer)
+        resolve()
+      }, ms)
+      delayedReads.set(timer, resolve)
+    })
+  let slowStatus = { count: 0, delayMs: 0 }
 
   const server = createServer(async (request, response) => {
     const authorization = request.headers.authorization
@@ -904,6 +945,10 @@ export async function startRuntimeBridgeServer(
         return
       }
       replays.push({ runId, afterSequence })
+      if (options.resultReadDelayMs !== undefined && run.terminal && afterSequence === 0) {
+        await later(options.resultReadDelayMs)
+        if (response.destroyed) return
+      }
       if (options.replayFailureStatus !== undefined) {
         response.writeHead(options.replayFailureStatus, { 'content-type': 'application/json' })
         response.end(JSON.stringify({ error: { type: 'replay_unavailable' } }))
@@ -925,6 +970,11 @@ export async function startRuntimeBridgeServer(
         heldStatusReads.add(response)
         response.once('close', () => heldStatusReads.delete(response))
         return
+      }
+      if (slowStatus.count > 0) {
+        slowStatus = { ...slowStatus, count: slowStatus.count - 1 }
+        await later(slowStatus.delayMs)
+        if (response.destroyed) return
       }
       if (options.statusFailureStatus !== undefined) {
         response.writeHead(options.statusFailureStatus, { 'content-type': 'application/json' })
@@ -1384,7 +1434,30 @@ export async function startRuntimeBridgeServer(
       for (const run of runs.values())
         if (runId === undefined || run.id === runId) progressRun(run, text)
     },
+    fail: (error, runId) => {
+      for (const run of runs.values())
+        if (runId === undefined || run.id === runId) failRun(run, error)
+    },
+    stash: (text, runId) => {
+      for (const run of runs.values())
+        if (runId === undefined || run.id === runId) progressRun(run, text, false)
+    },
+    dropReaders: (runId) => {
+      for (const run of runs.values()) {
+        if (runId !== undefined && run.id !== runId) continue
+        for (const reader of run.readers) reader.destroy()
+        run.readers.clear()
+      }
+    },
+    slowStatusReads: (count, delayMs) => {
+      slowStatus = { count, delayMs }
+    },
     close: async () => {
+      for (const [timer, release] of delayedReads) {
+        clearTimeout(timer)
+        release()
+      }
+      delayedReads.clear()
       for (const run of runs.values()) finishReaders(run)
       for (const response of heldStatusReads) {
         response.writeHead(503, { 'content-type': 'application/json' })
