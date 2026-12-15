@@ -253,10 +253,20 @@ function fail(message) {
 }
 
 // Runs a command; streams redacted output to `log` (and stdout when `echo`), returns { code, out }.
-function run(cmd, args, { input, log, echo = false } = {}) {
+/**
+ * The release's gates run as release checks, which beelink-gate admits before development gates
+ * (`check_first_gate`: a lane ending in `:deploy-check`, never a `--dev` gate). As `--dev` gates,
+ * the 0.3.29 release's account observation waited 90 min behind development gates on a loaded
+ * beelink1 (2026-12-15) and never started. Two lanes, so neither supersedes the other.
+ */
+const RELEASE_GATE_LANE = 'braid-release:deploy-check'
+const RELEASE_OBSERVE_LANE = 'braid-release-observe:deploy-check'
+
+function run(cmd, args, { input, log, echo = false, env } = {}) {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, {
       stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
     })
     let out = ''
     let stdout = ''
@@ -509,9 +519,7 @@ class Driver {
     return run(
       'beelink-gate',
       ['--pin-host', '--retry', '60', '--summary', host, REPO_URL, sha, '--', ...command],
-      {
-        log,
-      },
+      { log, env: { BEELINK_GATE_LANE: RELEASE_GATE_LANE } },
     )
   }
 
@@ -519,21 +527,24 @@ class Driver {
     // A PR can be unreviewed at preflight. Read the account with one trusted main revision
     // and its own locked SDK for this entire release, including after the candidate gate exits.
     this.observerSha ??= await this.gh(['api', `repos/${REPO}/commits/main`, '--jq', '.sha'])
-    const result = await run('beelink-gate', [
-      '--dev',
-      '--pin-host',
-      '--retry',
-      '15',
-      this.o.host,
-      REPO_URL,
-      this.observerSha,
-      '--',
-      'node',
-      'scripts/release/live-release.mjs',
-      'observe',
-      '--key-dir',
-      this.o.keyDir,
-    ])
+    const result = await run(
+      'beelink-gate',
+      [
+        '--pin-host',
+        '--retry',
+        '15',
+        this.o.host,
+        REPO_URL,
+        this.observerSha,
+        '--',
+        'node',
+        'scripts/release/live-release.mjs',
+        'observe',
+        '--key-dir',
+        this.o.keyDir,
+      ],
+      { env: { BEELINK_GATE_LANE: RELEASE_OBSERVE_LANE } },
+    )
     const lines = result.out.trim().split('\n')
     // A minted key expires an hour after this run's deadline by design.
     const warns = this.proofKeys ? [] : lines.filter((line) => line.startsWith('KEY_WARN '))

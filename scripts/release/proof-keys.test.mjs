@@ -111,6 +111,11 @@ process.exit(result.status ?? 1)
 const BEELINK_GATE = `#!/usr/bin/env node
 ${SHARED}
 const command = args.slice(args.indexOf('--') + 1)
+call('gate-admission', {
+  dev: args.includes('--dev'),
+  lane: process.env.BEELINK_GATE_LANE ?? null,
+  observe: command.includes('observe'),
+})
 if (!command.includes('observe')) process.exit(0)
 const directory = command[command.indexOf('--key-dir') + 1].replace(/^~/, root + '/beelink')
 let value = ''
@@ -347,6 +352,13 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
       sandbox: sandbox.id,
     })
     const calls = await w.calls()
+    // Every release gate is a release check the gate admits first: never --dev, a :deploy-check lane.
+    const admissions = calls.filter((entry) => entry.tool === 'gate-admission')
+    assert.ok(admissions.some((entry) => entry.observe) && admissions.some((entry) => !entry.observe))
+    for (const entry of admissions) {
+      assert.equal(entry.dev, false, JSON.stringify(entry))
+      assert.match(String(entry.lane), /:deploy-check$/u, JSON.stringify(entry))
+    }
     const observed = calls.filter((entry) => entry.tool === 'beelink-gate')
     assert.ok(observed.length >= 2, 'the account was not observed')
     for (const entry of observed)
