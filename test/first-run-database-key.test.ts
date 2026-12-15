@@ -220,7 +220,13 @@ test('no keyring: one confirm creates the key file, a typed task streams, restar
     const encodings = [key.toString('hex'), key.toString('base64')]
     for (const file of await filesUnder(machine.home)) {
       if (file === machine.keyPath) continue
-      const bytes = await readFile(file)
+      // The reopened Braid is still running and replaces its state file by rename, so a temporary
+      // file can be gone between the listing and this read; its bytes are in the file it became.
+      const bytes = await readFile(file).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return undefined
+        throw error
+      })
+      if (bytes === undefined) continue
       assert.equal(bytes.indexOf(key), -1, `raw key bytes in ${file}`)
       const text = bytes.toString('latin1')
       for (const encoded of encodings) assert.ok(!text.includes(encoded), `encoded key in ${file}`)
