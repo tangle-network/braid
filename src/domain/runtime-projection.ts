@@ -6,6 +6,7 @@ import type {
 } from '@tangle-network/agent-interface'
 import type { AutomationRuleRecord } from './entities-runtime.js'
 import type { Digest, InteractionId, OperationId } from './ids.js'
+import type { NativeContinuationRefusalRecord } from './native-continuation-refusal.js'
 import type {
   RetainedRunAdmissionRecord,
   RunAdmissionReceipt,
@@ -115,6 +116,8 @@ export interface RuntimeRunFields {
   readonly retainedAdmission?: RetainedRunAdmissionRecord
   readonly reasoningTokens?: number
   readonly terminalReason?: string
+  /** Kept from the terminal event of a run whose native continuation the provider refused. */
+  readonly nativeContinuationRefusal?: NativeContinuationRefusalRecord
   readonly lastCursor?: string
   readonly lastProviderSequence: number
   readonly eventCount: number

@@ -11,8 +11,8 @@ import type {
   RunAdmissionReceipt,
 } from '../domain/receipts.js'
 import { redactSensitiveText } from '../domain/redaction.js'
-import { conversationView } from '../domain/reducer-conversation-events.js'
 import { replayEvents } from '../domain/reducer.js'
+import { conversationView } from '../domain/reducer-conversation-events.js'
 import type { RuntimeEventEnvelope } from '../domain/runtime-events.js'
 import {
   activeRunForBranch,
@@ -57,8 +57,8 @@ import type { AutomationActions } from './automation-actions.js'
 import { runnerSessionUnsupported } from './connection-errors.js'
 import { executeControlEffect } from './control-effects.js'
 import { createConversationActions } from './conversation-composition.js'
-import { closeProviderSessions, endedTerminalSessions } from './conversation-session-close.js'
 import { ConversationOperationCoordinator } from './conversation-operation-coordinator.js'
+import { closeProviderSessions, endedTerminalSessions } from './conversation-session-close.js'
 import type { ConversationActions } from './conversations.js'
 import { createDurableSender } from './durable-send.js'
 import { SerializedEffectCoordinator } from './effect-coordinator.js'
@@ -67,8 +67,8 @@ import { effectiveRunConfiguration } from './effective-run-configuration.js'
 import { AppError } from './errors.js'
 import { FailClosedJournal } from './fail-closed-journal.js'
 import { createIntelligenceActions, type IntelligenceActions } from './intelligence-actions.js'
-import { JournalFollower } from './journal-follower.js'
 import { MemoryJournal } from './journal.js'
+import { JournalFollower } from './journal-follower.js'
 import { legacyCancel } from './legacy-cancel.js'
 import {
   admitRun,
@@ -78,7 +78,7 @@ import {
   sendRunAsync,
   validateNativeProof,
 } from './run-admission.js'
-import { resolveNativeContinuationRun } from './run-continuation.js'
+import { nativeContinuationSource } from './run-continuation.js'
 import { cancelRun, detachRun, queueRunInput, steerRun } from './run-controls.js'
 import {
   type RunExecutionSnapshot,
@@ -89,8 +89,8 @@ import {
 import { recoverPendingFinalResults } from './run-final-recovery.js'
 import { createRunLedger } from './run-ledger.js'
 import { reconcileRun, reconnectRun } from './run-replay.js'
-import { isStoppableRun, isTerminal, waitForIdle } from './run-status.js'
 import { routeSwitchFor, transferForRouteSwitch } from './run-route-switch.js'
+import { isStoppableRun, isTerminal, waitForIdle } from './run-status.js'
 import { resolveConversationTarget } from './run-targets.js'
 import { shutdownApplication } from './shutdown-controller.js'
 import { createTaskFeedbackActions, type TaskFeedbackActions } from './task-feedback.js'
@@ -709,14 +709,14 @@ export class BraidApplication {
       this.runtimeSelection.profile(),
       target,
     )
-    return resolveNativeContinuationRun({
+    return nativeContinuationSource({
       state: this.#state,
       ...target,
       profile: configuration.profile,
       ...(configuration.connectionId === undefined
         ? {}
         : { connectionId: configuration.connectionId }),
-    })?.id
+    })?.run.id
   }
 
   /**

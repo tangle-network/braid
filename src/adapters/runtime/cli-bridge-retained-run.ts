@@ -1,7 +1,8 @@
-import type {
-  AgentEnvironmentCapabilities,
-  AgentExactRunControlRef,
-  WorkspaceRequest,
+import {
+  type AgentEnvironmentCapabilities,
+  type AgentExactRunControlRef,
+  NativeContextBoundaryProofSchema,
+  type WorkspaceRequest,
 } from '@tangle-network/agent-interface'
 import type { CliBridgeProvider } from '@tangle-network/agent-provider-cli-bridge'
 import {
@@ -20,6 +21,7 @@ import {
   type RetainedExecutionRecoveryContext,
   type RetainedRunAdmissionRecord,
   type RetainedRunAdmissionRecorder,
+  withObservedBoundaryAdmission,
 } from '../../ports/execution.js'
 import { exactTurnId, safeExecutionId, stableProviderId } from './production-backend-common.js'
 import type { PreparedCliBridgeConnection } from './production-cli-bridge-backend.js'
@@ -126,6 +128,7 @@ export async function createCliBridgeRetainedPlan(
     runnerCommands: runnerCommandReader(provider, providerSessionId),
     ...(prepared.closeSession === undefined ? {} : { closeSession: prepared.closeSession }),
     turnOptions: cliBridgeTurnOptions,
+    admitsObservedBoundary: () => bridgeAdmitsObservedBoundary(prepared),
     projectStatus: ({ status, detached }) => retainedStatus(status, detached),
     isTerminalStatus: isTerminalRetainedStatus,
     projectResult: (result): RetainedResultProjection => ({
@@ -205,31 +208,79 @@ export async function startCliBridgeRetainedRun(
       onAdmission: input.onRetainedAdmission,
     })
   } catch (error) {
-    throw boundaryRefusal(error) ?? error
+    const refusal = boundaryRefusal(error)
+    if (refusal === undefined) throw error
+    throw await withObservedBoundaryAdmission(refusal, () =>
+      bridgeAdmitsObservedBoundary(plan.prepared),
+    )
   }
+}
+
+/**
+ * The Bridge's root document names `capabilities.nativeContinuation` when it admits a native
+ * continuation that names the boundary it observed after refusing a turn whose session the
+ * runner moved on. Braid keys on that answer, never on the Bridge's version.
+ */
+export const CLI_BRIDGE_OBSERVED_BOUNDARY_CONTINUATION =
+  'cli-bridge.native-continuation.observed-boundary.v1'
+
+async function bridgeAdmitsObservedBoundary(
+  prepared: PreparedCliBridgeConnection,
+): Promise<boolean> {
+  const fetcher = prepared.fetch ?? globalThis.fetch
+  const response = await fetcher(`${prepared.bridgeUrl.replace(/\/+$/u, '')}/`, {
+    headers: { authorization: `Bearer ${prepared.bearerToken}` },
+    signal: AbortSignal.timeout(5_000),
+  })
+  if (!response.ok) return false
+  const document: unknown = await response.json()
+  const capabilities = Reflect.get(Object(document), 'capabilities')
+  return (
+    Reflect.get(Object(capabilities), 'nativeContinuation') ===
+    CLI_BRIDGE_OBSERVED_BOUNDARY_CONTINUATION
+  )
 }
 
 /**
  * The Bridge refuses a turn on a retained session whose native boundary moved since the turn it
  * last recorded: HTTP 409 `context_boundary_mismatch`, as when the runner took a turn on its own
- * outside the Bridge. The provider passes that answer on as its rejected-request error; the same
- * turn sent again, or the same operation sent as a native continuation, is refused the same way.
+ * outside the Bridge. It refuses a turn on a session it lost across its own restart with HTTP 404
+ * `unknown_session`. The provider passes either answer on as its rejected-request error; nothing
+ * ran, and the same turn sent again is refused the same way.
  */
 function boundaryRefusal(error: unknown): NativeContinuationRefusedError | undefined {
   let current: unknown = error
   for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth += 1) {
     const message = Reflect.get(current, 'message')
     if (
+      Reflect.get(current, 'status') === 404 &&
+      typeof message === 'string' &&
+      message.startsWith(REJECTED_404)
+    ) {
+      const failure = bridgeErrorBody(message.slice(REJECTED_404.length))
+      if (failure?.type === 'unknown_session')
+        return new NativeContinuationRefusedError({
+          status: 'unknown_session',
+          ...(typeof failure.message === 'string' ? { providerMessage: failure.message } : {}),
+        })
+    }
+    if (
       Reflect.get(current, 'status') === 409 &&
       typeof message === 'string' &&
       message.startsWith(REJECTED_409)
     ) {
       const failure = bridgeErrorBody(message.slice(REJECTED_409.length))
-      if (failure?.type === 'context_boundary_mismatch')
+      if (failure?.type === 'context_boundary_mismatch') {
+        // A Bridge that reports where it expected the session and where it observed it.
+        const expected = NativeContextBoundaryProofSchema.safeParse(failure.expectedBoundary)
+        const actual = NativeContextBoundaryProofSchema.safeParse(failure.actualBoundary)
         return new NativeContinuationRefusedError({
           status: 'boundary_mismatch',
           ...(typeof failure.message === 'string' ? { providerMessage: failure.message } : {}),
+          ...(expected.success ? { expectedBoundary: expected.data } : {}),
+          ...(actual.success ? { actualBoundary: actual.data } : {}),
         })
+      }
     }
     current = Reflect.get(current, 'cause')
   }
@@ -237,11 +288,17 @@ function boundaryRefusal(error: unknown): NativeContinuationRefusedError | undef
 }
 
 const REJECTED_409 = 'cli-bridge 409: '
+const REJECTED_404 = 'cli-bridge 404: '
 
 /** The `error` object of a Bridge error response: `{"error":{"message":…,"type":…}}`. */
-function bridgeErrorBody(
-  text: string,
-): { readonly type: unknown; readonly message: unknown } | undefined {
+function bridgeErrorBody(text: string):
+  | {
+      readonly type: unknown
+      readonly message: unknown
+      readonly expectedBoundary: unknown
+      readonly actualBoundary: unknown
+    }
+  | undefined {
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
@@ -251,7 +308,12 @@ function bridgeErrorBody(
   const failure =
     typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'error') : undefined
   if (typeof failure !== 'object' || failure === null) return undefined
-  return { type: Reflect.get(failure, 'type'), message: Reflect.get(failure, 'message') }
+  return {
+    type: Reflect.get(failure, 'type'),
+    message: Reflect.get(failure, 'message'),
+    expectedBoundary: Reflect.get(failure, 'expected_boundary'),
+    actualBoundary: Reflect.get(failure, 'actual_boundary'),
+  }
 }
 
 export async function reconnectCliBridgeRetainedRun(

@@ -3,6 +3,7 @@ import type { AgentTaskStatus } from '@tangle-network/agent-runtime'
 import type { TurnUsage } from './entities.js'
 import type { AutomationRuleRecord } from './entities-runtime.js'
 import type { Digest } from './ids.js'
+import type { NativeContinuationRefusalRecord } from './native-continuation-refusal.js'
 import type { RunAdmissionReceipt } from './receipts.js'
 import type { RunnerCommand } from './runner-commands.js'
 import type { RuntimeEventEnvelope } from './runtime-events.js'
@@ -183,6 +184,8 @@ export type LegacyBraidEvent =
       readonly usage: TurnUsage
       readonly error?: string
       readonly reason?: string
+      /** The provider refused to continue the native session; what it said and what comes next. */
+      readonly nativeContinuationRefusal?: NativeContinuationRefusalRecord
       readonly provider?: ProviderEventMeta
     }
   | {

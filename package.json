@@ -123,7 +123,7 @@
     "@tangle-network/agent-provider-cli-bridge": "2.0.40",
     "@tangle-network/agent-provider-daytona": "0.6.1",
     "@tangle-network/agent-provider-tangle": "5.0.15",
-    "@tangle-network/agent-runtime": "15.0.3",
+    "@tangle-network/agent-runtime": "15.0.16",
     "@tangle-network/cli-bridge": "https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.8/tangle-network-cli-bridge-0.4.8.tgz",
     "@tangle-network/sandbox": "1.0.917",
     "@tangle-network/tcloud-attestation": "0.1.1",
