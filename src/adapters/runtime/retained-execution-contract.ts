@@ -63,6 +63,11 @@ export interface RetainedExecutionPlan {
   readonly turnOptions?: (
     input: Pick<ExecuteTurnInput, 'interactions'>,
   ) => Readonly<Record<string, unknown>> | undefined
+  /**
+   * Present only when the provider can say whether it admits a native continuation that names the
+   * boundary it observed after refusing one, as when the runner moved its own session on.
+   */
+  readonly admitsObservedBoundary?: () => Promise<boolean>
   /** Present only when the provider keeps something between turns that a close releases. */
   readonly closeSession?: (
     controlRef: AgentExactRunControlRef,

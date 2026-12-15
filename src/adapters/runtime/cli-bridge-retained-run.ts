@@ -21,6 +21,7 @@ import {
   type RetainedExecutionRecoveryContext,
   type RetainedRunAdmissionRecord,
   type RetainedRunAdmissionRecorder,
+  withObservedBoundaryAdmission,
 } from '../../ports/execution.js'
 import { exactTurnId, safeExecutionId, stableProviderId } from './production-backend-common.js'
 import type { PreparedCliBridgeConnection } from './production-cli-bridge-backend.js'
@@ -127,6 +128,7 @@ export async function createCliBridgeRetainedPlan(
     runnerCommands: runnerCommandReader(provider, providerSessionId),
     ...(prepared.closeSession === undefined ? {} : { closeSession: prepared.closeSession }),
     turnOptions: cliBridgeTurnOptions,
+    admitsObservedBoundary: () => bridgeAdmitsObservedBoundary(prepared),
     projectStatus: ({ status, detached }) => retainedStatus(status, detached),
     isTerminalStatus: isTerminalRetainedStatus,
     projectResult: (result): RetainedResultProjection => ({
@@ -208,7 +210,9 @@ export async function startCliBridgeRetainedRun(
   } catch (error) {
     const refusal = boundaryRefusal(error)
     if (refusal === undefined) throw error
-    throw await withObservedBoundaryAdmission(plan, refusal)
+    throw await withObservedBoundaryAdmission(refusal, () =>
+      bridgeAdmitsObservedBoundary(plan.prepared),
+    )
   }
 }
 
@@ -219,23 +223,6 @@ export async function startCliBridgeRetainedRun(
  */
 export const CLI_BRIDGE_OBSERVED_BOUNDARY_CONTINUATION =
   'cli-bridge.native-continuation.observed-boundary.v1'
-
-async function withObservedBoundaryAdmission(
-  plan: CliBridgeRetainedPlan,
-  refusal: NativeContinuationRefusedError,
-): Promise<NativeContinuationRefusedError> {
-  if (refusal.actualBoundary === undefined) return refusal
-  const admits = await bridgeAdmitsObservedBoundary(plan.prepared).catch(() => false)
-  if (!admits) return refusal
-  return new NativeContinuationRefusedError({
-    ...(refusal.status === undefined ? {} : { status: refusal.status }),
-    ...(refusal.expectedBoundary === undefined
-      ? {}
-      : { expectedBoundary: refusal.expectedBoundary }),
-    actualBoundary: refusal.actualBoundary,
-    continuesFromObservedBoundary: true,
-  })
-}
 
 async function bridgeAdmitsObservedBoundary(
   prepared: PreparedCliBridgeConnection,

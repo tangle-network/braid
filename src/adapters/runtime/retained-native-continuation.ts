@@ -13,6 +13,7 @@ import {
   type NativeContinuationRefusalStatus,
   NativeContinuationRefusedError,
   type RetainedExecutionRecoveryContext,
+  withObservedBoundaryAdmission,
 } from '../../ports/execution.js'
 import type { RetainedExecutionPlan, RetainedTurnResult } from './retained-execution-contract.js'
 import { providerTurnContent } from './turn-content.js'
@@ -75,7 +76,10 @@ export async function continueRetainedNative(
   try {
     admission = await continuation.admission
   } catch (error) {
-    throw await refusalOrError(error, continuation.result, request.expectedBoundary)
+    const failure = await refusalOrError(error, continuation.result, request.expectedBoundary)
+    throw failure instanceof NativeContinuationRefusedError
+      ? await withObservedBoundaryAdmission(failure, plan.admitsObservedBoundary)
+      : failure
   }
   const admitted = AgentExactRunControlRefSchema.parse(admission)
   assertAdvancedControlRef(sourceControlRef, admitted)
