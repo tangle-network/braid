@@ -14,6 +14,14 @@ A new user who picks Tangle Sandbox or Tangle Inference in setup now gets a prof
 
 Measured live on the release-proof account: on Tangle Sandbox with `coding-agent`, a task reaches its first answer in 7.5 to 8.4 s (n=4).
 
+## First run
+
+- **Setup checks the preselected agent while you read the review** (#420).
+  - The check is one real model turn. It used to start when you pressed Enter, so you waited for the whole turn.
+  - It now starts when the review is drawn. In two Tangle Sandbox runs, after an 8 s read Enter reached the composer in 0.02 to 0.10 s, against 2.1 to 3.5 s before.
+  - Nothing is saved or activated without a passing check of exactly the selection you apply. A changed selection gets its own check.
+- **The setup screen arrives sooner** (#420). On a first run Braid now starts the local Bridge before loading its own modules, so Braid's share of the setup screen fell from 1.4 to 2.3 s to 0.17 to 0.27 s in the same runs.
+
 ## Known issues
 
 - Changing the connection from the command palette after setup still keeps the current profile (fix in progress).
