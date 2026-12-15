@@ -1,6 +1,6 @@
 {
   "name": "@tangle-network/braid",
-  "version": "0.3.29",
+  "version": "0.3.30",
   "description": "A universal terminal interface for portable agent profiles",
   "type": "module",
   "bin": {
@@ -124,7 +124,7 @@
     "@tangle-network/agent-provider-daytona": "0.6.1",
     "@tangle-network/agent-provider-tangle": "5.0.15",
     "@tangle-network/agent-runtime": "15.0.3",
-    "@tangle-network/cli-bridge": "https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.6/tangle-network-cli-bridge-0.4.6.tgz",
+    "@tangle-network/cli-bridge": "https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.8/tangle-network-cli-bridge-0.4.8.tgz",
     "@tangle-network/sandbox": "1.0.917",
     "@tangle-network/tcloud-attestation": "0.1.1",
     "better-sqlite3-multiple-ciphers": "13.0.3",
