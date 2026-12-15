@@ -324,7 +324,7 @@ export function supervisorProfile(environment) {
     description: 'Protected LIVE-11 supervisor profile',
     version: '1.0.0',
     harness: runner,
-    model: { provider: modelProvider, default: model, reasoningEffort: 'none' },
+    model: { provider: modelProvider, default: model },
     prompt: {
       instructions: ['Remain available for the protected LIVE-11 supervisor proof.'],
     },
