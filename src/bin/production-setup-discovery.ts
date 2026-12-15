@@ -23,7 +23,11 @@ import {
   normalizeBridgeEndpoint,
   ProductionBridgeRequestError,
 } from './production-bridge-client.js'
-import { type BridgeDiscoveryResult, discoverBridge } from './production-bridge-discovery.js'
+import {
+  type BridgeDiscoveryRequest,
+  type BridgeDiscoveryResult,
+  discoverBridge,
+} from './production-bridge-discovery.js'
 import { recoverPendingConnectionCredentialRemoval } from './production-connection-credential-cleanup.js'
 import { configuredDatabaseKeyFile } from './production-credential-context.js'
 import { databaseKeyNotice, plannedDatabaseKeyFile } from './production-database-key.js'
@@ -83,12 +87,13 @@ const LOCAL_BRIDGE_DISCOVERY_TIMEOUT_MS = 30_000
 async function discoverLocalBridge(
   startup: ProductionStartupLoadOptions,
   endpoint: string,
+  request: BridgeDiscoveryRequest = {},
 ): Promise<BridgeDiscoveryResult> {
   const options = {
     ...startup,
     discoveryTimeoutMs: startup.discoveryTimeoutMs ?? LOCAL_BRIDGE_DISCOVERY_TIMEOUT_MS,
   }
-  const first = await discoverBridge(options, endpoint)
+  const first = await discoverBridge(options, endpoint, request)
   if (first.unreachable !== true) return first
   const launch = await startLocalCliBridge(endpoint, {
     dataDirectory: defaultBraidDataDirectory(),
@@ -98,7 +103,7 @@ async function discoverLocalBridge(
     case 'remote':
       return first
     case 'started':
-      return discoverBridge(options, endpoint)
+      return discoverBridge(options, endpoint, request)
     case 'missing':
       return {
         health: {
@@ -109,8 +114,15 @@ async function discoverLocalBridge(
         models: [],
         diagnostics: [launch.notice],
       }
-    case 'failed':
-      return { ...first, diagnostics: [launch.notice, ...first.diagnostics] }
+    case 'failed': {
+      // No Bridge to ask, so the seats come from the installed package's command, if it runs.
+      const seats = request.seats === true ? await readCliBridgeSeats() : undefined
+      return {
+        ...first,
+        diagnostics: [launch.notice, ...first.diagnostics],
+        ...(seats === undefined ? {} : { seats }),
+      }
+    }
   }
 }
 
@@ -281,17 +293,17 @@ export async function loadProductionSetup(
       : { credentialRefResolver: options.credentialRefResolver }),
   })
   const endpoint = canonicalBridgeEndpoint(options)
-  const [bridge, discovered, cloud, seats, keyFile] = await Promise.all([
-    discoverLocalBridge(options, endpoint),
+  const [bridge, discovered, cloud, keyFile] = await Promise.all([
+    // Seats describe this machine's runners, so discovery reads them only from a loopback Bridge.
+    discoverLocalBridge(options, endpoint, { seats: true }),
     discoverProfiles({
       explicit: trustedProfileSources(options),
       resolverContext: { workspaceRoot: options.workspace },
     }),
     discoverCloudProfiles(options),
-    // Seats describe this machine's runners, so they apply only to a loopback Bridge.
-    isLoopbackEndpoint(endpoint) ? readCliBridgeSeats() : Promise.resolve(undefined),
     plannedDatabaseKeyFile(options, configuredDatabaseKeyFile(configPath)),
   ])
+  const seats = bridge.seats
   const projected = projectSetupProfiles(options, endpoint, bridge.models, discovered)
   // Setup also offers each Tangle connection's bundled profile, which runs through Tangle Router
   // billed to the account, and selects it for that connection. They join a list that already has a
