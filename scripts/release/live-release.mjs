@@ -148,9 +148,10 @@ export function recentForeignBoxes(
   ownIds,
   { now = Date.now(), withinMinutes = FOREIGN_RECENT_MINUTES } = {},
 ) {
+  // new Date(null) is the epoch, so a missing time must not reach it: NaN keeps the box recent.
+  const created = (box) => (box.createdAt ? new Date(box.createdAt).getTime() : Number.NaN)
   return (Array.isArray(boxes) ? boxes : []).filter(
-    (box) =>
-      !ownIds.has(box.id) && !(now - new Date(box.createdAt).getTime() >= withinMinutes * MINUTE),
+    (box) => !ownIds.has(box.id) && !(now - created(box) >= withinMinutes * MINUTE),
   )
 }
 

@@ -134,6 +134,7 @@ test("live evidence waits while another holder's recent boxes are on the account
   const held = accountSettle([unreadable], release)
   assert.equal(held.settled, false)
   assert.equal(held.foreignKeys, 'unattributed')
+  assert.equal(accountSettle([{ ...unreadable, createdAt: null }], release).settled, false)
 })
 
 test('keyExpiryWarning fires under 48h and when already expired', () => {
