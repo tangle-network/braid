@@ -137,6 +137,12 @@ export interface ConfigurationSessionOptions {
   readonly databaseKeyNotice?: string
   /** Optional provider-neutral request selected for cloud-workspace connections. */
   readonly workspaceRequest?: WorkspaceRequest
+  /**
+   * The profile each connection kind selects until the user chooses a profile. First run
+   * preselects a route on this machine, often keyless OpenCode; a Tangle Sandbox would run that
+   * route on the sandbox's shared free quota and bill no model use to the account.
+   */
+  readonly connectionProfiles?: Readonly<Partial<Record<ConnectionKind, ProfileRecord['id']>>>
 }
 
 function kindLabel(kind: ConnectionKind): string {
@@ -237,6 +243,9 @@ export class ConfigurationSession {
   readonly #connections: readonly ConnectionChoice[]
   readonly #connectionRegistry: ConnectionRegistry
   #workspaceRequest: Readonly<WorkspaceRequest> | undefined
+  readonly #initialProfileId: ProfileRecord['id'] | undefined
+  readonly #connectionProfiles: Readonly<Partial<Record<ConnectionKind, ProfileRecord['id']>>>
+  #profileChosen = false
   #state: ConfigurationSessionState
 
   constructor(options: ConfigurationSessionOptions) {
@@ -248,6 +257,8 @@ export class ConfigurationSession {
       connections.map((choice) => choice.connection),
     )
     this.#workspaceRequest = snapshotWorkspaceRequest(options.workspaceRequest)
+    this.#initialProfileId = options.initialProfileId
+    this.#connectionProfiles = Object.freeze({ ...options.connectionProfiles })
     const initialConnection = connections.find(
       (choice) => choice.id === options.initialConnectionId,
     )
@@ -286,6 +297,7 @@ export class ConfigurationSession {
     }
     const profile = this.#profiles.find((choice) => choice.id === id)
     if (!profile) return this.#fail('PROFILE_NOT_FOUND', 'That AgentProfile is no longer available')
+    this.#profileChosen = true
     this.#state = clearError(
       clearSelection({
         ...this.#state,
@@ -305,9 +317,11 @@ export class ConfigurationSession {
     if (!connection)
       return this.#fail('CONNECTION_NOT_FOUND', 'That connection is no longer available')
     this.#connectionRegistry.select({ connectionId: connection.id })
+    const selectedProfileId = this.#profileFor(connection.connection.kind)
     this.#state = clearError(
       clearSelection({
         ...this.#state,
+        ...(selectedProfileId === undefined ? {} : { selectedProfileId }),
         step:
           connection.connection.kind === 'tangle-sandbox' ||
           connection.connection.kind === 'agent-provider'
@@ -455,6 +469,15 @@ export class ConfigurationSession {
   #selectedConnection(): ConnectionChoice | undefined {
     const id = this.#state.selectedConnectionId
     return id === undefined ? undefined : this.#connections.find((choice) => choice.id === id)
+  }
+
+  /** A profile the user chose holds; until then the profile follows the connection kind. */
+  #profileFor(kind: ConnectionKind): ProfileRecord['id'] | undefined {
+    if (this.#profileChosen) return this.#state.selectedProfileId
+    const preferred = this.#connectionProfiles[kind] ?? this.#initialProfileId
+    return preferred !== undefined && this.#profiles.some((choice) => choice.id === preferred)
+      ? preferred
+      : this.#state.selectedProfileId
   }
 
   #workspaceTarget(): ConfigurationBackTarget {
