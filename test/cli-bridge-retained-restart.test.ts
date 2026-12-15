@@ -767,3 +767,46 @@ test('a stalled live stream returns to running on each replayed event and to rec
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('a status read that misses its deadline once is asked again, and the live run completes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-slow-status-'))
+  const bridge = await startRuntimeBridgeServer({ holdStreams: true, responseText: 'BEFORE_STALL' })
+  const configuration = production(bridge.endpoint)
+  let durable: DurableBraidApplication | undefined
+  try {
+    durable = await createDurableBraidApplication({
+      path: join(root, 'braid.db'),
+      workspaceRoot: root,
+      credentialStore: new MemoryCredentialStore(),
+      production: configuration,
+      execution: withWatchdogBounds(
+        createProductionComposition({ ...configuration, workspaceRoot: root }).execution,
+        200,
+      ),
+      ids: new RandomIds(),
+    })
+    const app = durable.app
+    app.initialize(root)
+    await app.whenDurable()
+    const send = app.send({ operationId: 'operation-slow-status-send', text: 'Think quietly.' })
+    await send.admissionReady
+    // A Bridge busy storing a reasoning flood answers the first status read after its deadline.
+    bridge.slowStatusReads(1, 600)
+
+    await waitFor(() => app.state().runs[0]?.status === 'reconnecting', 5_000)
+    bridge.progress(' AFTER_STALL')
+    await waitFor(() => app.state().runs[0]?.status === 'running', 5_000)
+    bridge.complete()
+    await send.completion
+    assert.equal(app.state().runs[0]?.status, 'completed')
+    assert.equal(app.state().messages.at(-1)?.text, 'BEFORE_STALL AFTER_STALL')
+    assert.equal(
+      app.events().some((entry) => entry.event.kind === 'run.unknown'),
+      false,
+    )
+  } finally {
+    await durable?.app.close().catch(() => undefined)
+    await bridge.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})

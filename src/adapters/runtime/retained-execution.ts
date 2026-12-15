@@ -448,6 +448,7 @@ export class RetainedExecutionPort implements ExecutionPort {
       readonly providerSessionId?: string
       readonly controlRef?: AgentExactRunControlRef
       readonly signal?: AbortSignal
+      readonly statusOnly?: boolean
     } & RetainedExecutionRecoveryContext,
   ): Promise<ProviderRunSnapshot | null> {
     if (
@@ -489,7 +490,7 @@ export class RetainedExecutionPort implements ExecutionPort {
       status,
       sessionId: resolved.handle.controlRef.sessionId,
     }
-    if (!resolved.plan.isTerminalStatus(status)) return base
+    if (!resolved.plan.isTerminalStatus(status) || input.statusOnly === true) return base
     if (status === 'cancelled' || status === 'expired') return base
     try {
       const projected = resolved.plan.projectResult(await resolved.handle.result())

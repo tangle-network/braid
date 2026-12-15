@@ -13,6 +13,10 @@ export default {
   model: {
     provider: 'tangle-router',
     default: 'tangle-router/glm-5.3',
+    // GLM-5.3 reasons before it answers; OpenCode's own 32,000-token cap per model call ended
+    // 6 of 18 Terminal-Bench turns mid-reasoning on 2026-12-15. 131,072 is the Router's ceiling
+    // for GLM-5.3 routes (catalog `max_completion_tokens`, source `router_ceiling`).
+    maxTotalOutputTokens: 131_072,
   },
   prompt: {
     instructions: [

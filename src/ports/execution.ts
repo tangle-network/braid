@@ -189,6 +189,8 @@ export interface ExecutionPort {
   readonly streamIdleMs?: number
   /** Deadline for the provider status read that follows a silent stream; defaults to 15 seconds. */
   readonly statusTimeoutMs?: number
+  /** Wait for the exact result after the provider reports its run ended; defaults to 75 seconds. */
+  readonly resultIdleMs?: number
   /** Current published agent-runtime path. Braid consumes normalized events only. */
   streamTurn(input: ExecuteTurnInput): AsyncIterable<BraidRuntimeEvent | RuntimeEventEnvelope>
   admit?(input: ExecuteTurnInput): ExecutionAdmission | Promise<ExecutionAdmission>
@@ -221,6 +223,11 @@ export interface ExecutionPort {
       readonly providerSessionId?: string
       readonly controlRef?: AgentExactRunControlRef
       readonly signal?: AbortSignal
+      /**
+       * The caller needs only whether the run is live or ended. A provider may read a whole
+       * ended run to report its result, which a stall probe must not wait for.
+       */
+      readonly statusOnly?: boolean
     } & RetainedExecutionRecoveryContext,
   ): Promise<ProviderRunSnapshot | null>
   /**
