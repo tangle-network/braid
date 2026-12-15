@@ -285,14 +285,20 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     const cloudReview = flat()
     assert.match(
       cloudReview,
-      /tangle-router\/glm-5\.3/u,
+      /coding-agent · OpenCode · glm-5\.3 · Tangle Sandbox/u,
       `Tangle Sandbox kept a route that bills nothing to the account\n${terminal.screen()}`,
     )
-    assert.ok(!cloudReview.includes(chosen), `the keyless route went to the sandbox\n${cloudReview}`)
+    assert.ok(
+      !cloudReview.includes(chosen.split('/').at(-1)),
+      `the keyless route went to the sandbox\n${cloudReview}`,
+    )
     // Back on this machine, the keyless route returns: the profile follows the connection until
     // the user picks one.
     await keys('\u001b[B', '\u001b[B', '\r')
-    await terminal.waitFor(() => flat().includes('choose a connection'), 'the connection list again')
+    await terminal.waitFor(
+      () => flat().includes('choose a connection'),
+      'the connection list again',
+    )
     await keys('Local CLI Bridge', '\r')
     await terminal.waitFor(
       () => flat().includes('review and start') && flat().includes(chosen),
