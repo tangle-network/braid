@@ -99,7 +99,12 @@ async function failBeforeOpen(
   throw failure
 }
 
-/** Validates, prepares, persists, swaps, and finally closes the previous application. */
+/**
+ * Prepares, validates while the next application opens, then persists, swaps, and finally closes
+ * the previous application. The validation is a model turn of seconds and the open needs none of
+ * its answer, so they run together; nothing is persisted or activated until this selection's own
+ * validation has passed, and an application opened for a selection that failed it is closed.
+ */
 export async function transitionProductionSelection(
   options: ProductionSetupTransitionOptions,
 ): Promise<ProductionSetupVerification> {
@@ -109,17 +114,24 @@ export async function transitionProductionSelection(
     options.setup.configPath,
     options.credential,
   )
-  let verification: ProductionSetupVerification
-  let next: ProductionApplicationHandle
-  try {
-    verification = await (options.validate ?? validateProductionSelection)(
-      prepared.startupOptions,
-      prepared.selection,
-    )
-    next = await options.openApplication(prepared.selection, prepared.startupOptions)
-  } catch (error) {
-    return failBeforeOpen(prepared.rollback, error)
+  const [validated, opened] = await Promise.allSettled([
+    // Wrapped so a validator that throws before returning a promise is still settled here.
+    (async () =>
+      (options.validate ?? validateProductionSelection)(
+        prepared.startupOptions,
+        prepared.selection,
+      ))(),
+    (async () => options.openApplication(prepared.selection, prepared.startupOptions))(),
+  ])
+  if (validated.status === 'rejected' || opened.status === 'rejected') {
+    // The validation's reason comes first: it is the one the person can act on.
+    const failure = validated.status === 'rejected' ? validated.reason : opened.reason
+    return opened.status === 'fulfilled'
+      ? closeAfterFailure(opened.value, failure, prepared.rollback)
+      : failBeforeOpen(prepared.rollback, failure)
   }
+  const verification = validated.value
+  const next = opened.value
   let persistence: ProductionStartupPersistence
   try {
     persistence = await (options.persist ?? persistProductionStartupSelection)(

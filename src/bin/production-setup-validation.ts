@@ -10,6 +10,7 @@ import type {
   ConfigurationSelection,
 } from '../app/configuration-session.js'
 import { compactWorkspaceRepositoryUrl } from '../app/workspace-request.js'
+import { canonicalDigest } from '../domain/canonical.js'
 import {
   DEFAULT_MODEL_VALIDATION_TIMEOUT_MS,
   displayBridgeEndpoint,
@@ -124,10 +125,48 @@ async function validationCredential(
   )
 }
 
-/** Runs one bounded, non-streaming request and requires a real completion body. */
+/**
+ * Names everything `validateProductionSelection` reads for a Bridge selection: two calls with one
+ * key send the same request to the same endpoint with the same stored credential. Undefined when
+ * no model turn runs (other connection kinds), when the request cannot be built (the validation
+ * reports why), or when the credential is an in-memory startup secret, which no reference names.
+ */
+export function productionValidationKey(
+  options: ProductionStartupLoadOptions,
+  selection: ConfigurationSelection,
+): string | undefined {
+  const connection = selection.connection
+  if (connection.kind !== 'cli-bridge' || !connection.endpoint) return undefined
+  try {
+    if (
+      connection.credentialRef === undefined &&
+      startupCredentialForEndpoint(options, connection.kind, connection.endpoint) !== undefined
+    )
+      return undefined
+    return canonicalDigest({
+      profile: selection.profileDigest,
+      request: cliBridgeModelValidationRequest(selection.profile.profile),
+      connection: {
+        id: connection.id,
+        kind: connection.kind,
+        endpoint: connection.endpoint,
+        credentialRef: connection.credentialRef ?? null,
+      },
+      timeoutMs: validationTimeout(options, connection.endpoint),
+    })
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Runs one bounded, non-streaming request and requires a real completion body. `abandoned` ends
+ * the request when nobody will read its answer, such as a validation begun before the confirm.
+ */
 export async function validateProductionSelection(
   options: ProductionStartupLoadOptions,
   selection: ConfigurationSelection,
+  abandoned?: AbortSignal,
 ): Promise<ProductionSetupVerification> {
   if (selection.connection.kind !== 'cli-bridge') {
     return {
@@ -159,6 +198,7 @@ export async function validateProductionSelection(
       ...(options.fetch === undefined ? {} : { fetcher: options.fetch }),
       ...(auth === undefined ? {} : { auth }),
       timeoutMs,
+      ...(abandoned === undefined ? {} : { signal: abandoned }),
       maxBodyBytes: MAX_MODEL_VALIDATION_BODY_BYTES,
       init: {
         method: 'POST',
