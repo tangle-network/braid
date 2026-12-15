@@ -21,7 +21,12 @@ import { createProductionCredentialContext } from './production-credential-conte
 import { ensureDatabaseKeyFile } from './production-database-key.js'
 import { productionConfigPath } from './production-key-path.js'
 import { productionConnectionNeedsCredential } from './production-setup-credentials.js'
-import { loadProductionSetup, tangleConnection } from './production-setup-discovery.js'
+import {
+  discoverCloudProfiles,
+  loadProductionSetup,
+  tangleConnection,
+  withCloudProfiles,
+} from './production-setup-discovery.js'
 import {
   persistProductionStartupSelection,
   productionConnectionsForSelection,
@@ -118,6 +123,10 @@ export async function createProductionSetupEditor(
     tangleConnection('tangle-sandbox', now),
   ]
   let openedBytes: Buffer | undefined
+  // A configured session offers the Tangle connections' bundled profiles too, including after a
+  // restart, whose catalog holds only the active profile: a user on the keyless route whose free
+  // quota is spent picks coding-agent here to run on their Tangle account.
+  const cloudProfiles = await discoverCloudProfiles(startupOptions)
 
   const current = (): ConfigurationDiscovery => {
     openedBytes = readNoFollow(configPath, 2 * 1024 * 1024)
@@ -133,8 +142,8 @@ export async function createProductionSetupEditor(
     for (const connection of catalog.list()) choices.upsert(connection)
     const connectionId = app.runtimeSelection.connectionId()
     const selectedConnection = connectionId === undefined ? undefined : catalog.get(connectionId)
-    return {
-      profiles: [
+    const offered = withCloudProfiles(
+      [
         activeProfile,
         ...profiles.filter((profile) => {
           if (seen.has(profile.digest)) return false
@@ -142,6 +151,13 @@ export async function createProductionSetupEditor(
           return true
         }),
       ],
+      cloudProfiles,
+    )
+    return {
+      profiles: offered.profiles,
+      ...(Object.keys(offered.connectionProfiles).length === 0
+        ? {}
+        : { connectionProfiles: offered.connectionProfiles }),
       connections: choices.list(),
       initialProfileId: activeProfile.id,
       ...(selectedConnection === undefined ? {} : { initialConnectionId: selectedConnection.id }),

@@ -2220,6 +2220,62 @@ test('first-run model validation rejects a non-marker completion body', async ()
   )
 })
 
+test('setup validation refused for a spent free quota names the paid Tangle route', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-production-validation-free-quota-'))
+  const setup = await loadProductionSetup({
+    workspace: root,
+    fetch: async (input) => {
+      const url = String(input)
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({ status: 'ok', backends: [{ name: 'pi', state: 'ready' }] }),
+          { status: 200 },
+        )
+      }
+      return new Response(
+        JSON.stringify({ data: [{ id: 'pi/openai-codex/gpt-5.6-luna', backend: 'pi' }] }),
+        { status: 200 },
+      )
+    },
+  })
+  const selectedProfile = setup.profiles[0]
+  const selectedConnection = setup.connections[0]
+  assert.ok(selectedProfile)
+  assert.ok(selectedConnection)
+  if (!selectedProfile || !selectedConnection) return
+  // The keyless route's refusal once its free quota is spent, as CLI Bridge relays it.
+  const refusal = JSON.stringify({
+    error: {
+      type: 'rate_limited',
+      message:
+        'Free usage exceeded, subscribe to Go; the provider asked opencode to wait 3942 s before retrying, reset at 2026-12-15T01:32:26.713Z',
+    },
+  })
+  await assert.rejects(
+    () =>
+      validateProductionSelection(
+        { workspace: root, fetch: async () => new Response(refusal, { status: 429 }) },
+        {
+          profile: selectedProfile,
+          connection: selectedConnection,
+          profileDigest: selectedProfile.digest,
+          connectionDigest:
+            'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+        },
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error)
+      assert.match(error.message, /HTTP 429 \(rate_limited: Free usage exceeded/u)
+      assert.match(
+        error.message,
+        /free quota is spent\. Choose ← change connection → Tangle Sandbox to run coding-agent on your Tangle account \(key from https:\/\/sandbox\.tangle\.tools\/\)/u,
+      )
+      assert.doesNotMatch(error.message, /Retry after the bridge reports a runnable backend/u)
+      return true
+    },
+  )
+})
+
 test('first-run Pi model validation uses the supported total completion cap', async () => {
   const root = await mkdtemp(join(tmpdir(), 'braid-production-validation-profile-'))
   const setup = await loadProductionSetup({

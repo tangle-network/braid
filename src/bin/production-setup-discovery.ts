@@ -201,6 +201,56 @@ const CLOUD_PROFILES = {
   'tangle-inference': 'router-chat',
 } as const
 
+type ConnectionProfiles = Partial<Record<ConnectionRecord['kind'], ProfileRecord['id']>>
+
+/** A Tangle connection kind and the bundled profile setup selects with it. */
+export interface CloudProfileChoice {
+  readonly kind: keyof typeof CLOUD_PROFILES
+  readonly record: ProfileRecord
+}
+
+/** Each Tangle connection's bundled profile from Braid's own catalog; none under `--profile`. */
+export async function discoverCloudProfiles(
+  options: ProductionStartupLoadOptions,
+): Promise<readonly CloudProfileChoice[]> {
+  if (options.profileReference !== undefined) return []
+  const sources = Object.entries(CLOUD_PROFILES).flatMap(([kind, name]) => {
+    const source = publishedProfileSource(name)
+    return source === undefined ? [] : [{ kind: kind as keyof typeof CLOUD_PROFILES, source }]
+  })
+  const discovered = await discoverProfiles({
+    explicit: sources.map(({ source }) => source),
+    resolverContext: { workspaceRoot: options.workspace },
+  })
+  return sources.flatMap(({ kind, source }) => {
+    const record = discovered.profiles.find(
+      (candidate) => candidate.source.reference === source.reference,
+    )
+    return record === undefined ? [] : [{ kind, record }]
+  })
+}
+
+/**
+ * Adds each bundled cloud profile a list lacks, and names per Tangle connection the profile setup
+ * selects with it: the listed record when the list already holds the same profile.
+ */
+export function withCloudProfiles(
+  profiles: readonly ProfileRecord[],
+  cloud: readonly CloudProfileChoice[],
+): {
+  readonly profiles: readonly ProfileRecord[]
+  readonly connectionProfiles: ConnectionProfiles
+} {
+  const listed = [...profiles]
+  const connectionProfiles: ConnectionProfiles = {}
+  for (const { kind, record } of cloud) {
+    const present = listed.find((profile) => profile.digest === record.digest)
+    if (present === undefined) listed.push(record)
+    connectionProfiles[kind] = (present ?? record).id
+  }
+  return { profiles: listed, connectionProfiles }
+}
+
 /** Composes first-run setup from independently bounded bridge and profile services. */
 export async function loadProductionSetup(
   options: ProductionStartupLoadOptions,
@@ -231,23 +281,13 @@ export async function loadProductionSetup(
       : { credentialRefResolver: options.credentialRefResolver }),
   })
   const endpoint = canonicalBridgeEndpoint(options)
-  const cloudSources =
-    options.profileReference === undefined
-      ? Object.entries(CLOUD_PROFILES).flatMap(([kind, name]) => {
-          const source = publishedProfileSource(name)
-          return source === undefined ? [] : [{ kind: kind as keyof typeof CLOUD_PROFILES, source }]
-        })
-      : []
   const [bridge, discovered, cloud, seats, keyFile] = await Promise.all([
     discoverLocalBridge(options, endpoint),
     discoverProfiles({
       explicit: trustedProfileSources(options),
       resolverContext: { workspaceRoot: options.workspace },
     }),
-    discoverProfiles({
-      explicit: cloudSources.map(({ source }) => source),
-      resolverContext: { workspaceRoot: options.workspace },
-    }),
+    discoverCloudProfiles(options),
     // Seats describe this machine's runners, so they apply only to a loopback Bridge.
     isLoopbackEndpoint(endpoint) ? readCliBridgeSeats() : Promise.resolve(undefined),
     plannedDatabaseKeyFile(options, configuredDatabaseKeyFile(configPath)),
@@ -256,22 +296,9 @@ export async function loadProductionSetup(
   // Setup also offers each Tangle connection's bundled profile, which runs through Tangle Router
   // billed to the account, and selects it for that connection. They join a list that already has a
   // choice, so the preselected route and the no-agent recovery screen stay as they were.
-  const cloudChoices =
-    projected.profiles.length === 0
-      ? []
-      : cloudSources.flatMap(({ kind, source }) => {
-          const record = cloud.profiles.find(
-            (candidate) => candidate.source.reference === source.reference,
-          )
-          return record === undefined ||
-            projected.profiles.some((profile) => profile.digest === record.digest)
-            ? []
-            : [{ kind, record }]
-        })
-  const profiles = {
-    ...projected,
-    profiles: [...projected.profiles, ...cloudChoices.map(({ record }) => record)],
-  }
+  const offered =
+    projected.profiles.length === 0 ? undefined : withCloudProfiles(projected.profiles, cloud)
+  const profiles = { ...projected, profiles: offered?.profiles ?? projected.profiles }
   const now = new Date().toISOString()
   const workspaceRequest = snapshotWorkspaceRequest(options.workspaceRequest)
   const local = cliBridgeConnection(endpoint, bridge.health)
@@ -290,13 +317,9 @@ export async function loadProductionSetup(
       ? {}
       : { initialProfileId: profiles.initialProfileId }),
     ...(reviewFirst ? { initialConnectionId: local.id, startAt: 'confirm' as const } : {}),
-    ...(cloudChoices.length === 0
+    ...(offered === undefined || Object.keys(offered.connectionProfiles).length === 0
       ? {}
-      : {
-          connectionProfiles: Object.fromEntries(
-            cloudChoices.map(({ kind, record }) => [kind, record.id]),
-          ),
-        }),
+      : { connectionProfiles: offered.connectionProfiles }),
     ...(notices.length === 0 ? {} : { agentNotices: notices }),
     ...(keyFile === undefined
       ? {}
