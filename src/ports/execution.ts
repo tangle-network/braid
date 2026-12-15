@@ -381,3 +381,49 @@ export function capabilitiesFromEnvironment(
 }
 
 export type NormalizedExecutionEvent = BraidRuntimeEvent | RuntimeEventEnvelope
+
+/** The provider's answers that refuse a native continuation outright. */
+export type NativeContinuationRefusalStatus =
+  | 'boundary_mismatch'
+  | 'conflict'
+  | 'unknown_session'
+  | 'unverified'
+  | 'transport_failure'
+
+export const NATIVE_CONTINUATION_REFUSED = 'NATIVE_CONTINUATION_REFUSED'
+
+/**
+ * The provider refused to continue a native session before running anything, and it keeps that
+ * answer: sending the same operation again returns the same refusal. `status` and the boundaries
+ * are absent when the provider or runtime did not pass them on.
+ */
+export class NativeContinuationRefusedError extends Error {
+  readonly code = NATIVE_CONTINUATION_REFUSED
+  readonly status: NativeContinuationRefusalStatus | undefined
+  readonly expectedBoundary: NativeContextBoundaryProof | undefined
+  readonly actualBoundary: NativeContextBoundaryProof | undefined
+
+  constructor(input: {
+    readonly status?: NativeContinuationRefusalStatus
+    readonly providerMessage?: string
+    readonly expectedBoundary?: NativeContextBoundaryProof
+    readonly actualBoundary?: NativeContextBoundaryProof
+  }) {
+    const answer = input.status ?? 'without a status'
+    super(
+      input.providerMessage === undefined
+        ? `native continuation refused ${answer}`
+        : `native continuation refused ${answer}: ${input.providerMessage}`,
+    )
+    this.name = 'NativeContinuationRefusedError'
+    this.status = input.status
+    this.expectedBoundary = input.expectedBoundary
+    this.actualBoundary = input.actualBoundary
+  }
+}
+
+export function isNativeContinuationRefusal(
+  error: unknown,
+): error is NativeContinuationRefusedError {
+  return error instanceof NativeContinuationRefusedError
+}

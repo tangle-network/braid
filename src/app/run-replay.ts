@@ -1,9 +1,11 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { canonicalDigest } from '../domain/canonical.js'
+import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
 import type { BraidState } from '../domain/state.js'
-import type { ProviderRunSnapshot } from '../ports/execution.js'
+import { isNativeContinuationRefusal, type ProviderRunSnapshot } from '../ports/execution.js'
 import type { ReconcileInput, ReconnectInput, ReplayPort } from './application-ports.js'
 import { AppError } from './errors.js'
+import { refusedContinuationReason } from './native-continuation-refusal.js'
 import {
   safeSnapshotDetail,
   safeSnapshotText,
@@ -149,7 +151,19 @@ export async function reconnectRun(
       break
     }
   } catch (error) {
-    if (!context.isTerminal(context.findRun(run.id).status))
+    const current = context.findRun(run.id)
+    if (isNativeContinuationRefusal(error) && !context.isTerminal(current.status)) {
+      // A continuation recovery asked for again was refused; asking once more repeats it.
+      await context.commitAndWait({
+        kind: 'run.finished',
+        runId: run.id,
+        status: 'failed',
+        finalText: '',
+        usage: UNKNOWN_TURN_USAGE,
+        error: error.code,
+        reason: refusedContinuationReason(error, current.receipt),
+      })
+    } else if (!context.isTerminal(current.status))
       await context.commitAndWait({
         kind: 'run.unknown',
         runId: run.id,

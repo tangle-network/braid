@@ -638,6 +638,8 @@ Native continuation also needs a provider boundary token, revision, digest, or m
 
 If a provider cannot prove that boundary, runtime must use a fresh-session context transfer instead of submitting a new turn into an unverified native session.
 
+A provider that refuses to continue a native session keeps that answer for the operation, so Braid never sends a refused message again, neither as a turn nor as a native continuation during recovery. CLI Bridge refuses the turn with HTTP 409 `context_boundary_mismatch`, and the continuation with `boundary_mismatch`, after the runner took a turn on its own outside a Bridge turn. The run ends `failed` with error `NATIVE_CONTINUATION_REFUSED` and a reason that says what happened, that nothing ran, and the next step (`/new`). Braid reads the refusal's status and observed boundary from the runtime error's `acknowledgement` when it carries one, from the settled continuation result otherwise, and still ends the run failed when neither names a status. `test/cli-bridge-continuation-refusal.test.ts` proves this against the installed CLI Bridge package started as its own process.
+
 ### Typed control
 
 Runtime supervisor control needs typed `steer`, `cancel`, and watch operations addressable by stable supervisor and worker identifiers.

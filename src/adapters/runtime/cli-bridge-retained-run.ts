@@ -14,11 +14,12 @@ import { canonicalDigest } from '../../domain/canonical.js'
 import { publicMaterializationReceipt } from '../../domain/materialization-receipt.js'
 import { parseRunnerCommands } from '../../domain/runner-commands.js'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
-import type {
-  ExecuteTurnInput,
-  RetainedExecutionRecoveryContext,
-  RetainedRunAdmissionRecord,
-  RetainedRunAdmissionRecorder,
+import {
+  type ExecuteTurnInput,
+  NativeContinuationRefusedError,
+  type RetainedExecutionRecoveryContext,
+  type RetainedRunAdmissionRecord,
+  type RetainedRunAdmissionRecorder,
 } from '../../ports/execution.js'
 import { exactTurnId, safeExecutionId, stableProviderId } from './production-backend-common.js'
 import type { PreparedCliBridgeConnection } from './production-cli-bridge-backend.js'
@@ -176,32 +177,81 @@ export async function startCliBridgeRetainedRun(
   if (input.onRetainedAdmission === undefined) {
     throw new Error('Retained CLI Bridge execution requires a durable admission recorder')
   }
-  return startRetainedRun({
-    provider: plan.provider,
-    ...(input.contextTransferReceipt === undefined
-      ? {}
-      : { contextTransferReceipt: input.contextTransferReceipt }),
-    environment: {
-      profile: plan.prepared.profile,
-      backend: plan.prepared.runner,
-      workspace: cliBridgeWorkspace(plan),
-      idempotencyKey: plan.environmentIdempotencyKey,
-      ...nativeSessionOptions(plan),
-    },
-    turn: {
-      ...providerTurnContent(input.text, input.attachments),
-      turnId: exactTurnId(input),
-      interactions: input.interactions ?? {},
-      ...turnProviderOptions(input.interactions),
-      signal: input.signal,
-      ...(input.contextTransfer === undefined ? {} : { contextTransfer: input.contextTransfer }),
-    },
-    identity: {
-      sessionId: plan.prepared.providerSessionId,
-      executionId: plan.executionId,
-    },
-    onAdmission: input.onRetainedAdmission,
-  })
+  try {
+    return await startRetainedRun({
+      provider: plan.provider,
+      ...(input.contextTransferReceipt === undefined
+        ? {}
+        : { contextTransferReceipt: input.contextTransferReceipt }),
+      environment: {
+        profile: plan.prepared.profile,
+        backend: plan.prepared.runner,
+        workspace: cliBridgeWorkspace(plan),
+        idempotencyKey: plan.environmentIdempotencyKey,
+        ...nativeSessionOptions(plan),
+      },
+      turn: {
+        ...providerTurnContent(input.text, input.attachments),
+        turnId: exactTurnId(input),
+        interactions: input.interactions ?? {},
+        ...turnProviderOptions(input.interactions),
+        signal: input.signal,
+        ...(input.contextTransfer === undefined ? {} : { contextTransfer: input.contextTransfer }),
+      },
+      identity: {
+        sessionId: plan.prepared.providerSessionId,
+        executionId: plan.executionId,
+      },
+      onAdmission: input.onRetainedAdmission,
+    })
+  } catch (error) {
+    throw boundaryRefusal(error) ?? error
+  }
+}
+
+/**
+ * The Bridge refuses a turn on a retained session whose native boundary moved since the turn it
+ * last recorded: HTTP 409 `context_boundary_mismatch`, as when the runner took a turn on its own
+ * outside the Bridge. The provider passes that answer on as its rejected-request error; the same
+ * turn sent again, or the same operation sent as a native continuation, is refused the same way.
+ */
+function boundaryRefusal(error: unknown): NativeContinuationRefusedError | undefined {
+  let current: unknown = error
+  for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth += 1) {
+    const message = Reflect.get(current, 'message')
+    if (
+      Reflect.get(current, 'status') === 409 &&
+      typeof message === 'string' &&
+      message.startsWith(REJECTED_409)
+    ) {
+      const failure = bridgeErrorBody(message.slice(REJECTED_409.length))
+      if (failure?.type === 'context_boundary_mismatch')
+        return new NativeContinuationRefusedError({
+          status: 'boundary_mismatch',
+          ...(typeof failure.message === 'string' ? { providerMessage: failure.message } : {}),
+        })
+    }
+    current = Reflect.get(current, 'cause')
+  }
+  return undefined
+}
+
+const REJECTED_409 = 'cli-bridge 409: '
+
+/** The `error` object of a Bridge error response: `{"error":{"message":…,"type":…}}`. */
+function bridgeErrorBody(
+  text: string,
+): { readonly type: unknown; readonly message: unknown } | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  const failure =
+    typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'error') : undefined
+  if (typeof failure !== 'object' || failure === null) return undefined
+  return { type: Reflect.get(failure, 'type'), message: Reflect.get(failure, 'message') }
 }
 
 export async function reconnectCliBridgeRetainedRun(
