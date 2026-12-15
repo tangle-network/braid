@@ -1,4 +1,10 @@
 import { parseCliBridgeHealth } from '../adapters/connections/cli-bridge-health.js'
+import {
+  type CliBridgeSeat,
+  parseCliBridgeSeats,
+  readCliBridgeSeats,
+} from '../adapters/connections/local-cli-bridge-launcher.js'
+import { isLoopbackEndpoint } from '../adapters/connections/production-connection-endpoints.js'
 import type { ConnectionHealth } from '../domain/entities.js'
 import { redactSensitiveText } from '../domain/redaction.js'
 import {
@@ -32,6 +38,8 @@ export interface BridgeDiscoveryResult {
   readonly diagnostics: readonly string[]
   /** Nothing accepted a connection at the endpoint; a timeout or an HTTP error is an answer. */
   readonly unreachable?: true
+  /** Each local runner's sign-in state, when asked for and the Bridge or its command answered. */
+  readonly seats?: readonly CliBridgeSeat[]
 }
 
 function refused(result: PromiseSettledResult<unknown>): boolean {
@@ -80,12 +88,69 @@ function responseDiagnostic(endpoint: string, path: string, status: number, body
   ].join(' ')
 }
 
-/** Reads the bounded bridge health and model catalogs used by first-run setup. */
+/** Nothing listened when the seats were asked for; discovery asks again once the Bridge starts. */
+const SEATS_REFUSED = Symbol('seats refused')
+
+/**
+ * The seat rows the Bridge answers at `GET /v1/seats` (cli-bridge 0.4.8 and later), or, when it
+ * answers anything else or fails, those of `cli-bridge --seats --json`: a Bridge an earlier Braid
+ * started can outlive it and answer 404.
+ */
+async function askSeats(
+  options: ProductionStartupLoadOptions,
+  endpoint: string,
+  auth: string | undefined,
+): Promise<readonly CliBridgeSeat[] | undefined | typeof SEATS_REFUSED> {
+  try {
+    const response = await requestBridge({
+      endpoint,
+      path: 'seats',
+      ...(options.fetch === undefined ? {} : { fetcher: options.fetch }),
+      ...(auth === undefined ? {} : { auth }),
+      timeoutMs: discoveryTimeout(options),
+      maxBodyBytes: MAX_BRIDGE_DISCOVERY_BODY_BYTES,
+    })
+    const rows = response.status === 200 ? parseCliBridgeSeats(response.body) : undefined
+    if (rows !== undefined) return rows
+  } catch (error) {
+    if (refused({ status: 'rejected', reason: error })) return SEATS_REFUSED
+  }
+  return readCliBridgeSeats()
+}
+
+export interface BridgeDiscoveryRequest {
+  /** Also read each runner's sign-in state from a loopback Bridge, for first-run setup. */
+  readonly seats?: boolean
+}
+
+/**
+ * Reads the bounded bridge health and model catalogs used by first-run setup. With `seats`, a
+ * loopback Bridge is asked for its seat inventory at the same moment, so the inventory shares the
+ * OpenCode reads the Bridge makes for its catalog.
+ */
 export async function discoverBridge(
   options: ProductionStartupLoadOptions,
   endpoint: string,
+  request: BridgeDiscoveryRequest = {},
 ): Promise<BridgeDiscoveryResult> {
   const auth = startupCredentialForEndpoint(options, 'cli-bridge', endpoint)
+  const seats =
+    request.seats === true && isLoopbackEndpoint(endpoint)
+      ? askSeats(options, endpoint, auth)
+      : undefined
+  const result = await discoverCatalog(options, endpoint, auth)
+  if (seats === undefined || result.unreachable === true) return result
+  const answer = await seats
+  // The seats request alone found nothing listening, while the catalog was answered.
+  const rows = answer === SEATS_REFUSED ? await readCliBridgeSeats() : answer
+  return rows === undefined ? result : { ...result, seats: rows }
+}
+
+async function discoverCatalog(
+  options: ProductionStartupLoadOptions,
+  endpoint: string,
+  auth: string | undefined,
+): Promise<BridgeDiscoveryResult> {
   const [healthResult, modelsResult] = await Promise.allSettled([
     requestBridge({
       endpoint,

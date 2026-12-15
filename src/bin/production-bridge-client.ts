@@ -40,7 +40,7 @@ export interface BridgeResponse {
 
 export interface BridgeRequestOptions {
   readonly endpoint: string
-  readonly path: 'health' | 'models' | 'chat/completions'
+  readonly path: 'health' | 'models' | 'seats' | 'chat/completions'
   readonly fetcher?: typeof fetch
   /** An in-memory bearer token; it is never part of a connection record or error. */
   readonly auth?: string

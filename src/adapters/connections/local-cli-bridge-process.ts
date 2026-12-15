@@ -194,7 +194,9 @@ export function launchCliBridge(
 /**
  * The raw answer of `cli-bridge --seats --json` from the package installed beside Braid; undefined
  * when that Bridge is absent or did not answer. An older `cli-bridge` on PATH is not asked: it may
- * not know `--seats` and start serving instead.
+ * not know `--seats` and start serving instead. Setup runs it only when the Bridge it reached does
+ * not answer `GET /v1/seats`: the command loads the whole server again and repeats the Bridge's
+ * OpenCode reads.
  */
 export function readCliBridgeSeatsOutput(
   environment: NodeJS.ProcessEnv,
@@ -216,11 +218,8 @@ export function readCliBridgeSeatsOutput(
   })
 }
 
-/** What the entry began before the application loaded, each handed to its one later reader. */
-const early: {
-  bridges: Map<string, LaunchedCliBridge>
-  seats?: { readonly environment: NodeJS.ProcessEnv; readonly output: Promise<string | undefined> }
-} = { bridges: new Map() }
+/** The Bridges the entry started before the application loaded, each handed to its one waiter. */
+const early: { bridges: Map<string, LaunchedCliBridge> } = { bridges: new Map() }
 
 function targetKey(target: LoopbackTarget): string {
   return `${target.host}:${target.port}`
@@ -241,11 +240,11 @@ function refusesConnections(target: LoopbackTarget): Promise<boolean> {
 }
 
 /**
- * Begins what first-run setup will ask of a loopback Bridge, without waiting for either answer:
- * the read of each runner's sign-in state, and the Bridge itself when its address refuses
- * connections. Setup's own discovery still decides everything; when it finds the address
- * unreachable it waits for this process instead of starting a second one. Resolves once the
- * processes exist, in a few milliseconds, and never rejects.
+ * Starts the Bridge first-run setup will ask, when its loopback address refuses connections,
+ * without waiting for it to answer. Setup's own discovery still decides everything; when it finds
+ * the address unreachable it waits for this process instead of starting a second one, and it asks
+ * that Bridge for each runner's sign-in state with its catalog. Resolves once the process exists,
+ * in a few milliseconds, and never rejects.
  */
 export async function beginLocalCliBridge(
   endpoint: string,
@@ -255,23 +254,15 @@ export async function beginLocalCliBridge(
     const target = loopbackTarget(endpoint)
     if (target === undefined) return
     const environment = options.environment ?? process.env
-    // The Bridge first: its start is the longer wait.
-    if (await refusesConnections(target)) {
-      const command = resolveCliBridgeCommand(environment)
-      if (command !== undefined) {
-        try {
-          early.bridges.set(
-            targetKey(target),
-            launchCliBridge(target, command, options.dataDirectory, environment),
-          )
-        } catch {
-          // Setup's own discovery starts the Bridge and reports why it could not.
-        }
-      }
-    }
-    early.seats = { environment, output: readCliBridgeSeatsOutput(environment) }
+    if (!(await refusesConnections(target))) return
+    const command = resolveCliBridgeCommand(environment)
+    if (command === undefined) return
+    early.bridges.set(
+      targetKey(target),
+      launchCliBridge(target, command, options.dataDirectory, environment),
+    )
   } catch {
-    // Nothing was begun; setup's own discovery does all of it.
+    // Nothing was begun; setup's own discovery starts the Bridge and reports why it could not.
   }
 }
 
@@ -281,14 +272,4 @@ export function takeEarlyCliBridge(target: LoopbackTarget): LaunchedCliBridge | 
   const launched = early.bridges.get(key)
   early.bridges.delete(key)
   return launched === undefined || launched.exited ? undefined : launched
-}
-
-/** The seats read begun early in this environment, once; a later read asks the Bridge again. */
-export function takeEarlyCliBridgeSeatsOutput(
-  environment: NodeJS.ProcessEnv,
-): Promise<string | undefined> | undefined {
-  const seats = early.seats
-  if (seats === undefined || seats.environment !== environment) return undefined
-  delete early.seats
-  return seats.output
 }

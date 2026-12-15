@@ -9,7 +9,6 @@ import {
   readCliBridgeSeatsOutput,
   resolveCliBridgeCommand,
   takeEarlyCliBridge,
-  takeEarlyCliBridgeSeatsOutput,
 } from './local-cli-bridge-process.js'
 
 export { type CliBridgeCommand, resolveCliBridgeCommand } from './local-cli-bridge-process.js'
@@ -83,7 +82,7 @@ function startFailureNotice(summary: string, logPath: string): string {
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** One runner's local sign-in state as the Bridge reads it (`cli-bridge --seats --json`). */
+/** One runner's local sign-in state as the Bridge reads it (`GET /v1/seats`, `--seats --json`). */
 export interface CliBridgeSeat {
   readonly harness: string
   readonly provider: string | null
@@ -128,21 +127,13 @@ function parseSeat(value: unknown): CliBridgeSeat | undefined {
 }
 
 /**
- * Reads which runners are installed and signed in from the Bridge Braid would start. The Bridge
- * runs each runner's own status command; Braid reads only its JSON answer and never a credential.
- * Only the package installed beside Braid is asked: an older `cli-bridge` on PATH may not know
- * `--seats` and start serving instead. Undefined when that Bridge is absent or did not answer.
+ * The seats in the Bridge's seat inventory: the JSON array `cli-bridge --seats --json` prints and
+ * `GET /v1/seats` answers. Rows Braid cannot read are left out; undefined when it is not an array.
  */
-export async function readCliBridgeSeats(
-  environment: NodeJS.ProcessEnv = process.env,
-): Promise<readonly CliBridgeSeat[] | undefined> {
-  // The entry may have begun this read before the application loaded; it is used once.
-  const stdout = await (takeEarlyCliBridgeSeatsOutput(environment) ??
-    readCliBridgeSeatsOutput(environment))
-  if (stdout === undefined) return undefined
+export function parseCliBridgeSeats(text: string): readonly CliBridgeSeat[] | undefined {
   let parsed: unknown
   try {
-    parsed = JSON.parse(stdout.trim().split('\n').at(-1) ?? '')
+    parsed = JSON.parse(text.trim().split('\n').at(-1) ?? '')
   } catch {
     return undefined
   }
@@ -151,6 +142,20 @@ export async function readCliBridgeSeats(
     const seat = parseSeat(entry)
     return seat === undefined ? [] : [seat]
   })
+}
+
+/**
+ * Reads which runners are installed and signed in by running `cli-bridge --seats --json` from the
+ * package installed beside Braid. The Bridge runs each runner's own status command; Braid reads
+ * only its JSON answer and never a credential. An older `cli-bridge` on PATH is not asked: it may
+ * not know `--seats` and start serving instead. Undefined when that Bridge is absent or did not
+ * answer. Setup asks the running Bridge's `GET /v1/seats` first; this is for a Bridge without it.
+ */
+export async function readCliBridgeSeats(
+  environment: NodeJS.ProcessEnv = process.env,
+): Promise<readonly CliBridgeSeat[] | undefined> {
+  const stdout = await readCliBridgeSeatsOutput(environment)
+  return stdout === undefined ? undefined : parseCliBridgeSeats(stdout)
 }
 
 /**
