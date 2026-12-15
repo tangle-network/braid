@@ -255,16 +255,23 @@ export async function beginLocalCliBridge(
     const target = loopbackTarget(endpoint)
     if (target === undefined) return
     const environment = options.environment ?? process.env
+    // The Bridge first: its start is the longer wait.
+    if (await refusesConnections(target)) {
+      const command = resolveCliBridgeCommand(environment)
+      if (command !== undefined) {
+        try {
+          early.bridges.set(
+            targetKey(target),
+            launchCliBridge(target, command, options.dataDirectory, environment),
+          )
+        } catch {
+          // Setup's own discovery starts the Bridge and reports why it could not.
+        }
+      }
+    }
     early.seats = { environment, output: readCliBridgeSeatsOutput(environment) }
-    if (!(await refusesConnections(target))) return
-    const command = resolveCliBridgeCommand(environment)
-    if (command === undefined) return
-    early.bridges.set(
-      targetKey(target),
-      launchCliBridge(target, command, options.dataDirectory, environment),
-    )
   } catch {
-    // Setup's own discovery starts the Bridge and reports why it could not.
+    // Nothing was begun; setup's own discovery does all of it.
   }
 }
 
