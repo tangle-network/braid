@@ -264,6 +264,7 @@ export class ConfigurationWizard extends Container implements Focusable {
       container: this,
       theme: this.#theme,
       connectionName: selection.connection.name,
+      connectionKind: selection.connection.kind,
       focused: this.#focused,
       ...(this.#requestRender === undefined ? {} : { requestRender: this.#requestRender }),
       ...(this.#commitError === undefined ? {} : { error: this.#commitError }),

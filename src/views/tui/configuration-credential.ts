@@ -10,6 +10,8 @@ import type { BraidTheme } from './theme.js'
 export interface ConfigurationCredentialOptions {
   readonly theme: BraidTheme
   readonly connectionName: string
+  /** Names the key a Tangle connection takes and where to create one. */
+  readonly connectionKind?: ConfigurationSelection['connection']['kind']
   readonly error?: string
   readonly onSubmit: (credential: OwnedSecretBytes) => void
   readonly onCancel: () => void
@@ -106,6 +108,16 @@ export function mountConfigurationCredential(
   return control
 }
 
+/** The key each Tangle connection takes and where a person creates one. */
+const TANGLE_KEY_SOURCES: Partial<
+  Record<NonNullable<ConfigurationCredentialOptions['connectionKind']>, string>
+> = {
+  'tangle-sandbox':
+    'Paste a Tangle API key. Create one at https://sandbox.tangle.tools/ · runs bill to that account.',
+  'tangle-inference':
+    'Paste a Tangle Router API key. Create one at https://router.tangle.tools/ · calls bill to that account.',
+}
+
 /** Short-lived credential prompt; it never receives or returns immutable secret text. */
 export class ConfigurationCredential extends Container implements Focusable {
   readonly #input: MaskedSecretInput
@@ -127,6 +139,10 @@ export class ConfigurationCredential extends Container implements Focusable {
     if (options.error !== undefined) {
       this.addChild(new Text(options.theme.danger(sanitizeTerminalText(options.error)), 1, 0))
     }
+    const source =
+      options.connectionKind === undefined ? undefined : TANGLE_KEY_SOURCES[options.connectionKind]
+    // The link wraps instead of truncating, so it stays whole at any width.
+    if (source !== undefined) this.addChild(new Text(options.theme.muted(source), 1, 0))
     this.addChild(
       new Text(
         options.theme.muted(

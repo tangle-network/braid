@@ -60,5 +60,7 @@ export interface ProductionStartupSetup {
   readonly databaseKeyNotice?: string
   /** Request shown in setup review when the selected provider supports cloud workspaces. */
   readonly workspaceRequest?: Readonly<WorkspaceRequest>
+  /** The profile a connection kind selects until the user chooses one. */
+  readonly connectionProfiles?: Readonly<Partial<Record<ConnectionRecord['kind'], ProfileRecord['id']>>>
   readonly verification: ProductionSetupVerification
 }

@@ -252,6 +252,52 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       `setup did not choose the Bridge's keyless default ${chosen}\n${review}`,
     )
     process.stdout.write(`FIRST_RUN_KEYLESS ${JSON.stringify({ keylessSeconds, chosen })}\n`)
+
+    // The same stranger picks the paid route, Tangle Sandbox. Setup moves to the bundled profile,
+    // which runs through Tangle Router and bills their account. Carrying the keyless route into the
+    // sandbox ran it on the sandbox's shared free quota: "Free usage exceeded" on 2026-12-15.
+    const keys = async (...chunks) => {
+      for (const chunk of chunks) {
+        terminal.write(chunk)
+        await new Promise((done) => setTimeout(done, 150))
+      }
+    }
+    const flat = () => terminal.screen().replace(/\s+/gu, ' ')
+    await keys('\u001b[B', '\r')
+    await terminal.waitFor(() => flat().includes('choose a connection'), 'the connection list')
+    await keys('Tangle Sandbox', '\r')
+    await terminal.waitFor(() => flat().includes('workspace · cloud sandbox'), 'the workspace form')
+    await keys('\r', '\r', '\r')
+    await terminal.waitFor(() => flat().includes('credential · Tangle Sandbox'), 'the key prompt')
+    // The prompt names the key and where to create one, so this path needs no docs.
+    assert.match(flat(), /Tangle API key/u, `the key prompt names no key\n${terminal.screen()}`)
+    assert.match(
+      flat().replace(/ /gu, ''),
+      /https:\/\/sandbox\.tangle\.tools\//u,
+      `the key prompt names no place to create one\n${terminal.screen()}`,
+    )
+    // Setup stores the key without calling Tangle; nothing here reaches the network.
+    await keys('not-a-tangle-key', '\r')
+    await terminal.waitFor(
+      () => flat().includes('review and start') && flat().includes('Tangle Sandbox'),
+      'the review of the Sandbox choice',
+    )
+    const cloudReview = flat()
+    assert.match(
+      cloudReview,
+      /tangle-router\/glm-5\.3/u,
+      `Tangle Sandbox kept a route that bills nothing to the account\n${terminal.screen()}`,
+    )
+    assert.ok(!cloudReview.includes(chosen), `the keyless route went to the sandbox\n${cloudReview}`)
+    // Back on this machine, the keyless route returns: the profile follows the connection until
+    // the user picks one.
+    await keys('\u001b[B', '\u001b[B', '\r')
+    await terminal.waitFor(() => flat().includes('choose a connection'), 'the connection list again')
+    await keys('Local CLI Bridge', '\r')
+    await terminal.waitFor(
+      () => flat().includes('review and start') && flat().includes(chosen),
+      'the review of the local route',
+    )
   } finally {
     terminal?.close()
     // Braid never stops the Bridge it starts; this check does.
