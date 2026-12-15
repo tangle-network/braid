@@ -6,7 +6,7 @@ import { AppError } from './errors.js'
 import { admitRun, admitRunAsync } from './run-admission-receipt.js'
 import { RUN_EFFECT_KIND, runEffectRequest } from './run-admission-request.js'
 import { validateContextPlan, validateNativeProof } from './run-admission-validation.js'
-import { sessionEnvironmentInput } from './run-continuation.js'
+import { continuesFromObservedBoundary, sessionEnvironmentInput } from './run-continuation.js'
 import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
 
 export function sendRun(context: AdmissionPort, input: RunExecutionSnapshot): SendReceipt {
@@ -72,6 +72,9 @@ export function sendRun(context: AdmissionPort, input: RunExecutionSnapshot): Se
       ...(input.portableContextTransferReceipt === undefined
         ? {}
         : { contextTransferReceipt: input.portableContextTransferReceipt }),
+      ...(continuesFromObservedBoundary(state, input.nativeContextBoundaryProof)
+        ? { nativeContextBoundaryProof: input.nativeContextBoundaryProof }
+        : {}),
     },
     conversationId,
     branchId,
@@ -179,6 +182,9 @@ export async function sendRunAsync(
       ...(input.portableContextTransferReceipt === undefined
         ? {}
         : { contextTransferReceipt: input.portableContextTransferReceipt }),
+      ...(continuesFromObservedBoundary(state, input.nativeContextBoundaryProof)
+        ? { nativeContextBoundaryProof: input.nativeContextBoundaryProof }
+        : {}),
     },
     conversationId,
     branchId,

@@ -7,16 +7,19 @@ import {
   type NativeContinuationRefusedError,
 } from '../ports/execution.js'
 import type { ExecutionRunPort, SendAccess } from './application-ports.js'
-import { refusedContinuationReason } from './native-continuation-refusal.js'
+import {
+  nativeContinuationRefusalRecord,
+  refusedContinuationReason,
+} from './native-continuation-refusal.js'
 import { type RuntimeFailure, runtimeFailure } from './provider-values.js'
-import { sessionEnvironmentInput } from './run-continuation.js'
+import { continuesFromObservedBoundary, sessionEnvironmentInput } from './run-continuation.js'
 import { eventIdFor, providerMeta } from './run-event-mapper.js'
 import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
 import { continuesTerminal, recoverPendingFinal } from './run-final-recovery.js'
-import { coalesceReadyEvents } from './run-stream-coalescing.js'
 import { reconnectRun } from './run-replay.js'
 import { recordRunnerCommands } from './run-runner-commands.js'
 import { IdleArm, pumpWithIdleBound, stallDetail, streamIdleMs } from './run-stall.js'
+import { coalesceReadyEvents } from './run-stream-coalescing.js'
 
 export async function executeRun(
   context: ExecutionRunPort,
@@ -69,6 +72,11 @@ export async function executeRun(
       ...(input.portableContextTransferReceipt === undefined
         ? {}
         : { contextTransferReceipt: input.portableContextTransferReceipt }),
+      // Only a continuation that names the boundary the provider observed after a refusal goes
+      // through the provider's native continuation; any other follow-up is an ordinary turn.
+      ...(continuesFromObservedBoundary(context.currentState(), input.nativeContextBoundaryProof)
+        ? { nativeContextBoundaryProof: input.nativeContextBoundaryProof }
+        : {}),
       onRetainedAdmission: async (retainedAdmission) => {
         const committed = context.commitAndWait({
           kind: 'run.retained.admitted',
@@ -347,6 +355,7 @@ async function finishRefusedContinuation(
   refusal: NativeContinuationRefusedError,
 ): Promise<void> {
   if (context.isTerminal(context.findRun(admission.runId).status)) return
+  const record = nativeContinuationRefusalRecord(refusal)
   await commitRequiredRecovery(context, {
     kind: 'run.finished',
     runId: admission.runId,
@@ -354,7 +363,8 @@ async function finishRefusedContinuation(
     finalText: '',
     usage: UNKNOWN_TURN_USAGE,
     error: refusal.code,
-    reason: refusedContinuationReason(refusal, admission),
+    reason: refusedContinuationReason(refusal, record, admission),
+    nativeContinuationRefusal: record,
   })
 }
 

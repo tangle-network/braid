@@ -2,8 +2,9 @@ import {
   type AgentProfile,
   NativeContextBoundaryProofSchema,
 } from '@tangle-network/agent-interface'
-import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/profile-runtime.js'
 import { snapshotAgentProfile } from '@tangle-network/agent-interface/profile-snapshot'
+import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/profile-runtime.js'
+import { canonicalDigest } from '../domain/canonical.js'
 import type { RunAdmissionReceipt, RunCapabilities } from '../domain/receipts.js'
 import { attachmentPartTypes } from '../domain/turn-input.js'
 import type {
@@ -18,7 +19,7 @@ import { AppError } from './errors.js'
 import {
   branchHistoryBlocked,
   branchHistoryRefusal,
-  resolveNativeContinuationRun,
+  nativeContinuationSource,
 } from './run-continuation.js'
 
 export { validateContextPlan } from './run-admission-context.js'
@@ -50,14 +51,21 @@ export function validateNativeProof(
     )
   const proof = parsed.data
   const state = context.currentState()
-  const source = resolveNativeContinuationRun({
+  const resolved = nativeContinuationSource({
     state,
     conversationId: input.conversationId ?? state.conversationId,
     branchId: input.branchId ?? state.branchId,
     profile: input.profile,
     ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
   })
+  const source = resolved?.run
   const control = source?.controlRef
+  // A continuation after the runner moved on names exactly the boundary the provider observed.
+  if (resolved?.proof !== undefined && canonicalDigest(resolved.proof) !== canonicalDigest(proof))
+    throw new AppError(
+      'NATIVE_CONTINUATION_UNVERIFIED',
+      'The native continuation proof is not the boundary the provider observed',
+    )
   const proofMatchesControl =
     control !== undefined &&
     control.runId === proof.runId &&

@@ -15,6 +15,8 @@ import type {
   WorkspaceRequest,
 } from '@tangle-network/agent-interface'
 import type { TurnUsage } from '../domain/entities.js'
+import type { NativeContinuationRefusalStatus } from '../domain/native-continuation-refusal.js'
+import type { NativeSessionSummary } from '../domain/native-sessions.js'
 import type { RunAdmissionReceipt } from '../domain/receipts.js'
 import type {
   RequestedInteractions,
@@ -22,7 +24,6 @@ import type {
   RetainedRunAdmissionRecorder,
   RunCapabilities,
 } from '../domain/run-contracts.js'
-import type { NativeSessionSummary } from '../domain/native-sessions.js'
 import type { RunnerCommand } from '../domain/runner-commands.js'
 import type { BraidRuntimeEvent, RuntimeEventEnvelope } from '../domain/runtime-events.js'
 import type { RunStatus } from '../domain/state.js'
@@ -382,13 +383,7 @@ export function capabilitiesFromEnvironment(
 
 export type NormalizedExecutionEvent = BraidRuntimeEvent | RuntimeEventEnvelope
 
-/** The provider's answers that refuse a native continuation outright. */
-export type NativeContinuationRefusalStatus =
-  | 'boundary_mismatch'
-  | 'conflict'
-  | 'unknown_session'
-  | 'unverified'
-  | 'transport_failure'
+export type { NativeContinuationRefusalStatus } from '../domain/native-continuation-refusal.js'
 
 export const NATIVE_CONTINUATION_REFUSED = 'NATIVE_CONTINUATION_REFUSED'
 
@@ -402,12 +397,18 @@ export class NativeContinuationRefusedError extends Error {
   readonly status: NativeContinuationRefusalStatus | undefined
   readonly expectedBoundary: NativeContextBoundaryProof | undefined
   readonly actualBoundary: NativeContextBoundaryProof | undefined
+  /**
+   * The provider says it admits a continuation that names the boundary it observed, so the
+   * session the runner moved on can be continued from there.
+   */
+  readonly continuesFromObservedBoundary: boolean
 
   constructor(input: {
     readonly status?: NativeContinuationRefusalStatus
     readonly providerMessage?: string
     readonly expectedBoundary?: NativeContextBoundaryProof
     readonly actualBoundary?: NativeContextBoundaryProof
+    readonly continuesFromObservedBoundary?: boolean
   }) {
     const answer = input.status ?? 'without a status'
     super(
@@ -419,6 +420,7 @@ export class NativeContinuationRefusedError extends Error {
     this.status = input.status
     this.expectedBoundary = input.expectedBoundary
     this.actualBoundary = input.actualBoundary
+    this.continuesFromObservedBoundary = input.continuesFromObservedBoundary === true
   }
 }
 

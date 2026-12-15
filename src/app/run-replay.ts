@@ -5,7 +5,10 @@ import type { BraidState } from '../domain/state.js'
 import { isNativeContinuationRefusal, type ProviderRunSnapshot } from '../ports/execution.js'
 import type { ReconcileInput, ReconnectInput, ReplayPort } from './application-ports.js'
 import { AppError } from './errors.js'
-import { refusedContinuationReason } from './native-continuation-refusal.js'
+import {
+  nativeContinuationRefusalRecord,
+  refusedContinuationReason,
+} from './native-continuation-refusal.js'
 import {
   safeSnapshotDetail,
   safeSnapshotText,
@@ -154,6 +157,7 @@ export async function reconnectRun(
     const current = context.findRun(run.id)
     if (isNativeContinuationRefusal(error) && !context.isTerminal(current.status)) {
       // A continuation recovery asked for again was refused; asking once more repeats it.
+      const record = nativeContinuationRefusalRecord(error)
       await context.commitAndWait({
         kind: 'run.finished',
         runId: run.id,
@@ -161,7 +165,8 @@ export async function reconnectRun(
         finalText: '',
         usage: UNKNOWN_TURN_USAGE,
         error: error.code,
-        reason: refusedContinuationReason(error, current.receipt),
+        reason: refusedContinuationReason(error, record, current.receipt),
+        nativeContinuationRefusal: record,
       })
     } else if (!context.isTerminal(current.status))
       await context.commitAndWait({
