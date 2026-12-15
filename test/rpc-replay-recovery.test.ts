@@ -143,3 +143,42 @@ test('a turn whose result read outlasts the stream idle bound completes instead 
     await home.remove()
   }
 })
+
+test('a turn the Bridge ends at the output cap fails with that cause and the provider message', {
+  timeout: 120_000,
+}, async () => {
+  const home = await createBraidRpcHome('output-cap')
+  const bearer = randomBytes(24).toString('hex')
+  const bridge = await startRuntimeBridgeServer({
+    expectedBearer: bearer,
+    holdStreams: true,
+    responseText: 'Thinking about the impeller.',
+  })
+  // The shape cli-bridge gives a reasoning-only turn its runner ended at the output cap.
+  const cause =
+    'output_cap: the model reached its 32000-token output cap (finish_reason=length) before ' +
+    'writing an answer; it spent 36096 tokens on reasoning'
+  let rpc: BraidRpcProcess | undefined
+  try {
+    rpc = await startBraidRpc({ home, harness, model, endpoint: bridge.endpoint, bearer })
+    const sent = await rpc.request('send', {
+      operationId: 'op-output-cap-send',
+      params: { text: 'Model the impeller.' },
+    })
+    assert.equal(sent.type, 'ack', JSON.stringify(sent))
+    await rpc.until('a streaming run', ({ state }) =>
+      state.runs.some((run) => run.status === 'streaming'),
+    )
+    bridge.fail({ type: 'output_cap', message: `opencode: ${cause}` })
+
+    const { state } = await settle(rpc, 60_000)
+    const run = state.state.runs[0]
+    assert.equal(run?.status, 'failed', JSON.stringify(run))
+    assert.match(JSON.stringify(run), /output_cap: the model reached its 32000-token output cap/u)
+    await rpc.shutdown()
+  } finally {
+    await rpc?.kill()
+    await bridge.close()
+    await home.remove()
+  }
+})

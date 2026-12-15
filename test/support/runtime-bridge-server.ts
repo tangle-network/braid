@@ -175,6 +175,8 @@ export interface RuntimeBridgeServer {
   complete(runId?: string): void
   /** Streams one more content frame mid-turn, before the held terminal frame. */
   progress(text: string, runId?: string): void
+  /** Ends the turn with the Bridge's error frame instead of its terminal frame, as a failed run. */
+  fail(error: { readonly type: string; readonly message: string }, runId?: string): void
   /** Stores one more content frame mid-turn without sending it: only a replay delivers it. */
   stash(text: string, runId?: string): void
   /** Drops every live reader's connection without the end-of-stream marker. */
@@ -602,7 +604,7 @@ export async function startRuntimeBridgeServer(
     readonly frames: RuntimeResponseFrame[]
     readonly pendingFrames: RuntimeResponseFrame[]
     readonly readers: Set<ServerResponse>
-    status: 'running' | 'done' | 'cancelled'
+    status: 'running' | 'done' | 'cancelled' | 'error'
     terminal: boolean
   }
   const runs = new Map<string, RetainedFixtureRun>()
@@ -713,6 +715,22 @@ export async function startRuntimeBridgeServer(
     for (const reader of run.readers) {
       for (const frame of terminalFrames) reader.write(frame.wire)
     }
+    finishReaders(run)
+  }
+
+  const failRun = (
+    run: RetainedFixtureRun,
+    error: { readonly type: string; readonly message: string },
+  ): void => {
+    if (run.terminal) return
+    run.pendingFrames.splice(0)
+    const id = run.frames.length + 1
+    // As cli-bridge `src/streaming/sse.ts` writes a failed turn: the error object, then [DONE].
+    const frame = { id, wire: `id: ${id}\ndata: ${JSON.stringify({ error })}\n\n` }
+    run.frames.push(frame)
+    run.status = 'error'
+    run.terminal = true
+    for (const reader of run.readers) reader.write(frame.wire)
     finishReaders(run)
   }
 
@@ -1415,6 +1433,10 @@ export async function startRuntimeBridgeServer(
     progress: (text, runId) => {
       for (const run of runs.values())
         if (runId === undefined || run.id === runId) progressRun(run, text)
+    },
+    fail: (error, runId) => {
+      for (const run of runs.values())
+        if (runId === undefined || run.id === runId) failRun(run, error)
     },
     stash: (text, runId) => {
       for (const run of runs.values())
