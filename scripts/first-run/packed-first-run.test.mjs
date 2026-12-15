@@ -21,6 +21,11 @@ const run = promisify(execFile)
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const COLUMNS = 100
 const ROWS = 32
+/**
+ * A harness's first turn on a clean machine can install its own dependencies before answering
+ * (OpenCode 1.19.6 took 128 s in a fresh Tangle Sandbox on 2026-12-14), so the wait is long.
+ */
+const VALIDATION_TURN_TIMEOUT_MS = 240_000
 
 async function freePort() {
   const server = createServer()
@@ -252,6 +257,70 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       `setup did not choose the Bridge's keyless default ${chosen}\n${review}`,
     )
     process.stdout.write(`FIRST_RUN_KEYLESS ${JSON.stringify({ keylessSeconds, chosen })}\n`)
+
+    // The review is on screen and nobody has confirmed. Braid validates the preselected agent now,
+    // with a real model turn through the Bridge it started, so reading the screen hides that turn.
+    // The Bridge records one `chat <runner>` span per completion it served.
+    const keylessData = join(keylessHome, '.local', 'share', 'braid')
+    const servedTurns = async () =>
+      (
+        await readFile(join(keylessData, 'cli-bridge', 'data', 'traces', 'spans.jsonl'), 'utf8')
+      )
+        .split('\n')
+        .filter((line) => line.trim().length > 0)
+        .map((line) => JSON.parse(line))
+        .filter((span) => typeof span.name === 'string' && span.name.startsWith('chat '))
+    const reviewShown = performance.now()
+    let turns = []
+    await terminal.waitFor(
+      () => {
+        void servedTurns().then(
+          (found) => {
+            turns = found
+          },
+          () => undefined,
+        )
+        return turns.length > 0
+      },
+      'the validation turn of the preselected agent while its review is on screen',
+      VALIDATION_TURN_TIMEOUT_MS,
+    )
+    const validatedSeconds = (performance.now() - reviewShown) / 1_000
+    assert.equal(turns.length, 1, `one validation turn before the confirm\n${JSON.stringify(turns)}`)
+    assert.match(terminal.screen(), /review and start/u, 'the review stays until the confirm')
+    const config = join(keylessWorkspace, '.braid', 'config.json')
+    await assert.rejects(readFile(config), { code: 'ENOENT' }, 'nothing is saved before the confirm')
+
+    // The one confirm uses that finished validation: the selection is saved and the composer
+    // opens with no second validation turn.
+    const confirmed = performance.now()
+    terminal.write('\r')
+    await terminal.waitFor(
+      () => /selection applied/u.test(terminal.screen()),
+      'the applied selection after the confirm',
+      120_000,
+    )
+    const confirmSeconds = (performance.now() - confirmed) / 1_000
+    const applied = terminal.screen()
+    assert.match(
+      applied.replace(/\s+/gu, ' '),
+      /verified: Bounded model validation succeeded/u,
+      `the applied selection does not show its passing validation\n${applied}`,
+    )
+    const saved = JSON.parse(await readFile(config, 'utf8'))
+    assert.ok(
+      JSON.stringify(saved.profile).includes(chosen.split('/').at(-1)),
+      `the saved profile is not the validated one\n${JSON.stringify(saved.profile)}`,
+    )
+    const served = await servedTurns()
+    assert.equal(
+      served.length,
+      1,
+      `the confirm ran a second validation turn\n${JSON.stringify(served.map((span) => span.name))}`,
+    )
+    process.stdout.write(
+      `FIRST_RUN_CONFIRM ${JSON.stringify({ validatedSeconds, confirmSeconds })}\n`,
+    )
   } finally {
     terminal?.close()
     // Braid never stops the Bridge it starts; this check does.
