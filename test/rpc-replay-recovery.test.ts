@@ -27,8 +27,8 @@ const PIECES = Number(process.env.REPLAY_PIECES ?? 6_000)
 // The same bound as the long reasoning stream proof: one slow durable write, never a backlog.
 const RESPONSIVE_MS = 3_000
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'unknown'])
-// The Bridge must advertise the run's model and serve its backend as a native retained session,
-// as cli-bridge does for OpenCode, or Braid takes the generic path these cases do not cover.
+// As the other braid rpc tests do, and as cli-bridge does for OpenCode, the Bridge advertises the
+// run's model and serves its backend as a native retained session.
 const nativeRetained = {
   advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
   nativeRetainedBackends: [harness],
@@ -36,6 +36,20 @@ const nativeRetained = {
 
 function piece(index: number): string {
   return `${String(index % 10_000).padStart(7, '0')} `
+}
+
+/**
+ * Braid reports a run as streaming once `braid rpc` accepts the send, before the Bridge has the
+ * run, so a test that ends the run on the Bridge waits for the Bridge's own request first.
+ */
+async function atTheBridge(
+  rpc: BraidRpcProcess,
+  bridge: { readonly requests: readonly unknown[] },
+): Promise<void> {
+  await rpc.until('the run at the Bridge', ({ state }) => {
+    const streaming = state.runs.some((run) => run.status === 'streaming')
+    return streaming && bridge.requests.length === 1
+  })
 }
 
 /** Polls the full state one request at a time, recording how long each answer took. */
@@ -75,9 +89,7 @@ test('a turn that replays a long whole-text backlog keeps braid rpc answering an
       params: { text: 'Reason for a long time.' },
     })
     assert.equal(sent.type, 'ack', JSON.stringify(sent))
-    await rpc.until('a streaming run', ({ state }) =>
-      state.runs.some((run) => run.status === 'streaming'),
-    )
+    await atTheBridge(rpc, bridge)
 
     // The connection drops; the provider keeps streaming into the Bridge's store and ends the
     // turn. All of it reaches Braid at once through the replay from its cursor.
@@ -131,9 +143,7 @@ test('a turn whose result read outlasts the stream idle bound completes instead 
       params: { text: 'Finish, then report.' },
     })
     assert.equal(sent.type, 'ack', JSON.stringify(sent))
-    await rpc.until('a streaming run', ({ state }) =>
-      state.runs.some((run) => run.status === 'streaming'),
-    )
+    await atTheBridge(rpc, bridge)
     const ended = performance.now()
     bridge.complete()
 
@@ -174,9 +184,7 @@ test('a turn the Bridge ends at the output cap fails with that cause and the pro
       params: { text: 'Model the impeller.' },
     })
     assert.equal(sent.type, 'ack', JSON.stringify(sent))
-    await rpc.until('a streaming run', ({ state }) =>
-      state.runs.some((run) => run.status === 'streaming'),
-    )
+    await atTheBridge(rpc, bridge)
     bridge.fail({ type: 'output_cap', message: `opencode: ${cause}` })
 
     const { state } = await settle(rpc, 60_000)
