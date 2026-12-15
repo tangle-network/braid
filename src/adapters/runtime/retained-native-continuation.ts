@@ -8,12 +8,7 @@ import {
 } from '@tangle-network/agent-interface'
 import type { RetainedRunHandle } from '@tangle-network/agent-runtime/kernel'
 import { canonicalDigest } from '../../domain/canonical.js'
-import {
-  type ExecuteTurnInput,
-  type NativeContinuationRefusalStatus,
-  NativeContinuationRefusedError,
-  type RetainedExecutionRecoveryContext,
-} from '../../ports/execution.js'
+import type { ExecuteTurnInput, RetainedExecutionRecoveryContext } from '../../ports/execution.js'
 import type { RetainedExecutionPlan, RetainedTurnResult } from './retained-execution-contract.js'
 import { providerTurnContent } from './turn-content.js'
 
@@ -71,13 +66,7 @@ export async function continueRetainedNative(
   }
   const continuation = handle.beginNativeContinuation(request, { ...turn, signal: input.signal })
   void continuation.result.catch(() => undefined)
-  let admission: unknown
-  try {
-    admission = await continuation.admission
-  } catch (error) {
-    throw await refusalOrError(error, continuation.result, request.expectedBoundary)
-  }
-  const admitted = AgentExactRunControlRefSchema.parse(admission)
+  const admitted = AgentExactRunControlRefSchema.parse(await continuation.admission)
   assertAdvancedControlRef(sourceControlRef, admitted)
   if (canonicalDigest(handle.controlRef) !== canonicalDigest(admitted)) {
     throw new Error('Native continuation handle did not advance to the admitted run')
@@ -104,57 +93,6 @@ export async function continueRetainedNative(
   })
   void terminalResult.catch(() => undefined)
   return { handle, terminalResult }
-}
-
-const NOT_ADMITTED = 'RETAINED_NATIVE_CONTINUATION_NOT_ADMITTED'
-
-const REFUSAL_STATUSES: ReadonlySet<string> = new Set<NativeContinuationRefusalStatus>([
-  'boundary_mismatch',
-  'conflict',
-  'unknown_session',
-  'unverified',
-  'transport_failure',
-])
-
-/**
- * Runtime rejects the admission of a continuation the provider answered with anything but
- * acceptance. Newer runtimes carry that answer on the error as `acknowledgement`; older ones
- * drop it, but the continuation's result has already settled with it, since the rejection is
- * raised from that result. A transport failure the provider calls retryable stays an error, so
- * recovery may ask again; every other answer is a refusal the same operation would only repeat.
- */
-async function refusalOrError(
-  error: unknown,
-  result: Promise<{ readonly acknowledgement: unknown }>,
-  expectedBoundary: NativeContextBoundaryProof,
-): Promise<unknown> {
-  if (property(error, 'code') !== NOT_ADMITTED) return error
-  const acknowledgement =
-    property(error, 'acknowledgement') ??
-    (await result.then(
-      (outcome) => outcome.acknowledgement,
-      () => undefined,
-    ))
-  const status = property(acknowledgement, 'status')
-  // Not admitted, with no answer left to read: the operation was still refused.
-  if (status === undefined) return new NativeContinuationRefusedError({ expectedBoundary })
-  if (typeof status !== 'string' || !REFUSAL_STATUSES.has(status)) return error
-  if (status === 'transport_failure' && property(acknowledgement, 'retryable') !== false)
-    return error
-  const message = property(acknowledgement, 'message')
-  const actual = NativeContextBoundaryProofSchema.safeParse(
-    property(acknowledgement, 'actualBoundary'),
-  )
-  return new NativeContinuationRefusedError({
-    status: status as NativeContinuationRefusalStatus,
-    ...(typeof message === 'string' ? { providerMessage: message } : {}),
-    expectedBoundary,
-    ...(actual.success ? { actualBoundary: actual.data } : {}),
-  })
-}
-
-function property(value: unknown, key: string): unknown {
-  return typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined
 }
 
 function assertAdvancedControlRef(
