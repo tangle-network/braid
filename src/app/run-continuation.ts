@@ -1,5 +1,6 @@
-import type { AgentProfile } from '@tangle-network/agent-interface'
+import type { AgentProfile, NativeContextBoundaryProof } from '@tangle-network/agent-interface'
 import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/profile-runtime.js'
+import { canonicalDigest } from '../domain/canonical.js'
 import type { BraidState } from '../domain/state.js'
 import { type ExecuteTurnInput, runSupportsNativeContinuation } from '../ports/execution.js'
 
@@ -145,7 +146,8 @@ export function branchHistoryBlocked(input: {
   return (
     input.portableContext === 'unavailable' &&
     !input.continuesSession &&
-    branchHasVisibleHistory(input)
+    branchHasVisibleHistory(input) &&
+    !freshSessionAfterRefusal(input)
   )
 }
 
@@ -196,4 +198,108 @@ export function branchHistoryRefusal(
       ? "This connection can't carry this branch's history into a new session"
       : `The last run on this branch ${ended}, and this connection continues a branch only after a completed run`
   return `${cause}. Start a new conversation with /new to keep working on this connection.`
+}
+
+/**
+ * The branch's latest run ended because the provider refused to continue its native session,
+ * and the completed run before it is the one whose session the refusal concerns. The source must
+ * still match the selected profile and connection, as any continuation does.
+ */
+function refusedContinuation(input: ContinuationInput):
+  | {
+      readonly record: NonNullable<BraidState['runs'][number]['nativeContinuationRefusal']>
+      readonly source: BraidState['runs'][number]
+    }
+  | undefined {
+  const onBranch = input.state.runs.filter(
+    (run) => run.conversationId === input.conversationId && run.branchId === input.branchId,
+  )
+  const tip = onBranch.at(-1)
+  const record = tip?.nativeContinuationRefusal
+  if (tip === undefined || tip.status !== 'failed' || record === undefined) return undefined
+  const source = onBranch.filter((run) => run.status === 'completed' && run.complete).at(-1)
+  if (source === undefined || source.providerSessionId === undefined) return undefined
+  const sourceConnection = source.connectionId ?? source.receipt.requested.connectionId ?? undefined
+  if (sourceConnection !== input.connectionId) return undefined
+  if (source.receipt.profileDigest !== canonicalAgentProfileDigestHex(input.profile))
+    return undefined
+  return { record, source }
+}
+
+/**
+ * After the runner moved its own session on outside Braid, the next message continues that
+ * session from the boundary the provider observed, when the provider said it admits that. The
+ * observed boundary must belong to the exact run Braid continued.
+ */
+export function resolveObservedBoundaryContinuation(
+  input: ContinuationInput,
+):
+  | { readonly run: BraidState['runs'][number]; readonly proof: NativeContextBoundaryProof }
+  | undefined {
+  const refused = refusedContinuation(input)
+  if (refused?.record.next !== 'continue-from-actual') return undefined
+  const proof = refused.record.actualBoundary
+  const control = refused.source.controlRef
+  if (
+    proof === undefined ||
+    control === undefined ||
+    !runSupportsNativeContinuation(refused.source.capabilities) ||
+    control.runId !== proof.runId ||
+    control.provider !== proof.provider ||
+    control.environmentId !== proof.environmentId ||
+    control.sessionId !== proof.sessionId ||
+    control.executionId !== proof.executionId ||
+    control.requestDigest !== proof.requestDigest ||
+    refused.source.providerSessionId !== proof.sessionId
+  )
+    return undefined
+  return { run: refused.source, proof }
+}
+
+/**
+ * The run a native continuation continues and, after the runner moved on outside Braid, the
+ * boundary the provider observed. Without a given proof the caller reads one from the provider.
+ */
+export function nativeContinuationSource(
+  input: ContinuationInput,
+):
+  | { readonly run: BraidState['runs'][number]; readonly proof?: NativeContextBoundaryProof }
+  | undefined {
+  const run = resolveNativeContinuationRun(input)
+  if (run !== undefined) return { run }
+  return resolveObservedBoundaryContinuation(input)
+}
+
+/**
+ * After the provider refused to continue the branch's native session and no continuation from
+ * an observed boundary is possible, the next message starts a fresh native session on the branch.
+ * The refusal's line told the person that the new session starts without the earlier turns.
+ */
+export function freshSessionAfterRefusal(input: {
+  readonly state: Pick<BraidState, 'runs'>
+  readonly conversationId: string
+  readonly branchId: string
+}): boolean {
+  const tip = input.state.runs
+    .filter((run) => run.conversationId === input.conversationId && run.branchId === input.branchId)
+    .at(-1)
+  return tip?.status === 'failed' && tip.nativeContinuationRefusal?.next === 'fresh-session'
+}
+
+/**
+ * A continuation that names the boundary the provider observed after a refusal goes through the
+ * provider's native continuation, the only request that carries an expected boundary.
+ */
+export function continuesFromObservedBoundary(
+  state: Pick<BraidState, 'runs'>,
+  proof: NativeContextBoundaryProof | undefined,
+): boolean {
+  if (proof === undefined) return false
+  const digest = canonicalDigest(proof)
+  return state.runs.some(
+    (run) =>
+      run.nativeContinuationRefusal?.next === 'continue-from-actual' &&
+      run.nativeContinuationRefusal.actualBoundary !== undefined &&
+      canonicalDigest(run.nativeContinuationRefusal.actualBoundary) === digest,
+  )
 }

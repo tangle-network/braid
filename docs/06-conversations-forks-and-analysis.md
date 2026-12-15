@@ -137,6 +137,17 @@ An unavailable boundary proof is treated as unverified context, not as a match.
 
 If the native session is missing, expired, unauthorized, incompatible, or unverified, Braid offers a fresh session with portable context and records a handoff edge.
 
+A provider that refuses a continuation names its status: `boundary_mismatch`, `unknown_session`, `unverified`, or `conflict`, and may name the boundary it expected and the boundary it observed.
+The refused message never runs and Braid never sends it again under the same operation.
+The run ends `failed` with one plain line saying what happened and what sending again does, and its `run.finished` event keeps the refusal's status, both boundaries when the provider named them, and the next step.
+The person's next message on the branch then runs:
+
+- When the runner moved its own native session on outside Braid (`boundary_mismatch` with both boundaries in the same session, run, execution, and request), and the provider's capability document says it admits a continuation that names the boundary it observed, the next message continues that session from the observed boundary. The journal keeps where the session was and where it is now; the line says the agent ran a turn outside Braid and that sending again continues from there. CLI Bridge advertises this as `capabilities.nativeContinuation` `cli-bridge.native-continuation.observed-boundary.v1` on its root document; Braid keys on that value, never on a version.
+- Otherwise (`unknown_session`, `unverified`, a mismatch into another session, or a provider without that capability), the next message starts a fresh native session on the same branch, without portable context when the provider has none. The line says the new session starts without the conversation's earlier turns and that `/new` starts over.
+- `conflict` means the provider holds another request under the operation; sending again is a new operation.
+
+Braid never reads the runner's output or provider-private state to decide this; it uses only the provider's refusal and capability document.
+
 ## Branch operation
 
 `/branch` is the fast conversation-only operation inside the current conversation.
@@ -482,7 +493,7 @@ The projection retains at most 512 children and 8,192 source event identities pe
 | ID | Required proof |
 | --- | --- |
 | CF-01 | Graph property tests generate 1,000 operation sequences and retain acyclicity, valid boundaries, immutable terminal runs, and valid environment bindings. |
-| CF-02 | Native continuation submits only the new turn after a matching provider boundary proof, while an unavailable or mismatched boundary becomes a fresh-session handoff with one canonical portable context. |
+| CF-02 | Native continuation submits only the new turn after a matching provider boundary proof, while an unavailable or mismatched boundary becomes a fresh-session handoff with one canonical portable context. After a provider refusal, the next message continues from the boundary the provider observed when the runner moved on in the same session and the provider advertises that admission, and otherwise starts a fresh native session on the branch; the refusal and its next step are journaled on the refused run and shown as one line. |
 | CF-03 | Context planning preserves all selected normalized message parts, reports every transformation or omission by stable part identifier, dispatches nothing when rejected, and produces a receipt matching the accepted plan digest when executed. |
 | CF-04 | An oversized context is never truncated silently and each shortening option produces a distinct visible context digest. |
 | CF-05 | Branch, clone, full fork, cross-runner handoff, retry, checkpoint, and environment fork each produce the specified identifiers and graph edges. |

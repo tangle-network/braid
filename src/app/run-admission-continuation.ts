@@ -2,7 +2,7 @@ import type { AgentProfile } from '@tangle-network/agent-interface'
 import type { NativeContinuationPort } from './application-ports.js'
 import type { SendInput, SendReceipt } from './application-types.js'
 import { AppError } from './errors.js'
-import { resolveNativeContinuationRun } from './run-continuation.js'
+import { nativeContinuationSource } from './run-continuation.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
 
 export async function continueNative(
@@ -22,16 +22,17 @@ export async function continueNative(
     input.runId === undefined ? undefined : state.runs.find((run) => run.id === input.runId)
   if (input.runId !== undefined && target === undefined)
     throw new AppError('UNKNOWN_RUN', 'The native continuation run is unavailable')
-  const source =
+  const resolved =
     profile === undefined
       ? undefined
-      : resolveNativeContinuationRun({
+      : nativeContinuationSource({
           state,
           conversationId: target?.conversationId ?? state.conversationId,
           branchId: target?.branchId ?? state.branchId,
           profile,
           ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
         })
+  const source = resolved?.run
   const sessionId = source?.providerSessionId
   if (
     !source ||
@@ -44,12 +45,15 @@ export async function continueNative(
       'NATIVE_CONTINUATION_UNVERIFIED',
       'The provider cannot prove a native session boundary for this run',
     )
-  const proof = await context.execution.nativeBoundary({
-    runId: source.id,
-    sessionId,
-    controlRef: source.controlRef,
-    ...retainedExecutionRecoveryContext(source, state.workspace),
-  })
+  // After the runner moved on outside Braid, the boundary the provider observed is the proof.
+  const proof =
+    resolved?.proof ??
+    (await context.execution.nativeBoundary({
+      runId: source.id,
+      sessionId,
+      controlRef: source.controlRef,
+      ...retainedExecutionRecoveryContext(source, state.workspace),
+    }))
   if (!proof)
     throw new AppError(
       'NATIVE_CONTINUATION_UNVERIFIED',

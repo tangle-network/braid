@@ -4,8 +4,8 @@ import type { BraidEvent } from './events.js'
 import { createOperationId } from './ids.js'
 import { DomainInvariantError } from './invariants-base.js'
 import { assertAutomationRuleRecord } from './invariants-runtime.js'
-import { safePublicIdentifier } from './provider-values.js'
 import { nativeChildEvent, projectNativeChild } from './native-children.js'
+import { safePublicIdentifier } from './provider-values.js'
 import {
   activity,
   addActivity,
@@ -489,6 +489,9 @@ function reduceFinishedEvent(
         status: event.status,
         ...(errorReservation === undefined ? {} : { error: errorReservation.value }),
         ...(reasonReservation === undefined ? {} : { terminalReason: reasonReservation.value }),
+        ...(event.nativeContinuationRefusal === undefined
+          ? {}
+          : { nativeContinuationRefusal: event.nativeContinuationRefusal }),
         complete: event.status !== 'unknown' && !hasMissingHistory,
       }
     }),
