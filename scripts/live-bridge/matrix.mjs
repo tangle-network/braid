@@ -1,3 +1,4 @@
+// gate: runs no bwrap (a fake Bridge over HTTP; it only compares the jail mode it computes)
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
