@@ -19,6 +19,9 @@ Braid now installs CLI Bridge 0.4.9 and agent-runtime 15.0.16.
 - **The bundled `coding-agent` profile asks for 131,072 output tokens per call**, the Router's ceiling for GLM-5.3 routes (#428). OpenCode's 32,000-token default had stopped every long call at about 36,000 hidden reasoning tokens.
   - The Bridge now applies the profile's cap to each model call. A capped turn ends with an `output_cap` error carrying the runner's message (CLI Bridge #550).
   - Braid ends such a run `failed` with that message as its reason, instead of `unknown` (#436).
+- **Braid stays open when a run's own stream ends it during a reconnect** (#439).
+  - Braid read the run's status, then committed its reconciliation after other updates had already ended the run. The journal refused the stale change, Braid counted that as a storage failure and closed.
+  - Reconciliation and cancellation now commit only while the run is still in the status they read.
 
 ## First answer
 
@@ -41,6 +44,7 @@ Braid now installs CLI Bridge 0.4.9 and agent-runtime 15.0.16.
 - **Live evidence waits while someone else's boxes are on the release-proof account** (#429). 0.3.30's Live Evidence failed twice because another lane's Sandbox boxes started and stopped on that account during the run.
   - The release driver now settles only when no other holder started a box in the last hour.
   - It names the holder's key ids in its log.
+- **The interactive release proof finds Braid's footer when the branch has no room** (#441). Both of 0.3.31's first Live Evidence runs failed on it after a detach that had worked.
 
 ## Known issues
 
