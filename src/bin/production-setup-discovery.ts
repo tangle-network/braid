@@ -393,7 +393,9 @@ export async function loadProductionSetup(
   }
   const initialProfileId = selected ? selected.id : profiles.initialProfileId
   const reviewFirst =
-    (route ? Boolean(selected) : profiles.initialReady === true) && bridge.health.status === 'healthy'
+    !catalog?.browseProfiles &&
+    (route ? Boolean(selected) : profiles.initialReady === true) &&
+    bridge.health.status === 'healthy'
   return {
     configPath,
     profiles: profiles.profiles,
@@ -402,7 +404,11 @@ export async function loadProductionSetup(
       tangleConnection('tangle-inference', now),
       tangleConnection('tangle-sandbox', now),
     ],
-    diagnostics: [...bridge.diagnostics, ...profiles.diagnostics],
+    diagnostics: [
+      ...bridge.diagnostics,
+      ...profiles.diagnostics,
+      ...(route && !selected ? [route + ' · unavailable · cannot create a compatible AgentProfile'] : []),
+    ],
     ...(initialProfileId === undefined ? {} : { initialProfileId }),
     ...(reviewFirst ? { initialConnectionId: local.id, startAt: 'confirm' as const } : {}),
     ...(offered === undefined || Object.keys(offered.connectionProfiles).length === 0

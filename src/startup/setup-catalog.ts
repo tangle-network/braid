@@ -75,6 +75,7 @@ export class SetupCatalog {
   #pending = false
   #touched = false
   #finished = false
+  #browseProfiles = false
   readonly #more = Promise.withResolvers<void>()
   requestRender?: () => void
 
@@ -86,6 +87,9 @@ export class SetupCatalog {
   }
   get route() {
     return this.routes[this.#focus]
+  }
+  get browseProfiles() {
+    return this.#browseProfiles
   }
   get opening() {
     return this.#finished
@@ -117,6 +121,8 @@ export class SetupCatalog {
   }
 
   allProfiles(): void {
+    if (this.#finished) return
+    this.#browseProfiles = true
     this.#finished = true
     this.#more.resolve()
     this.#pending = false
