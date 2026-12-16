@@ -297,7 +297,7 @@ await writeFile(
       execution:
         'local deterministic provider whose stream goes silent; not provider integration proof',
       keyboard:
-        'type "run the tests", Enter; the provider then goes silent for the idle bound; in the silent outcome it stays silent past the silence limit, then type "carry on", Enter',
+        'type "run the tests", Enter; the provider goes silent for the idle bound (silent: past the silence limit, then "carry on", Enter)',
       provenance: await captureProvenance(),
       artifacts,
     },
