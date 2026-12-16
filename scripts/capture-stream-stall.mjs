@@ -141,8 +141,8 @@ async function scenario(columns, rows, outcome) {
   const execution = {
     streamIdleMs: 300,
     statusTimeoutMs: 2_000,
-    // The 5-minute silence limit, shortened.
-    silenceLimitMs: 1_500,
+    // The 5-minute silence limit, shortened where the runner never answers again.
+    ...(silent ? { silenceLimitMs: 1_500 } : {}),
     capabilities: () => CAPABILITIES,
     admit: () => ({ capabilities: CAPABILITIES, providerSessionId: 'session-capture' }),
     async *streamTurn(input) {
