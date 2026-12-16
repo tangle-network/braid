@@ -123,9 +123,8 @@ export async function turn({
     return new Promise((resolvePromise, reject) => {
       const timer = setTimeout(() => {
         waiters.delete(check)
-        reject(
-          new Error(`braid rpc gave no answer to ${command} in ${seconds(replyMs)}; stderr: ${stderr}`),
-        )
+        const said = stderr.trim() === '' ? '' : `; stderr: ${stderr}`
+        reject(new Error(`braid rpc gave no answer to ${command} in ${seconds(replyMs)}${said}`))
       }, replyMs)
       function check() {
         const frame = frames.find(
