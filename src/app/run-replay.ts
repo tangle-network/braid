@@ -98,7 +98,8 @@ export async function reconnectRun(
     // A provider that refuses the connection is asked again within ProviderReachability's window:
     // a Bridge restart keeps the run, and the next pass replays it from the committed cursor.
     // A provider that keeps answering "live" while sending nothing ends the run once the silence
-    // limit has passed since its last event, so the conversation takes the next message.
+    // limit has passed since its last event, so the conversation takes the next message. A run
+    // that waits on a person's answer is silent by design, so that wait never counts.
     let probeFirst = input.stallDetail !== undefined
     let terminalProbes = 0
     let providerEnded = false
@@ -138,9 +139,12 @@ export async function reconnectRun(
           }
         }
       }
-      if (!providerEnded && silence.spent) {
-        await endSilentRun(context, run.id, silence.limitMs, liveStatus)
-        break
+      if (!providerEnded && !stopped()) {
+        if (liveStatus === 'waiting' || awaitsPerson(context, run.id)) silence.reset()
+        else if (silence.spent) {
+          const ended = await endSilentRun(context, run.id, silence.limitMs, liveStatus)
+          if (ended) break
+        }
       }
       let outcome: PumpOutcome
       try {
@@ -380,6 +384,11 @@ class ProviderSilence {
   }
 }
 
+function awaitsPerson(context: ReplayPort, runId: string): boolean {
+  const run = context.findRun(runId)
+  return run.interactions.some((interaction) => interaction.status === 'pending')
+}
+
 /**
  * The provider still reports the run live, but its runner has sent nothing for the silence limit.
  * The run ends failed with that cause, which releases its branch for the next message. Braid does
@@ -391,8 +400,8 @@ async function endSilentRun(
   runId: string,
   limitMs: number,
   liveStatus: string | undefined,
-): Promise<void> {
-  await commitWhile(
+): Promise<boolean> {
+  return commitWhile(
     context,
     [
       {
@@ -405,7 +414,8 @@ async function endSilentRun(
         reason: silentRunnerReason(limitMs, liveStatus),
       },
     ],
-    whileRunStatus(runId, (status) => !context.isTerminal(status)),
+    // Only a run still reconnecting: a cancel, detach or replayed event moved the run on.
+    whileRunStatus(runId, (status) => status === 'reconnecting'),
   )
 }
 

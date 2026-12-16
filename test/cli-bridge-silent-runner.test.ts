@@ -10,6 +10,10 @@
  * stayed reconnecting and its branch refused every message. With it, the run ends failed and
  * names the silence, the branch takes the next message after a restart on the same database, and
  * that message continues the provider session the silent run used.
+ *
+ * A run that waits on a person's answer is silent by design. The second case keeps that wait from
+ * counting: ending it would discard a permission question a person had not yet read, and no
+ * stand-in Bridge here can ask one, so it runs on the deterministic provider at the same port.
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -22,17 +26,23 @@ import { MemoryCredentialStore } from '../src/adapters/credentials/memory.js'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import type { BraidApplication } from '../src/app/application.js'
 import {
+  createBraidApplication,
   createDurableBraidApplication,
   type DurableBraidApplication,
 } from '../src/app/composition.js'
+import {
+  createInteractionRequest,
+  rebindInteractionRequest,
+} from '../src/app/interaction-request.js'
 import {
   createProductionComposition,
   type ProductionCompositionConfig,
 } from '../src/app/production-composition.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
 import { createConnectionId } from '../src/domain/ids.js'
-import type { ExecutionPort } from '../src/ports/execution.js'
+import type { ExecutionPort, RunCapabilities } from '../src/ports/execution.js'
 import { RandomIds } from '../src/ports/ids.js'
+import { interactionResponseRunCapabilities } from './support/run-capabilities.js'
 import {
   type RuntimeBridgeRequest,
   startRuntimeBridgeServer,
@@ -106,10 +116,12 @@ function sessionOf(request: RuntimeBridgeRequest | undefined): unknown {
 }
 
 /** Close without letting a run that never ended hold the test open. */
-async function closeWithin(app: DurableBraidApplication | undefined): Promise<void> {
+async function closeWithin(app: BraidApplication | undefined): Promise<void> {
   if (app === undefined) return
-  await Promise.race([app.app.close().catch(() => undefined), sleep(5_000)])
+  await Promise.race([app.close().catch(() => undefined), sleep(5_000)])
 }
+
+const NEVER = new Promise<never>(() => undefined)
 
 test('a runner that stops answering ends failed after the silence limit, and the branch continues its session', {
   timeout: 120_000,
@@ -219,9 +231,94 @@ test('a runner that stops answering ends failed after the silence limit, and the
     assert.equal(sessionOf(bridge.requests[1]), sessionOf(bridge.requests[0]))
     assert.equal(restarted.app.storageFailure(), undefined)
   } finally {
-    await closeWithin(first)
-    await closeWithin(restarted)
+    await closeWithin(first?.app)
+    await closeWithin(restarted?.app)
     await bridge.close()
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a run waiting on a person is never ended for silence, however long the answer takes', {
+  timeout: 60_000,
+}, async () => {
+  const capabilities: RunCapabilities = {
+    ...interactionResponseRunCapabilities(),
+    streaming: { live: true, replay: true, detach: true, turnIdempotency: true },
+    controls: { cancel: true, steer: false, queue: true, status: true, recreate: true },
+    events: { stableIdentity: true, sequence: true, cursor: true },
+  }
+  const binding = {
+    runId: 'run-waiting',
+    provider: 'test-provider',
+    environmentId: 'environment-waiting',
+    sessionId: 'session-waiting',
+    executionId: 'run-waiting',
+    interactionId: 'interaction-waiting',
+  }
+  const request = createInteractionRequest({
+    id: 'interaction-waiting',
+    kind: 'permission',
+    title: 'Allow tool "bash"?',
+    answerSpec: { fields: [{ type: 'boolean', name: 'allow', label: 'Allow', required: true }] },
+    responseScopes: ['interaction'],
+    binding,
+  })
+  let statusReads = 0
+  const execution: ExecutionPort = {
+    streamIdleMs: IDLE_MS,
+    statusTimeoutMs: 2_000,
+    silenceLimitMs: 1_000,
+    capabilities: () => capabilities,
+    admit: () => ({
+      capabilities,
+      provider: 'test-provider',
+      environmentId: 'environment-waiting',
+      providerSessionId: 'session-waiting',
+    }),
+    async *streamTurn(input) {
+      yield {
+        runId: input.runId,
+        eventId: `${input.runId}:interaction`,
+        sequence: 1,
+        cursor: 'cursor-1',
+        receivedAt: now,
+        event: {
+          type: 'interaction',
+          request: rebindInteractionRequest(request, {
+            ...binding,
+            runId: input.runId,
+            executionId: input.runId,
+          }),
+        },
+      }
+      await NEVER
+    },
+    // As a CLI Bridge does, the provider reports the run streaming while its question waits.
+    status: async (input) => {
+      statusReads += 1
+      return { runId: input.runId, sessionId: 'session-waiting', status: 'streaming' }
+    },
+    reconnect: () => ({
+      async *[Symbol.asyncIterator]() {
+        await NEVER
+      },
+    }),
+  }
+  const app = createBraidApplication({ fixture: 'deterministic', execution })
+  try {
+    app.initialize('/workspace')
+    const sent = app.send({ operationId: 'operation-waiting-send', text: 'Clean the build.' })
+    await sent.admissionReady
+    const pending = () =>
+      app.state().runs[0]?.interactions.some((interaction) => interaction.status === 'pending')
+    await waitFor('the permission question', () => pending() === true)
+    // Four silence limits pass while the person has not answered.
+    await sleep(4_000)
+    const run = app.state().runs[0]
+    assert.equal(run?.status, 'reconnecting', JSON.stringify(run?.terminalReason))
+    assert.equal(pending(), true)
+    assert.ok(statusReads >= 2, `Braid asked the provider ${statusReads} times`)
+  } finally {
+    await closeWithin(app)
   }
 })
