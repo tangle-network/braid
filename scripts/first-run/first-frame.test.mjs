@@ -192,26 +192,49 @@ test('Enter on a checking route opens its review before the seat list arrives', 
     const [file] = await readdir(dir)
     const path = join(dir, file)
     assert.equal((await stat(path)).mode & 0o777, 0o600)
-    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), [{route: 'opencode/tangle-router/glm-5.3', ready: true}])
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), [
+      { route: 'opencode/tangle-router/glm-5.3', ready: true },
+    ])
     const restarted = await startFirstRun(root, bridge.endpoint)
     try {
-      await restarted.waitFor(() => restarted.screen().includes('opencode/tangle-router/glm-5.3 · checking'), 'cached route under revalidation', FIRST_FRAME_LIMIT_MS)
+      await restarted.waitFor(
+        () => restarted.screen().includes('opencode/tangle-router/glm-5.3 · checking'),
+        'cached route under revalidation',
+        FIRST_FRAME_LIMIT_MS,
+      )
       assert.doesNotMatch(restarted.screen(), /codex\/default/u)
     } finally {
       restarted.close()
     }
-    process.stdout.write(`FIRST_FRAME ${JSON.stringify({ firstFrameMs, firstKeyMs, reviewMs: setupMs })}\n`)
+    process.stdout.write(
+      `FIRST_FRAME ${JSON.stringify({ firstFrameMs, firstKeyMs, reviewMs: setupMs })}\n`,
+    )
   })
 })
 
 test('a route missing from discovery stays selected and explains its unavailability', async () => {
   await withFirstRun(async (terminal, bridge) => {
-    await terminal.waitFor(() => terminal.screen().includes(FIRST_RUN_FRAME), 'setup picker', FIRST_FRAME_LIMIT_MS)
+    await terminal.waitFor(
+      () => terminal.screen().includes(FIRST_RUN_FRAME),
+      'setup picker',
+      FIRST_FRAME_LIMIT_MS,
+    )
     terminal.write('\u001b[B')
     terminal.write('\r')
-    await terminal.waitFor(() => terminal.screen().includes('Waiting for opencode/opencode/big-pickle'), 'pending selection', 1_500)
+    await terminal.waitFor(
+      () => terminal.screen().includes('Waiting for opencode/opencode/big-pickle'),
+      'pending selection',
+      1_500,
+    )
     bridge.release()
-    await terminal.waitFor(() => terminal.screen().includes('› opencode/opencode/big-pickle · unavailable · absent from Bridge catalog'), 'reason on the selected route', 10_000)
+    await terminal.waitFor(
+      () =>
+        terminal
+          .screen()
+          .includes('› opencode/opencode/big-pickle · unavailable · absent from Bridge catalog'),
+      'reason on the selected route',
+      10_000,
+    )
     assert.doesNotMatch(terminal.screen(), /review and start/u)
   })
 })

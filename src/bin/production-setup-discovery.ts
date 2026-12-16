@@ -295,7 +295,8 @@ function refreshCatalog(
           },
         ]
       const seats = bridge.seats?.filter(
-        (seat) => seat.harness === target.runner && (!target.provider || seat.provider === target.provider),
+        (seat) =>
+          seat.harness === target.runner && (!target.provider || seat.provider === target.provider),
       )
       if (seats?.some((seat) => !seatProblem(seat))) return [{ route }]
       return [
@@ -358,7 +359,7 @@ export async function loadProductionSetup(
   const route = await catalog?.finish()
   const seats = bridge.seats
   const models = catalog
-    ? bridge.models.filter(model => catalog.status(model.id) === 'confirmed')
+    ? bridge.models.filter((model) => catalog.status(model.id) === 'confirmed')
     : bridge.models
   const projected = projectSetupProfiles(options, endpoint, models, discovered)
   // Setup also offers each Tangle connection's bundled profile, which runs through Tangle Router

@@ -211,8 +211,8 @@ class SetupFrame implements Component {
             catalog.opening
               ? 'Opening setup…'
               : catalog.waiting
-              ? 'Waiting for ' + catalog.route
-              : '↑↓ choose · enter review · esc all profiles',
+                ? 'Waiting for ' + catalog.route
+                : '↑↓ choose · enter review · esc all profiles',
           ]
     this.#text.setText([...lines, this.theme.muted('ctrl+c quit')].join('\n'))
     return this.#text.render(width)
