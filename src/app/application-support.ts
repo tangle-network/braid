@@ -28,6 +28,7 @@ import {
 import { snapshotFailure } from './provider-snapshot.js'
 import { runtimeFailure } from './provider-values.js'
 import { isTerminal } from './run-status.js'
+import { commitWhile, whileRunStatus } from './run-guarded-commit.js'
 import { RUN_EFFECT_KIND, runEffectRequest } from './run-admission.js'
 import { executeRun } from './run-execution.js'
 import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
@@ -362,25 +363,37 @@ async function reconcileSnapshot(
     status: snapshot.status,
     detail: snapshot.detail ?? null,
   })
-  await commitRequired(context, {
-    kind: 'run.reconciled',
-    runId,
-    status: snapshot.status,
-    from: current.status,
-    to: snapshot.status,
-    evidence,
-    ...(snapshot.detail === undefined ? {} : { detail: snapshot.detail }),
-  })
-  if (isTerminal(snapshot.status)) {
-    await commitRequired(context, {
-      kind: 'run.finished',
-      runId,
-      status: snapshot.status,
-      finalText: snapshot.finalText ?? '',
-      usage: snapshot.usage ?? usageSnapshotForRun(current),
-      ...snapshotFailure(snapshot, 'RUNTIME_RECONCILIATION_ERROR', 'RUNTIME_RECONCILIATION_STATUS'),
-    })
-  }
+  await commitWhile(
+    context,
+    [
+      {
+        kind: 'run.reconciled',
+        runId,
+        status: snapshot.status,
+        from: current.status,
+        to: snapshot.status,
+        evidence,
+        ...(snapshot.detail === undefined ? {} : { detail: snapshot.detail }),
+      },
+      ...(isTerminal(snapshot.status)
+        ? [
+            {
+              kind: 'run.finished' as const,
+              runId,
+              status: snapshot.status,
+              finalText: snapshot.finalText ?? '',
+              usage: snapshot.usage ?? usageSnapshotForRun(current),
+              ...snapshotFailure(
+                snapshot,
+                'RUNTIME_RECONCILIATION_ERROR',
+                'RUNTIME_RECONCILIATION_STATUS',
+              ),
+            },
+          ]
+        : []),
+    ],
+    whileRunStatus(runId, (status) => status === current.status),
+  )
 }
 
 function canReplayAfterRestart(context: RestartPort, run: BraidState['runs'][number]): boolean {
@@ -526,17 +539,22 @@ export function commitApplicationEvent(input: CommitApplicationEventInput): Brai
   return nextState
 }
 
-export function commitApplicationEventAsync(
+export async function commitApplicationEventAsync(
   input: CommitApplicationEventInput,
 ): Promise<BraidState> {
-  return commitApplicationEventsAsync(input, [input.event])
+  return (await commitApplicationEventsAsync(input, [input.event])).state
 }
 
+/**
+ * Commits events as one transition. `admit` sees the state they would apply to, after every earlier
+ * and foreign transition; when it refuses, nothing is written and the result says so.
+ */
 export async function commitApplicationEventsAsync(
   input: Omit<CommitApplicationEventInput, 'event'>,
   events: readonly BraidEvent[],
   validate: (state: BraidState) => void = () => {},
-): Promise<BraidState> {
+  admit: (state: BraidState) => boolean = () => true,
+): Promise<{ readonly state: BraidState; readonly committed: boolean }> {
   const commit = async (foreign: readonly BraidEventEnvelope[]) => {
     let state = input.state
     for (const envelope of foreign) {
@@ -546,9 +564,10 @@ export async function commitApplicationEventsAsync(
     }
     if (foreign.length > 0) input.publishState(state)
     validate(state)
+    if (!admit(state)) return { state, committed: false }
     for (const event of events)
       state = await commitApplicationEventUnlocked({ ...input, state, event })
-    return state
+    return { state, committed: true }
   }
   return input.journal.withTransition === undefined
     ? commit([])

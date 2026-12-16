@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { canonicalDigest } from '../domain/canonical.js'
+import type { BraidEvent } from '../domain/events.js'
 import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
 import type { BraidState } from '../domain/state.js'
 import { isNativeContinuationRefusal, type ProviderRunSnapshot } from '../ports/execution.js'
@@ -16,6 +17,7 @@ import {
   snapshotFailure,
 } from './provider-snapshot.js'
 import { isProviderUnreachable, runtimeFailure } from './provider-values.js'
+import { commitWhile, whileRunStatus } from './run-guarded-commit.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
 import {
   endsProviderRun,
@@ -404,9 +406,11 @@ async function commitUnknownIfLive(
   runId: string,
   detail: string,
 ): Promise<void> {
-  const status = context.findRun(runId).status
-  if (!context.isTerminal(status) || status === 'unknown')
-    await context.commitAndWait({ kind: 'run.unknown', runId, detail })
+  await commitWhile(
+    context,
+    [{ kind: 'run.unknown', runId, detail }],
+    whileRunStatus(runId, (status) => !context.isTerminal(status) || status === 'unknown'),
+  )
 }
 
 export async function reconcileRun(
@@ -414,16 +418,24 @@ export async function reconcileRun(
   input: RecoveryReconcileInput,
 ): Promise<BraidState> {
   const run = context.findRun(input.runId)
+  // A status read can take minutes, and the run's stream keeps applying meanwhile, so each write
+  // below holds only on the state it applies to, never on `run` as read here.
+  const live = whileRunStatus(run.id, (status) => !context.isTerminal(status))
+  const liveOrUnknown = whileRunStatus(
+    run.id,
+    (status) => !context.isTerminal(status) || status === 'unknown',
+  )
+  const unknownEvent = (detail: string): BraidEvent => ({
+    kind: 'run.unknown',
+    runId: run.id,
+    detail: withPriorFailure(input.priorFailureDetail, detail),
+  })
   if (!run.capabilities.controls.status || !context.execution.status) {
-    if (!context.isTerminal(run.status))
-      await context.commitAndWait({
-        kind: 'run.unknown',
-        runId: run.id,
-        detail: withPriorFailure(
-          input.priorFailureDetail,
-          'the execution path cannot reconcile provider state',
-        ),
-      })
+    await commitWhile(
+      context,
+      [unknownEvent('the execution path cannot reconcile provider state')],
+      live,
+    )
     return structuredClone(context.currentState())
   }
   const status = context.execution.status.bind(context.execution)
@@ -454,136 +466,95 @@ export async function reconcileRun(
       break
     } catch (error) {
       if (isProviderUnreachable(error) && (await reachability.wait(input.signal))) continue
-      if (!context.isTerminal(run.status))
-        await context.commitAndWait({
-          kind: 'run.unknown',
-          runId: run.id,
-          detail: withPriorFailure(
-            input.priorFailureDetail,
+      await commitWhile(
+        context,
+        [
+          unknownEvent(
             `provider status read failed: ${runtimeFailure(error, 'RUNTIME_STATUS_ERROR').text}`,
           ),
-        })
+        ],
+        live,
+      )
       return structuredClone(context.currentState())
     }
   }
   if (snapshot === STALLED) {
-    if (!context.isTerminal(run.status))
-      await context.commitAndWait({
-        kind: 'run.unknown',
-        runId: run.id,
-        detail: withPriorFailure(input.priorFailureDetail, stalledRead),
-      })
+    await commitWhile(context, [unknownEvent(stalledRead)], live)
     return structuredClone(context.currentState())
   }
   if (!snapshot) {
-    if (!context.isTerminal(run.status) || run.status === 'unknown')
-      await context.commitAndWait({
-        kind: 'run.unknown',
-        runId: run.id,
-        detail: withPriorFailure(input.priorFailureDetail, 'the provider returned no run record'),
-      })
+    await commitWhile(context, [unknownEvent('the provider returned no run record')], liveOrUnknown)
     return structuredClone(context.currentState())
   }
   if (
     snapshot.runId !== run.id ||
     (run.providerSessionId !== undefined && snapshot.sessionId !== run.providerSessionId)
   ) {
-    if (!context.isTerminal(run.status) || run.status === 'unknown')
-      await context.commitAndWait({
-        kind: 'run.unknown',
-        runId: run.id,
-        detail: withPriorFailure(
-          input.priorFailureDetail,
-          'provider reconciliation returned no matching run identity',
-        ),
-      })
+    await commitWhile(
+      context,
+      [unknownEvent('provider reconciliation returned no matching run identity')],
+      liveOrUnknown,
+    )
     return structuredClone(context.currentState())
   }
-  if (context.isTerminal(run.status) && run.status !== 'unknown')
-    return structuredClone(context.currentState())
-  await context.commitAndWait({
-    kind: 'run.reconnecting',
-    runId: run.id,
-    ...(run.lastCursor === undefined ? {} : { after: run.lastCursor }),
-  })
+  const reconnecting = await commitWhile(
+    context,
+    [
+      {
+        kind: 'run.reconnecting',
+        runId: run.id,
+        ...(run.lastCursor === undefined ? {} : { after: run.lastCursor }),
+      },
+    ],
+    liveOrUnknown,
+  )
   const reconciliationFrom = context.findRun(run.id).status
+  // The run's own stream can end it between the reconnect and this read.
+  if (!reconnecting || (context.isTerminal(reconciliationFrom) && reconciliationFrom !== 'unknown'))
+    return structuredClone(context.currentState())
+  const unchanged = whileRunStatus(run.id, (status) => status === reconciliationFrom)
+  const evidence = canonicalDigest({
+    runId: run.id,
+    sessionId: snapshot.sessionId ?? null,
+    cursor: snapshot.cursor ?? null,
+    status: snapshot.status,
+  })
+  const reconciled: BraidEvent = {
+    kind: 'run.reconciled',
+    runId: run.id,
+    status: snapshot.status,
+    from: reconciliationFrom,
+    to: snapshot.status,
+    evidence,
+    ...(snapshot.detail === undefined
+      ? {}
+      : { detail: safeSnapshotDetail(snapshot.detail, 'RUNTIME_RECONCILIATION_STATUS') }),
+  }
   if (snapshot.status === 'unknown') {
-    if (!context.isTerminal(run.status) || run.status === 'unknown')
-      await context.commitAndWait({
-        kind: 'run.unknown',
-        runId: run.id,
-        detail: withPriorFailure(
-          input.priorFailureDetail,
-          safeSnapshotDetail(snapshot.detail, 'the provider state is unknown'),
-        ),
-      })
+    await commitWhile(
+      context,
+      [unknownEvent(safeSnapshotDetail(snapshot.detail, 'the provider state is unknown'))],
+      unchanged,
+    )
   } else if (context.isTerminal(snapshot.status)) {
-    if (run.status === 'unknown') {
-      await context.commitAndWait({
-        kind: 'run.reconciled',
-        runId: run.id,
-        status: snapshot.status,
-        from: reconciliationFrom,
-        to: snapshot.status,
-        evidence: canonicalDigest({
-          runId: run.id,
-          sessionId: snapshot.sessionId ?? null,
-          cursor: snapshot.cursor ?? null,
-          status: snapshot.status,
-        }),
-        ...(snapshot.detail === undefined
-          ? {}
-          : { detail: safeSnapshotDetail(snapshot.detail, 'RUNTIME_RECONCILIATION_STATUS') }),
-      })
-      await context.commitAndWait({
-        kind: 'run.finished',
-        runId: run.id,
-        status: snapshot.status,
-        finalText: safeSnapshotText(snapshot.finalText),
-        usage: safeSnapshotUsage(snapshot.usage, {
-          input: run.inputTokens,
-          output: run.outputTokens,
-        }),
-        ...snapshotFailure(
-          snapshot,
-          'RUNTIME_RECONCILIATION_ERROR',
-          'RUNTIME_RECONCILIATION_STATUS',
-        ),
-      })
-    } else {
-      await context.commitAndWait({
-        kind: 'run.finished',
-        runId: run.id,
-        status: snapshot.status,
-        finalText: safeSnapshotText(snapshot.finalText),
-        usage: safeSnapshotUsage(snapshot.usage, {
-          input: run.inputTokens,
-          output: run.outputTokens,
-        }),
-        ...snapshotFailure(
-          snapshot,
-          'RUNTIME_RECONCILIATION_ERROR',
-          'RUNTIME_RECONCILIATION_STATUS',
-        ),
-      })
-    }
-  } else if (snapshot.status !== reconciliationFrom) {
-    await context.commitAndWait({
-      kind: 'run.reconciled',
+    const finished: BraidEvent = {
+      kind: 'run.finished',
       runId: run.id,
       status: snapshot.status,
-      from: reconciliationFrom,
-      to: snapshot.status,
-      evidence: canonicalDigest({
-        runId: run.id,
-        sessionId: snapshot.sessionId ?? null,
-        cursor: snapshot.cursor ?? null,
-        status: snapshot.status,
+      finalText: safeSnapshotText(snapshot.finalText),
+      usage: safeSnapshotUsage(snapshot.usage, {
+        input: run.inputTokens,
+        output: run.outputTokens,
       }),
-      ...(snapshot.detail === undefined
-        ? {}
-        : { detail: safeSnapshotDetail(snapshot.detail, 'RUNTIME_RECONCILIATION_STATUS') }),
-    })
+      ...snapshotFailure(snapshot, 'RUNTIME_RECONCILIATION_ERROR', 'RUNTIME_RECONCILIATION_STATUS'),
+    }
+    await commitWhile(
+      context,
+      run.status === 'unknown' ? [reconciled, finished] : [finished],
+      unchanged,
+    )
+  } else if (snapshot.status !== reconciliationFrom) {
+    await commitWhile(context, [reconciled], unchanged)
   }
   return structuredClone(context.currentState())
 }
