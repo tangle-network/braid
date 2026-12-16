@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import type { StartupPreview } from '../startup/preview-runtime.js'
+import type { SetupCatalog } from '../startup/setup-catalog.js'
 import type { CliOptions } from './args.js'
 import { isFirstRun } from './first-run-bridge.js'
 import type { OpenedApplication } from './open-application.js'
@@ -22,16 +23,21 @@ export async function runBraid(options: CliOptions): Promise<number> {
   }
   let startupPreview: StartupPreview | undefined
   let opening: typeof import('./open-application.js')
+  let catalog: SetupCatalog | undefined
   let opened: OpenedApplication
   try {
     // A first run has nothing saved to show, so its frame does not wait for the application
     // modules and the Bridge's catalog: 6.4 s at the median in a fresh Tangle Sandbox (0.3.31).
     if (previewRuntime !== undefined && isFirstRun(options)) {
       const { createStartupPreview } = await previewRuntime
-      startupPreview = createStartupPreview({ ...style, setup: true })
+      if (!options.profile && !options.runner && !options.model && !options.connection) {
+        const { SetupCatalog } = await import('../startup/setup-catalog.js')
+        catalog = new SetupCatalog()
+      }
+      startupPreview = createStartupPreview({ ...style, setup: true, ...(catalog ? { catalog } : {}) })
     }
     opening = await import('./open-application.js')
-    opened = await opening.openApplication(options, workspace)
+    opened = await opening.openApplication(options, workspace, catalog)
   } catch (error) {
     startupPreview?.close()
     throw error

@@ -120,6 +120,8 @@ async function askSeats(
 
 export interface BridgeDiscoveryRequest {
   /** Also read each runner's sign-in state from a loopback Bridge, for first-run setup. */
+  readonly onCatalog?: (result: BridgeDiscoveryResult) => void
+  readonly selection?: Promise<string>
   readonly seats?: boolean
 }
 
@@ -139,8 +141,12 @@ export async function discoverBridge(
       ? askSeats(options, endpoint, auth)
       : undefined
   const result = await discoverCatalog(options, endpoint, auth)
-  if (seats === undefined || result.unreachable === true) return result
-  const answer = await seats
+  if (result.unreachable === true) return result
+  request.onCatalog?.(result)
+  if (seats === undefined) return result
+  const answer = request.selection
+    ? await Promise.race([seats, request.selection.then(() => undefined)])
+    : await seats
   // The seats request alone found nothing listening, while the catalog was answered.
   const rows = answer === SEATS_REFUSED ? await readCliBridgeSeats() : answer
   return rows === undefined ? result : { ...result, seats: rows }
