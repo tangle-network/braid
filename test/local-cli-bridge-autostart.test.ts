@@ -43,7 +43,7 @@ const record = process.env.FAKE_BRIDGE_RECORD
 const server = createServer((request, response) => {
   // Any other route, such as /v1/seats, gets the 404 a Bridge without it answers.
   const body =
-    request.url === '/health'
+    request.url?.split('?')[0] === '/health'
       ? { status: 'ok', backends: [{ name: 'pi', state: 'ready' }] }
       : request.url === '/v1/models'
         ? { data: [{ id: 'pi/openai/gpt-5', backend: 'pi' }] }
@@ -280,7 +280,7 @@ test('a bridge that already answers is used, and Braid starts none', {
   const server = createServer((request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' })
     response.end(
-      request.url === '/health'
+      request.url?.split('?')[0] === '/health'
         ? JSON.stringify({ status: 'ok', backends: [{ name: 'pi', state: 'ready' }] })
         : JSON.stringify({ data: [{ id: 'pi/openai/gpt-5', backend: 'pi' }] }),
     )

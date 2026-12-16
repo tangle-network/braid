@@ -17,7 +17,7 @@ export async function runPackedFirstRun(binary, repository) {
   const keyPath = join(keyDirectory, 'database.key')
   await writeFile(keyPath, Buffer.alloc(32, 7), { mode: 0o600 })
   await chmod(keyPath, 0o600)
-  const health = await readJson(LIVE_BRIDGE_ENDPOINT, '/health')
+  const health = await readJson(LIVE_BRIDGE_ENDPOINT, '/health?ready=1')
   assert.equal(health.status, 'ok', `live Bridge health is not ok: ${JSON.stringify(health)}`)
   assert.ok(
     Array.isArray(health.backends) &&

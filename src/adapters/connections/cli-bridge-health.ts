@@ -35,7 +35,7 @@ function statusHealth(status: number, checkedAt: IsoDateTime): ConnectionHealth 
 }
 
 function statusDiagnostic(endpoint: string, status: number): string {
-  return `CLI Bridge health at ${endpoint}/health returned HTTP ${status}; backend readiness is unavailable`
+  return `CLI Bridge health at ${endpoint}/health?ready=1 returned HTTP ${status}; backend readiness is unavailable`
 }
 
 function contractCondition(serviceStatus: 'ok' | 'degraded', readyNames: string): string {
@@ -45,7 +45,10 @@ function contractCondition(serviceStatus: 'ok' | 'degraded', readyNames: string)
   return `${serviceStatus} service with no ready backend`
 }
 
-/** Parses the CLI Bridge /health contract without treating HTTP success as readiness. */
+/**
+ * Parses the CLI Bridge readiness contract (`/health?ready=1`) without treating HTTP success as
+ * readiness. Plain `/health` is liveness, whose `unknown` backend rows this parser rejects.
+ */
 export function parseCliBridgeHealth(
   endpoint: string,
   status: number,
@@ -74,7 +77,7 @@ export function parseCliBridgeHealth(
       diagnostic:
         serviceStatus === undefined
           ? statusDiagnostic(endpoint, status)
-          : `CLI Bridge health at ${endpoint}/health returned HTTP ${status} and reported ${contractCondition(serviceStatus, readyNames)}; selected-model validation remains required`,
+          : `CLI Bridge health at ${endpoint}/health?ready=1 returned HTTP ${status} and reported ${contractCondition(serviceStatus, readyNames)}; selected-model validation remains required`,
     }
   }
 
@@ -88,7 +91,7 @@ export function parseCliBridgeHealth(
         checkedAt,
         message: 'The bridge health response was not JSON',
       },
-      diagnostic: `CLI Bridge health at ${endpoint}/health returned HTTP ${status} with malformed JSON; backend readiness is unknown`,
+      diagnostic: `CLI Bridge health at ${endpoint}/health?ready=1 returned HTTP ${status} with malformed JSON; backend readiness is unknown`,
     }
   }
   if (!isRecord(parsed) || (parsed.status !== 'ok' && parsed.status !== 'degraded')) {
@@ -98,7 +101,7 @@ export function parseCliBridgeHealth(
         checkedAt,
         message: 'The bridge health response is malformed',
       },
-      diagnostic: `CLI Bridge health at ${endpoint}/health returned HTTP ${status} without a valid service status; backend readiness is unknown`,
+      diagnostic: `CLI Bridge health at ${endpoint}/health?ready=1 returned HTTP ${status} without a valid service status; backend readiness is unknown`,
     }
   }
   if (!Array.isArray(parsed.backends) || parsed.backends.length === 0) {
@@ -108,7 +111,7 @@ export function parseCliBridgeHealth(
         checkedAt,
         message: 'The bridge health response has no backend states',
       },
-      diagnostic: `CLI Bridge health at ${endpoint}/health returned HTTP ${status} without backend readiness states`,
+      diagnostic: `CLI Bridge health at ${endpoint}/health?ready=1 returned HTTP ${status} without backend readiness states`,
     }
   }
   const validBackendStates = parsed.backends.every(
@@ -125,7 +128,7 @@ export function parseCliBridgeHealth(
         checkedAt,
         message: 'The bridge backend states are malformed',
       },
-      diagnostic: `CLI Bridge health at ${endpoint}/health returned HTTP ${status} with malformed backend readiness states`,
+      diagnostic: `CLI Bridge health at ${endpoint}/health?ready=1 returned HTTP ${status} with malformed backend readiness states`,
     }
   }
 
@@ -144,7 +147,7 @@ export function parseCliBridgeHealth(
         checkedAt,
         message: `The bridge reports degraded service; ready backends: ${readyNames}`,
       },
-      diagnostic: `CLI Bridge health at ${endpoint}/health reported degraded service with ready backends: ${readyNames}; selected-model validation remains required`,
+      diagnostic: `CLI Bridge health at ${endpoint}/health?ready=1 reported degraded service with ready backends: ${readyNames}; selected-model validation remains required`,
     }
   }
 
@@ -154,6 +157,6 @@ export function parseCliBridgeHealth(
       : 'reported ok service with no ready backend'
   return {
     health: { status: 'unreachable', checkedAt, message: `The bridge ${condition}` },
-    diagnostic: `CLI Bridge health at ${endpoint}/health returned HTTP ${status} and ${condition}; selected-model validation cannot proceed until a backend is ready`,
+    diagnostic: `CLI Bridge health at ${endpoint}/health?ready=1 returned HTTP ${status} and ${condition}; selected-model validation cannot proceed until a backend is ready`,
   }
 }

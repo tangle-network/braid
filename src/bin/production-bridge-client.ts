@@ -1,5 +1,5 @@
 import {
-  appendHealthPath,
+  appendCliBridgeReadinessPath,
   normalizeCliBridgeRuntimeBaseUrl,
   stripCliBridgeVersion,
 } from '../adapters/connections/production-connection-endpoints.js'
@@ -40,7 +40,8 @@ export interface BridgeResponse {
 
 export interface BridgeRequestOptions {
   readonly endpoint: string
-  readonly path: 'health' | 'models' | 'seats' | 'chat/completions'
+  /** `readiness` is `/health?ready=1`, the Bridge's measured backend verdicts. */
+  readonly path: 'readiness' | 'models' | 'seats' | 'chat/completions'
   readonly fetcher?: typeof fetch
   /** An in-memory bearer token; it is never part of a connection record or error. */
   readonly auth?: string
@@ -98,7 +99,7 @@ export function displayBridgeEndpoint(endpoint: string): string {
 
 function bridgeUrl(endpoint: string, path: BridgeRequestOptions['path']): string {
   const base = normalizeBridgeEndpoint(endpoint)
-  if (path === 'health') return appendHealthPath(stripCliBridgeVersion(base))
+  if (path === 'readiness') return appendCliBridgeReadinessPath(stripCliBridgeVersion(base))
   return `${base}/${path}`
 }
 

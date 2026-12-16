@@ -191,7 +191,9 @@ async function startBridge(root: string, runner: Runner): Promise<Bridge | Bridg
   }
   const deadline = Date.now() + 60_000
   for (;;) {
-    const health = await fetch(`${endpoint}/health`, { signal: AbortSignal.timeout(2_000) }).then(
+    const health = await fetch(`${endpoint}/health?ready=1`, {
+      signal: AbortSignal.timeout(2_000),
+    }).then(
       async (response) => ({
         ok: response.ok,
         body: (await response.json().catch(() => undefined)) as BridgeHealth | undefined,

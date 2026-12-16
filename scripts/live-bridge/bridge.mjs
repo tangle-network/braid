@@ -6,6 +6,7 @@ import { pnpmInvocation } from '../release/platform.mjs'
 import { StreamingRedactor } from './capture.mjs'
 import { exitCodes } from './constants.mjs'
 import {
+  BRIDGE_READINESS_PATH,
   healthBackendsReady,
   healthIsStructurallyValid,
   modelIds,
@@ -128,7 +129,7 @@ export function selectBridgeTargets(
 }
 
 export async function launchBridgeIfRequested(endpoint, token, evidence, repository, definitions) {
-  const initialHealth = await requestJson(endpoint, '/health', token)
+  const initialHealth = await requestJson(endpoint, BRIDGE_READINESS_PATH, token)
   evidence.initialHealth = initialHealth
   if (healthIsStructurallyValid(initialHealth)) return { health: initialHealth }
   if (initialHealth.status !== undefined) {
@@ -208,7 +209,7 @@ export async function launchBridgeIfRequested(endpoint, token, evidence, reposit
   let health = initialHealth
   while (Date.now() < deadline) {
     await sleep(250)
-    health = await requestJson(endpoint, '/health', token)
+    health = await requestJson(endpoint, BRIDGE_READINESS_PATH, token)
     if (healthIsStructurallyValid(health)) break
     if (childHasExited(child)) {
       exited = await Promise.race([exit, sleep(1_000).then(() => ({ timeout: true }))])
@@ -295,7 +296,7 @@ export async function discoverBridge(
         { models: modelsResponse },
       )
     }
-    const health = await requestJson(endpoint, '/health', token)
+    const health = await requestJson(endpoint, BRIDGE_READINESS_PATH, token)
     evidence.requiredHealth = health
     const selected = selectBridgeTargets(definitions, modelsResponse, health, evidence, {
       requireDefinitions,

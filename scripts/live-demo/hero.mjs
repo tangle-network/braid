@@ -277,7 +277,7 @@ async function hostChecks(binary, endpoint, runner, route, clips, switchTo, swit
   const switching = clips.includes('switch')
   const [version, health, , switchCapabilities] = await Promise.all([
     run(process.execPath, [binary, '--version'], { timeout: 30_000 }),
-    jsonRequest(`${endpoint}/health`),
+    jsonRequest(`${endpoint}/health?ready=1`),
     capabilities(route),
     switching ? capabilities(switchRoute) : undefined,
   ])

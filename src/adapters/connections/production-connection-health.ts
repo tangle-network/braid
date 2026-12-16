@@ -9,6 +9,7 @@ import { parseCliBridgeHealth } from './cli-bridge-health.js'
 import { cliBridgeModelValidationRequest } from './cli-bridge-model-validation.js'
 import { readConnectionCredential } from './production-connection-credentials.js'
 import {
+  appendCliBridgeReadinessPath,
   appendHealthPath,
   connectionEndpoint,
   normalizeCliBridgeRuntimeBaseUrl,
@@ -42,7 +43,7 @@ export async function healthForConnection(
     const credential = await readConnectionCredential(record, options, endpoint)
     const healthUrl =
       record.kind === 'cli-bridge'
-        ? appendHealthPath(stripCliBridgeVersion(endpoint))
+        ? appendCliBridgeReadinessPath(stripCliBridgeVersion(endpoint))
         : appendHealthPath(endpoint)
     return await probeHttpHealth(
       healthUrl,
