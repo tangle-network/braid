@@ -37,6 +37,19 @@ const MAX_SEATS_OUTPUT_BYTES = 256 * 1024
 /** A loopback address refuses or accepts at once; anything slower is left to discovery. */
 const LISTENER_PROBE_TIMEOUT_MS = 250
 
+/**
+ * Ports fetch refuses ("bad port") before it connects, per the Fetch standard's port blocking
+ * list (https://fetch.spec.whatwg.org/#port-blocking). A Bridge started on one answers no
+ * health check, so Braid would wait out the whole start deadline for it (board #11600).
+ */
+const FETCH_BLOCKED_PORTS = new Set([
+  0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102,
+  103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465,
+  512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993,
+  995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668,
+  6669, 6679, 6697, 10080,
+])
+
 export interface LoopbackTarget {
   readonly healthUrl: string
   readonly host: string
@@ -59,6 +72,7 @@ export function loopbackTarget(endpoint: string): LoopbackTarget | undefined {
         ? hostname
         : undefined
   if (host === undefined) return undefined
+  if (FETCH_BLOCKED_PORTS.has(Number(url.port === '' ? '80' : url.port))) return undefined
   return {
     healthUrl: appendHealthPath(url.toString()),
     host,
