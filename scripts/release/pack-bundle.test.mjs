@@ -1,12 +1,13 @@
 import { strict as assert } from 'node:assert'
 import { execFileSync } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { pnpmInvocation } from './platform.mjs'
+import { stagePackageSource } from './stage-package-source.mjs'
 
 const repository = fileURLToPath(new URL('../../', import.meta.url))
 // The bundle's own files: the shared chunks, Runtime's writer thread beside them, the compiled-in
@@ -18,30 +19,13 @@ const BUNDLE_FILES = [
   'package/dist/startup/preview-runtime.js',
   'package/dist/adapters/connections/production-connection-credentials.js',
 ]
-const COPIED = [
-  'package.json',
-  'pnpm-lock.yaml',
-  'pnpm-workspace.yaml',
-  '.npmrc',
-  'tsconfig.json',
-  'tsconfig.build.json',
-  'src',
-  'scripts',
-  'LICENSE',
-  'README.md',
-  'THIRD_PARTY_LICENSES.json',
-  'THIRD_PARTY_NOTICES.md',
-]
-
 // Kept because only a hand-run pack meets this, and the release always builds first: tsc emits
 // only declarations, so a package packed after tsc alone would ship no JavaScript but the entry it
 // was given. A copy of the repository is packed so the shared dist is left alone.
 test('a package packed after tsc alone carries the bundle', { timeout: 120_000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'braid-pack-bundle-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  for (const entry of COPIED)
-    await cp(join(repository, entry), join(root, entry), { recursive: true })
-  await symlink(join(repository, 'node_modules'), join(root, 'node_modules'), 'dir')
+  await stagePackageSource(repository, root)
   // What a hand-run tsc leaves behind stands in as a lone entry point: no bundle, no chunks.
   await mkdir(join(root, 'dist', 'bin'), { recursive: true })
   await writeFile(join(root, 'dist', 'bin', 'braid.js'), '#!/usr/bin/env node\n')
