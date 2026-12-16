@@ -58,7 +58,19 @@ async function withFakeBridge(
       response.end(JSON.stringify({ name: 'cli-bridge', capabilities }))
       return
     }
+    // As a CLI Bridge since 0.4.11: plain /health is liveness, where no backend has been measured,
+    // and only the readiness read reports the verdicts the selection needs.
     if (request.method === 'GET' && request.url === '/health') {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(
+        JSON.stringify({
+          status: 'ok',
+          backends: backends.map(({ name }) => ({ name, state: 'unknown' })),
+        }),
+      )
+      return
+    }
+    if (request.method === 'GET' && request.url === '/health?ready=1') {
       response.writeHead(200, { 'content-type': 'application/json' })
       response.end(JSON.stringify({ status: 'ok', backends }))
       return

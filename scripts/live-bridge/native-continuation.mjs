@@ -22,6 +22,7 @@ import { createCliBridgeProvider } from '@tangle-network/agent-provider-cli-brid
 
 import { defaultTimeoutMs, exitCodes, repository } from './constants.mjs'
 import {
+  BRIDGE_READINESS_PATH,
   bridgeAuthToken,
   endpointForEvidence,
   healthBackendsReady,
@@ -1163,7 +1164,7 @@ export async function runNativeContinuationProof({
   )
   const health = await requestJson(
     endpoint,
-    '/health',
+    BRIDGE_READINESS_PATH,
     token,
     Math.min(timeoutMs, DEFAULT_REQUEST_TIMEOUT_MS),
   )

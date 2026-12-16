@@ -201,7 +201,7 @@ async function startBridge(
   for (;;) {
     if (child.exitCode !== null) break
     try {
-      const health = await fetch(`${endpoint}/health`)
+      const health = await fetch(`${endpoint}/health?ready=1`)
       if (health.ok)
         return { endpoint, port: listen, child, log: () => readFileSync(logPath, 'utf8') }
     } catch {

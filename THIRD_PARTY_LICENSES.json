@@ -439,11 +439,6 @@
     {
       "license": "MIT",
       "name": "@tangle-network/agent-interface",
-      "version": "5.10.51"
-    },
-    {
-      "license": "MIT",
-      "name": "@tangle-network/agent-interface",
       "version": "5.10.53"
     },
     {
@@ -464,7 +459,7 @@
     {
       "license": "MIT",
       "name": "@tangle-network/agent-provider-cli-bridge",
-      "version": "2.0.40"
+      "version": "2.0.43"
     },
     {
       "license": "MIT",
@@ -494,7 +489,7 @@
     {
       "license": "MIT",
       "name": "@tangle-network/cli-bridge",
-      "version": "0.4.9"
+      "version": "0.4.11"
     },
     {
       "license": "MIT",
@@ -620,11 +615,6 @@
       "license": "MIT",
       "name": "better-sqlite3-multiple-ciphers",
       "version": "13.0.3"
-    },
-    {
-      "license": "MIT",
-      "name": "better-sqlite3",
-      "version": "13.2.0"
     },
     {
       "license": "CC0-1.0",

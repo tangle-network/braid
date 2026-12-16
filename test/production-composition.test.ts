@@ -1062,8 +1062,9 @@ test('first-run setup exposes secret-free candidates and writes a recoverable co
   const setup = await loadProductionSetup({
     workspace: root,
     fetch: async (input) => {
-      const path = new URL(String(input)).pathname
-      discoveryPaths.push(path)
+      const url = new URL(String(input))
+      const path = url.pathname
+      discoveryPaths.push(`${path}${url.search}`)
       if (path === '/health')
         return new Response(
           JSON.stringify({ status: 'ok', backends: [{ name: 'pi', state: 'ready' }] }),
@@ -1094,7 +1095,11 @@ test('first-run setup exposes secret-free candidates and writes a recoverable co
   assert.equal(connection.endpoint, DEFAULT_CLI_BRIDGE_ENDPOINT)
   assert.equal(profile.profile.harness, 'pi')
   assert.equal(profile.profile.model?.default, 'openai-codex/gpt-5.6-luna')
-  assert.deepEqual([...new Set(discoveryPaths)].sort(), ['/health', '/v1/models', '/v1/seats'])
+  assert.deepEqual([...new Set(discoveryPaths)].sort(), [
+    '/health?ready=1',
+    '/v1/models',
+    '/v1/seats',
+  ])
   assert.equal(setup.verification.status, 'unverified')
   const effective = describeProductionSelection(
     {
@@ -2099,7 +2104,7 @@ test('first-run model validation stays in setup with an actionable 501 remedy', 
     workspace: root,
     fetch: async (input) => {
       const url = String(input)
-      if (url.endsWith('/health'))
+      if (url.endsWith('/health?ready=1'))
         return new Response(
           JSON.stringify({ status: 'ok', backends: [{ name: 'pi', state: 'ready' }] }),
           { status: 200 },
@@ -2179,7 +2184,7 @@ test('first-run model validation rejects a non-marker completion body', async ()
     workspace: root,
     fetch: async (input) => {
       const url = String(input)
-      if (url.endsWith('/health')) {
+      if (url.endsWith('/health?ready=1')) {
         return new Response(
           JSON.stringify({ status: 'ok', backends: [{ name: 'pi', state: 'ready' }] }),
           { status: 200 },
@@ -2226,7 +2231,7 @@ test('setup validation refused for a spent free quota names the paid Tangle rout
     workspace: root,
     fetch: async (input) => {
       const url = String(input)
-      if (url.endsWith('/health')) {
+      if (url.endsWith('/health?ready=1')) {
         return new Response(
           JSON.stringify({ status: 'ok', backends: [{ name: 'pi', state: 'ready' }] }),
           { status: 200 },
@@ -2283,7 +2288,7 @@ test('first-run Pi model validation uses the supported total completion cap', as
     effort: 'high',
     fetch: async (input) => {
       const url = String(input)
-      if (url.endsWith('/health')) {
+      if (url.endsWith('/health?ready=1')) {
         return new Response(
           JSON.stringify({ status: 'ok', backends: [{ name: 'pi', state: 'ready' }] }),
           { status: 200 },
@@ -2350,7 +2355,7 @@ test('first-run OpenCode model validation uses the supported total completion ca
     effort: 'high',
     fetch: async (input) => {
       const url = String(input)
-      if (url.endsWith('/health')) {
+      if (url.endsWith('/health?ready=1')) {
         return new Response(
           JSON.stringify({ status: 'ok', backends: [{ name: 'opencode', state: 'ready' }] }),
           { status: 200 },
@@ -2420,7 +2425,7 @@ test('an OpenCode profile that declares a visible ceiling stays unverified', asy
     workspace: root,
     fetch: async (input) => {
       const url = String(input)
-      if (url.endsWith('/health')) {
+      if (url.endsWith('/health?ready=1')) {
         return new Response(
           JSON.stringify({ status: 'ok', backends: [{ name: 'opencode', state: 'ready' }] }),
           { status: 200 },
