@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { lstat, readdir, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
+import { shippedVersions } from '../bundle-inputs.mjs'
 import { REQUIREMENT_PATTERN } from '../release-check-catalog.mjs'
 import { canonicalJson } from '../release-evidence.mjs'
 import { containedArtifactPath, readRegularFileNoFollow } from '../release-files.mjs'
@@ -79,7 +80,7 @@ export async function readDependencyRecords({ repository, packageJson, lockfileT
   const lockText =
     lockfileText ?? (await readRegularFileNoFollow(join(root, 'pnpm-lock.yaml'))).toString('utf8')
   const records = []
-  for (const [name, version] of Object.entries(packageValue.dependencies ?? {})) {
+  for (const [name, version] of Object.entries(shippedVersions(packageValue))) {
     assert(
       typeof version === 'string' && version.length > 0,
       `Dependency ${name} has no exact version`,

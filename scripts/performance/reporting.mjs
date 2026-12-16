@@ -62,7 +62,7 @@ export async function packageVersions() {
     const value = JSON.parse(await readFile(`${repository}/package.json`, 'utf8'))
     return Object.freeze({
       braid: value.version,
-      piTui: value.dependencies?.['@earendil-works/pi-tui'],
+      piTui: value.devDependencies?.['@earendil-works/pi-tui'],
       nodePty: value.devDependencies?.['node-pty'],
       xtermHeadless: value.devDependencies?.['@xterm/headless'],
       sqlite: value.dependencies?.['better-sqlite3-multiple-ciphers'],

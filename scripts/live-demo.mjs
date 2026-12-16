@@ -369,7 +369,7 @@ async function main() {
     const analysisRuntime = {
       manager: 'bundled uv',
       pythonVersion: '3.12',
-      version: packedPackage.dependencies['@tangle-network/agent-eval'],
+      version: packedPackage.devDependencies['@tangle-network/agent-eval'],
     }
     const { workspace, profilePath } = await createLiveDemoWorkspace(temporaryRoot, {
       profile,

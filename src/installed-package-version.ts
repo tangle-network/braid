@@ -7,8 +7,22 @@ interface PackageDocument {
   readonly version?: unknown
 }
 
-/** Read package metadata beside the installed entry point without trusting a version constant. */
+// The published package compiles its JavaScript dependencies in, and its build defines this as the
+// version of each one it compiled (scripts/build-bundle.mjs). Unbundled code has no such global.
+declare const __BRAID_BUNDLED_PACKAGE_VERSIONS__: Readonly<Record<string, string>> | undefined
+
+const BUNDLED_VERSIONS =
+  typeof __BRAID_BUNDLED_PACKAGE_VERSIONS__ === 'undefined'
+    ? undefined
+    : __BRAID_BUNDLED_PACKAGE_VERSIONS__
+
+/**
+ * The version of the package code this Braid runs: the version its build compiled in, else the
+ * installed package's metadata beside its entry point, never a hand-kept constant.
+ */
 export function installedPackageVersion(packageName: string): string {
+  const bundled = BUNDLED_VERSIONS?.[packageName]
+  if (bundled !== undefined) return bundled
   const require = createRequire(import.meta.url)
   try {
     let directory = dirname(require.resolve(packageName))

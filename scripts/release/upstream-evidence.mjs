@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { shippedVersions } from '../bundle-inputs.mjs'
 
 const GITHUB_API = 'https://api.github.com'
 const GITHUB_ACCEPT = 'application/vnd.github+json'
@@ -293,8 +294,8 @@ async function checkRuns(repository, gitCommit, options) {
 
 async function packageRecord(repositoryRoot, packageName, rootPackage, options) {
   const specification = PACKAGE_SPECS[packageName]
-  const declaredVersion = rootPackage.dependencies?.[packageName]
-  assert(typeof declaredVersion === 'string', `${packageName} is not a production dependency`)
+  const declaredVersion = shippedVersions(rootPackage)[packageName]
+  assert(typeof declaredVersion === 'string', `${packageName} is not a shipped dependency`)
   const packagePath = join(
     repositoryRoot,
     'node_modules',

@@ -1,38 +1,22 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { shippedPackages } from './bundle-inputs.mjs'
 
 const root = new URL('../', import.meta.url)
 const target = new URL('../THIRD_PARTY_LICENSES.json', import.meta.url)
 
-// The inventory walks the installed production graph and reads each package's own manifest.
-// `pnpm licenses list` would be shorter, but it fails on a dependency installed from a release
-// tarball URL (ERR_PNPM_MISSING_PACKAGE_INDEX_FILE, pnpm 11.24.0), which is how the CLI Bridge
-// ships until it is on the registry. The manifest rules below are the ones pnpm's license
-// scanner applies, so the committed file is unchanged for registry packages.
-const raw = execFileSync('pnpm', ['list', '--prod', '--json', '--depth', 'Infinity'], {
-  cwd: root,
-  encoding: 'utf8',
-  maxBuffer: 256 * 1024 * 1024,
-})
-const [project] = JSON.parse(raw)
-// pnpm prints a repeated package's subtree once and a childless stub elsewhere, so a path is
-// recorded at every sighting and expanded from whichever sighting carries its children.
-const installed = new Set()
-const expanded = new Set()
-const visit = (dependencies) => {
-  for (const dependency of Object.values(dependencies ?? {})) {
-    if (typeof dependency?.path !== 'string') continue
-    installed.add(dependency.path)
-    const children = { ...dependency.dependencies, ...dependency.optionalDependencies }
-    if (Object.keys(children).length === 0 || expanded.has(dependency.path)) continue
-    expanded.add(dependency.path)
-    visit(children)
-  }
-}
-visit(project?.dependencies)
-visit(project?.optionalDependencies)
+// The inventory reads each shipped package's own manifest: the installed dependencies and every
+// package compiled into dist (scripts/bundle-inputs.mjs). `pnpm licenses list` would be shorter, but
+// it fails on a dependency installed from a release tarball URL (ERR_PNPM_MISSING_PACKAGE_INDEX_FILE,
+// pnpm 11.24.0), which is how the CLI Bridge ships until it is on the registry. The manifest rules
+// below are the ones pnpm's license scanner applies, so the committed file is unchanged for registry
+// packages.
+const manifest = JSON.parse(await readFile(new URL('package.json', root), 'utf8'))
+const installed = new Set(
+  shippedPackages(fileURLToPath(root), manifest).map(({ path }) => path),
+)
 
 function manifestLicense(field) {
   if (Array.isArray(field)) {

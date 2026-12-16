@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
 import type {
   AgentProfile,
   AgentProfileCapabilities,
@@ -15,6 +12,7 @@ import {
 } from '@tangle-network/agent-interface/profile-security'
 import { snapshotAgentProfile } from '@tangle-network/agent-interface/profile-snapshot'
 import { redactSensitiveText } from '../domain/secret-sanitizer.js'
+import { installedPackageVersion } from '../installed-package-version.js'
 import type {
   ProfileIssue,
   ProfileProvider,
@@ -23,30 +21,8 @@ import type {
   ProfileValidationReport,
 } from './profile-types.js'
 
-const require = createRequire(import.meta.url)
-
 export const AGENT_INTERFACE_PACKAGE_NAME = '@tangle-network/agent-interface' as const
-export const AGENT_INTERFACE_PACKAGE_VERSION = readAgentInterfaceVersion()
-
-function readAgentInterfaceVersion(): string {
-  try {
-    const entry = require.resolve(AGENT_INTERFACE_PACKAGE_NAME)
-    const packagePath = join(dirname(entry), '..', 'package.json')
-    const parsed: unknown = JSON.parse(readFileSync(packagePath, 'utf8'))
-    if (
-      parsed !== null &&
-      typeof parsed === 'object' &&
-      'version' in parsed &&
-      typeof parsed.version === 'string' &&
-      parsed.version.length > 0
-    ) {
-      return parsed.version
-    }
-  } catch {
-    // The published package normally has package metadata beside its entrypoint.
-  }
-  return 'unavailable'
-}
+export const AGENT_INTERFACE_PACKAGE_VERSION = installedPackageVersion(AGENT_INTERFACE_PACKAGE_NAME)
 
 function pathText(path: readonly PropertyKey[]): string | undefined {
   if (path.length === 0) return undefined

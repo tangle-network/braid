@@ -14,11 +14,11 @@ export function packageProofProductRoot(environment = process.env, argv = proces
 
 async function productModule(path, environment = process.env, argv = process.argv) {
   const root = packageProofProductRoot(environment, argv)
-  return import(pathToFileURL(join(root, ...path)).href)
+  return import(pathToFileURL(join(root, path)).href)
 }
 
 export async function loadPackageProofCanonicalDigest() {
-  const module = await productModule(['domain', 'canonical.js'])
+  const module = await productModule('domain/canonical.js')
   if (typeof module.canonicalDigest !== 'function') {
     throw new TypeError('The compiled product does not export canonicalDigest')
   }
@@ -26,7 +26,7 @@ export async function loadPackageProofCanonicalDigest() {
 }
 
 export async function loadPackageProofSessionUsage() {
-  const module = await productModule(['views', 'shared', 'usage-projection.js'])
+  const module = await productModule('views/shared/usage-projection.js')
   if (typeof module.sessionUsageFor !== 'function') {
     throw new TypeError('The compiled product does not export sessionUsageFor')
   }
