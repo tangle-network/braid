@@ -159,8 +159,9 @@ function seatProblem(seat: CliBridgeSeat): string | undefined {
  */
 export function agentNotices(seats: readonly CliBridgeSeat[] | undefined): readonly string[] {
   if (seats === undefined) return []
-  return [...unavailableSeats(seats)].map(([runner, seat]) =>
-    `${harnessDisplayName(runner)}: ${seatProblem(seat)}${seat.fix ? ` · run: ${seat.fix}` : ''}`,
+  return [...unavailableSeats(seats)].map(
+    ([runner, seat]) =>
+      `${harnessDisplayName(runner)}: ${seatProblem(seat)}${seat.fix ? ` · run: ${seat.fix}` : ''}`,
   )
 }
 
@@ -170,7 +171,11 @@ function unavailableSeats(seats: readonly CliBridgeSeat[]): ReadonlyMap<string, 
   )
   const unavailable = new Map<string, CliBridgeSeat>()
   for (const seat of seats) {
-    if (!usable.has(seat.harness) && BRAID_RUNNERS.has(seat.harness) && !unavailable.has(seat.harness)) {
+    if (
+      !usable.has(seat.harness) &&
+      BRAID_RUNNERS.has(seat.harness) &&
+      !unavailable.has(seat.harness)
+    ) {
       unavailable.set(seat.harness, seat)
     }
   }
@@ -276,10 +281,7 @@ export function withCloudProfiles(
   return { profiles: listed, connectionProfiles }
 }
 
-function refreshCatalog(
-  catalog: SetupCatalog,
-  bridge: BridgeDiscoveryResult,
-): void {
+function refreshCatalog(catalog: SetupCatalog, bridge: BridgeDiscoveryResult): void {
   catalog.update(
     bridge.models.flatMap((model) => {
       const target = bridgeCatalogTarget(model.id, model.backend)
@@ -407,7 +409,9 @@ export async function loadProductionSetup(
     diagnostics: [
       ...bridge.diagnostics,
       ...profiles.diagnostics,
-      ...(route && !selected ? [route + ' · unavailable · cannot create a compatible AgentProfile'] : []),
+      ...(route && !selected
+        ? [route + ' · unavailable · cannot create a compatible AgentProfile']
+        : []),
     ],
     ...(initialProfileId === undefined ? {} : { initialProfileId }),
     ...(reviewFirst ? { initialConnectionId: local.id, startAt: 'confirm' as const } : {}),

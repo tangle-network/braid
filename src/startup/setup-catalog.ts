@@ -150,7 +150,9 @@ export class SetupCatalog {
     const rows = Array.from(this.#live?.values() ?? []).slice(0, maxChoices)
     if (rows.length === 0) return
     try {
-      const { ensurePrivateDirectory, replacePrivateFile } = await import('../adapters/persistence/safe-file.js')
+      const { ensurePrivateDirectory, replacePrivateFile } = await import(
+        '../adapters/persistence/safe-file.js'
+      )
       const path = cachePath()
       ensurePrivateDirectory(dirname(path))
       replacePrivateFile(
