@@ -201,9 +201,15 @@ function packageManifestFromProof(proof) {
   return candidates[0]
 }
 
+// pnpm rewrites the manifest it packs: it drops packageManager, and the prepack script it has
+// just run (observed with pnpm 11.24.0 once Braid gained prepack). Every other field must match.
 function sourceManifestAsPackedByPnpm(packageJson) {
   const packed = { ...packageJson }
   delete packed.packageManager
+  if (packed.scripts?.prepack !== undefined) {
+    packed.scripts = { ...packed.scripts }
+    delete packed.scripts.prepack
+  }
   return packed
 }
 

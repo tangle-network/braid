@@ -1,6 +1,6 @@
 {
   "name": "@tangle-network/braid",
-  "version": "0.3.31",
+  "version": "0.3.32",
   "description": "A universal terminal interface for portable agent profiles",
   "type": "module",
   "bin": {
@@ -38,6 +38,7 @@
   },
   "scripts": {
     "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json && node scripts/build-startup.mjs",
+    "prepack": "node scripts/build-startup.mjs --startup-only",
     "capture:w0": "pnpm run build && node scripts/capture-w0.mjs",
     "capture:visual": "pnpm run build && node scripts/capture-visual.mjs",
     "capture:frames": "pnpm run build && node scripts/capture-visual.mjs --frames",
