@@ -10,6 +10,8 @@ export type TerminalSignalExitCode = (typeof TERMINAL_EXIT_CODES)[TerminalSignal
 export interface TerminalSignalLatch {
   readonly takeOver: (handler: (exitCode: TerminalSignalExitCode) => void) => () => void
   readonly consumeFrameRequest: () => boolean
+  /** Ctrl+C read as raw terminal input: handled as the SIGINT the same key sends otherwise. */
+  readonly interrupt: () => void
   readonly dispose: () => void
 }
 
@@ -54,6 +56,9 @@ export function createTerminalSignalLatch(
       const requested = frameRequested
       frameRequested = false
       return requested
+    },
+    interrupt: () => {
+      if (!disposed) listeners.SIGINT()
     },
     dispose,
   })
