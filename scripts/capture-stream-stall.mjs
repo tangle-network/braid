@@ -136,13 +136,16 @@ async function scenario(columns, rows, outcome) {
   const statusGate = held()
   const replayGate = held()
   // `silent`: the provider keeps reporting the run live while its runner never speaks again.
-  const silent = outcome === 'silent'
+  // `silent-tool`: the same, from inside a tool call the runner started.
+  const tool = outcome === 'silent-tool'
+  const silent = outcome === 'silent' || tool
+  const prefix = tool ? 'tool-' : ''
   let turns = 0
   const execution = {
     streamIdleMs: 300,
     statusTimeoutMs: 2_000,
-    // The 5-minute silence limit, shortened where the runner never answers again.
-    ...(silent ? { silenceLimitMs: 1_500 } : {}),
+    // The 5-minute and 60-minute silence limits, shortened where the runner never answers again.
+    ...(silent ? { silenceLimitMs: 1_500, toolSilenceLimitMs: 3_000 } : {}),
     capabilities: () => CAPABILITIES,
     admit: () => ({ capabilities: CAPABILITIES, providerSessionId: 'session-capture' }),
     async *streamTurn(input) {
@@ -153,7 +156,19 @@ async function scenario(columns, rows, outcome) {
         return
       }
       yield envelope(input.runId, 1, { type: 'text_delta', text: 'Reading the repository. ' })
-      yield envelope(input.runId, 2, { type: 'text_delta', text: 'Running the long test suite. ' })
+      if (tool) {
+        yield envelope(input.runId, 2, {
+          type: 'tool_call',
+          toolCallId: 'call-tests',
+          toolName: 'bash',
+          args: { command: 'pnpm test' },
+        })
+      } else {
+        yield envelope(input.runId, 2, {
+          type: 'text_delta',
+          text: 'Running the long test suite. ',
+        })
+      }
       await NEVER
     },
     async status(input) {
@@ -210,11 +225,19 @@ async function scenario(columns, rows, outcome) {
       () => status() === 'streaming' && app.state().runs[0]?.lastProviderSequence >= 2,
       'streaming',
     )
-    await snap('streaming')
+    await snap(`${prefix}streaming`)
     await waitFor(() => status() === 'reconnecting', 'reconnecting after silence')
-    await snap('reconnecting')
+    await snap(`${prefix}reconnecting`)
     statusGate.release()
-    if (silent) {
+    if (tool) {
+      // Past the silence limit the run inside its tool call is still live, until the tool limit.
+      await new Promise((resolve) => setTimeout(resolve, 1_700))
+      await snap('tool-running')
+      if (frames['tool-running'].status !== 'reconnecting')
+        throw new Error(`the run inside its tool call ended at the silence limit: ${status()}`)
+      await waitFor(() => status() === 'failed', 'failed after the tool limit')
+      await snap('tool-failed')
+    } else if (silent) {
       await waitFor(() => status() === 'failed', 'failed after the silence limit')
       await snap('failed')
       // Keyboard: the branch takes the next message at once.
@@ -254,7 +277,7 @@ await mkdir(rawRoot, { recursive: true })
 const artifacts = []
 for (const [columns, rows] of sizes) {
   const name = `${columns}x${rows}`
-  for (const outcome of ['reconnect', 'unknown', 'silent']) {
+  for (const outcome of ['reconnect', 'unknown', 'silent', 'silent-tool']) {
     const result = await scenario(columns, rows, outcome)
     for (const [state, frame] of Object.entries(result.frames)) {
       const textPath = join(outputRoot, `${name}-${state}.txt`)
@@ -297,7 +320,7 @@ await writeFile(
       execution:
         'local deterministic provider whose stream goes silent; not provider integration proof',
       keyboard:
-        'type "run the tests", Enter; the provider goes silent for the idle bound (silent: past the silence limit, then "carry on", Enter)',
+        'type "run the tests", Enter; the provider goes silent (silent: past the limit, then "carry on", Enter; silent-tool: inside a tool call)',
       provenance: await captureProvenance(),
       artifacts,
     },
