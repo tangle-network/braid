@@ -320,9 +320,7 @@ export async function resolvePythonRunner(
         }
       }
       const readinessArgs =
-        managedRuntimeReadiness === 'complete'
-          ? runner.runtimeProbeArgs
-          : runner.launcherProbeArgs
+        managedRuntimeReadiness === 'complete' ? runner.runtimeProbeArgs : runner.launcherProbeArgs
       const readiness =
         managedRuntimeReadiness === 'complete'
           ? await probeCompleteManagedRuntime(
