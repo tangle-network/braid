@@ -123,6 +123,28 @@ function soakPhases(timing) {
   }
 }
 
+/**
+ * What a failed proof's Braid processes saw last, redacted and bounded. LIVE-07 at 6e0c636e ended
+ * two reconnected runs `unknown` and this summary carried only "no cause was recorded": the
+ * process stderr, its rpc errors and its last events stayed in a failure record on the runner.
+ */
+function processDiagnostic(observed) {
+  if (observed === undefined || observed === null) return null
+  const text = (value, limit) => String(safeMessage(value)).slice(-limit)
+  return {
+    runStatus:
+      typeof observed.lastObservedRun?.status === 'string' ? observed.lastObservedRun.status : null,
+    errors: (observed.errors ?? []).slice(-3).map((error) => ({
+      code: typeof error?.code === 'string' ? error.code : null,
+      message: text(error?.message ?? '', 240),
+    })),
+    lastEvents: (observed.eventTimeline ?? [])
+      .slice(-12)
+      .map((event) => text(typeof event === 'string' ? event : JSON.stringify(event), 200)),
+    stderr: typeof observed.stderr === 'string' ? text(observed.stderr, 2_000) : null,
+  }
+}
+
 function nonnegativeInteger(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null
 }
@@ -181,6 +203,12 @@ export function sandboxSoakDiagnostic(cohort) {
         permissionWorkspace:
           typeof proof?.permissionWorkspace === 'string' ? proof.permissionWorkspace : null,
         ...proofRunFailure(failure),
+        ...(proof?.diagnostics === undefined
+          ? {}
+          : {
+              firstProcess: processDiagnostic(proof.diagnostics.firstProcess),
+              freshProcess: processDiagnostic(proof.diagnostics.freshProcess),
+            }),
         firstRunAdmitted:
           progress === undefined || progress === null
             ? null
