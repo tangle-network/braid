@@ -151,6 +151,9 @@ The interface always distinguishes running, detached, reconnecting, cancelling, 
 
 An unknown provider run remains unknown until the provider proves a terminal outcome.
 
+A run whose provider keeps reporting it live while its runner sends nothing for 5 minutes ends `failed`, with a cause that says the runner stopped answering and names the provider's last reported status.
+Its branch then takes the next message, and Braid keeps the provider session, so that message continues the session wherever the connection continues a failed run's session.
+
 Every branch and analysis exposes its source, profile digest, runner, model, connection, run identifier, and relevant environment identifiers.
 
 Activity also keeps direct turn usage, analysis usage, and runtime-worker usage separate, and labels values that the provider did not report as unknown.

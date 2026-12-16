@@ -39,6 +39,8 @@ export async function executeRun(
   let awaitingFinal = false
   let eventSequence = 0
   const idle = new IdleArm()
+  // When the provider last showed the run alive: its admission, then each event it sent.
+  let providerActiveAt: number | undefined
   try {
     const currentRun = context.currentState().runs.find((run) => run.id === admission.runId)
     const runtimeInput: ExecuteTurnInput = {
@@ -92,6 +94,7 @@ export async function executeRun(
         })
         if (committed !== undefined) await committed
         // The provider run exists now, so silence from here on is a stall.
+        providerActiveAt = performance.now()
         idle.arm()
       },
     }
@@ -115,6 +118,7 @@ export async function executeRun(
             return 'stop'
         }
         if (terminalSeen) return 'stop'
+        providerActiveAt = performance.now()
         idle.arm()
         if (endsProviderRun(event)) idle.settle(resultIdleMs(context.execution))
         if (isRuntimeEventEnvelope(runtimeEvent)) {
@@ -149,7 +153,14 @@ export async function executeRun(
       },
     )
     if (outcome === 'stalled') {
-      await recoverStalledStream(context, input, admission, abort, awaitingFinal)
+      await recoverStalledStream(
+        context,
+        input,
+        admission,
+        abort,
+        awaitingFinal,
+        providerActiveAt,
+      )
       return
     }
     if (context.ledger.isDetached(admission.runId)) return
@@ -194,6 +205,7 @@ async function recoverStalledStream(
   admission: import('../domain/receipts.js').RunAdmissionReceipt,
   abort: AbortController,
   awaitingFinal: boolean,
+  providerActiveAt: number | undefined,
 ): Promise<void> {
   const runId = admission.runId
   if (context.ledger.isDetached(runId)) return
@@ -221,6 +233,7 @@ async function recoverStalledStream(
     operationId: `${input.operationId}:reconnect`,
     runId,
     stallDetail: stallDetail(context.execution),
+    ...(providerActiveAt === undefined ? {} : { silentSince: providerActiveAt }),
   })
 }
 
