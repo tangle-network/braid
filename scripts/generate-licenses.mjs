@@ -14,9 +14,7 @@ const target = new URL('../THIRD_PARTY_LICENSES.json', import.meta.url)
 // on the registry. The manifest rules below are the ones pnpm's license scanner applies, so the
 // committed file is unchanged for registry packages.
 const manifest = JSON.parse(await readFile(new URL('package.json', root), 'utf8'))
-const installed = new Set(
-  shippedPackages(fileURLToPath(root), manifest).map(({ path }) => path),
-)
+const installed = new Set(shippedPackages(fileURLToPath(root), manifest).map(({ path }) => path))
 
 function manifestLicense(field) {
   if (Array.isArray(field)) {

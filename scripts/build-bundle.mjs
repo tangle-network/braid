@@ -53,9 +53,11 @@ const SCRIPT_ENTRIES = [
 
 // An optional peer that nothing Braid ships depends on is never installed by npm, though pnpm may
 // resolve it for development. Such imports stay unresolved, as they are in an unbundled install.
-const shippedManifests = shippedPackages(root, manifest).map(({ path }) =>
-  JSON.parse(readFileSync(join(path, 'package.json'), 'utf8')),
-)
+// pnpm also lists the optional platform packages it did not install for this machine.
+const shippedManifests = shippedPackages(root, manifest)
+  .map(({ path }) => join(path, 'package.json'))
+  .filter((path) => existsSync(path))
+  .map((path) => JSON.parse(readFileSync(path, 'utf8')))
 const depended = new Set(bundleInputs(manifest))
 for (const { dependencies, optionalDependencies } of shippedManifests)
   for (const name of Object.keys({ ...dependencies, ...optionalDependencies })) depended.add(name)
