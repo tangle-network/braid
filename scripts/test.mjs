@@ -36,6 +36,15 @@ function run(command, commandArgs) {
   }
 }
 
+// Every script test runs. A hand-kept list left scripts/release/live-release.test.mjs unrun.
+async function scriptTests() {
+  const found = await readdir(resolve(repository, 'scripts'), { recursive: true })
+  return found
+    .filter((path) => path.endsWith('.test.mjs'))
+    .map((path) => `scripts/${path}`)
+    .sort()
+}
+
 let failure
 try {
   run('pnpm', ['run', 'build'])
@@ -44,22 +53,7 @@ try {
   run('pnpm', ['exec', 'tsc', '-p', 'tsconfig.test.json', '--outDir', testDist])
   run(process.execPath, ['scripts/run-tests.mjs', ...args])
   if (!args.includes('--scope') && !args.includes('--list')) {
-    run(process.execPath, [
-      '--test',
-      'scripts/live-bridge/process.test.mjs',
-      'scripts/live-required/tangle-sandbox-braid-multirun.test.mjs',
-      'scripts/live-required/live-failure-record.test.mjs',
-      'scripts/live-required/tangle-sandbox-braid-interactive.test.mjs',
-      'scripts/release/live-evidence-binding.test.mjs',
-      'scripts/release/publish-gate.test.mjs',
-      'scripts/release/registry-collision.test.mjs',
-      'scripts/release/release-collector.test.mjs',
-      'scripts/release/main-lock.test.mjs',
-      'scripts/release/proof-keys.test.mjs',
-      'scripts/release/publish-dispatch.test.mjs',
-      'scripts/release/workflow-run-binding.test.mjs',
-      'scripts/first-run/packed-first-run.test.mjs',
-    ])
+    run(process.execPath, ['--test', ...(await scriptTests())])
   }
   if (!args.includes('--list')) run(process.execPath, ['scripts/test-release-evidence.mjs'])
 } catch (error) {
