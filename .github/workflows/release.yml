@@ -19,6 +19,11 @@ on:
         required: false
         default: ''
         type: string
+      live_evidence_commit:
+        description: The older main commit that live evidence proved, when main moved past it during the release; empty means commit
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: release-${{ inputs.commit }}
@@ -248,22 +253,42 @@ jobs:
       - name: Restore the exact private proof tools
         run: cp -a "$RUNNER_TEMP/braid-release/proof-tools" .script-dist
 
+      # Live evidence proves one main commit's package. When main moved past that commit during
+      # the release, this run publishes main's head, which npm provenance names, and
+      # verify-publish-gate.mjs accepts the evidence only for the identical package. The evidence
+      # run and its candidate are read against their own commit, checked out here.
+      - name: Check out the live-evidenced commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+          EVIDENCE_COMMIT: ${{ inputs.live_evidence_commit || inputs.commit }}
+        run: |
+          set -euo pipefail
+          test "$(printf '%s' "$EVIDENCE_COMMIT" | wc -c)" = 40
+          CHECKOUT="$GITHUB_WORKSPACE"
+          if [ "$EVIDENCE_COMMIT" != "$COMMIT" ]; then
+            git merge-base --is-ancestor "$EVIDENCE_COMMIT" "$COMMIT"
+            CHECKOUT="$RUNNER_TEMP/braid-evidence-source"
+            git worktree add --detach "$CHECKOUT" "$EVIDENCE_COMMIT"
+          fi
+          echo "BRAID_RELEASE_EVIDENCE_COMMIT=$EVIDENCE_COMMIT" >> "$GITHUB_ENV"
+          echo "BRAID_RELEASE_EVIDENCE_CHECKOUT=$CHECKOUT" >> "$GITHUB_ENV"
+
       - name: Verify the protected live-evidence run
         if: inputs.live_evidence_run_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
           BRAID_RELEASE_RUN_ID: ${{ inputs.live_evidence_run_id }}
           BRAID_RELEASE_EXPECT_WORKFLOW: .github/workflows/release-live-evidence.yml
-          BRAID_RELEASE_EXPECT_COMMIT: ${{ inputs.commit }}
+          BRAID_RELEASE_EXPECT_COMMIT: ${{ env.BRAID_RELEASE_EVIDENCE_COMMIT }}
           BRAID_RELEASE_EXPECT_BRANCH: main
-          BRAID_RELEASE_CHECKOUT: ${{ github.workspace }}
+          BRAID_RELEASE_CHECKOUT: ${{ env.BRAID_RELEASE_EVIDENCE_CHECKOUT }}
         run: node scripts/release/verify-workflow-run.mjs
 
       - name: Download checked live evidence
         if: inputs.live_evidence_run_id != ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: braid-live-evidence-${{ inputs.commit }}
+          name: braid-live-evidence-${{ env.BRAID_RELEASE_EVIDENCE_COMMIT }}
           path: ${{ runner.temp }}/braid-live-evidence
           github-token: ${{ github.token }}
           run-id: ${{ inputs.live_evidence_run_id }}

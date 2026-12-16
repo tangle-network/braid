@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
 import {
@@ -1051,5 +1051,114 @@ test('publish gate accepts the LIVE-10 safety refusal variant and rejects tamper
     },
     /resource census does not match its derived result/u,
     { live10Refusal: true },
+  )
+})
+
+/** Checks one fixture commit out on its own, as release.yml does for the live-evidenced commit. */
+async function checkoutAt(fixture, commit) {
+  const path = await mkdtemp(join(tmpdir(), 'braid-publish-gate-evidenced-'))
+  git(fixture.repository, 'worktree', 'add', '-q', '--detach', path, commit)
+  return path
+}
+
+/**
+ * Main merged past the live-evidenced commit while the release ran: commits `files` on top and
+ * packs the new head's candidate, the evidenced tarball unless `index` changes the package.
+ */
+async function mergeDuringRelease(fixture, files, { index } = {}) {
+  for (const [path, body] of Object.entries(files)) {
+    await mkdir(dirname(join(fixture.repository, path)), { recursive: true })
+    await writeFile(join(fixture.repository, path), body)
+  }
+  git(fixture.repository, 'add', '.')
+  git(fixture.repository, 'commit', '-qm', 'merged during the release')
+  const candidateRoot = await mkdtemp(join(tmpdir(), 'braid-publish-gate-moved-'))
+  await cp(fixture.candidateRoot, candidateRoot, { recursive: true })
+  const proofPath = join(candidateRoot, 'w6', 'package-proof.json')
+  const proof = JSON.parse(await readFile(proofPath, 'utf8'))
+  if (index !== undefined) {
+    const packed = JSON.parse(await readFile(join(fixture.repository, 'package.json'), 'utf8'))
+    delete packed.packageManager
+    const tarballBytes = tarArchive([
+      { name: 'package/', type: 'directory' },
+      { name: 'package/package.json', body: Buffer.from(`${JSON.stringify(packed)}\n`) },
+      { name: 'package/index.js', body: Buffer.from(index) },
+    ])
+    await writeFile(join(candidateRoot, 'candidate', TARBALL_NAME), tarballBytes)
+    proof.sha256 = sha256(tarballBytes)
+    proof.packageFileManifest = packageFileManifestFromTarball(tarballBytes)
+  }
+  proof.gitCommit = git(fixture.repository, 'rev-parse', 'HEAD')
+  proof.treeSha256 = git(fixture.repository, 'rev-parse', 'HEAD^{tree}')
+  proof.sourceDigest = await sourceDigest(fixture.repository)
+  await writeFile(proofPath, `${JSON.stringify(proof)}\n`)
+  return { head: proof.gitCommit, candidateRoot }
+}
+
+// Red-first for the release freeze (board #11593): a test, doc or script merge while a release
+// runs moves main, whose head npm provenance names, and the release must still publish there.
+test('a head merged during the release publishes on live evidence only for the identical package', async (t) => {
+  const fixture = await createBundle()
+  const scratch = []
+  t.after(async () => {
+    await Promise.all(scratch.map((path) => rm(path, { recursive: true, force: true })))
+    await fixture.close()
+  })
+  const evidenced = fixture.identity.gitCommit
+  const evidenceRepository = await checkoutAt(fixture, evidenced)
+  scratch.push(evidenceRepository)
+  const publishAt = (moved, overrides = {}) =>
+    verifyLive10Candidate({
+      repository: fixture.repository,
+      candidateRoot: moved.candidateRoot,
+      liveEvidenceRoot: fixture.liveEvidenceRoot,
+      expectedCommit: moved.head,
+      expectedVersion: fixture.identity.braidVersion,
+      evidenceCommit: evidenced,
+      evidenceRepository,
+      ...overrides,
+    })
+
+  const testsOnly = await mergeDuringRelease(fixture, { 'test/merged.test.mjs': 'export {}\n' })
+  scratch.push(testsOnly.candidateRoot)
+  const result = await publishAt(testsOnly)
+  assert.equal(result.candidate.identity.gitCommit, testsOnly.head)
+  assert.equal(result.live.identity.gitCommit, evidenced)
+  assert.equal(result.check.id, 'LIVE-10')
+  // The evidence binds through its own commit's checkout, never the head's.
+  await assert.rejects(
+    () => publishAt(testsOnly, { evidenceRepository: fixture.repository }),
+    /Package proof was built from another Git commit/u,
+  )
+
+  // Identical package bytes from a commit main never contained do not vouch for the head.
+  const offMain = git(fixture.repository, 'commit-tree', `${evidenced}^{tree}`, '-m', 'off main')
+  const offMainEvidence = await mkdtemp(join(tmpdir(), 'braid-publish-gate-off-main-'))
+  scratch.push(offMainEvidence)
+  await cp(fixture.liveEvidenceRoot, offMainEvidence, { recursive: true })
+  const offMainProof = join(offMainEvidence, 'w6', 'package-proof.json')
+  const proof = JSON.parse(await readFile(offMainProof, 'utf8'))
+  await writeFile(offMainProof, `${JSON.stringify({ ...proof, gitCommit: offMain })}\n`)
+  const offMainRepository = await checkoutAt(fixture, offMain)
+  scratch.push(offMainRepository)
+  await assert.rejects(
+    () =>
+      publishAt(testsOnly, {
+        liveEvidenceRoot: offMainEvidence,
+        evidenceCommit: offMain,
+        evidenceRepository: offMainRepository,
+      }),
+    /Live evidence commit is not an ancestor of the candidate/u,
+  )
+
+  const packageChanged = await mergeDuringRelease(
+    fixture,
+    { 'docs/merged.md': 'merged\n' },
+    { index: 'export const ok = false\n' },
+  )
+  scratch.push(packageChanged.candidateRoot)
+  await assert.rejects(
+    () => publishAt(packageChanged),
+    /Live evidence tarballSha256 differs from the candidate/u,
   )
 })

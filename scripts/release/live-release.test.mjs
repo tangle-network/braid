@@ -5,6 +5,7 @@ import {
   accountSettle,
   keyExpiryWarning,
   linesForReport,
+  movedMainPublish,
   selectSettleBoxes,
   settleFromBoxes,
 } from './live-release.mjs'
@@ -142,4 +143,26 @@ test('keyExpiryWarning fires under 48h and when already expired', () => {
   assert.match(keyExpiryWarning('2026-12-09T12:00:00Z', { now }), /^key expires in 16\.5 h /)
   assert.match(keyExpiryWarning('2026-12-07T00:00:00Z', { now }), /^key expired 43\.5 h ago /)
   assert.equal(keyExpiryWarning(undefined, { now }), undefined)
+})
+
+// Red-first for the release freeze (board #11593). The decision runs only inside a live release,
+// after the 50-minute candidate and evidence, so no earlier check reaches it: a wrong stop
+// re-freezes main for every merge, and a wrong go costs a publish run release.yml refuses.
+test('a test, doc or script merge during the release keeps it publishable; a package change stops it', () => {
+  assert.deepEqual(
+    movedMainPublish({
+      status: 'ahead',
+      files: ['test/remote.test.ts', 'docs/09-delivery-plan.md', 'scripts/live-bridge/matrix.mjs'],
+    }),
+    { files: 3 },
+  )
+  for (const file of ['src/app/run-replay.ts', 'package.json', 'pnpm-lock.yaml', 'README.md'])
+    assert.equal(
+      movedMainPublish({ status: 'ahead', files: ['docs/x.md', file] }).stop,
+      `with package changes (${file})`,
+    )
+  // These scripts build the package, so a change to them changes its bytes.
+  assert.ok(movedMainPublish({ status: 'ahead', files: ['scripts/build-startup.mjs'] }).stop)
+  assert.ok(movedMainPublish({ status: 'diverged', files: [] }).stop)
+  assert.ok(movedMainPublish({ status: 'ahead', files: Array(300).fill('docs/x.md') }).stop)
 })

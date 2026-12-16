@@ -488,6 +488,9 @@ With `--pr`, the command runs these steps in order and stops at the first failur
 5. Dispatch `release.yml` with `publish=false` on the merge commit.
    Then dispatch `Release Live Evidence` after a settled account, retrying once on failure.
    Then dispatch `release.yml` with `publish=true` and that evidence run.
+   Main stays open until then: the driver locks it only from reading its head to that dispatch, because npm provenance names the dispatch commit.
+   When only tests, docs or scripts merged during the release, it publishes main's head with `live_evidence_commit` naming the evidenced commit, and `release.yml` accepts that evidence only when the head's package is the evidenced package byte for byte, with the same dependencies and requirements.
+   Any other merge stops the release for a rerun at main's head.
    npm can accept the publish and serve it only later: its provenance step waits up to 30 minutes, and 0.3.11 took about 18.
    If the publish run still fails after npm serves the version, rerun that run's failed jobs (`gh run rerun <publish run> --failed`).
    Its registry check reads the identical tarball as already published, skips publishing, and finishes provenance, smoke, endorsement, finalize and the tag; the command's final line prints that rerun when npm already serves the version.

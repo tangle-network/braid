@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 
 import { assertMultirunProof } from '../live-required/multirun-contract.mjs'
@@ -49,16 +50,34 @@ async function readJson(root, path, label) {
   }
 }
 
-function assertIdentityMatch(candidate, evidence) {
-  for (const field of [
-    'braidVersion',
-    'gitCommit',
-    'treeSha256',
-    'tarballSha256',
-    'packageIntegrity',
-    'dependencyDigest',
-    'dependencies',
-  ])
+const SAME_COMMIT_FIELDS = Object.freeze([
+  'braidVersion',
+  'gitCommit',
+  'treeSha256',
+  'tarballSha256',
+  'packageIntegrity',
+  'dependencyDigest',
+  'dependencies',
+])
+// What a later main head must share with the live-evidenced commit to publish on its evidence:
+// the package bytes, what they depend on, and the requirements the evidence was checked against.
+const PACKAGE_FIELDS = Object.freeze([
+  'braidVersion',
+  'tarballSha256',
+  'packageIntegrity',
+  'packageFileManifestDigest',
+  'dependencyDigest',
+  'dependencies',
+  'requirementIds',
+])
+
+function isAncestor(repository, ancestor, descendant) {
+  const args = ['-C', repository, 'merge-base', '--is-ancestor', ancestor, descendant]
+  return spawnSync('git', args, { stdio: 'ignore' }).status === 0
+}
+
+function assertIdentityMatch(candidate, evidence, fields) {
+  for (const field of fields)
     assert(
       canonicalJson(candidate[field]) === canonicalJson(evidence[field]),
       `Live evidence ${field} differs from the candidate`,
@@ -294,13 +313,20 @@ async function assertLive10Receipt({ root, envelope, identity }) {
   )
 }
 
-/** Verify that checked live evidence belongs to the exact candidate being published. */
+/**
+ * Verify that checked live evidence belongs to the exact candidate being published. Evidence
+ * proves one commit's package; a later main head (merged during the release) publishes on it
+ * only with the same package bytes, dependencies and requirements, and the evidence is then
+ * checked against the commit it was collected for, read in that commit's own checkout.
+ */
 export async function verifyLive10Candidate({
   repository,
   candidateRoot,
   liveEvidenceRoot,
   expectedCommit,
   expectedVersion,
+  evidenceCommit = expectedCommit,
+  evidenceRepository = repository,
 } = {}) {
   const candidate = await readCandidateIdentity({
     repository,
@@ -309,35 +335,46 @@ export async function verifyLive10Candidate({
     expectedVersion,
   })
   const live = await readCandidateIdentity({
-    repository,
+    repository: evidenceRepository,
     artifactRoot: liveEvidenceRoot,
-    expectedCommit,
+    expectedCommit: evidenceCommit,
     expectedVersion,
   })
-  assertIdentityMatch(candidate.identity, live.identity)
+  const moved = evidenceCommit !== expectedCommit
+  if (moved)
+    assert(
+      isAncestor(repository, evidenceCommit, expectedCommit),
+      'Live evidence commit is not an ancestor of the candidate',
+    )
+  assertIdentityMatch(
+    candidate.identity,
+    live.identity,
+    moved ? PACKAGE_FIELDS : SAME_COMMIT_FIELDS,
+  )
+  const identity = moved ? live.identity : candidate.identity
 
   const checksBytes = await readContainedFile(liveEvidenceRoot, CHECKS_PATH)
   const envelope = await readJson(liveEvidenceRoot, CHECKS_PATH, 'Live release evidence')
   validateReleaseInputEnvelope(envelope)
-  assertEnvelopeIdentity(envelope, candidate.identity)
+  assertEnvelopeIdentity(envelope, identity)
 
   const manifest = await readJson(
     liveEvidenceRoot,
     COLLECTION_MANIFEST_PATH,
     'Live collection manifest',
   )
-  const plan = await liveCheckpointPlan({ repository, identity: candidate.identity })
-  assertCollectionManifest(manifest, candidate.identity, checksBytes, envelope, plan)
-  await validateLiveCheckpoint({ liveEvidenceRoot, identity: candidate.identity, envelope, plan })
+  const plan = await liveCheckpointPlan({ repository, identity })
+  assertCollectionManifest(manifest, identity, checksBytes, envelope, plan)
+  await validateLiveCheckpoint({ liveEvidenceRoot, identity, envelope, plan })
 
   const check = envelope.checks.find(({ id }) => id === LIVE10_CHECK_ID)
-  assertLive10Check(check, candidate.identity, requirementIdsForPlan(plan, LIVE10_CHECK_ID))
+  assertLive10Check(check, identity, requirementIdsForPlan(plan, LIVE10_CHECK_ID))
   await assertLive10ReleaseMarker({ root: liveEvidenceRoot, check, envelope })
-  await assertLive10Receipt({ root: liveEvidenceRoot, envelope, identity: candidate.identity })
+  await assertLive10Receipt({ root: liveEvidenceRoot, envelope, identity })
   await assertLive07Artifact({
     root: liveEvidenceRoot,
     envelope,
-    identity: candidate.identity,
+    identity,
   })
   return { candidate, live, check, manifest }
 }
