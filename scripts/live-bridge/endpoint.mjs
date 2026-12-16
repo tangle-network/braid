@@ -131,6 +131,12 @@ export async function requestJson(
   }
 }
 
+/**
+ * The Bridge's measured backend verdicts. Plain `/health` is liveness, where a backend no probe has
+ * reached reads `unknown`; a Bridge older than that split ignores the query and measures.
+ */
+export const BRIDGE_READINESS_PATH = '/health?ready=1'
+
 export function healthIsStructurallyValid(response) {
   if (!response.ok || !response.body || typeof response.body !== 'object') return false
   if (response.body.status !== 'ok') return false

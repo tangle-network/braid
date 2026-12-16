@@ -154,7 +154,7 @@ async function discoverCatalog(
   const [healthResult, modelsResult] = await Promise.allSettled([
     requestBridge({
       endpoint,
-      path: 'health',
+      path: 'readiness',
       ...(options.fetch === undefined ? {} : { fetcher: options.fetch }),
       ...(auth === undefined ? {} : { auth }),
       timeoutMs: discoveryTimeout(options),
@@ -185,14 +185,14 @@ async function discoverCatalog(
         parsed.diagnostic ??
           responseDiagnostic(
             endpoint,
-            '/health',
+            '/health?ready=1',
             healthResult.value.status,
             healthResult.value.body,
           ),
       )
     }
   } else {
-    diagnostics.push(discoveryDiagnostic(endpoint, '/health', healthResult.reason))
+    diagnostics.push(discoveryDiagnostic(endpoint, '/health?ready=1', healthResult.reason))
     health = {
       status: 'unreachable',
       checkedAt,

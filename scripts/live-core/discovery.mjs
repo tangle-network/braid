@@ -129,7 +129,7 @@ export function chooseRunnerTargets(health, catalog) {
 }
 
 export async function discover(endpoint = DEFAULT_ENDPOINT) {
-  const health = await readJson(endpoint, '/health')
+  const health = await readJson(endpoint, '/health?ready=1')
   assert.equal(health?.status, 'ok', `CLI Bridge health is not ok: ${JSON.stringify(health)}`)
   const catalog = await readJson(endpoint, '/v1/models')
   return { endpoint, health, catalog, ...chooseRunnerTargets(health, catalog) }

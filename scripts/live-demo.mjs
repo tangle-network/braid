@@ -73,7 +73,7 @@ async function bridgeProof(baseUrl) {
   // Loaded here so the hero scene never builds the release proof tools.
   const { releaseTargetDefinitions } = await import('./live-bridge/bridge.mjs')
   const [health, models] = await Promise.all([
-    bridgeSetupJsonRequest(`${baseUrl}/health`),
+    bridgeSetupJsonRequest(`${baseUrl}/health?ready=1`),
     bridgeSetupJsonRequest(`${baseUrl}/v1/models`),
   ])
   const backend = health.backends?.find((candidate) => candidate.name === LIVE_DEMO_PROFILE.harness)

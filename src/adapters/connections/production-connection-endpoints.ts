@@ -91,6 +91,16 @@ export function appendHealthPath(endpoint: string): string {
   return url.toString()
 }
 
+/**
+ * A CLI Bridge's measured backend verdicts. Its plain `/health` is liveness, where a backend no
+ * probe has reached reads `unknown`; a Bridge older than the split ignores the query and measures.
+ */
+export function appendCliBridgeReadinessPath(endpoint: string): string {
+  const url = new URL(appendHealthPath(endpoint))
+  url.search = 'ready=1'
+  return url.toString()
+}
+
 export function stripCliBridgeVersion(endpoint: string): string {
   const url = new URL(endpoint)
   const path = url.pathname.replace(/\/+$/u, '')
