@@ -140,12 +140,12 @@ test('the installed canonical profile schema round-trips every field and extensi
   assert.equal(canonicalCandidateJson(imported.profile), json)
   assert.deepEqual(imported.profile.extensions, fullProfile.extensions)
   assert.deepEqual(imported.profile.resources, fullProfile.resources)
-  // The resolved package must be the exact cohort this repository pins.
+  // The resolved package must be the exact cohort this repository pins and compiles in.
   const pinned = (
     JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')) as {
-      readonly dependencies: Readonly<Record<string, string>>
+      readonly devDependencies: Readonly<Record<string, string>>
     }
-  ).dependencies['@tangle-network/agent-interface']
+  ).devDependencies['@tangle-network/agent-interface']
   assert.equal(AGENT_INTERFACE_PACKAGE_VERSION, pinned)
 })
 
