@@ -235,9 +235,31 @@ const workspace = join(root, 'project')
 for (const directory of [home, prefix, runnerPrefix, workspace])
   await mkdir(directory, { mode: 0o700 })
 
-// Nothing of the caller's reaches the install: no npm configuration, cache, prefix or script
+// The machine's network trust and proxy settings stay, because a user on this machine has them:
+// a Tangle Sandbox's egress presents certificates from tangle-egress-ca, trusted only through
+// NODE_EXTRA_CA_CERTS and SSL_CERT_FILE; without them npm fails with SELF_SIGNED_CERT_IN_CHAIN.
+const NETWORK_SETTINGS = [
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'HTTPS_PROXY',
+  'https_proxy',
+  'HTTP_PROXY',
+  'http_proxy',
+  'NO_PROXY',
+  'no_proxy',
+]
+const networkSettings = Object.fromEntries(
+  NETWORK_SETTINGS.filter((name) => process.env[name] !== undefined).map((name) => [
+    name,
+    process.env[name],
+  ]),
+)
+
+// Nothing else of the caller's reaches the install: no npm configuration, cache, prefix or script
 // allowance, and no other Braid, Bridge or coding program on PATH.
 const environment = {
+  ...networkSettings,
   HOME: home,
   PATH: [
     join(prefix, 'bin'),
