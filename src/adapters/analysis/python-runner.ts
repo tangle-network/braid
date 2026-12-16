@@ -1,5 +1,8 @@
 import { spawn } from 'node:child_process'
-import { managedAnalysisRunner } from './managed-analysis-runtime.js'
+import {
+  ensureManagedAnalysisRunner,
+  type ManagedAnalysisRunner,
+} from './managed-analysis-runtime.js'
 
 const PACKAGE_PROBE = [
   'import importlib.util',
@@ -286,7 +289,18 @@ export async function resolvePythonRunner(
   }
 
   if (options.candidates === undefined && !process.env.BRAID_PYTHON?.trim()) {
-    const managed = managedAnalysisRunner()
+    let managed: ManagedAnalysisRunner | undefined
+    try {
+      managed = await ensureManagedAnalysisRunner({}, process.env, options.signal)
+    } catch (error) {
+      if (options.signal?.aborted) throw error
+      const cause = error instanceof Error ? error.message : String(error)
+      return {
+        status: 'python-probe-failed',
+        runner: { command: process.execPath, source: 'managed' },
+        message: `Braid could not install uv for trace analysis (${cause}).`,
+      }
+    }
     if (managed !== undefined) {
       const readinessArgs =
         managedRuntimeReadiness === 'complete'

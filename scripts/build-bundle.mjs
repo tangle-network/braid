@@ -26,6 +26,7 @@ const PACKAGE_ENTRIES = [
 // Modules this repository's scripts import by path from a built or installed package. The build
 // fails when a script names a dist module the bundle does not emit.
 const SCRIPT_ENTRIES = [
+  'adapters/analysis/managed-analysis-runtime', // scripts/analysis/managed-uv.test.mjs
   'adapters/connections/local-cli-bridge-launcher', // scripts/release/first-turn.mjs
   'adapters/credentials/memory', // scripts/capture-run-focus.mjs
   'adapters/persistence/safe-file', // scripts/release/storage-smoke-child.mjs
@@ -92,6 +93,13 @@ function owningDirectory(input) {
   return join(absolute.slice(0, at + marker.length), scope, scope.startsWith('@') ? name : '')
 }
 
+// Installed on first use, not with Braid (src/adapters/analysis/managed-analysis-runtime.ts).
+const onDemandVersions = { '@dataiku/uv': manifest.devDependencies['@dataiku/uv'] }
+for (const [name, version] of Object.entries(onDemandVersions)) {
+  if (!/^\d+\.\d+\.\d+$/u.test(version ?? ''))
+    throw new Error(`${name} needs an exact devDependencies pin`)
+}
+
 const versions = Object.fromEntries(
   bundleInputs(manifest).map((name) => [
     name,
@@ -147,7 +155,10 @@ const result = await build({
   entryNames: '[dir]/[name]',
   chunkNames: 'chunks/[name]-[hash]',
   banner: { js: REQUIRE_BANNER },
-  define: { __BRAID_BUNDLED_PACKAGE_VERSIONS__: JSON.stringify(versions) },
+  define: {
+    __BRAID_BUNDLED_PACKAGE_VERSIONS__: JSON.stringify(versions),
+    __BRAID_ON_DEMAND_PACKAGE_VERSIONS__: JSON.stringify(onDemandVersions),
+  },
   external: [...Object.keys(manifest.dependencies), ...uninstalledPeers],
   plugins: [agentEvalVersion],
   keepNames: true,
