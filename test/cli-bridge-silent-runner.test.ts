@@ -38,8 +38,9 @@ import {
   createProductionComposition,
   type ProductionCompositionConfig,
 } from '../src/app/production-composition.js'
+import { canonicalDigest } from '../src/domain/canonical.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
-import { createConnectionId } from '../src/domain/ids.js'
+import { createConnectionId, createOperationId } from '../src/domain/ids.js'
 import type { ExecutionPort, RunCapabilities } from '../src/ports/execution.js'
 import { RandomIds } from '../src/ports/ids.js'
 import { interactionResponseRunCapabilities } from './support/run-capabilities.js'
@@ -76,6 +77,24 @@ function production(endpoint: string): ProductionCompositionConfig {
     connections: [connection],
     connectionId: connection.id,
   }
+}
+
+/** Select the Bridge as a person does, so the send capability reads as it would on screen. */
+async function selectBridge(app: BraidApplication, connection: ConnectionRecord): Promise<void> {
+  await app.configuration.selectConnection({
+    connection,
+    operation: {
+      id: createOperationId('operation-select-silent-runner-bridge'),
+      kind: 'connection-change',
+      requestDigest: canonicalDigest({ command: 'select_connection', connectionId: connection.id }),
+      status: 'acknowledged',
+      target: { kind: 'connection', id: connection.id },
+      result: { connectionId: connection.id },
+      createdAt: now,
+      updatedAt: now,
+      acknowledgedAt: now,
+    },
+  })
 }
 
 /** The production execution port with short watchdog bounds, so the test runs in seconds. */
@@ -156,6 +175,10 @@ test('a runner that stops answering ends failed after the silence limit, and the
       ids: new RandomIds(),
     })
     first.app.initialize(root)
+    await first.app.whenDurable()
+    const [connection] = configuration.connections
+    assert.ok(connection)
+    await selectBridge(first.app, connection)
     await first.app.whenDurable()
     const send = first.app.send({
       operationId: 'operation-silent-runner-send',
@@ -298,11 +321,8 @@ test('a run waiting on a person is never ended for silence, however long the ans
       statusReads += 1
       return { runId: input.runId, sessionId: 'session-waiting', status: 'streaming' }
     },
-    reconnect: () => ({
-      async *[Symbol.asyncIterator]() {
-        await NEVER
-      },
-    }),
+    // The replay never yields: the runner says nothing more while the question waits.
+    reconnect: () => ({ [Symbol.asyncIterator]: () => ({ next: () => NEVER }) }),
   }
   const app = createBraidApplication({ fixture: 'deterministic', execution })
   try {
