@@ -211,7 +211,7 @@ export function keyExpiryWarning(
 // Merges a release lets through while it runs. release.yml still refuses the publish unless the
 // package is the evidenced one byte for byte; this only spares a publish run that cannot pass.
 const OUTSIDE_PACKAGE = /^(?:test|docs|scripts)\//u
-const BUILD_INPUTS = /^scripts\/(?:build-|clean\.mjs$)/u
+const BUILD_INPUTS = /^scripts\/(?:build-|bundle-inputs\.mjs$|clean\.mjs$)/u
 // GitHub's compare API lists at most 300 files.
 const COMPARE_FILE_LIMIT = 300
 
