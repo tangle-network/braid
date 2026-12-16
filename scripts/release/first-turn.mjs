@@ -306,6 +306,7 @@ try {
     runner: OPENCODE,
     route: keyless.id,
     attempts: failures.length + 1,
+    failedAttempts: failures,
     ...result,
     failedTurn: { attempts: refusals.length + 1, ...failedTurn },
   }

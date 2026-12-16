@@ -445,6 +445,7 @@ Both candidate checks and both registry checks must pass.
 
 Each of those four jobs then runs `scripts/release/first-turn.mjs`: the package installed as a new user installs it (a fresh HOME, npm prefix and cache, npm 11's default install-script policy), OpenCode as that user's one coding program, the Bridge that ships inside Braid started by Braid's own launcher, and one keyless prompt through `braid rpc` whose run must complete and echo its marker.
 A package whose `braid --version` works and whose first turn does not stops the release at the candidate, before anything is published.
+The keyless model is a free public service, so the turn gets a second attempt, and each attempt runs in a project and configuration of its own. A turn still running after 240 s is cancelled through `braid rpc`; when the cancel gets no answer, the check ends `braid rpc` and the attempt's failure record says so. A retry therefore passes or fails on its own, never on the run an earlier attempt left active (`test/release-first-turn-stalled-runner.test.ts`).
 The same install then runs one turn that has to fail, on a model id nobody serves, and reads `braid-state.json` beside the configuration: the failed run's `reason` must name the refused model beside its `error` code.
 A package that reports a failed run without its cause stops the release the same way.
 
