@@ -14,43 +14,12 @@ const dist = join(root, 'dist')
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const fromRoot = createRequire(join(root, 'package.json'))
 
-// The package's own entries: the binary, the two exports, and the startup modules.
-const PACKAGE_ENTRIES = [
-  'bin/braid',
-  'index',
-  'views/headless/protocol',
-  'startup/durable-runtime',
-  'startup/preview-runtime',
-  'startup/terminal-runtime',
-]
-// Modules this repository's scripts import by path from a built or installed package. The build
-// fails when a script names a dist module the bundle does not emit.
-const SCRIPT_ENTRIES = [
-  'adapters/analysis/managed-analysis-runtime', // scripts/analysis/managed-uv.test.mjs
-  'adapters/connections/local-cli-bridge-launcher', // scripts/release/first-turn.mjs
-  'adapters/credentials/memory', // scripts/capture-run-focus.mjs
-  'adapters/persistence/safe-file', // scripts/release/storage-smoke-child.mjs
-  'adapters/runtime/discovery-run-handles', // scripts/packed-rpc/discovery-control.mjs
-  'adapters/tui/application-ui-controller', // scripts/performance/*, capture scripts
-  'adapters/tui/ui-projection', // scripts/capture-run-focus.mjs
-  'app/application', // scripts/capture-stream-stall.mjs
-  'app/composition', // capture scripts
-  'app/storage-journal', // scripts/performance/packed-runtime.mjs
-  'app/storage-journal-support', // scripts/performance/packed-runtime.mjs
-  'bin/production-startup', // scripts/release/live-evidence-binding.test.mjs
-  'domain/canonical', // scripts/package-proof-product-modules.mjs
-  'domain/materialized-state-snapshot', // scripts/performance/packed-runtime.mjs
-  'domain/provider-values', // scripts/live-required/tangle-sandbox-braid-stress-support.mjs
-  'domain/state', // scripts/performance/packed-runtime.mjs
-  'eval/release-markers', // scripts/eval/run.mjs
-  'eval/runner', // scripts/eval/run.mjs
-  'ports/clock', // scripts/performance/packed-runtime.mjs
-  'ports/execution', // scripts/capture-stream-stall.mjs
-  'ports/ids', // capture scripts
-  'views/shared/usage-projection', // scripts/package-proof-product-modules.mjs
-  'views/tui/terminal-app', // scripts/performance/*, capture scripts
-  'views/tui/theme', // scripts/performance/*, capture scripts
-]
+// Every source module is an entry at the path tsc gave it, so the binary, both exports, and every
+// module a proof or live script loads from an installed package by path keep their place; code
+// they share, Braid's and its dependencies', lands once in chunks/.
+const ENTRIES = readdirSync(join(root, 'src'), { recursive: true })
+  .filter((path) => path.endsWith('.ts') && !path.endsWith('.test.ts') && !path.endsWith('.d.ts'))
+  .map((path) => path.slice(0, -'.ts'.length).split(sep).join('/'))
 
 // An optional peer that nothing Braid ships depends on is never installed by npm, though pnpm may
 // resolve it for development. Such imports stay unresolved, as they are in an unbundled install.
@@ -140,9 +109,7 @@ const writerThread = join(
 const result = await build({
   absWorkingDir: root,
   entryPoints: {
-    ...Object.fromEntries(
-      [...PACKAGE_ENTRIES, ...SCRIPT_ENTRIES].map((entry) => [entry, `src/${entry}.ts`]),
-    ),
+    ...Object.fromEntries(ENTRIES.map((entry) => [entry, `src/${entry}.ts`])),
     'chunks/durable-writer-thread': writerThread,
   },
   outdir: 'dist',
@@ -255,17 +222,6 @@ await writeFile(
   join(dist, 'THIRD_PARTY_LICENSES.txt'),
   `Braid's dist directory compiles in code from these packages.\n\n${notices.join('\n')}`,
 )
-
-// Every dist module a script imports by path must exist after the build.
-const missing = []
-for (const file of readdirSync(join(root, 'scripts'), { recursive: true })) {
-  if (!file.endsWith('.mjs')) continue
-  const text = readFileSync(join(root, 'scripts', file), 'utf8')
-  for (const [, path] of text.matchAll(/['"`/]dist\/((?:[\w-]+\/)*[\w.-]+\.js)['"`]/gu))
-    if (!existsSync(join(dist, path))) missing.push(`scripts/${file} imports dist/${path}`)
-}
-if (missing.length > 0)
-  throw new Error(`Add these modules to SCRIPT_ENTRIES:\n${missing.join('\n')}`)
 
 const files = outputs.filter(([path]) => path.endsWith('.js')).length
 process.stdout.write(`Bundle: ${files} files; ${notices.length} third-party packages compiled in\n`)
