@@ -18,8 +18,10 @@
 // advisory: their result goes to the PR as a comment and never stops the merge (owner, 2026-12-14; the
 // post-merge protected evidence is unchanged). With an unchanged head and no unread human review, the PR
 // is merged with --match-head-commit. Then, for the merge
-// commit (or --commit): lock main (a no-bypass ruleset, released at the publish dispatch and on any exit),
-// Release candidate (publish=false), Release Live Evidence (retried once), Release publish=true.
+// commit (or --commit): Release candidate (publish=false), Release Live Evidence (retried once), then
+// lock main (a no-bypass ruleset, released at the publish dispatch and on any exit) and Release
+// publish=true at its head. Main stays open until then; a head that moved only outside the package
+// publishes on the commit's evidence, and any other move stops the release for a rerun there.
 // --merge-only stops after the merge and prints the --commit call, so a lane can qualify and merge a
 // release PR while the release itself stays with whoever owns it.
 // --dry-run prints the plan and the read-only preflight (credential files, account state, lock) only.
@@ -204,6 +206,26 @@ export function keyExpiryWarning(
   if (hours < 0) return `key expired ${(-hours).toFixed(1)} h ago (${when})`
   if (hours <= withinHours) return `key expires in ${hours.toFixed(1)} h (${when})`
   return undefined
+}
+
+// Merges a release lets through while it runs. release.yml still refuses the publish unless the
+// package is the evidenced one byte for byte; this only spares a publish run that cannot pass.
+const OUTSIDE_PACKAGE = /^(?:test|docs|scripts)\//u
+const BUILD_INPUTS = /^scripts\/(?:build-|clean\.mjs$)/u
+// GitHub's compare API lists at most 300 files.
+const COMPARE_FILE_LIMIT = 300
+
+/**
+ * Whether main, merged past the released commit during the release, can publish on that
+ * commit's live evidence: { files } when every change is a test, doc or script, else { stop }.
+ */
+export function movedMainPublish({ status, files }) {
+  if (status !== 'ahead') return { stop: `and does not descend from it (compare ${status})` }
+  if (files.length >= COMPARE_FILE_LIMIT) return { stop: `by ${files.length} or more files` }
+  const inside = files.filter((file) => !OUTSIDE_PACKAGE.test(file) || BUILD_INPUTS.test(file))
+  if (inside.length > 0)
+    return { stop: `with package changes (${inside.slice(0, 5).join(', ')})` }
+  return { files: files.length }
 }
 
 /** Optional mint sidecars: router.expiresAt / sandbox.expiresAt / expiresAt.json. */
@@ -941,10 +963,13 @@ class Driver {
         if (head === sha) {
           this.log(`main's head is ${sha}; candidate, evidence and publish accept it`)
         } else if (await this.mainContains(sha)) {
+          const moved = await this.movedMain(sha, head)
           this.log(
-            `main contains ${sha} but its head is ${head}: candidate and evidence accept it; publish needs main's head to be ${sha}`,
+            moved.stop === undefined
+              ? `main moved past ${sha} to ${head} outside the package: candidate and evidence accept ${sha}; publish goes to ${head} on its evidence`
+              : `main moved past ${sha} to ${head} ${moved.stop}: candidate and evidence accept ${sha}; publish needs a run at ${head}`,
           )
-          ok = false
+          if (moved.stop !== undefined) ok = false
         } else {
           this.log(`main does not contain ${sha}; the release workflows refuse it`)
           ok = false
@@ -975,11 +1000,10 @@ class Driver {
               'stop after the merge and print node scripts/release/live-release.mjs --commit <merge commit>',
             ]
           : [
-              'lock main (a no-bypass ruleset) until the publish dispatch',
-              `release.yml commit=${pr ? '<merge commit>' : sha} publish=false (candidate)`,
+              `release.yml commit=${pr ? '<merge commit>' : sha} publish=false (candidate); main stays open`,
               'wait for a settled account',
               'release-live-evidence.yml commit, candidate_run_id (retried once after a settled account)',
-              'release.yml publish=true live_evidence_run_id, unlocking main once it is dispatched; read the npm latest dist-tag',
+              'lock main (a no-bypass ruleset), read its head and dispatch release.yml publish=true live_evidence_run_id there (with live_evidence_commit when main moved past the commit outside the package), unlocking main once it is dispatched; read the npm latest dist-tag',
             ]),
       ]
       for (const [i, step] of steps.entries()) console.log(`  ${i + 1}. ${step}`)
@@ -1166,12 +1190,31 @@ class Driver {
     return status === 'identical' || status === 'ahead'
   }
 
-  async requireMainHead(commit, step) {
+  async movedMain(commit, head) {
+    const compare = await this.gh([
+      'api',
+      `repos/${REPO}/compare/${commit}...${head}`,
+      '--jq',
+      '{status, files: [.files[].filename]}',
+    ])
+    return movedMainPublish(JSON.parse(compare))
+  }
+
+  // npm provenance names the publish run's dispatch commit, so the publish goes to main's head,
+  // read under the lock. A head merged past the commit during the release publishes on its live
+  // evidence; release.yml accepts that only for the identical package (publish-gate.mjs).
+  async publishTarget(commit) {
     const head = await this.gh(['api', `repos/${REPO}/commits/main`, '--jq', '.sha'])
-    if (head !== commit)
+    if (head === commit) return commit
+    const moved = await this.movedMain(commit, head)
+    if (moved.stop !== undefined)
       this.finish(
-        `main moved to ${head} before ${step}; npm provenance names the dispatch head, so ${commit} cannot publish: hold merges and rerun with --commit ${head}; not published`,
+        `main moved to ${head} ${moved.stop}; ${commit}'s live evidence does not cover it: rerun with --commit ${head}; not published`,
       )
+    this.log(
+      `main moved to ${head} with ${moved.files} file(s) outside the package; publishing ${head} on ${commit}'s live evidence, which release.yml accepts only for the identical tarball`,
+    )
+    return head
   }
 
   async requireOnMain(commit, step) {
@@ -1181,14 +1224,6 @@ class Driver {
 
   async release(commit) {
     await this.requireOnMain(commit, 'the candidate')
-    // main stays still from the candidate to the publish dispatch, whose head npm provenance
-    // names. The lock is released on every exit (main-lock.mjs) and right after that dispatch.
-    const lock = new MainLock({ gh: this.o.gh, repo: REPO, log: (m) => this.log(m) })
-    try {
-      lock.take(commit)
-    } catch (error) {
-      this.finish(`could not lock main before the candidate: ${error.message}; nothing dispatched`)
-    }
     const candidate = await this.dispatch('release.yml', { commit, publish: 'false' })
     if (candidate.conclusion !== 'success')
       this.finish(
@@ -1209,12 +1244,24 @@ class Driver {
     }
     if (evidence.conclusion !== 'success')
       this.finish(`live evidence ${evidence.id} ended ${evidence.conclusion} twice; not published`)
-    // npm provenance names the publish run's dispatch commit (main's head), so publish only
-    // while that head is the commit. A moved head needs its own candidate and evidence.
-    await this.requireMainHead(commit, 'publish')
+    // Main stays open through the candidate and the live evidence. It is held still only from
+    // reading its head to the publish dispatch; the lock is released on every exit
+    // (main-lock.mjs) and right after that dispatch.
+    const lock = new MainLock({ gh: this.o.gh, repo: REPO, log: (m) => this.log(m) })
+    try {
+      lock.take(commit)
+    } catch (error) {
+      this.finish(`could not lock main before the publish: ${error.message}; not published`)
+    }
+    const target = await this.publishTarget(commit)
     const publish = await this.dispatch(
       'release.yml',
-      { commit, publish: 'true', live_evidence_run_id: evidence.id },
+      {
+        commit: target,
+        publish: 'true',
+        live_evidence_run_id: evidence.id,
+        ...(target === commit ? {} : { live_evidence_commit: commit }),
+      },
       { afterDispatch: () => lock.release() },
     )
     if (publish.conclusion !== 'success') {
@@ -1224,7 +1271,7 @@ class Driver {
       // The --pr flow's merge commit exists only on GitHub, so read the version there.
       const version = await this.gh([
         'api',
-        `repos/${REPO}/contents/package.json?ref=${commit}`,
+        `repos/${REPO}/contents/package.json?ref=${target}`,
         '--jq',
         '.content | @base64d | fromjson | .version',
       ]).catch(() => 'unknown')
@@ -1243,7 +1290,7 @@ class Driver {
       .then((r) => r['dist-tags']?.latest)
       .catch(() => 'unknown')
     this.finish(
-      `published ${commit}: npm latest ${latest}; publish run https://github.com/${REPO}/actions/runs/${publish.id}`,
+      `published ${target}${target === commit ? '' : ` on ${commit}'s live evidence`}: npm latest ${latest}; publish run https://github.com/${REPO}/actions/runs/${publish.id}`,
       0,
     )
   }
