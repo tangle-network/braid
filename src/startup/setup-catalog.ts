@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import { ensurePrivateDirectory, readNoFollow, replacePrivateFile } from '../adapters/persistence/safe-file.js'
+import {
+  ensurePrivateDirectory,
+  readNoFollow,
+  replacePrivateFile,
+} from '../adapters/persistence/safe-file.js'
 import { defaultBraidDataDirectory } from '../bin/state-path.js'
 import { redactSensitiveText } from '../domain/secret-sanitizer.js'
 
@@ -10,15 +14,27 @@ export interface CatalogChoice {
   readonly problem?: string
 }
 
-const packaged = ['opencode/big-pickle', 'opencode/opencode/big-pickle', 'codex/default', 'claude-code/default']
+const packaged = [
+  'opencode/tangle-router/glm-5.3',
+  'opencode/opencode/big-pickle',
+  'codex/default',
+  'claude-code/default',
+]
 const maxChoices = 256
 
 function safeRoute(route: unknown): route is string {
-  return typeof route === 'string' && route.length <= 200 && /^[\w.-]+\/[\w./:-]+$/u.test(route) && redactSensitiveText(route, 200) === route
+  return (
+    typeof route === 'string' &&
+    route.length <= 200 &&
+    /^[\w.-]+\/[\w./:-]+$/u.test(route) &&
+    redactSensitiveText(route, 200) === route
+  )
 }
 
 function cachePath(): string {
-  const scope = createHash('sha256').update(process.env.BRAID_CLI_BRIDGE_ENDPOINT ?? 'local').digest('hex')
+  const scope = createHash('sha256')
+    .update(process.env.BRAID_CLI_BRIDGE_ENDPOINT ?? 'local')
+    .digest('hex')
   return join(defaultBraidDataDirectory(), 'setup', scope + '.json')
 }
 
@@ -28,7 +44,10 @@ function previousRoutes(): string[] {
     if (bytes) {
       const rows: unknown = JSON.parse(bytes.toString('utf8'))
       if (Array.isArray(rows)) {
-        const routes = rows.slice(0, maxChoices).map(row => row?.route).filter(safeRoute)
+        const routes = rows
+          .slice(0, maxChoices)
+          .map((row) => row?.route)
+          .filter(safeRoute)
         if (routes.length) return [...new Set(routes)]
       }
     }
@@ -48,12 +67,20 @@ export class SetupCatalog {
   #touched = false
   #finished = false
   readonly #more = Promise.withResolvers<void>()
-  render = () => {}
+  requestRender?: () => void
 
-  get focus() { return this.#focus }
-  get waiting() { return this.#pending }
-  get route() { return this.routes[this.#focus] }
-  get touched() { return this.#touched }
+  get focus() {
+    return this.#focus
+  }
+  get waiting() {
+    return this.#pending
+  }
+  get route() {
+    return this.routes[this.#focus]
+  }
+  get opening() {
+    return this.#finished
+  }
 
   status(route: string): string {
     if (!this.#live) return 'checking'
@@ -68,7 +95,7 @@ export class SetupCatalog {
     this.#touched = true
     this.#pending = false
     this.#focus = Math.max(0, Math.min(this.routes.length - 1, this.#focus + direction))
-    this.render()
+    this.requestRender?.()
   }
 
   choose(): void {
@@ -76,27 +103,36 @@ export class SetupCatalog {
     this.#touched = true
     this.#pending = true
     this.#confirm()
-    this.render()
+    this.requestRender?.()
   }
 
   allProfiles(): void {
     this.#finished = true
     this.#more.resolve()
     this.#pending = false
-    this.render()
+    this.requestRender?.()
   }
 
   update(choices: readonly CatalogChoice[]): void {
-    const rows = choices.filter(row => safeRoute(row.route))
-    this.#live = new Map(rows.map(row => [row.route, row]))
-    for (const row of rows.slice(0, maxChoices)) if (!this.routes.includes(row.route)) this.routes.push(row.route)
+    const rows = choices.filter((row) => safeRoute(row.route))
+    this.#live = new Map(rows.map((row) => [row.route, row]))
+    for (const row of rows.slice(0, maxChoices))
+      if (!this.routes.includes(row.route)) this.routes.push(row.route)
     this.#confirm()
-    this.render()
+    this.requestRender?.()
     if (rows.length === 0) return
     try {
       const path = cachePath()
       ensurePrivateDirectory(dirname(path))
-      replacePrivateFile(path, JSON.stringify(rows.slice(0, maxChoices).map(row => ({route: row.route, ready: !row.problem && !row.checking}))), {overwrite: true})
+      replacePrivateFile(
+        path,
+        JSON.stringify(
+          rows
+            .slice(0, maxChoices)
+            .map((row) => ({ route: row.route, ready: !row.problem && !row.checking })),
+        ),
+        { overwrite: true },
+      )
     } catch {
       // Discovery remains usable when the optional cache cannot be written.
     }
@@ -112,7 +148,8 @@ export class SetupCatalog {
   }
 
   async finish(): Promise<string | undefined> {
-    if (this.#touched) return Promise.race([this.selected.promise, this.#more.promise.then(() => undefined)])
+    if (this.#touched)
+      return Promise.race([this.selected.promise, this.#more.promise.then(() => undefined)])
     this.#finished = true
     return undefined
   }

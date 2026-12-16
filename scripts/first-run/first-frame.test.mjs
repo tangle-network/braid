@@ -4,7 +4,7 @@
 // reads each runner (6.4 to 7.9 s to the first frame in a fresh Tangle Sandbox with Braid 0.3.31).
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { access, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -21,7 +21,6 @@ const ROWS = 32
 const FIRST_FRAME_LIMIT_MS = 10_000
 const FIRST_RUN_FRAME = 'Connect a coding agent'
 
-
 /** A Bridge that answers setup's discovery only once released, and records what was asked. */
 async function heldBridge() {
   const asked = []
@@ -31,7 +30,16 @@ async function heldBridge() {
     const body = path.endsWith('/health')
       ? { status: 'ok', backends: [{ name: 'opencode', state: 'ready' }] }
       : path.endsWith('/models')
-        ? { data: [{ id: 'opencode/big-pickle', backend: 'opencode', default: true, authentication: { status: 'configured' } }] }
+        ? {
+            data: [
+              {
+                id: 'opencode/tangle-router/glm-5.3',
+                backend: 'opencode',
+                default: true,
+                authentication: { status: 'configured' },
+              },
+            ],
+          }
         : path.endsWith('/seats')
           ? []
           : undefined
@@ -73,8 +81,8 @@ async function heldBridge() {
 async function startFirstRun(root, endpoint) {
   const home = join(root, 'home')
   const workspace = join(root, 'project')
-  await mkdir(home)
-  await mkdir(workspace)
+  await mkdir(home, { recursive: true })
+  await mkdir(workspace, { recursive: true })
   const emulator = new xterm.Terminal({ cols: COLUMNS, rows: ROWS, allowProposedApi: true })
   const started = performance.now()
   const child = pty.spawn(process.execPath, [binary], {
@@ -140,7 +148,7 @@ async function withFirstRun(run) {
   let terminal
   try {
     terminal = await startFirstRun(root, bridge.endpoint)
-    await run(terminal, bridge)
+    await run(terminal, bridge, root)
   } finally {
     bridge.release()
     terminal?.close()
@@ -149,10 +157,10 @@ async function withFirstRun(run) {
   }
 }
 
-test('a first run draws its frame while setup still waits for the Bridge', {
+test('Enter on a checking route opens its review before the seat list arrives', {
   timeout: 120_000,
 }, async () => {
-  await withFirstRun(async (terminal, bridge) => {
+  await withFirstRun(async (terminal, bridge, root) => {
     const firstFrameMs = await terminal.waitFor(
       () => terminal.screen().includes(FIRST_RUN_FRAME),
       'first frame while the Bridge held its answers',
@@ -160,12 +168,51 @@ test('a first run draws its frame while setup still waits for the Bridge', {
     )
     assert.equal(bridge.answered(), false)
     terminal.write('\r')
-    await terminal.waitFor(() => terminal.screen().includes('Waiting for opencode/big-pickle'), 'selected route acknowledgement', 1_500)
-    await terminal.waitFor(() => bridge.asked.includes('/v1/models') && bridge.asked.includes('/v1/seats') && bridge.asked.includes('/health'), 'pending discovery', 60_000)
+    const firstKeyMs = await terminal.waitFor(
+      () => terminal.screen().includes('Waiting for opencode/tangle-router/glm-5.3'),
+      'selected route acknowledgement',
+      1_500,
+    )
+    await terminal.waitFor(
+      () =>
+        bridge.asked.includes('/v1/models') &&
+        bridge.asked.includes('/v1/seats') &&
+        bridge.asked.includes('/health'),
+      'pending discovery',
+      60_000,
+    )
     bridge.releaseCatalog()
-    const setupMs = await terminal.waitFor(() => terminal.screen().includes('review and start'), 'selected route review while seats are held', 10_000)
-    assert.match(terminal.screen(), /big-pickle/u)
-    process.stdout.write(`FIRST_FRAME ${JSON.stringify({ firstFrameMs, setupMs })}\n`)
+    const setupMs = await terminal.waitFor(
+      () => terminal.screen().includes('review and start'),
+      'selected route review while seats are held',
+      10_000,
+    )
+    assert.match(terminal.screen(), /glm-5\.3/u)
+    const dir = join(root, 'home/.local/share/braid/setup')
+    const [file] = await readdir(dir)
+    const path = join(dir, file)
+    assert.equal((await stat(path)).mode & 0o777, 0o600)
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), [{route: 'opencode/tangle-router/glm-5.3', ready: true}])
+    const restarted = await startFirstRun(root, bridge.endpoint)
+    try {
+      await restarted.waitFor(() => restarted.screen().includes('opencode/tangle-router/glm-5.3 · checking'), 'cached route under revalidation', FIRST_FRAME_LIMIT_MS)
+      assert.doesNotMatch(restarted.screen(), /codex\/default/u)
+    } finally {
+      restarted.close()
+    }
+    process.stdout.write(`FIRST_FRAME ${JSON.stringify({ firstFrameMs, firstKeyMs, reviewMs: setupMs })}\n`)
+  })
+})
+
+test('a route missing from discovery stays selected and explains its unavailability', async () => {
+  await withFirstRun(async (terminal, bridge) => {
+    await terminal.waitFor(() => terminal.screen().includes(FIRST_RUN_FRAME), 'setup picker', FIRST_FRAME_LIMIT_MS)
+    terminal.write('\u001b[B')
+    terminal.write('\r')
+    await terminal.waitFor(() => terminal.screen().includes('Waiting for opencode/opencode/big-pickle'), 'pending selection', 1_500)
+    bridge.release()
+    await terminal.waitFor(() => terminal.screen().includes('› opencode/opencode/big-pickle · unavailable · absent from Bridge catalog'), 'reason on the selected route', 10_000)
+    assert.doesNotMatch(terminal.screen(), /review and start/u)
   })
 })
 

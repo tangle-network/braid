@@ -196,15 +196,24 @@ class SetupFrame implements Component {
   render(width: number): string[] {
     const catalog = this.catalog
     const start = Math.max(0, (catalog?.focus ?? 0) - 2)
-    const lines = catalog === undefined
-      ? [this.theme.brand('braid'), 'Checking for agents on this machine…']
-      : [
-          this.theme.brand('braid setup'),
-          'Connect a coding agent',
-          ...catalog.routes.slice(start, start + 4).map(route =>
-            (route === catalog.route ? '› ' : '  ') + route + ' · ' + catalog.status(route)),
-          catalog.waiting ? 'Waiting for ' + catalog.route : '↑↓ choose · enter review · esc all profiles',
-        ]
+    const lines =
+      catalog === undefined
+        ? [this.theme.brand('braid'), 'Checking for agents on this machine…']
+        : [
+            this.theme.brand('braid setup'),
+            'Connect a coding agent',
+            ...catalog.routes
+              .slice(start, start + 4)
+              .map(
+                (route) =>
+                  (route === catalog.route ? '› ' : '  ') + route + ' · ' + catalog.status(route),
+              ),
+            catalog.opening
+              ? 'Opening setup…'
+              : catalog.waiting
+              ? 'Waiting for ' + catalog.route
+              : '↑↓ choose · enter review · esc all profiles',
+          ]
     this.#text.setText([...lines, this.theme.muted('ctrl+c quit')].join('\n'))
     return this.#text.render(width)
   }
@@ -221,7 +230,9 @@ function previewText(input: string): string {
  * takes the terminal, nothing is open on a first run that an interrupt must close, so a terminal
  * signal or Ctrl+C ends Braid at once, as the same key did before this frame existed.
  */
-type StartupFrameSource = { readonly state: StartupFrameState } | { readonly setup: true; readonly catalog?: SetupCatalog }
+type StartupFrameSource =
+  | { readonly state: StartupFrameState }
+  | { readonly setup: true; readonly catalog?: SetupCatalog }
 
 export function createStartupPreview(
   input: {
@@ -277,7 +288,7 @@ export function createStartupPreview(
         }
       : stopPreview,
   )
-  if ('catalog' in input && input.catalog) input.catalog.render = () => tui.requestRender()
+  if ('catalog' in input && input.catalog) input.catalog.requestRender = () => tui.requestRender()
   tui.addChild(frame)
   tui.setFocus(frame)
   tui.start()

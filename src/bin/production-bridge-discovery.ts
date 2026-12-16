@@ -34,6 +34,7 @@ export interface BridgeModel {
 
 export interface BridgeDiscoveryResult {
   readonly health: ConnectionHealth
+  readonly readyRunners?: readonly string[]
   readonly models: readonly BridgeModel[]
   readonly diagnostics: readonly string[]
   /** Nothing accepted a connection at the endpoint; a timeout or an HTTP error is an answer. */
@@ -119,7 +120,7 @@ async function askSeats(
 }
 
 export interface BridgeDiscoveryRequest {
-  /** Also read each runner's sign-in state from a loopback Bridge, for first-run setup. */
+  /** A route confirmed by models and readiness can proceed while seats are pending. */
   readonly onCatalog?: (result: BridgeDiscoveryResult) => void
   readonly selection?: Promise<string>
   readonly seats?: boolean
@@ -177,6 +178,7 @@ async function discoverCatalog(
   ])
   const diagnostics: string[] = []
   const checkedAt = new Date().toISOString()
+  let readyRunners: readonly string[] = []
   let health: ConnectionHealth = { status: 'unknown' }
   if (healthResult.status === 'fulfilled') {
     const parsed = parseCliBridgeHealth(
@@ -185,6 +187,7 @@ async function discoverCatalog(
       healthResult.value.body,
       checkedAt,
     )
+    readyRunners = parsed.readyRunners ?? []
     health = parsed.health
     if (!healthResult.value.ok || parsed.diagnostic !== undefined) {
       diagnostics.push(
@@ -262,5 +265,5 @@ async function discoverCatalog(
       `CLI Bridge discovery /v1/models at ${endpoint}/v1/models returned no usable model ids; start or configure a bridge backend`,
     )
   }
-  return { health, models, diagnostics }
+  return { health, readyRunners, models, diagnostics }
 }

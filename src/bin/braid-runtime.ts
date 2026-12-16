@@ -34,7 +34,11 @@ export async function runBraid(options: CliOptions): Promise<number> {
         const { SetupCatalog } = await import('../startup/setup-catalog.js')
         catalog = new SetupCatalog()
       }
-      startupPreview = createStartupPreview({ ...style, setup: true, ...(catalog ? { catalog } : {}) })
+      startupPreview = createStartupPreview({
+        ...style,
+        setup: true,
+        ...(catalog ? { catalog } : {}),
+      })
     }
     opening = await import('./open-application.js')
     opened = await opening.openApplication(options, workspace, catalog)

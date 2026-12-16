@@ -193,7 +193,9 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       'CLI Bridge must be installed',
     ]
     await terminal.waitFor(
-      () => !terminal.screen().includes('enter review') && setupScreens.some((text) => terminal.screen().includes(text)),
+      () =>
+        !terminal.screen().includes('ctrl+c quit') &&
+        setupScreens.some((text) => terminal.screen().includes(text)),
       'the setup screen',
     )
     const screen = terminal.screen()
@@ -278,7 +280,7 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     })
     const keylessSetup = /review and start|choose an AgentProfile|Connect a coding agent/u
     await terminal.waitFor(
-      () => !terminal.screen().includes('enter review') && keylessSetup.test(terminal.screen()),
+      () => !terminal.screen().includes('ctrl+c quit') && keylessSetup.test(terminal.screen()),
       'setup with keyless OpenCode',
       180_000,
     )
