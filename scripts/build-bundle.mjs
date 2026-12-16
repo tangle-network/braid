@@ -106,7 +106,8 @@ const agentEvalVersion = {
   name: 'agent-eval-package-version',
   setup(builder) {
     builder.onLoad(
-      { filter: /[\\/]@tangle-network[\\/]agent-eval[\\/]dist[\\/]package-version-[^\\/]+\.js$/u },
+      // esbuild filters are Go regular expressions, which take no flags.
+      { filter: /[\\/]@tangle-network[\\/]agent-eval[\\/]dist[\\/]package-version-[^\\/]+\.js$/ },
       async ({ path }) => {
         const source = await readFile(path, 'utf8')
         if (!source.includes(AGENT_EVAL_VERSION_READ))
