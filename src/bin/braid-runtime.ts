@@ -1,34 +1,41 @@
 import { resolve } from 'node:path'
-import type { ProfileConnectionDispatchOptions } from '../adapters/tui/profile-connection-dispatch.js'
-import type { BraidApplication } from '../app/application.js'
-import type { ConnectionRegistry } from '../app/connections.js'
 import type { StartupPreview } from '../startup/preview-runtime.js'
 import type { CliOptions } from './args.js'
-import { openFixtureApplication } from './fixture-application.js'
-import {
-  activateProductionConnection,
-  openProductionApplication,
-} from './production-application.js'
-import { loadProductionProfileCatalog, loadProductionSetup } from './production-setup.js'
-import {
-  createReauthenticationSetup,
-  openSetupApplication,
-} from './production-setup-application.js'
-import type { ProductionStartupSetup } from './production-setup-types.js'
-import {
-  loadProductionStartup,
-  ProductionStartupError,
-  type ProductionStartupLoadOptions,
-} from './production-startup.js'
-import { createRuntimeStartupOptions } from './runtime-startup-options.js'
-import { defaultLearningConfiguration, defaultStatePath } from './state-path.js'
+import { isFirstRun } from './first-run-bridge.js'
+import type { OpenedApplication } from './open-application.js'
+
+// This module loads only what a first run's frame needs; the application modules load after it.
 export async function runBraid(options: CliOptions): Promise<number> {
   const workspace = resolve(options.workspace)
   const previewRuntime =
     options.mode === 'tui' && !options.plain && process.stdin.isTTY && process.stdout.isTTY
       ? import('../startup/preview-runtime.js')
       : undefined
-  const opened = await openApplication(options, workspace)
+  const style = {
+    workspace,
+    inline: options.inline,
+    colors: !options.noColor && process.env.NO_COLOR === undefined,
+    highContrast: options.highContrast,
+    reducedMotion: options.reducedMotion,
+    suppressMetadata:
+      options.noColor || options.reducedMotion || process.env.NO_COLOR !== undefined,
+  }
+  let startupPreview: StartupPreview | undefined
+  let opening: typeof import('./open-application.js')
+  let opened: OpenedApplication
+  try {
+    // A first run has nothing saved to show, so its frame does not wait for the application
+    // modules and the Bridge's catalog: 6.4 s at the median in a fresh Tangle Sandbox (0.3.31).
+    if (previewRuntime !== undefined && isFirstRun(options)) {
+      const { createStartupPreview } = await previewRuntime
+      startupPreview = createStartupPreview({ ...style, setup: true })
+    }
+    opening = await import('./open-application.js')
+    opened = await opening.openApplication(options, workspace)
+  } catch (error) {
+    startupPreview?.close()
+    throw error
+  }
   const active = {
     current: {
       app: opened.app,
@@ -39,20 +46,10 @@ export async function runBraid(options: CliOptions): Promise<number> {
         : { nativeInteractive: opened.nativeInteractive }),
     },
   }
-  let startupPreview: StartupPreview | undefined
   try {
-    if (previewRuntime !== undefined) {
+    if (startupPreview === undefined && previewRuntime !== undefined) {
       const { createStartupPreview } = await previewRuntime
-      startupPreview = createStartupPreview({
-        state: opened.app.state(),
-        workspace,
-        inline: options.inline,
-        colors: !options.noColor && process.env.NO_COLOR === undefined,
-        highContrast: options.highContrast,
-        reducedMotion: options.reducedMotion,
-        suppressMetadata:
-          options.noColor || options.reducedMotion || process.env.NO_COLOR !== undefined,
-      })
+      startupPreview = createStartupPreview({ ...style, state: opened.app.state() })
     }
     const { runInterface } = await import('./interface-runner.js')
     return await runInterface({
@@ -65,7 +62,7 @@ export async function runBraid(options: CliOptions): Promise<number> {
         ? {}
         : { profileConnectionOptions: opened.profileConnectionOptions }),
       ...(startupPreview === undefined ? {} : { startupPreview }),
-      openConfiguredApplication,
+      openConfiguredApplication: opening.openConfiguredApplication,
     })
   } finally {
     startupPreview?.close()
@@ -74,92 +71,4 @@ export async function runBraid(options: CliOptions): Promise<number> {
       if (active.current.app.storageFailure() === undefined) throw error
     })
   }
-}
-async function openApplication(
-  options: CliOptions,
-  workspace: string,
-): Promise<{
-  readonly app: BraidApplication
-  readonly close: () => Promise<void>
-  readonly connections?: ConnectionRegistry
-  readonly nativeInteractive?: import('../ports/native-interactive-execution.js').NativeInteractiveExecutionControl
-  readonly setup?: ProductionStartupSetup
-  readonly startupOptions?: ProductionStartupLoadOptions
-  readonly profileConnectionOptions?: ProfileConnectionDispatchOptions
-}> {
-  if (options.fixture) return openFixtureApplication(options)
-  const { startupOptions, credentialContext } = createRuntimeStartupOptions(options, workspace)
-  try {
-    const production = await loadProductionStartup(startupOptions)
-    if (options.reauthenticate) {
-      const setup = createReauthenticationSetup(production, startupOptions)
-      return openSetupApplication(setup, startupOptions, credentialContext)
-    }
-    const configured = await openConfiguredApplication(startupOptions, production)
-    const restoredConnectionId = configured.app.state().selectedConnectionId ?? undefined
-    const restoredConnectionAvailable =
-      restoredConnectionId !== undefined &&
-      production.connections.some((connection) => connection.id === restoredConnectionId)
-    const connectionId =
-      startupOptions.connectionId ??
-      (restoredConnectionAvailable ? restoredConnectionId : production.connectionId)
-    let profiles: Awaited<ReturnType<typeof loadProductionProfileCatalog>>
-    try {
-      profiles = await loadProductionProfileCatalog(startupOptions, production, connectionId)
-      // A viewer keeps the selection the owning process recorded.
-      if (!options.readOnly)
-        await activateProductionConnection(configured.app, connectionId, production.connections)
-    } catch (activationError) {
-      await configured.close().catch(() => undefined)
-      throw activationError
-    }
-    return {
-      ...configured,
-      startupOptions,
-      profileConnectionOptions: {
-        profiles,
-        connections: production.connections,
-        learning: defaultLearningConfiguration(),
-        ...(production.connectionOptions === undefined
-          ? {}
-          : { productionConnection: production.connectionOptions }),
-      },
-    }
-  } catch (error) {
-    if (
-      options.readOnly ||
-      options.reauthenticate === true ||
-      !(error instanceof ProductionStartupError) ||
-      error.code !== 'PRODUCTION_CONFIGURATION_NOT_FOUND'
-    ) {
-      credentialContext?.dispose()
-      throw error
-    }
-    try {
-      const setup = await loadProductionSetup(startupOptions)
-      return openSetupApplication(setup, startupOptions, credentialContext)
-    } catch (setupError) {
-      credentialContext?.dispose()
-      throw setupError
-    }
-  }
-}
-async function openConfiguredApplication(
-  startupOptions: ProductionStartupLoadOptions,
-  production?: import('../app/production-composition.js').ProductionCompositionConfig,
-): ReturnType<typeof openProductionApplication> {
-  const configured = production ?? (await loadProductionStartup(startupOptions))
-  const effectiveStartupOptions =
-    startupOptions.databaseKeyFile === undefined && configured.databaseKeyFile !== undefined
-      ? { ...startupOptions, databaseKeyFile: configured.databaseKeyFile }
-      : startupOptions
-  return openProductionApplication({
-    workspace: effectiveStartupOptions.workspace,
-    statePath: defaultStatePath(
-      effectiveStartupOptions.workspace,
-      effectiveStartupOptions.configPath,
-    ),
-    startupOptions: effectiveStartupOptions,
-    production: configured,
-  })
 }

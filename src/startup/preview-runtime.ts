@@ -1,4 +1,5 @@
 import { Text } from '@earendil-works/pi-tui/dist/components/text.js'
+import { matchesKey } from '@earendil-works/pi-tui/dist/keys.js'
 import type { Terminal } from '@earendil-works/pi-tui/dist/terminal.js'
 import { ProcessTerminal } from '@earendil-works/pi-tui/dist/terminal.js'
 import { type Component, CURSOR_MARKER, type TUI } from '@earendil-works/pi-tui/dist/tui.js'
@@ -163,22 +164,71 @@ class StartupFrame implements Component {
   }
 }
 
+/**
+ * A first run's frame, drawn while setup waits for the application modules and the Bridge's
+ * catalog. Setup then opens over it with the agents it found. It never says "braid setup", the
+ * heading that tells a person or a script that setup takes keys.
+ */
+class SetupFrame implements Component {
+  readonly #text: Text
+  readonly #interrupt: () => void
+  focused = false
+
+  constructor(theme: BraidTheme, interrupt: () => void) {
+    this.#text = new Text(
+      [
+        theme.brand('braid'),
+        theme.muted('Checking for agents on this machine…'),
+        theme.muted('ctrl+c quit'),
+      ].join('\n'),
+      1,
+      1,
+    )
+    this.#interrupt = interrupt
+  }
+
+  /** No choice is on screen yet, so a key typed now must not make one once setup draws. */
+  handleInput(data: string): void {
+    if (matchesKey(data, 'ctrl+c')) this.#interrupt()
+  }
+
+  drainInput(): readonly string[] {
+    return Object.freeze([])
+  }
+
+  invalidate(): void {
+    this.#text.invalidate()
+  }
+
+  render(width: number): string[] {
+    return this.#text.render(width)
+  }
+}
+
 function previewText(input: string): string {
   const safe = boundVisibleText(input)
   if (safe.length <= MAX_PREVIEW_MESSAGE_CHARS) return safe
   return `…\n${Array.from(safe).slice(-MAX_PREVIEW_MESSAGE_CHARS).join('')}`
 }
 
-export function createStartupPreview(input: {
-  readonly state: StartupFrameState
-  readonly workspace: string
-  readonly inline: boolean
-  readonly terminal?: Terminal
-  readonly colors?: boolean
-  readonly highContrast?: boolean
-  readonly reducedMotion?: boolean
-  readonly suppressMetadata?: boolean
-}): StartupPreview {
+/**
+ * A start's saved state to show, or `setup` for a first run, which has none. Until the interface
+ * takes the terminal, nothing is open on a first run that an interrupt must close, so a terminal
+ * signal or Ctrl+C ends Braid at once, as the same key did before this frame existed.
+ */
+type StartupFrameSource = { readonly state: StartupFrameState } | { readonly setup: true }
+
+export function createStartupPreview(
+  input: {
+    readonly workspace: string
+    readonly inline: boolean
+    readonly terminal?: Terminal
+    readonly colors?: boolean
+    readonly highContrast?: boolean
+    readonly reducedMotion?: boolean
+    readonly suppressMetadata?: boolean
+  } & StartupFrameSource,
+): StartupPreview {
   const terminal =
     input.terminal ?? (input.inline ? new ProcessTerminal() : new AlternateScreenTerminal())
   const restoreOutputPolicy = installTerminalOutputPolicy(terminal, input.suppressMetadata === true)
@@ -189,16 +239,16 @@ export function createStartupPreview(input: {
     restoreOutputPolicy()
   }
   const tui = new TuiMainScreen(terminal)
-  const frame = new StartupFrame(
-    input.state,
-    input.workspace,
-    () => terminal.rows,
-    createBraidTheme({
-      ...(input.colors === undefined ? {} : { colors: input.colors }),
-      ...(input.highContrast === undefined ? {} : { highContrast: input.highContrast }),
-      ...(input.reducedMotion === undefined ? {} : { reducedMotion: input.reducedMotion }),
-    }),
-  )
+  const theme = createBraidTheme({
+    ...(input.colors === undefined ? {} : { colors: input.colors }),
+    ...(input.highContrast === undefined ? {} : { highContrast: input.highContrast }),
+    ...(input.reducedMotion === undefined ? {} : { reducedMotion: input.reducedMotion }),
+  })
+  const setup = !('state' in input)
+  const frame =
+    'state' in input
+      ? new StartupFrame(input.state, input.workspace, () => terminal.rows, theme)
+      : new SetupFrame(theme, () => signals.interrupt())
   let removed = false
   let adopted = false
   let handoff: StartupPreviewHandoff | undefined
@@ -214,7 +264,14 @@ export function createStartupPreview(input: {
     if (!adopted) tui.stop()
     outputPolicyCleanup()
   }
-  const signals = createTerminalSignalLatch(stopPreview)
+  const signals = createTerminalSignalLatch(
+    setup
+      ? (exitCode) => {
+          stopPreview()
+          process.exit(exitCode)
+        }
+      : stopPreview,
+  )
   tui.addChild(frame)
   tui.setFocus(frame)
   tui.start()

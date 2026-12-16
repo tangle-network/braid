@@ -50,7 +50,9 @@ The first frame renders before any network discovery completes, and asynchronous
 
 ### First run
 
-The first-run overlay asks for a profile and a connection.
+The first frame renders before the application loads and before the CLI Bridge answers; it takes no key but Ctrl+C, which ends Braid.
+
+The first-run overlay opens over that frame with what discovery found and asks for a profile and a connection.
 
 The profile step lists discovered project profiles, user profiles, and importable paths.
 
