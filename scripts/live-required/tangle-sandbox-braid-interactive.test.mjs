@@ -13,7 +13,9 @@ test("the interactive proof finds Braid's footer with or without the branch, and
   assert.equal(failedRuns.length, 120)
   assert.ok(BRAID_FOOTER.test(`type / for commands · Alt+Enter newline · paste\n${failedRuns}`))
   assert.ok(
-    BRAID_FOOTER.test('Braid live tangle-sandbox · Pi · glm-5p3-flash · cloud · main      detached'),
+    BRAID_FOOTER.test(
+      'Braid live tangle-sandbox · Pi · glm-5p3-flash · cloud · main      detached',
+    ),
   )
   assert.ok(!BRAID_FOOTER.test('workspace · cloud sandbox'))
   assert.ok(!BRAID_FOOTER.test(' π  glm-5p3-flash\n > working on the cloud task\n esc interrupt'))
