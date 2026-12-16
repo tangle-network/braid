@@ -279,7 +279,6 @@ export function withCloudProfiles(
 function refreshCatalog(
   catalog: SetupCatalog,
   bridge: BridgeDiscoveryResult,
-  complete: boolean,
 ): void {
   catalog.update(
     bridge.models.flatMap((model) => {
@@ -298,15 +297,15 @@ function refreshCatalog(
             problem: status === 'missing' ? 'runner not installed' : 'runner sign-in required',
           },
         ]
-      const seats = bridge.seats?.filter(
-        (seat) =>
-          seat.harness === target.runner && (!target.provider || seat.provider === target.provider),
-      )
-      if (seats?.some((seat) => !seatProblem(seat))) return [{ route }]
-      return [
-        complete ? { route, problem: 'runner readiness unconfirmed' } : { route, checking: true },
-      ]
+      // Earlier Bridges publish routes and backend readiness without per-model sign-in facts.
+      // Their local command fallback describes this machine, not necessarily this Bridge.
+      return [{ route }]
     }),
+    bridge.health.status !== 'healthy'
+      ? 'Bridge is not ready'
+      : bridge.models.length === 0
+        ? 'Bridge returned no usable model list'
+        : 'absent from Bridge catalog',
   )
 }
 
@@ -355,7 +354,7 @@ export async function loadProductionSetup(
               }
               catalog.updateSeats(problems)
             },
-            onCatalog: (result: BridgeDiscoveryResult) => refreshCatalog(catalog, result, false),
+            onCatalog: (result: BridgeDiscoveryResult) => refreshCatalog(catalog, result),
             selection: catalog.selected.promise,
           }
         : {}),
@@ -367,7 +366,10 @@ export async function loadProductionSetup(
     discoverCloudProfiles(options),
     plannedDatabaseKeyFile(options, configuredDatabaseKeyFile(configPath)),
   ])
-  if (catalog) refreshCatalog(catalog, bridge, true)
+  if (catalog) {
+    refreshCatalog(catalog, bridge)
+    await catalog.save()
+  }
   const route = await catalog?.finish()
   const seats = bridge.seats
   const models = catalog
@@ -389,7 +391,6 @@ export async function loadProductionSetup(
     const status = catalog?.status(route)
     if (status?.startsWith('unavailable')) notices.push(route + ' · ' + status)
   }
-  if (catalog) await catalog.save()
   const initialProfileId = selected ? selected.id : profiles.initialProfileId
   const reviewFirst =
     (route ? Boolean(selected) : profiles.initialReady === true) && bridge.health.status === 'healthy'

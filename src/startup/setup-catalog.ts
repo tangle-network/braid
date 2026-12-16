@@ -6,7 +6,6 @@ import { redactSensitiveText } from '../domain/secret-sanitizer.js'
 
 export interface CatalogChoice {
   readonly route: string
-  readonly checking?: boolean
   readonly problem?: string
 }
 
@@ -71,6 +70,7 @@ export class SetupCatalog {
   readonly selected = Promise.withResolvers<string>()
   #live: Map<string, CatalogChoice> | undefined
   #seatProblems: ReadonlyMap<string, string> = new Map()
+  #missing = 'absent from Bridge catalog'
   #focus = 0
   #pending = false
   #touched = false
@@ -96,8 +96,7 @@ export class SetupCatalog {
     if (problem) return 'unavailable · ' + problem
     if (!this.#live) return 'checking'
     const row = this.#live.get(route)
-    if (!row) return 'unavailable · absent from Bridge catalog'
-    if (row.checking) return 'checking'
+    if (!row) return 'unavailable · ' + this.#missing
     return row.problem ? 'unavailable · ' + row.problem : 'confirmed'
   }
 
@@ -131,7 +130,8 @@ export class SetupCatalog {
     this.requestRender?.()
   }
 
-  update(choices: readonly CatalogChoice[]): void {
+  update(choices: readonly CatalogChoice[], missing: string): void {
+    this.#missing = missing
     const rows = choices.filter((row) => safeRoute(row.route))
     this.#live = new Map(rows.map((row) => [row.route, row]))
     for (const row of rows.slice(0, maxChoices))

@@ -101,6 +101,7 @@ async function askSeats(
   options: ProductionStartupLoadOptions,
   endpoint: string,
   auth: string | undefined,
+  onSeats?: (seats: readonly CliBridgeSeat[]) => void,
 ): Promise<readonly CliBridgeSeat[] | undefined | typeof SEATS_REFUSED> {
   try {
     const response = await requestBridge({
@@ -112,7 +113,10 @@ async function askSeats(
       maxBodyBytes: MAX_BRIDGE_DISCOVERY_BODY_BYTES,
     })
     const rows = response.status === 200 ? parseCliBridgeSeats(response.body) : undefined
-    if (rows !== undefined) return rows
+    if (rows !== undefined) {
+      onSeats?.(rows)
+      return rows
+    }
   } catch (error) {
     if (refused({ status: 'rejected', reason: error })) return SEATS_REFUSED
   }
@@ -140,10 +144,7 @@ export async function discoverBridge(
   const auth = startupCredentialForEndpoint(options, 'cli-bridge', endpoint)
   const seats =
     request.seats === true && isLoopbackEndpoint(endpoint)
-      ? askSeats(options, endpoint, auth).then((rows): typeof rows => {
-          if (rows !== SEATS_REFUSED && rows !== undefined) request.onSeats?.(rows)
-          return rows
-        })
+      ? askSeats(options, endpoint, auth, request.onSeats)
       : undefined
   const result = await discoverCatalog(options, endpoint, auth)
   if (result.unreachable === true) return result
