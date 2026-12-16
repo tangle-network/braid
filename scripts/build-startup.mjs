@@ -39,4 +39,7 @@ await build({
   ],
 })
 
-await prepareProofTools({ force: true })
+// `pnpm pack` runs this as prepack, so a package packed by hand after tsc alone still carries the
+// startup bundles (0.3.31's first-frame after-number was measured on one that did not). The proof
+// tools are not in the package and need the git checkout, so only the full build makes them.
+if (!process.argv.includes('--startup-only')) await prepareProofTools({ force: true })
