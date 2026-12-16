@@ -153,14 +153,7 @@ export async function executeRun(
       },
     )
     if (outcome === 'stalled') {
-      await recoverStalledStream(
-        context,
-        input,
-        admission,
-        abort,
-        awaitingFinal,
-        providerActiveAt,
-      )
+      await recoverStalledStream(context, input, admission, abort, awaitingFinal, providerActiveAt)
       return
     }
     if (context.ledger.isDetached(admission.runId)) return
