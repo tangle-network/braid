@@ -401,7 +401,7 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
     assert.deepEqual(await w.hostKeyFiles(), [])
   })
 
-  test('revokes both keys when it is stopped mid-run, after main is unlocked', {
+  test('revokes both keys when it is stopped mid-run, and main stayed open meanwhile', {
     timeout: 3 * 60_000,
   }, async (t) => {
     const w = await world()
@@ -417,12 +417,12 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
     assert.equal(keys.length, 2)
     for (const key of keys) assert.ok(key.revoked_at, `${key.name} was left active`)
     assert.deepEqual(await w.hostKeyFiles(), [])
+    // Main stays open while the candidate runs; only the publish dispatch locks it (board #11593).
     const calls = await w.calls()
-    const unlocked = calls.findIndex((entry) => entry.api?.startsWith('DELETE /rulesets/'))
-    const revoked = calls.findIndex((entry) => entry.command === 'revoke-key')
-    assert.ok(
-      unlocked !== -1 && unlocked < revoked,
-      'main was still locked while keys were revoked',
+    assert.equal(
+      calls.findIndex((entry) => entry.api === 'POST /rulesets'),
+      -1,
+      'main was locked during the candidate',
     )
     assert.equal((await w.github()).rulesets.length, 0)
   })

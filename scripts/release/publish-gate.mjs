@@ -346,7 +346,11 @@ export async function verifyLive10Candidate({
       isAncestor(repository, evidenceCommit, expectedCommit),
       'Live evidence commit is not an ancestor of the candidate',
     )
-  assertIdentityMatch(candidate.identity, live.identity, moved ? PACKAGE_FIELDS : SAME_COMMIT_FIELDS)
+  assertIdentityMatch(
+    candidate.identity,
+    live.identity,
+    moved ? PACKAGE_FIELDS : SAME_COMMIT_FIELDS,
+  )
   const identity = moved ? live.identity : candidate.identity
 
   const checksBytes = await readContainedFile(liveEvidenceRoot, CHECKS_PATH)

@@ -223,8 +223,7 @@ export function movedMainPublish({ status, files }) {
   if (status !== 'ahead') return { stop: `and does not descend from it (compare ${status})` }
   if (files.length >= COMPARE_FILE_LIMIT) return { stop: `by ${files.length} or more files` }
   const inside = files.filter((file) => !OUTSIDE_PACKAGE.test(file) || BUILD_INPUTS.test(file))
-  if (inside.length > 0)
-    return { stop: `with package changes (${inside.slice(0, 5).join(', ')})` }
+  if (inside.length > 0) return { stop: `with package changes (${inside.slice(0, 5).join(', ')})` }
   return { files: files.length }
 }
 
