@@ -2,12 +2,12 @@
 // fetches only what cannot be bundled: the packages in package.json `dependencies`. tsc emits the
 // declarations; this script emits every JavaScript file the package ships.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, transform } from 'esbuild'
-import { bundleInputs } from './bundle-inputs.mjs'
+import { bundleInputs, shippedPackages } from './bundle-inputs.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const dist = join(root, 'dist')
@@ -24,7 +24,7 @@ const PACKAGE_ENTRIES = [
   'startup/terminal-runtime',
 ]
 // Modules this repository's scripts import by path from a built or installed package. The build
-// fails when a script names a dist module that is not here (see assertScriptModulesExist).
+// fails when a script names a dist module the bundle does not emit.
 const SCRIPT_ENTRIES = [
   'adapters/connections/local-cli-bridge-launcher', // scripts/release/first-turn.mjs
   'adapters/credentials/memory', // scripts/capture-run-focus.mjs
@@ -51,18 +51,21 @@ const SCRIPT_ENTRIES = [
   'views/tui/theme', // scripts/performance/*, capture scripts
 ]
 
-// Optional peers of bundled packages that npm never installs. They stay unresolved imports, as
-// they are in an unbundled install, instead of being compiled in from the development tree.
-const UNINSTALLED_OPTIONAL_PEERS = [
-  '@daytonaio/sdk',
-  '@mastra/core',
-  '@tangle-network/sdk-provider-codex',
-  'ai',
-  'keytar',
-  'openai',
-  'playwright',
-  'viem',
-]
+// An optional peer that nothing Braid ships depends on is never installed by npm, though pnpm may
+// resolve it for development. Such imports stay unresolved, as they are in an unbundled install.
+const shippedManifests = shippedPackages(root, manifest).map(({ path }) =>
+  JSON.parse(readFileSync(join(path, 'package.json'), 'utf8')),
+)
+const depended = new Set(bundleInputs(manifest))
+for (const { dependencies, optionalDependencies } of shippedManifests)
+  for (const name of Object.keys({ ...dependencies, ...optionalDependencies })) depended.add(name)
+const uninstalledPeers = new Set(
+  shippedManifests.flatMap((packageJson) =>
+    Object.entries(packageJson.peerDependenciesMeta ?? {})
+      .filter(([name, meta]) => meta?.optional === true && !depended.has(name))
+      .map(([name]) => name),
+  ),
+)
 
 // Bundled CommonJS calls `require` for Node built-ins; an ES module has none, so each output
 // creates one beside the code that uses it.
@@ -77,16 +80,14 @@ function packageDirectory(name) {
   }
 }
 
-/** The installed package that owns a bundled input path, from its last node_modules segment. */
-function owningPackage(input) {
+/** The installed package directory that owns a compiled input, from its last node_modules. */
+function owningDirectory(input) {
   const absolute = resolve(root, input)
   const marker = `${sep}node_modules${sep}`
   const at = absolute.lastIndexOf(marker)
   if (at === -1) return undefined
-  const rest = absolute.slice(at + marker.length).split(sep)
-  const name = rest[0].startsWith('@') ? `${rest[0]}/${rest[1]}` : rest[0]
-  const directory = absolute.slice(0, at + marker.length) + name.split('/').join(sep)
-  return { name, directory }
+  const [scope, name] = absolute.slice(at + marker.length).split(sep)
+  return join(absolute.slice(0, at + marker.length), scope, scope.startsWith('@') ? name : '')
 }
 
 const versions = Object.fromEntries(
@@ -144,7 +145,7 @@ const result = await build({
   chunkNames: 'chunks/[name]-[hash]',
   banner: { js: REQUIRE_BANNER },
   define: { __BRAID_BUNDLED_PACKAGE_VERSIONS__: JSON.stringify(versions) },
-  external: [...Object.keys(manifest.dependencies), ...UNINSTALLED_OPTIONAL_PEERS],
+  external: [...Object.keys(manifest.dependencies), ...uninstalledPeers],
   plugins: [agentEvalVersion],
   keepNames: true,
   legalComments: 'eof',
@@ -208,54 +209,37 @@ const inventory = new Set(
     ({ name, version }) => `${name}@${version}`,
   ),
 )
-const bundled = new Map()
+const directories = new Set()
 for (const [, output] of outputs) {
   for (const input of Object.keys(output.inputs)) {
-    const owner = owningPackage(input)
-    if (owner === undefined || bundled.has(owner.directory)) continue
-    bundled.set(owner.directory, owner)
+    const directory = owningDirectory(input)
+    if (directory !== undefined) directories.add(directory)
   }
 }
-const notices = []
-const problems = []
-for (const { directory } of [...bundled.values()].sort((left, right) =>
-  left.directory.localeCompare(right.directory),
-)) {
-  const packageJson = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
-  const id = `${packageJson.name}@${packageJson.version}`
-  if (notices.some((notice) => notice.id === id)) continue
-  if (!inventory.has(id)) problems.push(`${id} is bundled but absent from THIRD_PARTY_LICENSES.json`)
-  const licenseFile = (await readdir(directory)).find((name) =>
-    /^(licen[cs]e|copying)(\.(md|txt))?$/iu.test(name),
-  )
-  const license =
-    typeof packageJson.license === 'string' ? packageJson.license : JSON.stringify(packageJson.license)
-  const text = licenseFile
-    ? (await readFile(join(directory, licenseFile), 'utf8')).trim()
-    : `The package declares ${license} and publishes no license file.${packageJson.author ? ` Author: ${typeof packageJson.author === 'string' ? packageJson.author : packageJson.author.name}.` : ''}`
-  notices.push({ id, license, text })
-}
-notices.sort((left, right) => left.id.localeCompare(right.id))
-// Optional peers npm never installs must stay external, not arrive from the development tree.
-const required = new Set(bundleInputs(manifest))
-const optionalPeers = new Set()
-for (const { directory } of bundled.values()) {
+const compiled = new Map()
+for (const directory of directories) {
   const packageJson = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
-  for (const name of Object.keys({ ...packageJson.dependencies, ...packageJson.optionalDependencies }))
-    required.add(name)
-  for (const [name, meta] of Object.entries(packageJson.peerDependenciesMeta ?? {}))
-    if (meta?.optional) optionalPeers.add(name)
+  compiled.set(`${packageJson.name}@${packageJson.version}`, { directory, packageJson })
 }
-for (const { name } of bundled.values()) {
-  if (optionalPeers.has(name) && !required.has(name))
-    problems.push(`${name} is an optional peer npm never installs; add it to the externals`)
-}
-if (problems.length > 0) throw new Error(problems.join('\n'))
+const absent = [...compiled.keys()].filter((id) => !inventory.has(id))
+if (absent.length > 0)
+  throw new Error(`Compiled in but absent from THIRD_PARTY_LICENSES.json:\n${absent.join('\n')}`)
+const notices = [...compiled]
+  .sort(([left], [right]) => left.localeCompare(right))
+  .map(([id, { directory, packageJson }]) => {
+    const license = packageJson.license?.type ?? packageJson.license ?? 'unstated'
+    const file = readdirSync(directory).find((name) =>
+      /^(licen[cs]e|copying)(\.(md|txt))?$/iu.test(name),
+    )
+    const text =
+      file === undefined
+        ? `The package declares ${license} and publishes no license file.`
+        : readFileSync(join(directory, file), 'utf8').trim()
+    return `==== ${id} (${license}) ====\n\n${text}\n`
+  })
 await writeFile(
   join(dist, 'THIRD_PARTY_LICENSES.txt'),
-  `Braid's dist directory contains code from the packages below, compiled in at build time.\n\n${notices
-    .map(({ id, license, text }) => `==== ${id} (${license}) ====\n\n${text}\n`)
-    .join('\n')}`,
+  `Braid's dist directory compiles in code from these packages.\n\n${notices.join('\n')}`,
 )
 
 // Every dist module a script imports by path must exist after the build.
@@ -267,11 +251,10 @@ for (const file of readdirSync(join(root, 'scripts'), { recursive: true })) {
     if (!existsSync(join(dist, path))) missing.push(`scripts/${file} imports dist/${path}`)
 }
 if (missing.length > 0)
-  throw new Error(`Add these modules to SCRIPT_ENTRIES in ${relative(root, fileURLToPath(import.meta.url))}:\n${missing.join('\n')}`)
+  throw new Error(`Add these modules to SCRIPT_ENTRIES:\n${missing.join('\n')}`)
 
-process.stdout.write(
-  `Bundle: ${outputs.filter(([path]) => path.endsWith('.js')).length} files, ${notices.length} third-party packages compiled in\n`,
-)
+const files = outputs.filter(([path]) => path.endsWith('.js')).length
+process.stdout.write(`Bundle: ${files} files; ${notices.length} third-party packages compiled in\n`)
 
 if (!process.argv.includes('--package-only')) {
   const { prepareProofTools } = await import('./build-proof-tools.mjs')

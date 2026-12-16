@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 // their own processes. The packages named in `bundleInputs` stay pinned in `devDependencies` and
 // scripts/build-bundle.mjs compiles them into dist, so they ship as part of Braid's own files.
 
-/** The package names package.json declares as compiled into dist, each pinned in devDependencies. */
+/** The packages package.json declares as compiled into dist, each pinned in devDependencies. */
 export function bundleInputs(manifest) {
   const names = manifest.bundleInputs ?? []
   if (!Array.isArray(names) || names.some((name) => typeof name !== 'string'))
@@ -22,7 +22,9 @@ export function bundleInputs(manifest) {
 export function shippedVersions(manifest) {
   return {
     ...manifest.dependencies,
-    ...Object.fromEntries(bundleInputs(manifest).map((name) => [name, manifest.devDependencies[name]])),
+    ...Object.fromEntries(
+      bundleInputs(manifest).map((name) => [name, manifest.devDependencies[name]]),
+    ),
   }
 }
 

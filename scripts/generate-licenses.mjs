@@ -8,11 +8,11 @@ const root = new URL('../', import.meta.url)
 const target = new URL('../THIRD_PARTY_LICENSES.json', import.meta.url)
 
 // The inventory reads each shipped package's own manifest: the installed dependencies and every
-// package compiled into dist (scripts/bundle-inputs.mjs). `pnpm licenses list` would be shorter, but
-// it fails on a dependency installed from a release tarball URL (ERR_PNPM_MISSING_PACKAGE_INDEX_FILE,
-// pnpm 11.24.0), which is how the CLI Bridge ships until it is on the registry. The manifest rules
-// below are the ones pnpm's license scanner applies, so the committed file is unchanged for registry
-// packages.
+// package compiled into dist (scripts/bundle-inputs.mjs). `pnpm licenses list` would be shorter,
+// but it fails on a dependency installed from a release tarball URL
+// (ERR_PNPM_MISSING_PACKAGE_INDEX_FILE, pnpm 11.24.0), which is how the CLI Bridge ships until it is
+// on the registry. The manifest rules below are the ones pnpm's license scanner applies, so the
+// committed file is unchanged for registry packages.
 const manifest = JSON.parse(await readFile(new URL('package.json', root), 'utf8'))
 const installed = new Set(
   shippedPackages(fileURLToPath(root), manifest).map(({ path }) => path),
