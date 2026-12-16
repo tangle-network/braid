@@ -524,7 +524,7 @@ Paired comparisons retain outcomes and costs across two frozen candidates.
 
 The current DSPy RLM engine accepts a caller-owned model function, stable public call reference, and execution recorder instead of a provider URL or credential.
 Braid invokes this engine through `uv` and an isolated managed Python 3.12 runtime.
-The `@dataiku/uv` release pinned in `package.json` is not installed with Braid: on its first analysis a published Braid installs that exact version with the user's npm into `$XDG_CACHE_HOME/braid/uv-<version>` (`~/.cache` when unset), and if that install fails it reports analysis as unavailable with npm's error.
+The `@dataiku/uv` release pinned in `package.json` is not installed with Braid: on its first analysis, not when it opens, a published Braid installs that exact version with the user's npm into `$XDG_CACHE_HOME/braid/uv-<version>` (`~/.cache` when unset), within the analysis readiness timeout, and if that install fails it reports analysis as unavailable with npm's error.
 The invocation pins `agent-eval-rpc[dspy]` to the installed `@tangle-network/agent-eval` version and fixes dependency resolution with a narrow release exception for that package.
 
 If the managed runtime cannot resolve that exact cohort, Braid reports analysis as unavailable and does not use host Python packages.

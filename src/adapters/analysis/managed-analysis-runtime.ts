@@ -194,22 +194,39 @@ export async function installManagedUv(options: {
   return launcher
 }
 
+/** The managed runner and whether its uv is still to be installed on the first analysis. */
+export interface ManagedAnalysisRunnerState {
+  readonly runner: ManagedAnalysisRunner | undefined
+  readonly uvPending: boolean
+}
+
 /**
- * The managed runner. A published Braid uses the uv it installed on first analysis use, and
- * installs it now if it has none; unbundled code uses the uv devDependency.
+ * The managed runner. A published Braid uses the uv it installed on the first analysis, and with
+ * `install` installs it now if it has none; without `install` it names where uv will be and says
+ * it is pending. Unbundled code uses the uv devDependency.
  */
 export async function ensureManagedAnalysisRunner(
-  options: ManagedAnalysisRuntimeOptions = {},
-  environment: NodeJS.ProcessEnv = process.env,
-  signal?: AbortSignal,
-): Promise<ManagedAnalysisRunner | undefined> {
+  options: ManagedAnalysisRuntimeOptions & {
+    readonly install: boolean
+    readonly environment?: NodeJS.ProcessEnv
+    readonly signal?: AbortSignal
+  },
+): Promise<ManagedAnalysisRunnerState> {
   if (ON_DEMAND_UV_VERSION === undefined || !supportedTarget(options))
-    return managedAnalysisRunner(options)
-  const launcher = await installManagedUv({
-    version: ON_DEMAND_UV_VERSION,
-    directory: managedUvDirectory(ON_DEMAND_UV_VERSION, environment),
-    environment,
-    ...(signal === undefined ? {} : { signal }),
-  })
-  return managedAnalysisRunner({ ...options, resolvePackage: () => launcher })
+    return { runner: managedAnalysisRunner(options), uvPending: false }
+  const environment = options.environment ?? process.env
+  const directory = managedUvDirectory(ON_DEMAND_UV_VERSION, environment)
+  const planned = join(directory, 'node_modules', '@dataiku', 'uv', 'bin.cjs')
+  const launcher = options.install
+    ? await installManagedUv({
+        version: ON_DEMAND_UV_VERSION,
+        directory,
+        environment,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      })
+    : planned
+  return {
+    runner: managedAnalysisRunner({ ...options, resolvePackage: () => launcher }),
+    uvPending: !existsSync(launcher),
+  }
 }

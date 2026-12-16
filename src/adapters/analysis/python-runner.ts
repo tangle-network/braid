@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import {
   ensureManagedAnalysisRunner,
-  type ManagedAnalysisRunner,
+  type ManagedAnalysisRunnerState,
 } from './managed-analysis-runtime.js'
 
 const PACKAGE_PROBE = [
@@ -289,9 +289,18 @@ export async function resolvePythonRunner(
   }
 
   if (options.candidates === undefined && !process.env.BRAID_PYTHON?.trim()) {
-    let managed: ManagedAnalysisRunner | undefined
+    // Opening Braid checks only the launcher; a published Braid installs uv on the first analysis,
+    // which checks the complete runtime, bounded by the same timeout.
+    const install = managedRuntimeReadiness === 'complete'
+    let managed: ManagedAnalysisRunnerState
     try {
-      managed = await ensureManagedAnalysisRunner({}, process.env, options.signal)
+      managed = await ensureManagedAnalysisRunner({
+        install,
+        signal: AbortSignal.any([
+          ...(options.signal === undefined ? [] : [options.signal]),
+          AbortSignal.timeout(timeoutMs),
+        ]),
+      })
     } catch (error) {
       if (options.signal?.aborted) throw error
       const cause = error instanceof Error ? error.message : String(error)
@@ -301,27 +310,35 @@ export async function resolvePythonRunner(
         message: `Braid could not install uv for trace analysis (${cause}).`,
       }
     }
-    if (managed !== undefined) {
+    const runner = managed.runner
+    if (runner !== undefined) {
+      // A pending uv cannot start yet: the first analysis installs it and checks it then.
+      if (managed.uvPending) {
+        return {
+          status: 'ready',
+          runner: { command: runner.command, args: runner.args, source: 'managed' },
+        }
+      }
       const readinessArgs =
         managedRuntimeReadiness === 'complete'
-          ? managed.runtimeProbeArgs
-          : managed.launcherProbeArgs
+          ? runner.runtimeProbeArgs
+          : runner.launcherProbeArgs
       const readiness =
         managedRuntimeReadiness === 'complete'
           ? await probeCompleteManagedRuntime(
-              managed.command,
+              runner.command,
               readinessArgs,
               probe,
               timeoutMs,
               options.signal,
             )
-          : await probe(managed.command, readinessArgs, timeoutMs)
+          : await probe(runner.command, readinessArgs, timeoutMs)
       if (readiness.status === 'ok') {
         return {
           status: 'ready',
           runner: {
-            command: managed.command,
-            args: managed.args,
+            command: runner.command,
+            args: runner.args,
             source: 'managed',
           },
         }
@@ -329,8 +346,8 @@ export async function resolvePythonRunner(
       return {
         status: 'python-probe-failed',
         runner: {
-          command: managed.command,
-          args: managed.args,
+          command: runner.command,
+          args: runner.args,
           source: 'managed',
         },
         message:
