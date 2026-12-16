@@ -1095,10 +1095,11 @@ test('first-run setup exposes secret-free candidates and writes a recoverable co
   assert.equal(connection.endpoint, DEFAULT_CLI_BRIDGE_ENDPOINT)
   assert.equal(profile.profile.harness, 'pi')
   assert.equal(profile.profile.model?.default, 'openai-codex/gpt-5.6-luna')
-  assert.deepEqual(
-    [...new Set(discoveryPaths)].sort(),
-    ['/health?ready=1', '/v1/models', '/v1/seats'],
-  )
+  assert.deepEqual([...new Set(discoveryPaths)].sort(), [
+    '/health?ready=1',
+    '/v1/models',
+    '/v1/seats',
+  ])
   assert.equal(setup.verification.status, 'unverified')
   const effective = describeProductionSelection(
     {
