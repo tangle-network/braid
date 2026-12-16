@@ -14,15 +14,34 @@ importers:
 
   .:
     dependencies:
+      '@earendil-works/pi-codemode':
+        specifier: 1.5.0
+        version: 1.5.0
+      '@napi-rs/keyring':
+        specifier: 2.1.0
+        version: 2.1.0
+      '@tangle-network/cli-bridge':
+        specifier: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.9/tangle-network-cli-bridge-0.4.9.tgz
+        version: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.9/tangle-network-cli-bridge-0.4.9.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+      better-sqlite3-multiple-ciphers:
+        specifier: 13.0.3
+        version: 13.0.3
+      koffi:
+        specifier: 3.3.2
+        version: 3.3.2
+      undici:
+        specifier: 8.12.3
+        version: 8.12.3
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 2.5.15
+        version: 2.5.15
       '@dataiku/uv':
         specifier: 0.12.0
         version: 0.12.0
       '@earendil-works/pi-tui':
         specifier: 1.1.0
         version: 1.1.0
-      '@napi-rs/keyring':
-        specifier: 2.1.0
-        version: 2.1.0
       '@tangle-network/agent-eval':
         specifier: 3.0.6
         version: 3.0.6(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
@@ -44,37 +63,24 @@ importers:
       '@tangle-network/agent-runtime':
         specifier: 15.0.16
         version: 15.0.16(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@tangle-network/agent-eval@3.0.6(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))(@tangle-network/agent-interface@5.10.51)(@tangle-network/sandbox@1.0.917(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))
-      '@tangle-network/cli-bridge':
-        specifier: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.9/tangle-network-cli-bridge-0.4.9.tgz
-        version: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.9/tangle-network-cli-bridge-0.4.9.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+      '@tangle-network/brand':
+        specifier: 1.31.14
+        version: 1.31.14
       '@tangle-network/sandbox':
         specifier: 1.0.917
         version: 1.0.917(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/tcloud-attestation':
         specifier: 0.1.1
         version: 0.1.1
-      better-sqlite3-multiple-ciphers:
-        specifier: 13.0.3
-        version: 13.0.3
-      chalk:
-        specifier: 6.0.1
-        version: 6.0.1
-      koffi:
-        specifier: 3.3.2
-        version: 3.3.2
-    devDependencies:
-      '@biomejs/biome':
-        specifier: 2.5.15
-        version: 2.5.15
-      '@tangle-network/brand':
-        specifier: 1.31.14
-        version: 1.31.14
       '@types/node':
         specifier: 26.6.4
         version: 26.6.4
       '@xterm/headless':
         specifier: 6.0.0
         version: 6.0.0
+      chalk:
+        specifier: 6.0.1
+        version: 6.0.1
       esbuild:
         specifier: 0.28.2
         version: 0.28.2

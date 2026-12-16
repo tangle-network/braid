@@ -23,6 +23,13 @@ The snapshot carries these resources byte for byte. Their hashes are recorded in
 Braid's distributed `LICENSE` retains the MIT permission notice and the same
 Tangle Network copyright notice.
 
+## Compiled dependencies
+
+The published `dist` directory compiles in the JavaScript of the packages that `package.json` names in `bundleInputs`, and of their own dependencies, so an install fetches only the packages in `dependencies`.
+`scripts/build-bundle.mjs` writes each compiled package's license text, or its declared license when it publishes no license file, to `dist/THIRD_PARTY_LICENSES.txt`.
+The build fails when a compiled package is missing from `THIRD_PARTY_LICENSES.json`.
+The build substitutes one expression in `@tangle-network/agent-eval`'s `package-version` module: the package reads its version from the `package.json` one directory above that module, which a bundle does not have, so the build writes the version it compiled in its place and fails if the expression changes.
+
 ## Other sources
 
 Braid contains a test-only adaptation from Pi and a Windows release-proof process-control adaptation from Microsoft Aspire.

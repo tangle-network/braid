@@ -27,6 +27,7 @@ import { SEMANTIC_EVAL_CASE_IDS, SEMANTIC_EVAL_CATEGORIES } from './types.js'
 interface PackageJsonShape {
   readonly version?: unknown
   readonly dependencies?: Readonly<Record<string, unknown>>
+  readonly devDependencies?: Readonly<Record<string, unknown>>
 }
 
 function hashBytes(value: Uint8Array): string {
@@ -37,7 +38,8 @@ export async function packageVersions(rootDir: string): Promise<Readonly<Record<
   const packageJson = JSON.parse(
     await readFile(join(rootDir, 'package.json'), 'utf8'),
   ) as PackageJsonShape
-  const dependencies = packageJson.dependencies ?? {}
+  // The packages compiled into dist are pinned in devDependencies (package.json bundleInputs).
+  const dependencies = { ...packageJson.devDependencies, ...packageJson.dependencies }
   const names = [
     '@tangle-network/braid',
     '@tangle-network/agent-eval',

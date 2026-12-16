@@ -102,16 +102,6 @@
       "version": "0.3.0"
     },
     {
-      "license": "MIT",
-      "name": "@dataiku/uv-platform-binary",
-      "version": "0.12.0"
-    },
-    {
-      "license": "MIT",
-      "name": "@dataiku/uv",
-      "version": "0.12.0"
-    },
-    {
       "license": "Apache-2.0",
       "name": "@daytona/analytics-api-client",
       "version": "0.230.0"

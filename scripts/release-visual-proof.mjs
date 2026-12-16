@@ -56,7 +56,7 @@ export async function validateVisualProof({ packageProof, visualProof, artifactR
     (await readRegularFileNoFollow(join(repository, 'package.json'))).toString('utf8'),
   )
   const expectedRenderer = {
-    package: `@earendil-works/pi-tui@${packageJson.dependencies?.['@earendil-works/pi-tui'] ?? ''}`,
+    package: `@earendil-works/pi-tui@${packageJson.devDependencies?.['@earendil-works/pi-tui'] ?? ''}`,
     pty: `node-pty@${packageJson.devDependencies?.['node-pty'] ?? ''}`,
     emulator: `@xterm/headless@${packageJson.devDependencies?.['@xterm/headless'] ?? ''}`,
   }

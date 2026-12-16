@@ -396,6 +396,12 @@ if (process.env.BRAID_PACKAGE_PROOF_ISOLATED !== '1') {
       [join(repository, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.build.json'],
       { cwd: isolatedRoot },
     )
+    // The packed JavaScript is the bundle; tsc above emits only its declarations.
+    await run(
+      process.execPath,
+      [join(isolatedRoot, 'scripts', 'build-bundle.mjs'), '--package-only'],
+      { cwd: isolatedRoot },
+    )
     const childArgs = [join(isolatedRoot, 'scripts', 'verify-package.mjs')]
     if (recordPath) childArgs.push('--record', resolve(repository, recordPath))
     if (tarballOutputPath)

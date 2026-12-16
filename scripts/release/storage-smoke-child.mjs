@@ -11,7 +11,7 @@ const packageRoot = resolve(packageRootValue)
 const storageRoot = resolve(storageRootValue)
 const braid = await import(pathToFileURL(join(packageRoot, 'dist', 'index.js')).href)
 const privateFiles = await import(
-  pathToFileURL(join(packageRoot, 'dist', 'adapters', 'persistence', 'safe-file.js')).href
+  pathToFileURL(join(packageRoot, 'dist/adapters/persistence/safe-file.js')).href
 )
 const privatePath = join(storageRoot, 'private', 'platform-smoke.json')
 privateFiles.ensurePrivateDirectory(dirname(privatePath))

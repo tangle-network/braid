@@ -162,7 +162,8 @@ test('a test, doc or script merge during the release keeps it publishable; a pac
       `with package changes (${file})`,
     )
   // These scripts build the package, so a change to them changes its bytes.
-  assert.ok(movedMainPublish({ status: 'ahead', files: ['scripts/build-startup.mjs'] }).stop)
+  for (const file of ['scripts/build-bundle.mjs', 'scripts/bundle-inputs.mjs'])
+    assert.ok(movedMainPublish({ status: 'ahead', files: [file] }).stop)
   assert.ok(movedMainPublish({ status: 'diverged', files: [] }).stop)
   assert.ok(movedMainPublish({ status: 'ahead', files: Array(300).fill('docs/x.md') }).stop)
 })

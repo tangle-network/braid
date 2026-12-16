@@ -1,24 +1,14 @@
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { shippedPackages, shippedVersions } from './bundle-inputs.mjs'
 
-const root = new URL('../', import.meta.url)
-
-const graph = JSON.parse(
-  execFileSync('pnpm', ['list', '--prod', '--depth', 'Infinity', '--json'], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, FORCE_COLOR: '0' },
-  }),
-)
-
-const packages = new Set()
-function visitDependencies(node) {
-  for (const [name, dependency] of Object.entries(node.dependencies ?? {})) {
-    packages.add(name)
-    visitDependencies(dependency)
-  }
-}
-for (const root of graph) visitDependencies(root)
+const root = fileURLToPath(new URL('../', import.meta.url))
+const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+const shipped = shippedVersions(manifest)
+// What Braid ships: its installed dependencies and the packages compiled into dist.
+const packages = new Set(shippedPackages(root, manifest).map(({ name }) => name))
 
 const forbidden = [
   '@earendil-works/pi-coding-agent',
@@ -34,7 +24,6 @@ if (!packages.has('@earendil-works/pi-tui')) {
   violations.push('missing @earendil-works/pi-tui')
 }
 
-const manifest = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'))
 const requiredCohort = [
   '@tangle-network/agent-interface',
   '@tangle-network/agent-runtime',
@@ -44,9 +33,9 @@ const requiredCohort = [
   '@tangle-network/sandbox',
 ]
 for (const name of requiredCohort) {
-  const expected = manifest.dependencies?.[name]
+  const expected = shipped[name]
   if (typeof expected !== 'string') {
-    violations.push(`missing direct dependency ${name}`)
+    violations.push(`missing shipped dependency ${name}`)
   } else if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(expected)) {
     violations.push(`${name} must use an exact version; found ${expected}`)
   }
@@ -58,17 +47,54 @@ if (violations.length > 0) {
   process.exit()
 }
 
+// The audit covers what ships, compiled in or installed, and not the development tools. A finding
+// path starts at this project (`.`), then names the direct dependency it came through.
+const audit = spawnSync('pnpm', ['audit', '--json'], {
+  cwd: root,
+  encoding: 'utf8',
+  maxBuffer: 256 * 1024 * 1024,
+})
+let report
 try {
-  execFileSync('pnpm', ['audit', '--prod', '--audit-level', 'high'], {
-    cwd: root,
-    stdio: 'inherit',
-  })
+  report = JSON.parse(audit.stdout)
 } catch {
-  process.stderr.write('Production dependency audit found a high or critical vulnerability\n')
+  process.stderr.write(`pnpm audit returned no report:\n${audit.stderr}\n`)
   process.exitCode = 1
+}
+if (report !== undefined) {
+  if (report.advisories === null || typeof report.advisories !== 'object') {
+    process.stderr.write('pnpm audit report has no advisories\n')
+    process.exitCode = 1
+  }
+  const direct = new Set([
+    ...Object.keys(manifest.dependencies ?? {}),
+    ...Object.keys(manifest.devDependencies ?? {}),
+  ])
+  const blocking = []
+  for (const advisory of Object.values(report.advisories ?? {})) {
+    const viaShipped = (advisory.findings ?? []).some((finding) =>
+      (finding.paths ?? []).some((path) => {
+        const first = path.split('>')[1]?.replace(/(?<=.)@[^@/]+$/u, '')
+        if (first === undefined || !direct.has(first)) {
+          process.stderr.write(`Unrecognized pnpm audit path ${path}\n`)
+          process.exitCode = 1
+          return false
+        }
+        return shipped[first] !== undefined
+      }),
+    )
+    if (viaShipped && ['high', 'critical'].includes(advisory.severity))
+      blocking.push(`${advisory.severity} ${advisory.module_name}: ${advisory.url}`)
+  }
+  if (blocking.length > 0) {
+    process.stderr.write(
+      `Shipped dependencies have a high or critical vulnerability:\n${blocking.join('\n')}\n`,
+    )
+    process.exitCode = 1
+  }
 }
 
 if (process.exitCode !== 1)
   process.stdout.write(
-    `Production dependency graph: ${packages.size} packages; required cohort uses exact manifest pins; Pi TUI present; no copied agent application; no high or critical audit finding\n`,
+    `Shipped dependency graph: ${packages.size} packages; required cohort uses exact manifest pins; Pi TUI present; no copied agent application; no high or critical audit finding\n`,
   )

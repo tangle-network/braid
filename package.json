@@ -1,6 +1,6 @@
 {
   "name": "@tangle-network/braid",
-  "version": "0.3.32",
+  "version": "0.3.33",
   "description": "A universal terminal interface for portable agent profiles",
   "type": "module",
   "bin": {
@@ -37,8 +37,8 @@
     "url": "git+https://github.com/tangle-network/braid.git"
   },
   "scripts": {
-    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json && node scripts/build-startup.mjs",
-    "prepack": "node scripts/build-startup.mjs --startup-only",
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json && node scripts/build-bundle.mjs",
+    "prepack": "node scripts/build-bundle.mjs --package-only",
     "capture:w0": "pnpm run build && node scripts/capture-w0.mjs",
     "capture:visual": "pnpm run build && node scripts/capture-visual.mjs",
     "capture:frames": "pnpm run build && node scripts/capture-visual.mjs --frames",
@@ -115,9 +115,30 @@
     "proof:w6": "node scripts/proof-package.mjs w6"
   },
   "dependencies": {
+    "@earendil-works/pi-codemode": "1.5.0",
+    "@napi-rs/keyring": "2.1.0",
+    "@tangle-network/cli-bridge": "https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.9/tangle-network-cli-bridge-0.4.9.tgz",
+    "better-sqlite3-multiple-ciphers": "13.0.3",
+    "koffi": "3.3.2",
+    "undici": "8.12.3"
+  },
+  "bundleInputs": [
+    "@earendil-works/pi-tui",
+    "@tangle-network/agent-eval",
+    "@tangle-network/agent-interface",
+    "@tangle-network/agent-profile-materialize",
+    "@tangle-network/agent-provider-cli-bridge",
+    "@tangle-network/agent-provider-daytona",
+    "@tangle-network/agent-provider-tangle",
+    "@tangle-network/agent-runtime",
+    "@tangle-network/sandbox",
+    "@tangle-network/tcloud-attestation",
+    "chalk"
+  ],
+  "devDependencies": {
+    "@biomejs/biome": "2.5.15",
     "@dataiku/uv": "0.12.0",
     "@earendil-works/pi-tui": "1.1.0",
-    "@napi-rs/keyring": "2.1.0",
     "@tangle-network/agent-eval": "3.0.6",
     "@tangle-network/agent-interface": "5.10.51",
     "@tangle-network/agent-profile-materialize": "1.1.452",
@@ -125,18 +146,12 @@
     "@tangle-network/agent-provider-daytona": "0.6.1",
     "@tangle-network/agent-provider-tangle": "5.0.15",
     "@tangle-network/agent-runtime": "15.0.16",
-    "@tangle-network/cli-bridge": "https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.9/tangle-network-cli-bridge-0.4.9.tgz",
+    "@tangle-network/brand": "1.31.14",
     "@tangle-network/sandbox": "1.0.917",
     "@tangle-network/tcloud-attestation": "0.1.1",
-    "better-sqlite3-multiple-ciphers": "13.0.3",
-    "chalk": "6.0.1",
-    "koffi": "3.3.2"
-  },
-  "devDependencies": {
-    "@biomejs/biome": "2.5.15",
-    "@tangle-network/brand": "1.31.14",
     "@types/node": "26.6.4",
     "@xterm/headless": "6.0.0",
+    "chalk": "6.0.1",
     "esbuild": "0.28.2",
     "node-pty": "1.1.0-beta34",
     "typescript": "7.0.2"
