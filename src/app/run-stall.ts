@@ -27,9 +27,19 @@ export const DEFAULT_RESULT_IDLE_MS = 75_000
  * nothing would otherwise keep the run reconnecting, and its conversation closed to new messages,
  * for ever (a fresh Sandbox first turn sat reconnecting past 240 s on 2026-12-16; OpenCode hung
  * 150 s after refusing a free-quota turn). It is measured on the idle bound's clock, from the last
- * provider event Braid received, so a quiet tool call shorter than this still costs only replays.
+ * provider event Braid received. It applies after the model's turn; a run inside a tool call it
+ * started waits `DEFAULT_TOOL_SILENCE_LIMIT_MS` instead.
  */
 export const DEFAULT_SILENCE_LIMIT_MS = 300_000
+
+/**
+ * Silence allowed while a tool call the runner started has not returned. A build or a test suite
+ * with buffered output sends nothing until it ends, and no provider event reports its progress or
+ * its own deadline while it runs, so a run inside a tool waits this long on the same clock
+ * instead of the silence limit. Silence after the model's turn, with no tool running, keeps the
+ * silence limit.
+ */
+export const DEFAULT_TOOL_SILENCE_LIMIT_MS = 3_600_000
 
 /** The `error` of a run Braid ended because its runner stopped answering. */
 export const RUNNER_SILENT = 'RUNNER_SILENT'
@@ -52,9 +62,23 @@ export function silenceLimitMs(execution: ExecutionPort): number {
   return execution.silenceLimitMs ?? DEFAULT_SILENCE_LIMIT_MS
 }
 
+export function toolSilenceLimitMs(execution: ExecutionPort): number {
+  return execution.toolSilenceLimitMs ?? DEFAULT_TOOL_SILENCE_LIMIT_MS
+}
+
+/** The silence a run may keep: the tool limit while a tool call the runner started is running. */
+export function silenceLimitFor(execution: ExecutionPort, runningTool?: string): number {
+  return runningTool === undefined ? silenceLimitMs(execution) : toolSilenceLimitMs(execution)
+}
+
 /** What a person reads on a run that ended because its runner stopped answering. */
-export function silentRunnerReason(limitMs: number, lastProviderStatus?: string): string {
-  const silence = `the runner stopped answering for ${durationText(limitMs)}`
+export function silentRunnerReason(
+  limitMs: number,
+  lastProviderStatus?: string,
+  runningTool?: string,
+): string {
+  const during = runningTool === undefined ? '' : ` while its ${runningTool} tool call ran`
+  const silence = `the runner stopped answering for ${durationText(limitMs)}${during}`
   return lastProviderStatus === undefined
     ? silence
     : `${silence}; its provider last reported the run as ${lastProviderStatus}`

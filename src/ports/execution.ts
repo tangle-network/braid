@@ -197,6 +197,8 @@ export interface ExecutionPort {
    * runner's silence as the cause; defaults to 5 minutes.
    */
   readonly silenceLimitMs?: number
+  /** That silence while a tool call the runner started has not returned; defaults to 60 minutes. */
+  readonly toolSilenceLimitMs?: number
   /** Current published agent-runtime path. Braid consumes normalized events only. */
   streamTurn(input: ExecuteTurnInput): AsyncIterable<BraidRuntimeEvent | RuntimeEventEnvelope>
   admit?(input: ExecuteTurnInput): ExecutionAdmission | Promise<ExecutionAdmission>

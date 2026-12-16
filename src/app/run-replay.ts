@@ -27,7 +27,7 @@ import {
   RUNNER_SILENT,
   resultIdleMs,
   STALLED,
-  silenceLimitMs,
+  silenceLimitFor,
   silentRunnerReason,
   stallDetail,
   statusTimeoutMs,
@@ -99,13 +99,15 @@ export async function reconnectRun(
     // a Bridge restart keeps the run, and the next pass replays it from the committed cursor.
     // A provider that keeps answering "live" while sending nothing ends the run once the silence
     // limit has passed since its last event, so the conversation takes the next message. A run
-    // that waits on a person's answer is silent by design, so that wait never counts.
+    // inside a tool call it started waits the longer tool limit, since a build or a test suite
+    // sends nothing until it ends. A run that waits on a person's answer is silent by design, so
+    // that wait never counts.
     let probeFirst = input.stallDetail !== undefined
     let terminalProbes = 0
     let providerEnded = false
     let liveStatus: string | undefined
     const patience = new StatusPatience(streamIdleMs(context.execution))
-    const silence = new ProviderSilence(silenceLimitMs(context.execution), input.silentSince)
+    const silence = new ProviderSilence(input.silentSince)
     const stopped = () => abort.signal.aborted || context.ledger.isDetached(run.id)
     for (;;) {
       if (probeFirst) {
@@ -140,9 +142,11 @@ export async function reconnectRun(
         }
       }
       if (!providerEnded && !stopped()) {
+        const tool = runningTool(context, run.id)
+        const limitMs = silenceLimitFor(context.execution, tool)
         if (liveStatus === 'waiting' || awaitsPerson(context, run.id)) silence.reset()
-        else if (silence.spent) {
-          const ended = await endSilentRun(context, run.id, silence.limitMs, liveStatus)
+        else if (silence.spent(limitMs)) {
+          const ended = await endSilentRun(context, run.id, limitMs, liveStatus, tool)
           if (ended) break
         }
       }
@@ -367,21 +371,38 @@ class StatusPatience {
  * vouch for silence while it was away. A replayed event that commits starts it again.
  */
 class ProviderSilence {
-  readonly limitMs: number
   #since: number
 
-  constructor(limitMs: number, since = performance.now()) {
-    this.limitMs = limitMs
+  constructor(since = performance.now()) {
     this.#since = since
   }
 
-  get spent(): boolean {
-    return performance.now() - this.#since >= this.limitMs
+  spent(limitMs: number): boolean {
+    return performance.now() - this.#since >= limitMs
   }
 
   reset(): void {
     this.#since = performance.now()
   }
+}
+
+/**
+ * The tool call the runner started and has not answered, read from the run's own tool parts: a
+ * call whose result shares its id turns into that result, and a call without an id is open while
+ * no tool result follows it. Undefined when no tool is running.
+ */
+function runningTool(context: ReplayPort, runId: string): string | undefined {
+  const messages = context.currentState().messages
+  const message = messages.findLast((item) => item.runId === runId && item.role !== 'user')
+  let identified: string | undefined
+  let latest: string | undefined
+  for (const part of message?.parts ?? []) {
+    if (part.kind === 'tool-result') latest = undefined
+    if (part.kind !== 'tool-call' || part.status !== 'running') continue
+    latest = part.toolName ?? 'tool'
+    if (part.callId !== undefined) identified ??= latest
+  }
+  return identified ?? latest
 }
 
 function awaitsPerson(context: ReplayPort, runId: string): boolean {
@@ -390,7 +411,8 @@ function awaitsPerson(context: ReplayPort, runId: string): boolean {
 }
 
 /**
- * The provider still reports the run live, but its runner has sent nothing for the silence limit.
+ * The provider still reports the run live, but its runner has sent nothing for the silence limit,
+ * or for the tool limit while a tool call it started has not returned.
  * The run ends failed with that cause, which releases its branch for the next message. Braid does
  * not stop the provider's run or close its session: the next message continues that session
  * wherever the connection continues a failed run's session.
@@ -400,6 +422,7 @@ async function endSilentRun(
   runId: string,
   limitMs: number,
   liveStatus: string | undefined,
+  tool: string | undefined,
 ): Promise<boolean> {
   return commitWhile(
     context,
@@ -411,7 +434,7 @@ async function endSilentRun(
         finalText: '',
         usage: UNKNOWN_TURN_USAGE,
         error: RUNNER_SILENT,
-        reason: silentRunnerReason(limitMs, liveStatus),
+        reason: silentRunnerReason(limitMs, liveStatus, tool),
       },
     ],
     // Only a run still reconnecting: a cancel, detach or replayed event moved the run on.

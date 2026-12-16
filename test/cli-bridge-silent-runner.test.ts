@@ -11,7 +11,12 @@
  * names the silence, the branch takes the next message after a restart on the same database, and
  * that message continues the provider session the silent run used.
  *
- * A run that waits on a person's answer is silent by design. The second case keeps that wait from
+ * A runner inside a tool call is silent until the tool returns: a 10-minute build or test suite
+ * with buffered output sends nothing, and no provider event reports its progress. The second case
+ * starts a tool call through the same Bridge and goes quiet: it must outlive the silence limit and
+ * end only at the longer tool limit, naming the tool.
+ *
+ * A run that waits on a person's answer is silent by design. The last case keeps that wait from
  * counting: ending it would discard a permission question a person had not yet read, and no
  * stand-in Bridge here can ask one, so it runs on the deterministic provider at the same port.
  */
@@ -54,6 +59,8 @@ const now = '2026-12-16T00:00:00.000Z'
 const IDLE_MS = 250
 /** The 5-minute silence limit, shortened. */
 const SILENCE_LIMIT_MS = 3_000
+/** The 60-minute limit for a run inside a tool call, shortened. */
+const TOOL_SILENCE_LIMIT_MS = 8_000
 /** Far past the limit: a run still live by then was never going to end. */
 const SETTLE_MS = 20_000
 
@@ -104,6 +111,7 @@ function withWatchdogBounds(execution: ExecutionPort): ExecutionPort {
       if (property === 'streamIdleMs') return IDLE_MS
       if (property === 'statusTimeoutMs') return 2_000
       if (property === 'silenceLimitMs') return SILENCE_LIMIT_MS
+      if (property === 'toolSilenceLimitMs') return TOOL_SILENCE_LIMIT_MS
       const value = Reflect.get(target, property, target)
       return typeof value === 'function' ? value.bind(target) : value
     },
@@ -256,6 +264,83 @@ test('a runner that stops answering ends failed after the silence limit, and the
   } finally {
     await closeWithin(first?.app)
     await closeWithin(restarted?.app)
+    await bridge.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a runner silent inside its tool call outlives the silence limit and ends at the tool limit', {
+  timeout: 120_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-silent-tool-'))
+  // The turn starts a build and says nothing more: the Bridge holds the tool's result.
+  const bridge = await startRuntimeBridgeServer({
+    advertisedModels: [{ id: 'opencode/opencode/big-pickle', backend: 'opencode' }],
+    holdStreams: true,
+    responseText: 'BUILD_DONE',
+    tools: [
+      {
+        id: 'call-build',
+        name: 'bash',
+        input: { command: 'pnpm test' },
+        outcome: { status: 'completed', output: 'ok' },
+      },
+    ],
+  })
+  const configuration = production(bridge.endpoint)
+  let durable: DurableBraidApplication | undefined
+  try {
+    const composition = createProductionComposition({ ...configuration, workspaceRoot: root })
+    durable = await createDurableBraidApplication({
+      path: join(root, 'braid.db'),
+      workspaceRoot: root,
+      credentialStore: new MemoryCredentialStore(),
+      production: configuration,
+      execution: withWatchdogBounds(composition.execution),
+      ids: new RandomIds(),
+    })
+    const { app } = durable
+    app.initialize(root)
+    await app.whenDurable()
+    const [connection] = configuration.connections
+    assert.ok(connection)
+    await selectBridge(app, connection)
+    await app.whenDurable()
+    const send = app.send({ operationId: 'operation-silent-tool-send', text: 'Run the tests.' })
+    await send.admissionReady
+    const started = performance.now()
+    const parts = () => app.state().messages.findLast((item) => item.runId === send.runId)?.parts
+    await waitFor('the bash tool call at Braid', () =>
+      (parts() ?? []).some((part) => part.kind === 'tool-call' && part.status === 'running'),
+    )
+
+    // Twice the silence limit, as 10 minutes of a build that prints nothing are to 5 minutes.
+    await sleep(2 * SILENCE_LIMIT_MS)
+    const quiet = app.state().runs.find((run) => run.id === send.runId)
+    assert.equal(
+      quiet?.status,
+      'reconnecting',
+      `after ${Math.round(performance.now() - started)} ms inside its tool call the run is ` +
+        `${quiet?.status}: ${JSON.stringify(quiet?.terminalReason)}`,
+    )
+    assert.ok(bridge.replays.length >= 2, `Braid replayed ${bridge.replays.length} times`)
+
+    // The tool limit still ends a tool that never returns, and says which tool it was.
+    await settled(app, send.runId, SETTLE_MS)
+    const elapsedMs = Math.round(performance.now() - started)
+    const ended = app.state().runs.find((run) => run.id === send.runId)
+    assert.equal(ended?.status, 'failed', JSON.stringify(ended?.terminalReason))
+    assert.ok(ended)
+    assert.equal(ended.error, 'RUNNER_SILENT')
+    assert.equal(
+      ended.terminalReason,
+      'the runner stopped answering for 8 seconds while its bash tool call ran; ' +
+        'its provider last reported the run as streaming',
+    )
+    assert.ok(elapsedMs >= TOOL_SILENCE_LIMIT_MS - 500, `the run ended after ${elapsedMs} ms`)
+    assert.equal(bridge.cancellations.length, 0)
+  } finally {
+    await closeWithin(durable?.app)
     await bridge.close()
     await rm(root, { recursive: true, force: true })
   }
