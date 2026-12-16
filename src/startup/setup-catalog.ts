@@ -1,10 +1,6 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import {
-  ensurePrivateDirectory,
-  readNoFollow,
-  replacePrivateFile,
-} from '../adapters/persistence/safe-file.js'
 import { defaultBraidDataDirectory } from '../bin/state-path.js'
 import { redactSensitiveText } from '../domain/secret-sanitizer.js'
 
@@ -15,10 +11,10 @@ export interface CatalogChoice {
 }
 
 const packaged = [
-  'opencode/tangle-router/glm-5.3',
   'opencode/opencode/big-pickle',
+  'opencode/tangle-router/glm-5.3',
   'codex/default',
-  'claude-code/default',
+  'claude-code/sonnet',
 ]
 const maxChoices = 256
 
@@ -38,14 +34,18 @@ function cachePath(): string {
   return join(defaultBraidDataDirectory(), 'setup', scope + '.json')
 }
 
-function previousRoutes(): string[] {
+async function previousRoutes(): Promise<string[]> {
   try {
-    const bytes = readNoFollow(cachePath(), 128 * 1024)
+    const path = cachePath()
+    if (!existsSync(path)) return [...packaged]
+    const { readNoFollow } = await import('../adapters/persistence/safe-file.js')
+    const bytes = readNoFollow(path, 128 * 1024)
     if (bytes) {
       const rows: unknown = JSON.parse(bytes.toString('utf8'))
       if (Array.isArray(rows)) {
         const routes = rows
           .slice(0, maxChoices)
+          .sort((left, right) => Number(right?.ready === true) - Number(left?.ready === true))
           .map((row) => row?.route)
           .filter(safeRoute)
         if (routes.length) return [...new Set(routes)]
@@ -59,9 +59,18 @@ function previousRoutes(): string[] {
 
 /** Selection is always by route, including across refreshes. Only live facts can release Enter. */
 export class SetupCatalog {
-  readonly routes = previousRoutes()
+  static async open(): Promise<SetupCatalog> {
+    return new SetupCatalog(await previousRoutes())
+  }
+
+  readonly initialRows: readonly string[]
+
+  private constructor(readonly routes: string[]) {
+    this.initialRows = routes.slice(0, 4)
+  }
   readonly selected = Promise.withResolvers<string>()
   #live: Map<string, CatalogChoice> | undefined
+  #seatProblems: ReadonlyMap<string, string> = new Map()
   #focus = 0
   #pending = false
   #touched = false
@@ -83,6 +92,8 @@ export class SetupCatalog {
   }
 
   status(route: string): string {
+    const problem = this.#seatProblems.get(route.slice(0, route.indexOf('/')))
+    if (problem) return 'unavailable · ' + problem
     if (!this.#live) return 'checking'
     const row = this.#live.get(route)
     if (!row) return 'unavailable · absent from Bridge catalog'
@@ -113,6 +124,13 @@ export class SetupCatalog {
     this.requestRender?.()
   }
 
+  updateSeats(problems: ReadonlyMap<string, string>): void {
+    if (this.#finished) return
+    this.#seatProblems = problems
+    this.#confirm()
+    this.requestRender?.()
+  }
+
   update(choices: readonly CatalogChoice[]): void {
     const rows = choices.filter((row) => safeRoute(row.route))
     this.#live = new Map(rows.map((row) => [row.route, row]))
@@ -120,16 +138,19 @@ export class SetupCatalog {
       if (!this.routes.includes(row.route)) this.routes.push(row.route)
     this.#confirm()
     this.requestRender?.()
+  }
+
+  async save(): Promise<void> {
+    const rows = Array.from(this.#live?.values() ?? []).slice(0, maxChoices)
     if (rows.length === 0) return
     try {
+      const { ensurePrivateDirectory, replacePrivateFile } = await import('../adapters/persistence/safe-file.js')
       const path = cachePath()
       ensurePrivateDirectory(dirname(path))
       replacePrivateFile(
         path,
         JSON.stringify(
-          rows
-            .slice(0, maxChoices)
-            .map((row) => ({ route: row.route, ready: !row.problem && !row.checking })),
+          rows.map(({ route }) => ({ route, ready: this.status(route) === 'confirmed' })),
         ),
         { overwrite: true },
       )
@@ -139,7 +160,7 @@ export class SetupCatalog {
   }
 
   #confirm(): void {
-    if (!this.#pending || !this.#live || !this.route) return
+    if (!this.#pending || !this.route) return
     if (this.status(this.route) === 'checking') return
     this.#pending = false
     if (this.status(this.route) !== 'confirmed') return

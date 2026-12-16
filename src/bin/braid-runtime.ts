@@ -32,7 +32,7 @@ export async function runBraid(options: CliOptions): Promise<number> {
       const { createStartupPreview } = await previewRuntime
       if (!options.profile && !options.runner && !options.model && !options.connection) {
         const { SetupCatalog } = await import('../startup/setup-catalog.js')
-        catalog = new SetupCatalog()
+        catalog = await SetupCatalog.open()
       }
       startupPreview = createStartupPreview({
         ...style,

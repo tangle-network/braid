@@ -159,18 +159,22 @@ function seatProblem(seat: CliBridgeSeat): string | undefined {
  */
 export function agentNotices(seats: readonly CliBridgeSeat[] | undefined): readonly string[] {
   if (seats === undefined) return []
+  return [...unavailableSeats(seats)].map(([runner, seat]) =>
+    `${harnessDisplayName(runner)}: ${seatProblem(seat)}${seat.fix ? ` · run: ${seat.fix}` : ''}`,
+  )
+}
+
+function unavailableSeats(seats: readonly CliBridgeSeat[]): ReadonlyMap<string, CliBridgeSeat> {
   const usable = new Set(
     seats.filter((seat) => seatProblem(seat) === undefined).map((seat) => seat.harness),
   )
-  const notices = new Map<string, string>()
+  const unavailable = new Map<string, CliBridgeSeat>()
   for (const seat of seats) {
-    const problem = seatProblem(seat)
-    if (problem === undefined || usable.has(seat.harness) || notices.has(seat.harness)) continue
-    if (!BRAID_RUNNERS.has(seat.harness)) continue
-    const name = harnessDisplayName(seat.harness)
-    notices.set(seat.harness, `${name}: ${problem}${seat.fix ? ` · run: ${seat.fix}` : ''}`)
+    if (!usable.has(seat.harness) && BRAID_RUNNERS.has(seat.harness) && !unavailable.has(seat.harness)) {
+      unavailable.set(seat.harness, seat)
+    }
   }
-  return [...notices.values()]
+  return unavailable
 }
 
 function cliBridgeConnection(
@@ -343,6 +347,14 @@ export async function loadProductionSetup(
       seats: true,
       ...(catalog
         ? {
+            onSeats: (seats: readonly CliBridgeSeat[]) => {
+              const problems = new Map<string, string>()
+              for (const [runner, seat] of unavailableSeats(seats)) {
+                if (seat.status === 'signed_out') problems.set(runner, 'signed out')
+                if (seat.status === 'missing') problems.set(runner, 'not installed')
+              }
+              catalog.updateSeats(problems)
+            },
             onCatalog: (result: BridgeDiscoveryResult) => refreshCatalog(catalog, result, false),
             selection: catalog.selected.promise,
           }
@@ -372,14 +384,15 @@ export async function loadProductionSetup(
   const workspaceRequest = snapshotWorkspaceRequest(options.workspaceRequest)
   const local = cliBridgeConnection(endpoint, bridge.health)
   const selected = route && profiles.profiles.find((record) => targetKey(record.profile) === route)
-  const unavailable =
-    catalog?.routes
-      .filter((route) => catalog.status(route).startsWith('unavailable'))
-      .map((route) => route + ' · ' + catalog.status(route)) ?? []
-  const notices = [...agentNotices(seats), ...unavailable]
+  const notices = [...agentNotices(seats)]
+  for (const route of catalog?.initialRows ?? []) {
+    const status = catalog?.status(route)
+    if (status?.startsWith('unavailable')) notices.push(route + ' · ' + status)
+  }
+  if (catalog) await catalog.save()
   const initialProfileId = selected ? selected.id : profiles.initialProfileId
   const reviewFirst =
-    (Boolean(selected) || profiles.initialReady === true) && bridge.health.status === 'healthy'
+    (route ? Boolean(selected) : profiles.initialReady === true) && bridge.health.status === 'healthy'
   return {
     configPath,
     profiles: profiles.profiles,

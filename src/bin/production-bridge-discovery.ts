@@ -121,6 +121,7 @@ async function askSeats(
 
 export interface BridgeDiscoveryRequest {
   /** A route confirmed by models and readiness can proceed while seats are pending. */
+  readonly onSeats?: (seats: readonly CliBridgeSeat[]) => void
   readonly onCatalog?: (result: BridgeDiscoveryResult) => void
   readonly selection?: Promise<string>
   readonly seats?: boolean
@@ -139,7 +140,10 @@ export async function discoverBridge(
   const auth = startupCredentialForEndpoint(options, 'cli-bridge', endpoint)
   const seats =
     request.seats === true && isLoopbackEndpoint(endpoint)
-      ? askSeats(options, endpoint, auth)
+      ? askSeats(options, endpoint, auth).then((rows): typeof rows => {
+          if (rows !== SEATS_REFUSED && rows !== undefined) request.onSeats?.(rows)
+          return rows
+        })
       : undefined
   const result = await discoverCatalog(options, endpoint, auth)
   if (result.unreachable === true) return result

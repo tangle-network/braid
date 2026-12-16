@@ -33,7 +33,7 @@ async function heldBridge() {
         ? {
             data: [
               {
-                id: 'opencode/tangle-router/glm-5.3',
+                id: 'opencode/opencode/big-pickle',
                 backend: 'opencode',
                 default: true,
                 authentication: { status: 'configured' },
@@ -169,7 +169,7 @@ test('Enter on a checking route opens its review before the seat list arrives', 
     assert.equal(bridge.answered(), false)
     terminal.write('\r')
     const firstKeyMs = await terminal.waitFor(
-      () => terminal.screen().includes('Waiting for opencode/tangle-router/glm-5.3'),
+      () => terminal.screen().includes('Waiting for opencode/opencode/big-pickle'),
       'selected route acknowledgement',
       1_500,
     )
@@ -187,18 +187,18 @@ test('Enter on a checking route opens its review before the seat list arrives', 
       'selected route review while seats are held',
       10_000,
     )
-    assert.match(terminal.screen(), /glm-5\.3/u)
+    assert.match(terminal.screen(), /big-pickle/u)
     const dir = join(root, 'home/.local/share/braid/setup')
     const [file] = await readdir(dir)
     const path = join(dir, file)
     assert.equal((await stat(path)).mode & 0o777, 0o600)
     assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), [
-      { route: 'opencode/tangle-router/glm-5.3', ready: true },
+      { route: 'opencode/opencode/big-pickle', ready: true },
     ])
     const restarted = await startFirstRun(root, bridge.endpoint)
     try {
       await restarted.waitFor(
-        () => restarted.screen().includes('opencode/tangle-router/glm-5.3 · checking'),
+        () => restarted.screen().includes('opencode/opencode/big-pickle · checking'),
         'cached route under revalidation',
         FIRST_FRAME_LIMIT_MS,
       )
@@ -222,7 +222,7 @@ test('a route missing from discovery stays selected and explains its unavailabil
     terminal.write('\u001b[B')
     terminal.write('\r')
     await terminal.waitFor(
-      () => terminal.screen().includes('Waiting for opencode/opencode/big-pickle'),
+      () => terminal.screen().includes('Waiting for opencode/tangle-router/glm-5.3'),
       'pending selection',
       1_500,
     )
@@ -231,7 +231,7 @@ test('a route missing from discovery stays selected and explains its unavailabil
       () =>
         terminal
           .screen()
-          .includes('› opencode/opencode/big-pickle · unavailable · absent from Bridge catalog'),
+          .includes('› opencode/tangle-router/glm-5.3 · unavailable · absent from Bridge catalog'),
       'reason on the selected route',
       10_000,
     )
