@@ -19,8 +19,8 @@ const COLUMNS = 100
 const ROWS = 32
 /** A ceiling against a frame that waits for discovery, which never answers until released here. */
 const FIRST_FRAME_LIMIT_MS = 10_000
-const FIRST_RUN_FRAME = 'Checking for agents on this machine'
-const SETUP_SCREEN = /review and start|choose an AgentProfile|Connect a coding agent/u
+const FIRST_RUN_FRAME = 'Connect a coding agent'
+
 
 /** A Bridge that answers setup's discovery only once released, and records what was asked. */
 async function heldBridge() {
@@ -31,7 +31,7 @@ async function heldBridge() {
     const body = path.endsWith('/health')
       ? { status: 'ok', backends: [{ name: 'opencode', state: 'ready' }] }
       : path.endsWith('/models')
-        ? { data: [{ id: 'opencode/big-pickle', backend: 'opencode', default: true }] }
+        ? { data: [{ id: 'opencode/big-pickle', backend: 'opencode', default: true, authentication: { status: 'configured' } }] }
         : path.endsWith('/seats')
           ? []
           : undefined
@@ -42,7 +42,7 @@ async function heldBridge() {
     const path = new URL(request.url ?? '/', 'http://bridge').pathname
     asked.push(path)
     if (released) answer(path, response)
-    else held.push(() => answer(path, response))
+    else held.push({ path, send: () => answer(path, response) })
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -50,9 +50,16 @@ async function heldBridge() {
     endpoint: `http://127.0.0.1:${server.address().port}`,
     asked,
     answered: () => released,
+    releaseCatalog: () => {
+      for (const row of [...held]) {
+        if (row.path.endsWith('/seats')) continue
+        held.splice(held.indexOf(row), 1)
+        row.send()
+      }
+    },
     release: () => {
       released = true
-      for (const send of held.splice(0)) send()
+      for (const row of held.splice(0)) row.send()
     },
     close: async () => {
       server.closeAllConnections()
@@ -152,26 +159,12 @@ test('a first run draws its frame while setup still waits for the Bridge', {
       FIRST_FRAME_LIMIT_MS,
     )
     assert.equal(bridge.answered(), false)
-    // Setup's discovery is under way and still unanswered; the frame stays and takes no keys.
-    await terminal.waitFor(
-      () => bridge.asked.includes('/v1/models'),
-      'catalog request from setup',
-      60_000,
-    )
     terminal.write('\r')
-    assert.match(terminal.screen(), new RegExp(FIRST_RUN_FRAME, 'u'))
-    assert.doesNotMatch(terminal.screen(), /braid setup/u)
-    bridge.release()
-    const setupMs = await terminal.waitFor(
-      () => SETUP_SCREEN.test(terminal.screen()),
-      'setup screen after the Bridge answered',
-      60_000,
-    )
-    const setup = terminal.screen()
-    assert.match(setup, /braid setup/u)
-    assert.doesNotMatch(setup, new RegExp(FIRST_RUN_FRAME, 'u'))
-    // The Enter typed at the first frame chose nothing: setup still offers its first choice.
-    assert.doesNotMatch(setup, /selection applied|model validation at/u)
+    await terminal.waitFor(() => terminal.screen().includes('Waiting for opencode/big-pickle'), 'selected route acknowledgement', 1_500)
+    await terminal.waitFor(() => bridge.asked.includes('/v1/models') && bridge.asked.includes('/v1/seats') && bridge.asked.includes('/health'), 'pending discovery', 60_000)
+    bridge.releaseCatalog()
+    const setupMs = await terminal.waitFor(() => terminal.screen().includes('review and start'), 'selected route review while seats are held', 10_000)
+    assert.match(terminal.screen(), /big-pickle/u)
     process.stdout.write(`FIRST_FRAME ${JSON.stringify({ firstFrameMs, setupMs })}\n`)
   })
 })
