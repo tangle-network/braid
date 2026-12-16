@@ -91,7 +91,7 @@ const READBACK_ENTER_AGAIN_MS = 15_000
  * branch no room (0.3.31 release evidence: "· cloud   waiting for you · /attach · input
  * unavailable"). Two spaces keep Braid's own "workspace · cloud sandbox" form out.
  */
-const BRAID_FOOTER = / · cloud(?: · | {2,}|$)/mu
+export const BRAID_FOOTER = / · cloud(?: · | {2,}|$)/mu
 const DEFAULT_IDLE_TTL_SECONDS = 1_800
 const DEFAULT_PROCESS_EXIT_TIMEOUT_MS = 10_000
 const DETACH = '\u001d'
