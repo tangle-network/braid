@@ -222,6 +222,7 @@ The repository-owned module-cycle check walks every `src` TypeScript module, inc
 `pnpm build` compiles Braid and every package named in `bundleInputs` into `dist` with esbuild (`scripts/build-bundle.mjs`); tsc emits only the declarations.
 An install resolves only `dependencies`: the native bindings (`koffi`, `@napi-rs/keyring`, `better-sqlite3-multiple-ciphers`), the CLI Bridge, which Braid starts as its own process, `@earendil-works/pi-codemode`, whose QuickJS worker and WebAssembly module load by path, and `undici`, whose dispatcher internals the Sandbox SDK loads by path.
 Optional peers that nothing shipped depends on, which npm never installs, stay unresolved imports, as they are in an unbundled install.
+Overrides in `pnpm-workspace.yaml` keep each compiled-in package at the one version a fresh unbundled install resolves, and `scripts/release/bundle-versions.test.mjs` fails when a package the bundle compiled in differs from the version the lockfile resolves for the bundle inputs, or appears at two versions.
 `uv` installs on the first analysis instead (`scripts/analysis/managed-uv.test.mjs` runs that install from the built bundle).
 Every `src` module stays an entry at the `dist` path tsc gave it, so scripts that load a module from an installed package by path keep working; shared code lands once in `dist/chunks/`.
 The build places Runtime's durable writer thread beside the chunk that starts it and Pi TUI's native helpers where Pi TUI looks for them.

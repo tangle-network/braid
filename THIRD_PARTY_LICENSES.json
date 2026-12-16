@@ -419,17 +419,7 @@
     {
       "license": "MIT",
       "name": "@tangle-network/agent-core",
-      "version": "1.0.3"
-    },
-    {
-      "license": "MIT",
-      "name": "@tangle-network/agent-core",
-      "version": "1.0.5"
-    },
-    {
-      "license": "MIT",
-      "name": "@tangle-network/agent-core",
-      "version": "1.0.6"
+      "version": "1.0.7"
     },
     {
       "license": "MIT",
@@ -444,7 +434,7 @@
     {
       "license": "MIT",
       "name": "@tangle-network/agent-knowledge",
-      "version": "23.0.9"
+      "version": "23.0.19"
     },
     {
       "license": "Unknown",
@@ -494,17 +484,7 @@
     {
       "license": "MIT",
       "name": "@tangle-network/harness-sessions",
-      "version": "1.0.17"
-    },
-    {
-      "license": "MIT",
-      "name": "@tangle-network/harness-sessions",
-      "version": "1.0.22"
-    },
-    {
-      "license": "MIT",
-      "name": "@tangle-network/harness-sessions",
-      "version": "1.0.24"
+      "version": "1.0.26"
     },
     {
       "license": "Unknown",
@@ -579,7 +559,7 @@
     {
       "license": "Apache-2.0",
       "name": "b4a",
-      "version": "1.9.0"
+      "version": "1.9.1"
     },
     {
       "license": "Apache-2.0",
@@ -665,6 +645,11 @@
       "license": "MIT",
       "name": "cheminfo-types",
       "version": "1.15.0"
+    },
+    {
+      "license": "MIT",
+      "name": "cheminfo-types",
+      "version": "1.16.0"
     },
     {
       "license": "MIT",
@@ -937,9 +922,9 @@
       "version": "1.2.0"
     },
     {
-      "license": "ISC",
+      "license": "BlueOak-1.0.0",
       "name": "graceful-fs",
-      "version": "4.2.11"
+      "version": "4.2.12"
     },
     {
       "license": "MIT",
@@ -1124,12 +1109,12 @@
     {
       "license": "MIT",
       "name": "ml-matrix",
-      "version": "6.15.0"
+      "version": "6.15.1"
     },
     {
       "license": "MIT",
       "name": "ml-spectra-processing",
-      "version": "14.34.0"
+      "version": "14.35.1"
     },
     {
       "license": "MIT",
@@ -1384,7 +1369,7 @@
     {
       "license": "CC0-1.0",
       "name": "spdx-license-ids",
-      "version": "3.0.23"
+      "version": "3.0.24"
     },
     {
       "license": "MIT",
