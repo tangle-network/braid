@@ -34,7 +34,8 @@ test('a package packed after tsc alone still carries the startup bundles', {
 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'braid-pack-startup-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  for (const entry of COPIED) await cp(join(repository, entry), join(root, entry), { recursive: true })
+  for (const entry of COPIED)
+    await cp(join(repository, entry), join(root, entry), { recursive: true })
   await symlink(join(repository, 'node_modules'), join(root, 'node_modules'), 'dir')
   // What tsc alone leaves behind: the entry point, and no startup bundles.
   await mkdir(join(root, 'dist', 'bin'), { recursive: true })
