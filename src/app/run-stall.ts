@@ -21,6 +21,19 @@ export const DEFAULT_STATUS_TIMEOUT_MS = 15_000
  */
 export const DEFAULT_RESULT_IDLE_MS = 75_000
 
+/**
+ * Silence after which Braid ends a run whose provider still reports it live. Each idle bound asks
+ * the provider and replays from the cursor; a provider that answers "live" while its runner sends
+ * nothing would otherwise keep the run reconnecting, and its conversation closed to new messages,
+ * for ever (a fresh Sandbox first turn sat reconnecting past 240 s on 2026-12-16; OpenCode hung
+ * 150 s after refusing a free-quota turn). It is measured on the idle bound's clock, from the last
+ * provider event Braid received, so a quiet tool call shorter than this still costs only replays.
+ */
+export const DEFAULT_SILENCE_LIMIT_MS = 300_000
+
+/** The `error` of a run Braid ended because its runner stopped answering. */
+export const RUNNER_SILENT = 'RUNNER_SILENT'
+
 export const STALLED = Symbol('stalled')
 
 export function streamIdleMs(execution: ExecutionPort): number {
@@ -33,6 +46,27 @@ export function statusTimeoutMs(execution: ExecutionPort): number {
 
 export function resultIdleMs(execution: ExecutionPort): number {
   return Math.max(execution.resultIdleMs ?? DEFAULT_RESULT_IDLE_MS, streamIdleMs(execution))
+}
+
+export function silenceLimitMs(execution: ExecutionPort): number {
+  return execution.silenceLimitMs ?? DEFAULT_SILENCE_LIMIT_MS
+}
+
+/** What a person reads on a run that ended because its runner stopped answering. */
+export function silentRunnerReason(limitMs: number, lastProviderStatus?: string): string {
+  const silence = `the runner stopped answering for ${durationText(limitMs)}`
+  return lastProviderStatus === undefined
+    ? silence
+    : `${silence}; its provider last reported the run as ${lastProviderStatus}`
+}
+
+function durationText(ms: number): string {
+  if (ms >= 60_000 && ms % 60_000 === 0) {
+    const minutes = ms / 60_000
+    return minutes === 1 ? '1 minute' : `${minutes} minutes`
+  }
+  const seconds = Math.max(1, Math.round(ms / 1_000))
+  return seconds === 1 ? '1 second' : `${seconds} seconds`
 }
 
 /** Settles with the promise, or with `STALLED` once `ms` pass; the timer never outlives either. */

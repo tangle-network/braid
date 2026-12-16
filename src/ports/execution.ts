@@ -192,6 +192,11 @@ export interface ExecutionPort {
   readonly statusTimeoutMs?: number
   /** Wait for the exact result after the provider reports its run ended; defaults to 75 seconds. */
   readonly resultIdleMs?: number
+  /**
+   * Silence after which Braid ends a run its provider still reports live, as failed with the
+   * runner's silence as the cause; defaults to 5 minutes.
+   */
+  readonly silenceLimitMs?: number
   /** Current published agent-runtime path. Braid consumes normalized events only. */
   streamTurn(input: ExecuteTurnInput): AsyncIterable<BraidRuntimeEvent | RuntimeEventEnvelope>
   admit?(input: ExecuteTurnInput): ExecutionAdmission | Promise<ExecutionAdmission>

@@ -772,8 +772,15 @@ An SSE connection ending without a terminal event triggers status reconciliation
 A stream that stays open but delivers no event also triggers it, because an open connection is not evidence of a live run: sidecar heartbeats keep a dead stream looking alive.
 Each ingested event counts as activity, and Braid arms the idle bound after the first one, because dispatch and provisioning precede it and report their own failures.
 After the idle bound (45 seconds by default, well under agent-runtime's 8-minute observation limit) Braid commits `run.reconnecting` with the plain reason, then reads the provider's status for the exact control reference within a short deadline.
-A running or finished provider is replayed from the saved cursor; a quiet long tool call therefore costs one replay, never a failure.
+A running or finished provider is replayed from the saved cursor; a quiet tool call shorter than the silence limit therefore costs replays, never a failure.
 The first new event that replay commits returns the run from `reconnecting` to `running` (or `waiting` with a pending interaction), so input can be queued again; a status read alone leaves it `reconnecting`.
+The silence limit bounds that loop: 5 minutes (`DEFAULT_SILENCE_LIMIT_MS` in [run-stall.ts](../src/app/run-stall.ts), its one source) on the idle bound's clock, from the last provider event Braid received, or from the provider's admission of a run that has sent none.
+A re-attach that did not watch the run's last event, as after a restart or a detach, counts from its own start, since Braid cannot vouch for silence while it was away; a replayed event that commits starts the count again, and a status read alone does not.
+A pending interaction, or a provider that reports the run `waiting`, also starts the count again at each check, because a question waiting on a person is not a runner that stopped answering.
+When the limit has passed and the provider's status read still reports the run live, Braid commits `run.finished` `failed` with error `RUNNER_SILENT` and a reason such as "the runner stopped answering for 5 minutes; its provider last reported the run as streaming".
+The check follows each status read, so the run ends within one idle bound and one status read of the limit; a provider that reports the run ended is read for its result instead.
+Braid neither stops the provider's run nor closes its session: the branch takes the next message at once, and that message continues the provider session where a failed run's session continues (an ordinary resumable session), while a native-continuation route starts a fresh session as after any failed run.
+A quiet tool call longer than the limit ends the same way, and its output stays in the provider session for that next message.
 A status read that fails, times out, names another run or reports an unknown state ends the run as `unknown` with a plain detail such as "provider stream lost; status read failed: sandbox is gone (SANDBOX_STOPPED)", and never retries.
 A run that fails before its first event is recovered the same way; when recovery also fails, the detail names both causes, such as "the run failed: Tangle credential command failed (exit 1); recovery failed the same way".
 A provider that finished but whose replay also goes silent supplies the result from its status read.

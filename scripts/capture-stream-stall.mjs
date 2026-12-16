@@ -135,18 +135,29 @@ const finalEvent = (text) => ({
 async function scenario(columns, rows, outcome) {
   const statusGate = held()
   const replayGate = held()
+  // `silent`: the provider keeps reporting the run live while its runner never speaks again.
+  const silent = outcome === 'silent'
+  let turns = 0
   const execution = {
     streamIdleMs: 300,
     statusTimeoutMs: 2_000,
+    // The 5-minute silence limit, shortened where the runner never answers again.
+    ...(silent ? { silenceLimitMs: 1_500 } : {}),
     capabilities: () => CAPABILITIES,
     admit: () => ({ capabilities: CAPABILITIES, providerSessionId: 'session-capture' }),
     async *streamTurn(input) {
+      turns += 1
+      if (silent && turns > 1) {
+        yield envelope(input.runId, 1, { type: 'text_delta', text: 'Picking up the refactor. ' })
+        yield envelope(input.runId, 2, finalEvent('Picking up the refactor. '))
+        return
+      }
       yield envelope(input.runId, 1, { type: 'text_delta', text: 'Reading the repository. ' })
       yield envelope(input.runId, 2, { type: 'text_delta', text: 'Running the long test suite. ' })
       await NEVER
     },
     async status(input) {
-      await statusGate.promise
+      if (!silent) await statusGate.promise
       if (outcome === 'unknown') {
         throw Object.assign(new Error('sandbox stopped'), { code: 'SANDBOX_STOPPED' })
       }
@@ -154,6 +165,7 @@ async function scenario(columns, rows, outcome) {
     },
     reconnect: (input) => ({
       async *[Symbol.asyncIterator]() {
+        if (silent) await NEVER
         await replayGate.promise
         yield envelope(input.runId, 3, { type: 'text_delta', text: 'Tests passed. ' })
         yield envelope(
@@ -202,7 +214,16 @@ async function scenario(columns, rows, outcome) {
     await waitFor(() => status() === 'reconnecting', 'reconnecting after silence')
     await snap('reconnecting')
     statusGate.release()
-    if (outcome === 'unknown') {
+    if (silent) {
+      await waitFor(() => status() === 'failed', 'failed after the silence limit')
+      await snap('failed')
+      // Keyboard: the branch takes the next message at once.
+      for (const character of 'carry on') terminal.sendInput(character)
+      await terminal.waitForRender()
+      terminal.sendInput('\r')
+      await waitFor(() => app.state().runs[1]?.status === 'completed', 'the next turn completed')
+      await snap('next-message')
+    } else if (outcome === 'unknown') {
       await waitFor(() => status() === 'unknown', 'unknown')
       await snap('unknown')
     } else {
@@ -233,7 +254,7 @@ await mkdir(rawRoot, { recursive: true })
 const artifacts = []
 for (const [columns, rows] of sizes) {
   const name = `${columns}x${rows}`
-  for (const outcome of ['reconnect', 'unknown']) {
+  for (const outcome of ['reconnect', 'unknown', 'silent']) {
     const result = await scenario(columns, rows, outcome)
     for (const [state, frame] of Object.entries(result.frames)) {
       const textPath = join(outputRoot, `${name}-${state}.txt`)
@@ -275,7 +296,8 @@ await writeFile(
       command: 'pnpm capture:stream-stall',
       execution:
         'local deterministic provider whose stream goes silent; not provider integration proof',
-      keyboard: 'type "run the tests", Enter; the provider then goes silent for the idle bound',
+      keyboard:
+        'type "run the tests", Enter; the provider goes silent for the idle bound (silent: past the silence limit, then "carry on", Enter)',
       provenance: await captureProvenance(),
       artifacts,
     },

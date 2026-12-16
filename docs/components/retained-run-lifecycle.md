@@ -81,6 +81,8 @@ A client crash does not imply provider cancellation.
 
 A stream disconnect does not imply run failure. A terminal close with code 1001 while the provider process is still running reattaches once and does not end the run.
 
+A provider that reports a run live while its runner sends nothing for 5 minutes ends the run `failed` with `RUNNER_SILENT` and that cause, and the provider's run and session are left in place ([runtime contracts](../04-runtime-contracts.md#identifier-and-replay-rules)).
+
 Credentials and raw provider payloads never enter the journal, frame captures, or diagnostics.
 
 ## Proof

@@ -24,8 +24,11 @@ import {
   IdleArm,
   type PumpOutcome,
   pumpWithIdleBound,
+  RUNNER_SILENT,
   resultIdleMs,
   STALLED,
+  silenceLimitMs,
+  silentRunnerReason,
   stallDetail,
   statusTimeoutMs,
   streamIdleMs,
@@ -37,6 +40,8 @@ interface RecoveryReconnectInput extends ReconnectInput {
   readonly priorFailureDetail?: string
   /** The live stream went silent: say so, and ask the provider before replaying. */
   readonly stallDetail?: string
+  /** When the provider last showed the run alive, on the `performance.now()` clock. */
+  readonly silentSince?: number
 }
 
 interface RecoveryReconcileInput extends ReconcileInput {
@@ -92,10 +97,15 @@ export async function reconnectRun(
     // its exact result follows the last event.
     // A provider that refuses the connection is asked again within ProviderReachability's window:
     // a Bridge restart keeps the run, and the next pass replays it from the committed cursor.
+    // A provider that keeps answering "live" while sending nothing ends the run once the silence
+    // limit has passed since its last event, so the conversation takes the next message. A run
+    // that waits on a person's answer is silent by design, so that wait never counts.
     let probeFirst = input.stallDetail !== undefined
     let terminalProbes = 0
     let providerEnded = false
+    let liveStatus: string | undefined
     const patience = new StatusPatience(streamIdleMs(context.execution))
+    const silence = new ProviderSilence(silenceLimitMs(context.execution), input.silentSince)
     const stopped = () => abort.signal.aborted || context.ledger.isDetached(run.id)
     for (;;) {
       if (probeFirst) {
@@ -113,6 +123,7 @@ export async function reconnectRun(
         patience.reset()
         attached()
         providerEnded = verdict.kind === 'terminal'
+        if (verdict.kind === 'live') liveStatus = verdict.status
         if (verdict.kind === 'terminal') {
           // A terminal provider whose replay also stalls yields its result from the status read.
           terminalProbes += 1
@@ -128,11 +139,19 @@ export async function reconnectRun(
           }
         }
       }
+      if (!providerEnded && !stopped()) {
+        if (liveStatus === 'waiting' || awaitsPerson(context, run.id)) silence.reset()
+        else if (silence.spent) {
+          const ended = await endSilentRun(context, run.id, silence.limitMs, liveStatus)
+          if (ended) break
+        }
+      }
       let outcome: PumpOutcome
       try {
         // Only a newly committed event resets the window; a live status read alone does not.
         outcome = await replayFromCursor(context, run.id, abort, providerEnded, () => {
           reachability.reset()
+          silence.reset()
           attached()
         })
       } catch (error) {
@@ -271,7 +290,7 @@ async function resumeLiveStatus(context: ReplayPort, runId: string): Promise<voi
 }
 
 type ProviderVerdict =
-  | { readonly kind: 'live' }
+  | { readonly kind: 'live'; readonly status: string }
   | { readonly kind: 'terminal' }
   | { readonly kind: 'lost'; readonly detail: string }
   | { readonly kind: 'unreachable'; readonly detail: string }
@@ -342,6 +361,64 @@ class StatusPatience {
   }
 }
 
+/**
+ * Time since the provider last showed the run alive: its last event Braid received, or the start
+ * of this reconnect when Braid watched none, as after a restart or a detach, since Braid cannot
+ * vouch for silence while it was away. A replayed event that commits starts it again.
+ */
+class ProviderSilence {
+  readonly limitMs: number
+  #since: number
+
+  constructor(limitMs: number, since = performance.now()) {
+    this.limitMs = limitMs
+    this.#since = since
+  }
+
+  get spent(): boolean {
+    return performance.now() - this.#since >= this.limitMs
+  }
+
+  reset(): void {
+    this.#since = performance.now()
+  }
+}
+
+function awaitsPerson(context: ReplayPort, runId: string): boolean {
+  const run = context.findRun(runId)
+  return run.interactions.some((interaction) => interaction.status === 'pending')
+}
+
+/**
+ * The provider still reports the run live, but its runner has sent nothing for the silence limit.
+ * The run ends failed with that cause, which releases its branch for the next message. Braid does
+ * not stop the provider's run or close its session: the next message continues that session
+ * wherever the connection continues a failed run's session.
+ */
+async function endSilentRun(
+  context: ReplayPort,
+  runId: string,
+  limitMs: number,
+  liveStatus: string | undefined,
+): Promise<boolean> {
+  return commitWhile(
+    context,
+    [
+      {
+        kind: 'run.finished',
+        runId,
+        status: 'failed',
+        finalText: '',
+        usage: UNKNOWN_TURN_USAGE,
+        error: RUNNER_SILENT,
+        reason: silentRunnerReason(limitMs, liveStatus),
+      },
+    ],
+    // Only a run still reconnecting: a cancel, detach or replayed event moved the run on.
+    whileRunStatus(runId, (status) => status === 'reconnecting'),
+  )
+}
+
 /** Ask the provider about the exact run before replaying or giving up on it. */
 async function probeProvider(
   context: ReplayPort,
@@ -391,7 +468,9 @@ async function probeProvider(
       kind: 'unknown',
       detail: safeSnapshotDetail(snapshot.detail, 'the provider state is unknown'),
     }
-  return context.isTerminal(snapshot.status) ? { kind: 'terminal' } : { kind: 'live' }
+  return context.isTerminal(snapshot.status)
+    ? { kind: 'terminal' }
+    : { kind: 'live', status: snapshot.status }
 }
 
 /** An ended run whose status-only read carries neither its result nor its failure. */
