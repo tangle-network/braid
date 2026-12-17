@@ -1,6 +1,6 @@
 # Agent queue
 
-Run `braid` for the operator home when `fleet` or `harness-sessions` is on PATH or remote sources are configured. `braid agents` opens the queue explicitly. An empty first-run machine follows the existing setup flow. Explicit conversation and runner invocations open their original surfaces.
+Run `braid` for the operator home when local sources report agents or remote sources are configured. An installed CLI with an empty list still leads to conversation setup. `braid agents` opens the queue explicitly. An empty first-run machine follows the existing setup flow. Explicit conversation and runner invocations open their original surfaces.
 
 | Source | How Braid finds it | Available controls |
 | --- | --- | --- |
@@ -11,6 +11,6 @@ Run `braid` for the operator home when `fleet` or `harness-sessions` is on PATH 
 
 Set `BRAID_AGENT_HOSTS` to a comma-separated list of SSH aliases for operator machines or existing sandboxes. Braid runs the same two projection commands on each host. Remote actions go back through the SSH connection that supplied the row. Every alias must be usable with batch-mode authentication.
 
-The queue refreshes sources independently every ten seconds. Failed sources appear by name. Selection follows the agent id as other rows move. Use the arrow keys to select, `/` to find an agent and Enter to open its advertised terminal. Exit the viewer or detach the tmux client to return. Press `a` to answer, `x` then `y` to cancel, or `n` to open a Braid conversation. Only source-supported actions appear in the footer.
+The queue refreshes sources independently every ten seconds. Failed sources appear by name. Selection follows the agent id as other rows move. Use the arrow keys to select, `/` to find an agent and Enter to open its advertised terminal. Exit the viewer or detach the tmux client to return. Press `a` to answer, `x` then `y` to cancel, or `n` to open a Braid conversation. Only source-supported actions appear in the footer. If Fleet accepts an answer before the recipient reads it, the queue follows the same message id for two minutes and updates the receipt when Fleet confirms delivery.
 
 `braid agents --json` takes one snapshot. It returns the sorted rows and the names of unavailable sources. A partial snapshot exits with status 1. Source diagnostics, capability handles and conversation transcripts stay outside this projection.

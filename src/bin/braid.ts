@@ -3,6 +3,7 @@
 // Static imports link before any code runs, so this entry imports nothing that only a newer Node
 // provides: an older Node reaches the version check below instead of a link-time SyntaxError.
 import { readFileSync } from 'node:fs'
+import { installed } from '../adapters/attention/installed.js'
 
 const FALLBACK_NODE_FLOOR = '22.19.0'
 
@@ -71,14 +72,10 @@ async function launch(): Promise<number> {
   const { enableCompileCache } = await import('node:module')
   enableCompileCache()
   if (agents || (command === undefined && process.stdin.isTTY && process.stdout.isTTY)) {
-    const { installed } = await import('../adapters/attention/commands.js')
-    if (
-      agents ||
-      process.env.BRAID_AGENT_HOSTS?.trim() ||
-      process.env.BRAID_DISCOVERY_RUNS?.trim() ||
-      installed('fleet') ||
-      installed('harness-sessions')
-    ) {
+    const configured = Boolean(
+      process.env.BRAID_AGENT_HOSTS?.trim() || process.env.BRAID_DISCOVERY_RUNS?.trim(),
+    )
+    if (agents || configured || installed('fleet') || installed('harness-sessions')) {
       if (
         options.fixture ||
         options.mode !== 'tui' ||
@@ -95,19 +92,21 @@ async function launch(): Promise<number> {
         options.recordState
       ) {
         process.stderr.write(
-          'Use braid agents with terminal appearance, workspace, configuration or read-only options.\\n',
+          'Use braid agents with terminal appearance, workspace, configuration or read-only options.\n',
         )
         return 2
       }
       const { runAgents } = await import('./agents.js')
-      return runAgents(options, json)
+      const result = await runAgents(options, json, !agents && !configured)
+      if (result !== undefined) return result
     }
   }
+  const runtime = import('./braid-runtime.js')
   // First-run setup waits seconds for the local Bridge; start it before loading the application.
   await import('./first-run-bridge.js')
     .then(({ beginFirstRunBridge }) => beginFirstRunBridge(options))
     .catch(() => undefined)
-  const { runBraid } = await import('./braid-runtime.js')
+  const { runBraid } = await runtime
   return runBraid(options)
 }
 

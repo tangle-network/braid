@@ -1,7 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { constants, accessSync } from 'node:fs'
 import { hostname } from 'node:os'
-import { delimiter, isAbsolute, join } from 'node:path'
 
 export interface AgentHost {
   readonly place: string
@@ -10,18 +8,6 @@ export interface AgentHost {
 
 export function localAgentHost(): AgentHost {
   return { place: process.platform === 'darwin' ? 'mac' : hostname().toLowerCase() }
-}
-
-export function installed(command: string): boolean {
-  return (process.env.PATH ?? '').split(delimiter).some((directory) => {
-    if (!isAbsolute(directory)) return false
-    try {
-      accessSync(join(directory, command), constants.X_OK)
-      return true
-    } catch {
-      return false
-    }
-  })
 }
 
 export function configuredHosts(): AgentHost[] {

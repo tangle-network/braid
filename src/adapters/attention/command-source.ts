@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { oneLine } from '../../domain/text.js'
 import {
@@ -144,35 +145,39 @@ function entry(
         (state === 'ACCEPTED' &&
           receipt.delivery === 'bridge_accepted' &&
           object(receipt.receipt).transport === 'bridge')
-      return (
-        (verified ? 'Fleet receipt ' : 'Delivery unconfirmed ') + state + ' · ' + intent.operationId
-      )
+      if (verified) return 'Fleet receipt ' + state + ' · ' + intent.operationId
+      return {
+        message: 'Delivery unconfirmed ' + state + ' · ' + intent.operationId,
+        async verify(signal: AbortSignal) {
+          // A read-only lookup follows the one accepted send. Never enqueue or retry its body.
+          for (const seconds of [2, 4, 8, 16, 30, 30, 30]) {
+            await delay(seconds * 1000, undefined, { signal })
+            const result = await runSourceCommand(
+              host,
+              'fleet',
+              ['messages', '--id', intent.operationId, '--json'],
+              { signal },
+            )
+            if (result.code !== 0) continue
+            const rows: unknown = JSON.parse(result.output)
+            if (!Array.isArray(rows)) continue
+            const receipt = rows.map(object).find((record) => record.id === intent.operationId)
+            if (!receipt) continue
+            if (receipt.withdrawn_ns) return 'Fleet withdrew the answer · ' + intent.operationId
+            const confirmed = receipt.acted_ns
+              ? 'ACTED'
+              : receipt.read_ns
+                ? 'READ'
+                : receipt.confirmed_ns && receipt.state === 'confirmed'
+                  ? 'CONFIRMED'
+                  : undefined
+            if (confirmed)
+              return row.title + ' · Fleet receipt ' + confirmed + ' · ' + intent.operationId
+          }
+          return undefined
+        },
+      }
     },
-  }
-}
-
-/** Temporary until the fleet attention command reaches installed fleets. ls has no state-entry time. */
-function legacyLane(host: AgentHost, value: unknown): unknown {
-  const lane = object(value)
-  const id = lane['@fleet_run']
-  if (!target(id)) return
-  const state = String(lane.state)
-  return {
-    schema: 'attention/0',
-    id: host.place + ':fleet-lane:' + id,
-    source: 'fleet-lane',
-    place: host.place,
-    title: lane.project,
-    state:
-      state === 'usage-limit' ? 'limited' : /^(busy|mid-turn)/u.test(state) ? 'working' : 'idle',
-    reason: state === 'usage-limit' ? 'limit' : null,
-    summary: state,
-    since: null,
-    actions: [
-      { kind: 'open', argv: ['fleet', 'watch', id] },
-      { kind: 'answer', via: 'fleet-send', argv: ['fleet', 'send', id] },
-      { kind: 'cancel', via: 'fleet-stop', argv: ['fleet', 'stop', id] },
-    ],
   }
 }
 
@@ -181,19 +186,17 @@ export function commandSource(host: AgentHost, source: Source, readOnly: boolean
   return {
     name: host.place + ' ' + (fleet ? 'fleet' : 'sessions'),
     async read(signal) {
-      let result = await runSourceCommand(
+      const result = await runSourceCommand(
         host,
         fleet ? 'fleet' : 'harness-sessions',
         [fleet ? 'attention' : 'live', '--json'],
         { signal },
       )
-      const legacy = fleet && result.code === 2
-      if (legacy) result = await runSourceCommand(host, 'fleet', ['ls', '--json'], { signal })
       if (result.code !== 0) throw new Error('Source unavailable')
       const values: unknown = JSON.parse(result.output)
       if (!Array.isArray(values)) throw new Error('Invalid attention list')
       return values.flatMap((value) => {
-        const item = entry(host, source, legacy ? legacyLane(host, value) : value, readOnly)
+        const item = entry(host, source, value, readOnly)
         return item ? [item] : []
       })
     },

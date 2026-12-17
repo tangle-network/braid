@@ -1,11 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentHost } from '../adapters/attention/commands.js'
-import {
-  configuredHosts,
-  installed,
-  localAgentHost,
-  openTerminal,
-} from '../adapters/attention/commands.js'
+import { configuredHosts, localAgentHost, openTerminal } from '../adapters/attention/commands.js'
+import { installed } from '../adapters/attention/installed.js'
 import { commandSource } from '../adapters/attention/command-source.js'
 import { AgentQueueController } from '../app/agent-queue.js'
 import type { AgentSource } from '../ports/agent-attention.js'
@@ -41,11 +37,21 @@ function sources(options: CliOptions, host: AgentHost): AgentSource[] {
   return result
 }
 
-export async function runAgents(options: CliOptions, json: boolean): Promise<number> {
+export async function runAgents(
+  options: CliOptions,
+  json: boolean,
+  detectHome: boolean,
+): Promise<number | undefined> {
   const host = localAgentHost()
   const providers = sources(options, host)
+  let changed = () => {}
+  let receipt = (_message: string) => {}
+  const queue = new AgentQueueController(
+    providers,
+    () => changed(),
+    (message) => receipt(message),
+  )
   if (json) {
-    const queue = new AgentQueueController(providers, () => {})
     try {
       await queue.refresh()
       const view = queue.view()
@@ -58,6 +64,21 @@ export async function runAgents(options: CliOptions, json: boolean): Promise<num
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     process.stderr.write('Agents needs a terminal. Use braid agents --json for a snapshot.\n')
     return 2
+  }
+  // A CLI on PATH is only a hint. An empty or unavailable set of local sources
+  // leaves bare startup in the existing conversation and first-run workflow.
+  if (detectHome) {
+    const firstRows = new Promise<void>((resolve) => {
+      changed = () => {
+        if (queue.view().rows.length) resolve()
+      }
+    })
+    await Promise.race([firstRows, queue.refresh()])
+    changed = () => {}
+    if (!queue.view().rows.length) {
+      await queue.close()
+      return undefined
+    }
   }
   const [
     { TuiMainScreen },
@@ -90,7 +111,6 @@ export async function runAgents(options: CliOptions, json: boolean): Promise<num
   let suspended = false
   let closed = false
   let exit = 0
-  const queue = new AgentQueueController(providers, () => screen.setQueue(queue.view()))
   async function act(terminalAction: boolean, effect: () => Promise<string>): Promise<void> {
     if (terminalAction) {
       suspended = true
@@ -166,7 +186,10 @@ export async function runAgents(options: CliOptions, json: boolean): Promise<num
     tui.addChild(screen)
     tui.setFocus(screen)
     tui.start()
-    void queue.refresh()
+    receipt = (message) => screen.receipt(message)
+    changed = () => screen.setQueue(queue.view())
+    changed()
+    if (!detectHome) void queue.refresh()
     tui.renderNow(true)
     await done
     return exit

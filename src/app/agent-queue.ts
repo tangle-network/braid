@@ -1,5 +1,5 @@
 import type { AgentIntent, AgentQueue } from '../domain/agent-attention.js'
-import type { AgentEntry, AgentSource } from '../ports/agent-attention.js'
+import type { AgentEntry, AgentSource, PendingAgentReceipt } from '../ports/agent-attention.js'
 
 /** A slow or unreachable host cannot hold the first available list behind its refresh. */
 export class AgentQueueController {
@@ -11,11 +11,18 @@ export class AgentQueueController {
   readonly #abort = new AbortController()
   #items = new Map<string, AgentEntry>()
   readonly #pending = new Map<AgentSource, Promise<void>>()
-  #acting: Promise<string> | undefined
+  #acting: Promise<string | PendingAgentReceipt> | undefined
+  readonly #verifications = new Set<Promise<void>>()
+  readonly #onReceipt: (message: string) => void
 
-  constructor(sources: readonly AgentSource[], changed: () => void) {
+  constructor(
+    sources: readonly AgentSource[],
+    changed: () => void,
+    onReceipt: (message: string) => void = () => {},
+  ) {
     this.#sources = sources
     this.#changed = changed
+    this.#onReceipt = onReceipt
   }
 
   refresh(): Promise<void> {
@@ -76,7 +83,17 @@ export class AgentQueueController {
     if (this.#acting) throw new Error('An action is already in progress')
     this.#acting = entry.act(intent, this.#abort.signal)
     try {
-      return await this.#acting
+      const result = await this.#acting
+      if (typeof result === 'string') return result
+      const confirmation = result
+        .verify(this.#abort.signal)
+        .then((receipt) => {
+          if (receipt && !this.#abort.signal.aborted) this.#onReceipt(receipt)
+        })
+        .catch(() => {})
+        .finally(() => this.#verifications.delete(confirmation))
+      this.#verifications.add(confirmation)
+      return result.message
     } finally {
       this.#acting = undefined
     }
@@ -84,7 +101,7 @@ export class AgentQueueController {
 
   async close(): Promise<void> {
     this.#abort.abort()
-    await Promise.allSettled([...this.#pending.values(), this.#acting])
+    await Promise.allSettled([...this.#pending.values(), this.#acting, ...this.#verifications])
     await Promise.allSettled(this.#sources.map((source) => source.close?.()))
   }
 }

@@ -52,8 +52,12 @@ export class AgentQueueScreen {
   }
 
   notice(message: string): void {
-    this.#notice = oneLine(redactSensitiveText(message), 200) ?? ''
     this.#busy = false
+    this.receipt(message)
+  }
+
+  receipt(message: string): void {
+    this.#notice = oneLine(redactSensitiveText(message), 200) ?? ''
     this.actions.redraw()
   }
 
@@ -73,6 +77,7 @@ export class AgentQueueScreen {
       this.notice('This source offers no ' + kind + ' action')
       return
     }
+    this.#selected = row.id
     const operationId = this.actions.operationId()
     this.#busy = true
     this.#notice =
@@ -153,7 +158,8 @@ export class AgentQueueScreen {
       rows.findIndex((row) => row.id === this.#selected),
     )
     const row = rows[selected]
-    this.#selected = row?.id
+    if (this.#selected && !rows.some((item) => item.id === this.#selected))
+      this.#selected = undefined
     const size = Math.max(
       1,
       this.height() -

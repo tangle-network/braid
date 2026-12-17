@@ -12,8 +12,19 @@ export function journalSource(options: CliOptions, host: AgentHost): AgentSource
     name: 'Braid conversations',
     async read() {
       if (!existsSync(options.config ?? join(options.workspace, '.braid', 'config.json'))) return []
-      const { openApplication } = await import('./open-application.js')
-      const handle = await openApplication({ ...options, readOnly: true }, options.workspace)
+      const [{ openConfiguredApplication }, { createRuntimeStartupOptions }] = await Promise.all([
+        import('./open-application.js'),
+        import('./runtime-startup-options.js'),
+      ])
+      const { startupOptions, credentialContext } = createRuntimeStartupOptions(
+        { ...options, readOnly: true },
+        options.workspace,
+      )
+      // Reading the journal requires its encryption context, but never the provider's live profile catalog.
+      const handle = await openConfiguredApplication(startupOptions).catch((error: unknown) => {
+        credentialContext?.dispose()
+        throw error
+      })
       try {
         const state = handle.app.state()
         const runs = runAttention(state)
