@@ -277,6 +277,7 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
               const receipt = await queue.dispatch({
                 kind: 'cancel',
                 id: surveyor.id,
+                binding: surveyor.binding,
                 operationId: 'console-cancel-surveyor',
               })
               assert.match(receipt, /Runtime acknowledged · cancelled/u)

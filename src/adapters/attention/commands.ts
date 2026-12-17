@@ -86,7 +86,7 @@ export function runSourceCommand(
       },
       (error, stdout) => {
         if (error && typeof error.code !== 'number') reject(new Error(command + ' unavailable'))
-        else resolve({ code: error?.code ?? 0, output: stdout })
+        else resolve({ code: typeof error?.code === 'number' ? error.code : 0, output: stdout })
       },
     )
     child.stdin?.on('error', () => {})
@@ -98,12 +98,19 @@ export function openTerminal(
   host: AgentHost,
   program: string,
   argv: readonly string[],
+  signal: AbortSignal,
 ): Promise<string> {
   const [command, args] = commandLine(host, program, argv, true)
   return new Promise((resolve, reject) => {
     const env = { ...process.env }
     if (program === 'tmux') delete env.TMUX
     const child = spawn(command, args, { stdio: 'inherit', env })
+    const terminate = () => {
+      child.kill('SIGTERM')
+    }
+    if (signal.aborted) terminate()
+    else signal.addEventListener('abort', terminate, { once: true })
+    child.once('close', () => signal.removeEventListener('abort', terminate))
     child.once('error', () => reject(new Error('Could not open the terminal')))
     child.once('exit', (code, signal) => {
       if (code === 0 || code === 130 || signal === 'SIGINT') resolve('Returned from terminal')

@@ -10,8 +10,8 @@ export class AgentQueueController {
   readonly #failed = new Set<AgentSource>()
   readonly #abort = new AbortController()
   #items = new Map<string, AgentEntry>()
-  #pending: Promise<void> | undefined
-  #acting = false
+  readonly #pending = new Map<AgentSource, Promise<void>>()
+  #acting: Promise<string> | undefined
 
   constructor(sources: readonly AgentSource[], changed: () => void) {
     this.#sources = sources
@@ -19,33 +19,34 @@ export class AgentQueueController {
   }
 
   refresh(): Promise<void> {
-    if (this.#pending) return this.#pending
     if (this.#abort.signal.aborted) return Promise.resolve()
-    for (const source of this.#sources) this.#loading.add(source)
+    for (const source of this.#sources) {
+      if (this.#pending.has(source)) continue
+      this.#loading.add(source)
+      this.#pending.set(source, this.#read(source))
+    }
     this.#changed()
-    this.#pending = Promise.all(
-      this.#sources.map(async (source) => {
-        try {
-          this.#entries.set(source, await source.read(this.#abort.signal))
-          this.#failed.delete(source)
-        } catch {
-          this.#failed.add(source)
-          this.#entries.delete(source)
-        } finally {
-          this.#loading.delete(source)
-          this.#items = new Map()
-          for (const provider of this.#sources) {
-            for (const entry of this.#entries.get(provider) ?? []) {
-              if (!this.#items.has(entry.row.id)) this.#items.set(entry.row.id, entry)
-            }
-          }
-          if (!this.#abort.signal.aborted) this.#changed()
+    return Promise.all(this.#pending.values()).then(() => undefined)
+  }
+
+  async #read(source: AgentSource): Promise<void> {
+    try {
+      this.#entries.set(source, await source.read(this.#abort.signal))
+      this.#failed.delete(source)
+    } catch {
+      this.#failed.add(source)
+      this.#entries.delete(source)
+    } finally {
+      this.#loading.delete(source)
+      this.#pending.delete(source)
+      this.#items = new Map()
+      for (const provider of this.#sources) {
+        for (const entry of this.#entries.get(provider) ?? []) {
+          if (!this.#items.has(entry.row.id)) this.#items.set(entry.row.id, entry)
         }
-      }),
-    ).then(() => {
-      this.#pending = undefined
-    })
-    return this.#pending
+      }
+      if (!this.#abort.signal.aborted) this.#changed()
+    }
   }
 
   view(): AgentQueue {
@@ -70,20 +71,20 @@ export class AgentQueueController {
 
   async dispatch(intent: AgentIntent): Promise<string> {
     const entry = this.#items.get(intent.id)
-    if (!entry?.row.actions.includes(intent.kind))
+    if (!entry || entry.row.binding !== intent.binding || !entry.row.actions.includes(intent.kind))
       throw new Error('This action is no longer available')
     if (this.#acting) throw new Error('An action is already in progress')
-    this.#acting = true
+    this.#acting = entry.act(intent, this.#abort.signal)
     try {
-      return await entry.act(intent)
+      return await this.#acting
     } finally {
-      this.#acting = false
+      this.#acting = undefined
     }
   }
 
   async close(): Promise<void> {
     this.#abort.abort()
-    await this.#pending
+    await Promise.allSettled([...this.#pending.values(), this.#acting])
     await Promise.allSettled(this.#sources.map((source) => source.close?.()))
   }
 }

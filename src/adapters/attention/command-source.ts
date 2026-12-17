@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { oneLine } from '../../domain/text.js'
 import {
   attentionStates,
@@ -22,7 +23,7 @@ function object(value: unknown): Record<string, unknown> {
 }
 
 export function attentionText(value: unknown, limit: number): string {
-  return typeof value === 'string' ? oneLine(redactSensitiveText(value), limit) ?? '' : ''
+  return typeof value === 'string' ? (oneLine(redactSensitiveText(value), limit) ?? '') : ''
 }
 
 function target(value: unknown): value is string {
@@ -30,18 +31,30 @@ function target(value: unknown): value is string {
 }
 
 // Treat source argv as capabilities. Reconstruct each supported action from its narrow grammar.
-function action(source: Source, value: unknown): Command | undefined {
+function action(source: Source, value: unknown, readOnly: boolean): Command | undefined {
   const { kind, via, argv } = object(value)
   if (!Array.isArray(argv)) return
+  const flags = argv.slice(2, -2)
   if (
     kind === 'open' &&
-    argv.length === 4 &&
     argv[0] === 'tmux' &&
     ['attach', 'attach-session'].includes(argv[1]) &&
-    argv[2] === '-t' &&
-    target(argv[3])
-  )
-    return { kind, program: 'tmux', args: ['attach-session', '-t', argv[3]] }
+    argv.at(-2) === '-t' &&
+    target(argv.at(-1)) &&
+    (argv.length === 4 || (argv.length === 5 && flags[0] === '-r'))
+  ) {
+    return {
+      kind,
+      program: 'tmux',
+      args: [
+        'attach-session',
+        ...(readOnly || flags.includes('-r') ? ['-r'] : []),
+        '-t',
+        argv.at(-1),
+      ],
+    }
+  }
+  if (readOnly && kind !== 'open') return
   if (source !== 'fleet-lane' || argv[0] !== 'fleet' || !target(argv[2]) || argv.length !== 3)
     return
   if (kind === 'open' && argv[1] === 'watch')
@@ -53,7 +66,12 @@ function action(source: Source, value: unknown): Command | undefined {
   return
 }
 
-function entry(host: AgentHost, source: Source, raw: unknown): AgentEntry | undefined {
+function entry(
+  host: AgentHost,
+  source: Source,
+  raw: unknown,
+  readOnly: boolean,
+): AgentEntry | undefined {
   const v = object(raw)
   if (
     v.schema !== 'attention/0' ||
@@ -66,7 +84,7 @@ function entry(host: AgentHost, source: Source, raw: unknown): AgentEntry | unde
   )
     return
   const commands = (Array.isArray(v.actions) ? v.actions : [])
-    .map((a) => action(source, a))
+    .map((a) => action(source, a, readOnly))
     .filter((a) => a !== undefined)
   const since =
     typeof v.since === 'string' && Number.isFinite(Date.parse(v.since))
@@ -74,8 +92,16 @@ function entry(host: AgentHost, source: Source, raw: unknown): AgentEntry | unde
       : null
   const row = {
     id: v.id,
+    binding: createHash('sha256')
+      .update(JSON.stringify([host.ssh ?? null, source, v.id, v.nativeSessionId ?? null, commands]))
+      .digest('hex'),
+    ...(typeof v.parentId === 'string' ? { parentId: attentionText(v.parentId, 512) } : {}),
     source,
-    place: attentionText(v.place, 100) || host.place,
+    place: host.ssh
+      ? attentionText(v.place, 100) === host.ssh
+        ? host.ssh
+        : (attentionText(v.place, 100) || 'remote') + ' via ' + host.ssh
+      : attentionText(v.place, 100) || host.place,
     title: attentionText(v.title, 80) || attentionText(v.project, 80) || source,
     state: v.state as AgentAttentionState,
     reason: attentionText(v.reason, 60),
@@ -85,16 +111,16 @@ function entry(host: AgentHost, source: Source, raw: unknown): AgentEntry | unde
   }
   return {
     row,
-    async act(intent) {
+    async act(intent, signal) {
       const command = commands.find((c) => c.kind === intent.kind)
       if (!command) throw new Error('Action is unavailable')
-      if (intent.kind === 'open') return openTerminal(host, command.program, command.args)
+      if (intent.kind === 'open') return openTerminal(host, command.program, command.args, signal)
       if (intent.kind === 'cancel') {
         const result = await runSourceCommand(
           host,
           'fleet',
           [...command.args, '--reason', 'Cancelled from Braid'],
-          { timeout: 120_000 },
+          { timeout: 120_000, signal },
         )
         if (result.code !== 0) throw new Error('Fleet declined or could not confirm the stop')
         return 'Fleet confirmed the stop'
@@ -104,7 +130,7 @@ function entry(host: AgentHost, source: Source, raw: unknown): AgentEntry | unde
         host,
         'fleet',
         [...command.args, '--id', intent.operationId, '--json'],
-        { input: intent.text, timeout: 120_000 },
+        { input: intent.text, timeout: 120_000, signal },
       )
       let receipt: Record<string, unknown> = {}
       try {
@@ -150,7 +176,7 @@ function legacyLane(host: AgentHost, value: unknown): unknown {
   }
 }
 
-export function commandSource(host: AgentHost, source: Source): AgentSource {
+export function commandSource(host: AgentHost, source: Source, readOnly: boolean): AgentSource {
   const fleet = source === 'fleet-lane'
   return {
     name: host.place + ' ' + (fleet ? 'fleet' : 'sessions'),
@@ -167,7 +193,7 @@ export function commandSource(host: AgentHost, source: Source): AgentSource {
       const values: unknown = JSON.parse(result.output)
       if (!Array.isArray(values)) throw new Error('Invalid attention list')
       return values.flatMap((value) => {
-        const item = entry(host, source, legacy ? legacyLane(host, value) : value)
+        const item = entry(host, source, legacy ? legacyLane(host, value) : value, readOnly)
         return item ? [item] : []
       })
     },

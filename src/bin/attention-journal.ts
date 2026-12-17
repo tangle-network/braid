@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AgentSource } from '../ports/agent-attention.js'
+import type { AgentEntry, AgentSource } from '../ports/agent-attention.js'
 import { conversationAttention, runAttention } from '../domain/attention.js'
 import { attentionText } from '../adapters/attention/command-source.js'
 import { openTerminal, type AgentHost } from '../adapters/attention/commands.js'
@@ -19,13 +19,14 @@ export function journalSource(options: CliOptions, host: AgentHost): AgentSource
         const runs = runAttention(state)
         return state.conversations
           .filter((c) => !c.deletedAt && !c.archived)
-          .map((c) => {
+          .map<AgentEntry>((c) => {
             const active = conversationAttention(runs, c.id)
             const run = state.runs.find((r) => r.id === active?.runId)
             const id = String(c.id)
             return {
               row: {
                 id: host.place + ':braid-conversation:' + id,
+                binding: id,
                 place: host.place,
                 source: 'braid-conversation',
                 title: attentionText(c.title, 80),
@@ -40,19 +41,24 @@ export function journalSource(options: CliOptions, host: AgentHost): AgentSource
                 summary: '',
                 actions: ['open'],
               },
-              act: () =>
-                openTerminal(host, process.execPath, [
-                  process.argv[1]!,
-                  '--workspace',
-                  options.workspace,
-                  ...(options.config ? ['--config', options.config] : []),
-                  ...(options.databaseKeyFile
-                    ? ['--database-key-file', options.databaseKeyFile]
-                    : []),
-                  ...(options.readOnly ? ['--read-only'] : []),
-                  '--conversation',
-                  id,
-                ]),
+              act: (_intent, signal) =>
+                openTerminal(
+                  host,
+                  process.execPath,
+                  [
+                    process.argv[1]!,
+                    '--workspace',
+                    options.workspace,
+                    ...(options.config ? ['--config', options.config] : []),
+                    ...(options.databaseKeyFile
+                      ? ['--database-key-file', options.databaseKeyFile]
+                      : []),
+                    ...(options.readOnly ? ['--read-only'] : []),
+                    '--conversation',
+                    id,
+                  ],
+                  signal,
+                ),
             }
           })
       } finally {

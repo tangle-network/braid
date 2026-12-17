@@ -7,6 +7,8 @@ import type {
   AgentQueue,
   AgentRow,
 } from '../../domain/agent-attention.js'
+import { redactSensitiveText } from '../../domain/secret-sanitizer.js'
+import { oneLine } from '../../domain/text.js'
 import type { BraidTheme } from './theme.js'
 
 interface QueueActions {
@@ -50,7 +52,7 @@ export class AgentQueueScreen {
   }
 
   notice(message: string): void {
-    this.#notice = message
+    this.#notice = oneLine(redactSensitiveText(message), 200) ?? ''
     this.#busy = false
     this.actions.redraw()
   }
@@ -81,8 +83,8 @@ export class AgentQueueScreen {
           : 'Opening terminal…'
     this.actions.dispatch(
       kind === 'answer'
-        ? { kind, id: row.id, operationId, text }
-        : { kind, id: row.id, operationId },
+        ? { kind, id: row.id, binding: row.binding, operationId, text }
+        : { kind, id: row.id, binding: row.binding, operationId },
     )
   }
 
@@ -152,7 +154,13 @@ export class AgentQueueScreen {
     )
     const row = rows[selected]
     this.#selected = row?.id
-    const size = Math.max(1, this.height() - 7)
+    const size = Math.max(
+      1,
+      this.height() -
+        6 -
+        Number(Boolean(this.#notice)) -
+        Number(Boolean(this.#queue.unavailable.length)),
+    )
     const start = Math.max(0, selected - size + 1)
     const needs = this.#queue.rows.filter((r) => r.state === 'needs-you').length
     const fit = (s: string) => truncateToWidth(s, Math.max(1, width), '…')

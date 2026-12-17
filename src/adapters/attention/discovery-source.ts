@@ -1,6 +1,6 @@
 import { DiscoveryWorkerControl } from '../../app/discovery-worker-control.js'
 import type { AgentAttentionState } from '../../domain/agent-attention.js'
-import type { AgentSource } from '../../ports/agent-attention.js'
+import type { AgentEntry, AgentSource } from '../../ports/agent-attention.js'
 import { RemoteSupervisorWatcher } from '../runtime/remote-supervisor.js'
 import { attentionText } from './command-source.js'
 
@@ -23,7 +23,7 @@ function workerState(status: string): AgentAttentionState | undefined {
   }
 }
 
-export function discoverySource(runId: string, place: string): AgentSource {
+export function discoverySource(runId: string, place: string, readOnly = false): AgentSource {
   const reader = new RemoteSupervisorWatcher()
   const control = new DiscoveryWorkerControl()
   return {
@@ -31,14 +31,20 @@ export function discoverySource(runId: string, place: string): AgentSource {
     async read() {
       const handles = await control.handles(runId)
       const { tree } = await reader.read('discovery:' + runId, handles.read)
-      return tree.nodes.flatMap((node) => {
+      return tree.nodes.flatMap<AgentEntry>((node) => {
         const state = workerState(node.status)
         if (state === undefined) return []
-        const canControl = Boolean(handles.control && state === 'working' && node.id !== tree.root)
+        const canControl = Boolean(
+          !readOnly && handles.control && state === 'working' && node.id !== tree.root,
+        )
         return [
           {
             row: {
               id: place + ':runtime-worker:' + runId + ':' + node.id,
+              binding: JSON.stringify([runId, node.id]),
+              ...(node.parent
+                ? { parentId: place + ':runtime-worker:' + runId + ':' + node.parent }
+                : {}),
               place,
               source: 'runtime-worker' as const,
               title: attentionText(node.label, 80),

@@ -15,9 +15,10 @@ import type { CliOptions } from './args.js'
 function sources(options: CliOptions, host: AgentHost): AgentSource[] {
   const result: AgentSource[] = []
   for (const place of [host, ...configuredHosts()]) {
-    if (place.ssh || installed('fleet')) result.push(commandSource(place, 'fleet-lane'))
+    if (place.ssh || installed('fleet'))
+      result.push(commandSource(place, 'fleet-lane', options.readOnly))
     if (place.ssh || installed('harness-sessions'))
-      result.push(commandSource(place, 'native-session'))
+      result.push(commandSource(place, 'native-session', options.readOnly))
   }
   for (const id of new Set(
     (process.env.BRAID_DISCOVERY_RUNS ?? '')
@@ -28,7 +29,7 @@ function sources(options: CliOptions, host: AgentHost): AgentSource[] {
     if (!/^[a-zA-Z0-9][\w.-]{0,199}$/u.test(id))
       throw new Error('BRAID_DISCOVERY_RUNS requires comma-separated run ids')
     const source = import('../adapters/attention/discovery-source.js').then((m) =>
-      m.discoverySource(id, host.place),
+      m.discoverySource(id, host.place, options.readOnly),
     )
     result.push({
       name: 'Discovery ' + id,
@@ -85,6 +86,7 @@ export async function runAgents(options: CliOptions, json: boolean): Promise<num
   const done = new Promise<void>((resolve) => {
     finish = resolve
   })
+  const lifetime = new AbortController()
   let suspended = false
   let closed = false
   let exit = 0
@@ -126,14 +128,19 @@ export async function runAgents(options: CliOptions, json: boolean): Promise<num
     quit: finish,
     conversation: () => {
       void act(true, () =>
-        openTerminal(host, process.execPath, [
-          process.argv[1]!,
-          '--workspace',
-          options.workspace,
-          ...(options.config ? ['--config', options.config] : []),
-          ...(options.databaseKeyFile ? ['--database-key-file', options.databaseKeyFile] : []),
-          ...(options.readOnly ? ['--read-only'] : []),
-        ]),
+        openTerminal(
+          host,
+          process.execPath,
+          [
+            process.argv[1]!,
+            '--workspace',
+            options.workspace,
+            ...(options.config ? ['--config', options.config] : []),
+            ...(options.databaseKeyFile ? ['--database-key-file', options.databaseKeyFile] : []),
+            ...(options.readOnly ? ['--read-only'] : []),
+          ],
+          lifetime.signal,
+        ),
       )
     },
   })
@@ -165,6 +172,7 @@ export async function runAgents(options: CliOptions, json: boolean): Promise<num
     return exit
   } finally {
     closed = true
+    lifetime.abort()
     clearInterval(timer)
     tui.stop()
     restore()
