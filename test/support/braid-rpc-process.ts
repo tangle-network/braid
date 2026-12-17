@@ -11,16 +11,15 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { BraidResponse } from '../../src/views/headless/protocol.js'
+import type { HeadlessState } from '../../src/views/shared/models.js'
 
 export type BraidRpcReply = Exclude<BraidResponse, { readonly type: 'event' }>
 
 export interface BraidRpcFullState {
   readonly state: {
-    readonly runs: ReadonlyArray<{
-      readonly id: string
-      readonly status: string
-      readonly lastProviderSequence?: number
-    }>
+    readonly runs: ReadonlyArray<
+      Pick<HeadlessState['runs'][number], 'id' | 'status' | 'cursor' | 'cursorCommittedSequence'>
+    >
     readonly messages: ReadonlyArray<{ readonly role: string; readonly text: string }>
   }
   readonly view: {

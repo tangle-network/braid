@@ -114,7 +114,7 @@ export interface RuntimeBridgeServerOptions {
   /** Answer a run event replay with this HTTP status, as a provider past its retained window. */
   readonly replayFailureStatus?: number
   /** Holds the second half of an ended run's replay until its caller has observed the first. */
-  readonly replayTail?: Promise<void>
+  readonly holdReplayTail?: (lastWrittenFrameId: number) => Promise<void>
   /**
    * Hold each read of an ended run's events from the first one this long before answering, as a
    * Bridge does while it replays a long run's whole store for the provider's result read.
@@ -696,12 +696,14 @@ export async function startRuntimeBridgeServer(
       if (frame.id <= afterSequence) continue
       response.write(frame.wire)
       if (
-        options.replayTail &&
+        options.holdReplayTail &&
         afterSequence > 0 &&
         run.terminal &&
-        frame.id === Math.ceil(run.frames.length / 2)
+        // A composite cursor replays its source frame. Hold after at least one newer frame,
+        // even when the caller configures a very short backlog.
+        frame.id === Math.max(afterSequence + 2, Math.ceil(run.frames.length / 2))
       ) {
-        await options.replayTail
+        await options.holdReplayTail(frame.id)
         if (response.destroyed) return
       }
     }

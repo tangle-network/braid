@@ -71,6 +71,7 @@ async function settle(
 test('a turn that replays a long whole-text backlog keeps braid rpc answering and completes with every piece', {
   timeout: 300_000,
 }, async () => {
+  let heldFrameId: number | undefined
   let resumeReplay!: () => void
   const replayTail = new Promise<void>((resolve) => {
     resumeReplay = resolve
@@ -82,7 +83,10 @@ test('a turn that replays a long whole-text backlog keeps braid rpc answering an
     ...nativeRetained,
     holdStreams: true,
     responseText: 'START ',
-    replayTail,
+    holdReplayTail: (lastWrittenFrameId) => {
+      heldFrameId = lastWrittenFrameId
+      return replayTail
+    },
   })
   let rpc: BraidRpcProcess | undefined
   try {
@@ -98,23 +102,37 @@ test('a turn that replays a long whole-text backlog keeps braid rpc answering an
     // turn. All of it reaches Braid at once through the replay from its cursor.
     const pieces = Array.from({ length: PIECES }, (_, index) => piece(index))
     bridge.progress('LIVE ')
-    const live = await rpc.until('the live cursor before replay', ({ state }) =>
-      state.messages.some((message) => message.role !== 'user' && message.text.includes('LIVE ')),
+    const live = await rpc.until(
+      'the live cursor before replay',
+      ({ state }) =>
+        state.runs.some(
+          (run) => run.cursor === '2:0' && run.cursorCommittedSequence !== undefined,
+        ) &&
+        state.messages.some((message) => message.role !== 'user' && message.text.includes('LIVE ')),
     )
-    const beforeReplay = live.state.runs[0]?.lastProviderSequence ?? 0
+    const liveRun = live.state.runs[0]
+    assert.ok(liveRun?.cursorCommittedSequence !== undefined)
+    const beforeReplay = liveRun.cursorCommittedSequence
     bridge.dropReaders()
+    // This first offline frame also gives a minimal configured backlog a distinct replay cursor.
+    bridge.stash('BACKLOG ')
     for (const text of pieces) bridge.stash(text)
     bridge.complete()
 
     // A completed provider turn replays in two chunks. Its first chunk must be visible through
     // get_state while its second is still held, however long the gate host takes to respond.
-    await rpc.until(
-      'a live state reply during the backlog replay',
-      ({ state }) =>
-        bridge.replays.some((read) => read.afterSequence > 0) &&
-        state.runs.some(
-          (run) => !TERMINAL.has(run.status) && (run.lastProviderSequence ?? 0) > beforeReplay,
-        ),
+    await rpc.until('the Bridge to write the first replay batch', () => heldFrameId !== undefined)
+    // Every content frame has one provider event, at index zero. Ask for a fresh public reply
+    // after the Bridge writes the batch, and observe its exact cursor before releasing the tail.
+    const midpointCursor = `${heldFrameId}:0`
+    await rpc.until('a live state reply during the backlog replay', ({ state }) =>
+      state.runs.some(
+        (run) =>
+          run.id === liveRun.id &&
+          !TERMINAL.has(run.status) &&
+          run.cursor === midpointCursor &&
+          (run.cursorCommittedSequence ?? 0) > beforeReplay,
+      ),
     )
     resumeReplay()
     const { state, slowestMs } = await settle(rpc, 240_000)
@@ -122,7 +140,7 @@ test('a turn that replays a long whole-text backlog keeps braid rpc answering an
     assert.equal(state.state.runs[0]?.status, 'completed', JSON.stringify(state.state.runs))
     assert.ok(bridge.replays.length > 0, 'the turn never read the run back from the Bridge')
     const answer = state.state.messages.find((message) => message.role !== 'user')
-    assert.equal(answer?.text, `START LIVE ${pieces.join('')}`)
+    assert.equal(answer?.text, `START LIVE BACKLOG ${pieces.join('')}`)
     assert.doesNotMatch(rpc.stderr(), /OUTPUT_BACKPRESSURE_TIMEOUT/u)
     await rpc.shutdown()
   } finally {
