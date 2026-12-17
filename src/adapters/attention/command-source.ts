@@ -12,6 +12,9 @@ import { redactSensitiveText } from '../../domain/secret-sanitizer.js'
 import type { AgentEntry, AgentSource } from '../../ports/agent-attention.js'
 import { runSourceCommand, openTerminal, type AgentHost } from './commands.js'
 
+// Bound the synchronous projection and subsequent sorting work before visiting any source rows.
+const MAX_ATTENTION_ITEMS_PER_SOURCE = 2048
+
 type Source = 'native-session' | 'fleet-lane'
 type Command = {
   readonly kind: AgentAction
@@ -250,7 +253,8 @@ export function commandSource(host: AgentHost, source: Source, readOnly: boolean
       )
       if (result.code !== 0) throw new Error('Source unavailable')
       const values: unknown = JSON.parse(result.output)
-      if (!Array.isArray(values)) throw new Error('Invalid attention list')
+      if (!Array.isArray(values) || values.length > MAX_ATTENTION_ITEMS_PER_SOURCE)
+        throw new Error('Invalid or oversized attention list')
       return values.flatMap((value) => {
         const item = entry(host, source, value, readOnly)
         return item ? [item] : []
