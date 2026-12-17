@@ -1,3 +1,4 @@
+import { redactSensitiveText } from '../domain/secret-sanitizer.js'
 import type { AgentIntent, AgentQueue } from '../domain/agent-attention.js'
 import type { AgentEntry, AgentSource, PendingAgentReceipt } from '../ports/agent-attention.js'
 
@@ -80,6 +81,8 @@ export class AgentQueueController {
     const entry = this.#items.get(intent.id)
     if (!entry || entry.row.binding !== intent.binding || !entry.row.actions.includes(intent.kind))
       throw new Error('This action is no longer available')
+    if (intent.kind === 'answer' && redactSensitiveText(intent.text) !== intent.text)
+      throw new Error('Message withheld. Use a credential reference or the protected interaction.')
     if (this.#acting) throw new Error('An action is already in progress')
     this.#acting = entry.act(intent, this.#abort.signal)
     try {

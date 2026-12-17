@@ -9,6 +9,7 @@ import type {
 } from '../../domain/agent-attention.js'
 import { redactSensitiveText } from '../../domain/secret-sanitizer.js'
 import { oneLine } from '../../domain/text.js'
+import { MaskedSecretInput } from './secret-input.js'
 import type { BraidTheme } from './theme.js'
 
 interface QueueActions {
@@ -54,6 +55,7 @@ export class AgentQueueScreen {
   #all = false
   #prompt: Prompt | undefined
   #input = new Input()
+  #answer: MaskedSecretInput | undefined
   #notice = ''
   #busy = false
   focused = false
@@ -136,7 +138,10 @@ export class AgentQueueScreen {
     if (this.#prompt) {
       const prompt = this.#prompt
       if (matchesKey(data, 'escape') || matchesKey(data, 'ctrl+c')) {
+        this.dispose()
         this.#prompt = undefined
+      } else if (prompt.kind === 'answer') {
+        this.#answer?.handleInput(data)
       } else if (prompt.kind === 'cancel') {
         if (data === 'y') {
           this.#prompt = undefined
@@ -144,9 +149,7 @@ export class AgentQueueScreen {
         }
         if (data === 'n') this.#prompt = undefined
       } else if (matchesKey(data, 'enter')) {
-        const value = this.#input.getValue().trim()
-        if (prompt.kind === 'search') this.#query = value
-        else if (value) this.#act(prompt.row, 'answer', value)
+        this.#query = this.#input.getValue().trim()
         this.#prompt = undefined
       } else {
         this.#input.handleInput(data)
@@ -189,11 +192,29 @@ export class AgentQueueScreen {
         const kind = data === 'a' ? 'answer' : 'cancel'
         if (row.actions.includes(kind)) {
           this.#prompt = { kind, row }
-          this.#input = new Input()
+          if (kind === 'answer') {
+            this.#answer = new MaskedSecretInput({
+              onSubmit: (bytes) => {
+                this.#answer = undefined
+                this.#prompt = undefined
+                try {
+                  const text = new TextDecoder().decode(bytes).trim()
+                  if (text) this.#act(row, 'answer', text)
+                } finally {
+                  bytes.fill(0)
+                }
+              },
+            })
+          }
         } else this.notice('This source offers no ' + kind + ' action')
       }
     }
     this.actions.redraw()
+  }
+
+  dispose(): void {
+    this.#answer?.dispose()
+    this.#answer = undefined
   }
 
   invalidate(): void {
@@ -310,8 +331,13 @@ export class AgentQueueScreen {
       )
       if (prompt.kind === 'answer')
         lines.push(theme.muted(answerCopy[prompt.row.answerEffect ?? 'unknown'].hint))
-      this.#input.focused = this.focused
-      lines.push(...this.#input.render(width))
+      if (prompt.kind === 'answer')
+        lines.push(theme.muted('Plain message only · use a reference for secrets'))
+      const editor = prompt.kind === 'answer' ? this.#answer : this.#input
+      if (editor) {
+        editor.focused = this.focused
+        lines.push(...editor.render(width))
+      }
     } else {
       const keys = [
         ...(selectedLine?.supervisor ? ['↵ show waiting agents'] : []),
