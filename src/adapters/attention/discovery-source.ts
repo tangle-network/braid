@@ -53,7 +53,14 @@ export function discoverySource(runId: string, place: string, readOnly = false):
           {
             row: {
               id: workerItemId(place, runId, node.id),
-              binding: canonicalDigest([runId, node.id]),
+              binding: canonicalDigest([
+                runId,
+                node.id,
+                node.parent ?? null,
+                node.status,
+                handles.read.fingerprint,
+                handles.control?.fingerprint ?? null,
+              ]),
               ...(parentId ? { parentId } : {}),
               ...(state !== 'needs-you'
                 ? { waitsOn: null }
