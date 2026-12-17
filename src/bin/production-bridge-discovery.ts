@@ -34,6 +34,7 @@ export interface BridgeModel {
 
 export interface BridgeDiscoveryResult {
   readonly health: ConnectionHealth
+  readonly readyRunners?: readonly string[]
   readonly models: readonly BridgeModel[]
   readonly diagnostics: readonly string[]
   /** Nothing accepted a connection at the endpoint; a timeout or an HTTP error is an answer. */
@@ -100,6 +101,7 @@ async function askSeats(
   options: ProductionStartupLoadOptions,
   endpoint: string,
   auth: string | undefined,
+  onSeats?: (seats: readonly CliBridgeSeat[]) => void,
 ): Promise<readonly CliBridgeSeat[] | undefined | typeof SEATS_REFUSED> {
   try {
     const response = await requestBridge({
@@ -111,7 +113,10 @@ async function askSeats(
       maxBodyBytes: MAX_BRIDGE_DISCOVERY_BODY_BYTES,
     })
     const rows = response.status === 200 ? parseCliBridgeSeats(response.body) : undefined
-    if (rows !== undefined) return rows
+    if (rows !== undefined) {
+      onSeats?.(rows)
+      return rows
+    }
   } catch (error) {
     if (refused({ status: 'rejected', reason: error })) return SEATS_REFUSED
   }
@@ -119,7 +124,10 @@ async function askSeats(
 }
 
 export interface BridgeDiscoveryRequest {
-  /** Also read each runner's sign-in state from a loopback Bridge, for first-run setup. */
+  /** A route confirmed by models and readiness can proceed while seats are pending. */
+  readonly onSeats?: (seats: readonly CliBridgeSeat[]) => void
+  readonly onCatalog?: (result: BridgeDiscoveryResult) => void
+  readonly selection?: Promise<string>
   readonly seats?: boolean
 }
 
@@ -136,11 +144,15 @@ export async function discoverBridge(
   const auth = startupCredentialForEndpoint(options, 'cli-bridge', endpoint)
   const seats =
     request.seats === true && isLoopbackEndpoint(endpoint)
-      ? askSeats(options, endpoint, auth)
+      ? askSeats(options, endpoint, auth, request.onSeats)
       : undefined
   const result = await discoverCatalog(options, endpoint, auth)
-  if (seats === undefined || result.unreachable === true) return result
-  const answer = await seats
+  if (result.unreachable === true) return result
+  request.onCatalog?.(result)
+  if (seats === undefined) return result
+  const answer = request.selection
+    ? await Promise.race([seats, request.selection.then(() => undefined)])
+    : await seats
   // The seats request alone found nothing listening, while the catalog was answered.
   const rows = answer === SEATS_REFUSED ? await readCliBridgeSeats() : answer
   return rows === undefined ? result : { ...result, seats: rows }
@@ -171,6 +183,7 @@ async function discoverCatalog(
   ])
   const diagnostics: string[] = []
   const checkedAt = new Date().toISOString()
+  let readyRunners: readonly string[] = []
   let health: ConnectionHealth = { status: 'unknown' }
   if (healthResult.status === 'fulfilled') {
     const parsed = parseCliBridgeHealth(
@@ -179,6 +192,7 @@ async function discoverCatalog(
       healthResult.value.body,
       checkedAt,
     )
+    readyRunners = parsed.readyRunners ?? []
     health = parsed.health
     if (!healthResult.value.ok || parsed.diagnostic !== undefined) {
       diagnostics.push(
@@ -256,5 +270,5 @@ async function discoverCatalog(
       `CLI Bridge discovery /v1/models at ${endpoint}/v1/models returned no usable model ids; start or configure a bridge backend`,
     )
   }
-  return { health, models, diagnostics }
+  return { health, readyRunners, models, diagnostics }
 }

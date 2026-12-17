@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentHost } from '../adapters/attention/commands.js'
-import { configuredHosts, localAgentHost, openTerminal } from '../adapters/attention/commands.js'
+import { configuredHost, localAgentHost, openTerminal } from '../adapters/attention/commands.js'
 import { installed } from '../adapters/attention/installed.js'
 import { commandSource } from '../adapters/attention/command-source.js'
 import { AgentQueueController } from '../app/agent-queue.js'
@@ -8,22 +8,45 @@ import type { AgentSource } from '../ports/agent-attention.js'
 import { journalSource } from './attention-journal.js'
 import type { CliOptions } from './args.js'
 
+function configuredEntries(value: string | undefined): string[] {
+  return [
+    ...new Set(
+      (value ?? '')
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    ),
+  ]
+}
+
+function unavailableConfiguration(name: string): AgentSource {
+  return {
+    name,
+    async read() {
+      throw new Error('Invalid source configuration')
+    },
+  }
+}
+
 function sources(options: CliOptions, host: AgentHost): AgentSource[] {
   const result: AgentSource[] = []
-  for (const place of [host, ...configuredHosts()]) {
+  const addHost = (place: AgentHost) => {
     if (place.ssh || installed('fleet'))
       result.push(commandSource(place, 'fleet-lane', options.readOnly))
     if (place.ssh || installed('harness-sessions'))
       result.push(commandSource(place, 'native-session', options.readOnly))
   }
-  for (const id of new Set(
-    (process.env.BRAID_DISCOVERY_RUNS ?? '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
-  )) {
-    if (!/^[a-zA-Z0-9][\w.-]{0,199}$/u.test(id))
-      throw new Error('BRAID_DISCOVERY_RUNS requires comma-separated run ids')
+  addHost(host)
+  for (const [index, alias] of configuredEntries(process.env.BRAID_AGENT_HOSTS).entries()) {
+    const remote = configuredHost(alias)
+    if (remote) addHost(remote)
+    else result.push(unavailableConfiguration('SSH host entry ' + (index + 1)))
+  }
+  for (const [index, id] of configuredEntries(process.env.BRAID_DISCOVERY_RUNS).entries()) {
+    if (!/^[a-zA-Z0-9][\w.-]{0,199}$/u.test(id)) {
+      result.push(unavailableConfiguration('Discovery run entry ' + (index + 1)))
+      continue
+    }
     const source = import('../adapters/attention/discovery-source.js').then((m) =>
       m.discoverySource(id, host.place, options.readOnly),
     )
@@ -196,6 +219,7 @@ export async function runAgents(
     return exit
   } finally {
     closed = true
+    screen.dispose()
     lifetime.abort()
     clearInterval(timer)
     tui.stop()

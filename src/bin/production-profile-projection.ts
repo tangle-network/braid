@@ -138,7 +138,7 @@ function hasRunnableTarget(profile: Readonly<AgentProfile>): boolean {
   )
 }
 
-function targetKey(profile: Readonly<AgentProfile>): string | undefined {
+export function targetKey(profile: Readonly<AgentProfile>): string | undefined {
   const runner = profile.harness
   const model = profile.model?.default?.trim()
   const provider = profile.model?.provider?.trim()

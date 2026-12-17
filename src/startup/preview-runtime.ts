@@ -9,6 +9,7 @@ import { boundVisibleText } from '../views/shared/sanitize.js'
 import { installTerminalOutputPolicy } from '../views/tui/terminal-compatibility.js'
 import { renderTerminalContext } from '../views/tui/terminal-identity.js'
 import { type BraidTheme, createBraidTheme } from '../views/tui/theme.js'
+import type { SetupCatalog } from './setup-catalog.js'
 import { createTerminalSignalLatch, type TerminalSignalExitCode } from './terminal-signal-latch.js'
 
 const MAX_PREVIEW_MESSAGES = 4
@@ -164,36 +165,28 @@ class StartupFrame implements Component {
   }
 }
 
-/**
- * A first run's frame, drawn while setup waits for the application modules and the Bridge's
- * catalog. Setup then opens over it with the agents it found. It never says "braid setup", the
- * heading that tells a person or a script that setup takes keys.
- */
 class SetupFrame implements Component {
   readonly #text: Text
-  readonly #interrupt: () => void
   focused = false
 
-  constructor(theme: BraidTheme, interrupt: () => void) {
-    this.#text = new Text(
-      [
-        theme.brand('braid'),
-        theme.muted('Checking for agents on this machine…'),
-        theme.muted('ctrl+c quit'),
-      ].join('\n'),
-      1,
-      1,
-    )
-    this.#interrupt = interrupt
+  constructor(
+    readonly theme: BraidTheme,
+    readonly interrupt: () => void,
+    readonly catalog?: SetupCatalog,
+  ) {
+    this.#text = new Text('', 1, 1)
   }
 
-  /** No choice is on screen yet, so a key typed now must not make one once setup draws. */
   handleInput(data: string): void {
-    if (matchesKey(data, 'ctrl+c')) this.#interrupt()
+    if (matchesKey(data, 'ctrl+c')) this.interrupt()
+    else if (matchesKey(data, 'up')) this.catalog?.move(-1)
+    else if (matchesKey(data, 'down')) this.catalog?.move(1)
+    else if (matchesKey(data, 'enter')) this.catalog?.choose()
+    else if (matchesKey(data, 'escape')) this.catalog?.allProfiles()
   }
 
   drainInput(): readonly string[] {
-    return Object.freeze([])
+    return []
   }
 
   invalidate(): void {
@@ -201,6 +194,27 @@ class SetupFrame implements Component {
   }
 
   render(width: number): string[] {
+    const catalog = this.catalog
+    const start = Math.max(0, (catalog?.focus ?? 0) - 2)
+    const lines =
+      catalog === undefined
+        ? [this.theme.brand('braid'), 'Checking for agents on this machine…']
+        : [
+            this.theme.brand('braid setup'),
+            'Connect a coding agent',
+            ...catalog.routes
+              .slice(start, start + 4)
+              .map(
+                (route) =>
+                  (route === catalog.route ? '› ' : '  ') + route + ' · ' + catalog.status(route),
+              ),
+            catalog.opening
+              ? 'Opening setup…'
+              : catalog.waiting
+                ? 'Waiting for ' + catalog.route
+                : '↑↓ choose · enter review · esc all profiles',
+          ]
+    this.#text.setText([...lines, this.theme.muted('ctrl+c quit')].join('\n'))
     return this.#text.render(width)
   }
 }
@@ -216,7 +230,9 @@ function previewText(input: string): string {
  * takes the terminal, nothing is open on a first run that an interrupt must close, so a terminal
  * signal or Ctrl+C ends Braid at once, as the same key did before this frame existed.
  */
-type StartupFrameSource = { readonly state: StartupFrameState } | { readonly setup: true }
+type StartupFrameSource =
+  | { readonly state: StartupFrameState }
+  | { readonly setup: true; readonly catalog?: SetupCatalog }
 
 export function createStartupPreview(
   input: {
@@ -248,7 +264,7 @@ export function createStartupPreview(
   const frame =
     'state' in input
       ? new StartupFrame(input.state, input.workspace, () => terminal.rows, theme)
-      : new SetupFrame(theme, () => signals.interrupt())
+      : new SetupFrame(theme, () => signals.interrupt(), input.catalog)
   let removed = false
   let adopted = false
   let handoff: StartupPreviewHandoff | undefined
@@ -272,6 +288,7 @@ export function createStartupPreview(
         }
       : stopPreview,
   )
+  if ('catalog' in input && input.catalog) input.catalog.requestRender = () => tui.requestRender()
   tui.addChild(frame)
   tui.setFocus(frame)
   tui.start()

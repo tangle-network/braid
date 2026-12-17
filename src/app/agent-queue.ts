@@ -1,3 +1,4 @@
+import { redactSensitiveText } from '../domain/secret-sanitizer.js'
 import type { AgentIntent, AgentQueue } from '../domain/agent-attention.js'
 import type { AgentEntry, AgentSource, PendingAgentReceipt } from '../ports/agent-attention.js'
 
@@ -100,6 +101,8 @@ export class AgentQueueController {
   }
 
   async dispatch(intent: AgentIntent): Promise<string> {
+    if (intent.kind === 'answer' && redactSensitiveText(intent.text) !== intent.text)
+      throw new Error('Message withheld. Use a credential reference or the protected interaction.')
     if (this.#acting) throw new Error('An action is already in progress')
     this.#acting = this.#currentAction(intent)
     try {
