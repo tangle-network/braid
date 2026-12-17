@@ -196,6 +196,7 @@ export async function runAgents(
     return exit
   } finally {
     closed = true
+    screen.dispose()
     lifetime.abort()
     clearInterval(timer)
     tui.stop()
