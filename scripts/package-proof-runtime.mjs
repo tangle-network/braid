@@ -160,7 +160,9 @@ export function sleep(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds))
 }
 
-export async function waitFor(predicate, label, timeoutMs = 5_000, diagnostic) {
+export const HANG_TIMEOUT_MS = 120_000
+
+export async function waitFor(predicate, label, timeoutMs = HANG_TIMEOUT_MS, diagnostic) {
   const deadline = Date.now() + timeoutMs
   while (!predicate()) {
     if (Date.now() >= deadline) {
