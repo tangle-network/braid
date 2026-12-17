@@ -9,7 +9,7 @@ export class AgentQueueController {
   readonly #loading = new Set<AgentSource>()
   readonly #failed = new Set<AgentSource>()
   readonly #abort = new AbortController()
-  #items = new Map<string, AgentEntry>()
+  #items = new Map<string, { entry: AgentEntry; source: AgentSource }>()
   readonly #pending = new Map<AgentSource, Promise<void>>()
   #acting: Promise<string | PendingAgentReceipt> | undefined
   readonly #verifications = new Set<Promise<void>>()
@@ -49,7 +49,8 @@ export class AgentQueueController {
       this.#items = new Map()
       for (const provider of this.#sources) {
         for (const entry of this.#entries.get(provider) ?? []) {
-          if (!this.#items.has(entry.row.id)) this.#items.set(entry.row.id, entry)
+          if (!this.#items.has(entry.row.id))
+            this.#items.set(entry.row.id, { entry, source: provider })
         }
       }
       if (!this.#abort.signal.aborted) this.#changed()
@@ -58,7 +59,7 @@ export class AgentQueueController {
 
   view(): AgentQueue {
     const rows = [...this.#items.values()]
-      .map(({ row }) => row)
+      .map(({ entry }) => entry.row)
       .sort((a, b) => {
         const priority = Number(b.state === 'needs-you') - Number(a.state === 'needs-you')
         if (priority) return priority
@@ -76,12 +77,31 @@ export class AgentQueueController {
     }
   }
 
-  async dispatch(intent: AgentIntent): Promise<string> {
-    const entry = this.#items.get(intent.id)
-    if (!entry || entry.row.binding !== intent.binding || !entry.row.actions.includes(intent.kind))
+  async #currentAction(intent: AgentIntent): Promise<string | PendingAgentReceipt> {
+    const observed = this.#items.get(intent.id)
+    if (!observed || observed.entry.row.binding !== intent.binding)
       throw new Error('This action is no longer available')
+    // An answer may have been composed before another operator resolved the question.
+    // Check only its own source; an unrelated slow host must not delay dispatch.
+    await this.#pending.get(observed.source)
+    if (this.#abort.signal.aborted) throw new Error('Queue closed')
+    const read = this.#read(observed.source)
+    this.#pending.set(observed.source, read)
+    await read
+    const current = this.#items.get(intent.id)
+    if (
+      this.#abort.signal.aborted ||
+      current?.source !== observed.source ||
+      current.entry.row.binding !== intent.binding ||
+      !current.entry.row.actions.includes(intent.kind)
+    )
+      throw new Error('This action is no longer available')
+    return current.entry.act(intent, this.#abort.signal)
+  }
+
+  async dispatch(intent: AgentIntent): Promise<string> {
     if (this.#acting) throw new Error('An action is already in progress')
-    this.#acting = entry.act(intent, this.#abort.signal)
+    this.#acting = this.#currentAction(intent)
     try {
       const result = await this.#acting
       if (typeof result === 'string') return result

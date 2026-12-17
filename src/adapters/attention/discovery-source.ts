@@ -1,3 +1,4 @@
+import { canonicalDigest } from '../../domain/canonical.js'
 import { DiscoveryWorkerControl } from '../../app/discovery-worker-control.js'
 import type { AgentAttentionState } from '../../domain/agent-attention.js'
 import type { AgentEntry, AgentSource } from '../../ports/agent-attention.js'
@@ -47,7 +48,14 @@ export function discoverySource(runId: string, place: string, readOnly = false):
           {
             row: {
               id: place + ':runtime-worker:' + runId + ':' + node.id,
-              binding: JSON.stringify([runId, node.id]),
+              binding: canonicalDigest([
+                runId,
+                node.id,
+                node.parent ?? null,
+                node.status,
+                handles.read.fingerprint,
+                handles.control?.fingerprint ?? null,
+              ]),
               ...(parentId ? { parentId } : {}),
               ...(state !== 'needs-you'
                 ? { waitsOn: null }
