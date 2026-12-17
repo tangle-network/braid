@@ -273,7 +273,7 @@ async function createFixture(options: FixtureOptions): Promise<Fixture> {
   }
 }
 
-async function waitUntil(predicate: () => boolean, timeoutMs = 1_000): Promise<void> {
+async function waitUntil(predicate: () => boolean, timeoutMs = 30_000): Promise<void> {
   const deadline = performance.now() + timeoutMs
   while (!predicate()) {
     if (performance.now() >= deadline) throw new Error('Timed out waiting for application state')

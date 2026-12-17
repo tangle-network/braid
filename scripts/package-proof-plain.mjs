@@ -3,7 +3,8 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { cleanEnvironment, sleep, waitFor } from './package-proof-runtime.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { cleanEnvironment, HANG_TIMEOUT_MS, waitFor } from './package-proof-runtime.mjs'
 
 const PROMPT = 'plain package proof'
 const RESPONSE = `run.finished; status: completed: Fixture response through pi: ${PROMPT}`
@@ -82,15 +83,11 @@ export async function runPlain(binary, cwd) {
     })
   })
   const waitForOutput = async (predicate, label) => {
-    await waitFor(
-      () => {
-        if (spawnError) throw spawnError
-        if (closed && !predicate()) throw new Error(`plain process exited before ${label}`)
-        return predicate()
-      },
-      label,
-      10_000,
-    )
+    await waitFor(() => {
+      if (spawnError) throw spawnError
+      if (closed && !predicate()) throw new Error(`plain process exited before ${label}`)
+      return predicate()
+    }, label)
   }
   const writeLine = async (line) => {
     if (spawnError) throw spawnError
@@ -134,7 +131,7 @@ export async function runPlain(binary, cwd) {
 
     const exit = await Promise.race([
       exited,
-      sleep(10_000).then(() => {
+      delay(HANG_TIMEOUT_MS, undefined, { ref: false }).then(() => {
         throw new Error('plain proof did not exit')
       }),
     ])

@@ -17,7 +17,8 @@ function required(name: string): string {
 }
 
 let storage: Awaited<ReturnType<typeof openSqliteStorage>> | undefined
-for (let attempt = 0; attempt < 100; attempt += 1) {
+const lockDeadline = performance.now() + 30_000
+for (;;) {
   try {
     storage = await openSqliteStorage({
       path: join(root, 'braid.sqlite'),
@@ -27,7 +28,11 @@ for (let attempt = 0; attempt < 100; attempt += 1) {
     })
     break
   } catch (error) {
-    if (!(error instanceof StorageError) || error.code !== 'STORAGE_LOCKED' || attempt === 99) {
+    if (
+      !(error instanceof StorageError) ||
+      error.code !== 'STORAGE_LOCKED' ||
+      performance.now() >= lockDeadline
+    ) {
       throw error
     }
     await new Promise((resolve) => setTimeout(resolve, 20))

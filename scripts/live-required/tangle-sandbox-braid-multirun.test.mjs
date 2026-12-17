@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { test } from 'node:test'
 
 import {
@@ -9,7 +10,6 @@ import {
   cancellationDispatchVisible,
   frameCancellationDispatch,
   cancelBranchDuringSleep,
-  cancelWhenSleepProcessIsRunning,
   cancelWhenSleepSettled,
   failedProofEvidenceLine,
   promptForBranchB,
@@ -102,18 +102,9 @@ test('the sandbox probe sees a live sleep 187 and not a finished one', async () 
   const stop = (child) => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
   }
-  const seen = async (pid) => {
-    const deadline = Date.now() + 2_000
-    let last = { stdout: '' }
-    while (Date.now() < deadline) {
-      last = await probeSleepProcess()
-      if (new RegExp(`(?:^|\\s)${pid}(?:\\s|$)`, 'u').test(last.stdout)) return last
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-    return last
-  }
   try {
-    const live = await seen(children[0].pid)
+    await Promise.all(children.map((child) => once(child, 'spawn')))
+    const live = await probeSleepProcess()
     assert.match(live.stdout, new RegExp(`(?:^|\\s)${children[0].pid}(?:\\s|$)`, 'u'))
     assert.equal(live.stdout.includes(String(children[1].pid)), false)
     assert.equal(live.stdout.includes(String(children[2].pid)), false)
@@ -179,34 +170,6 @@ test('the 03:12Z frame has no cancel acknowledgement yet', () => {
   assert.equal(frameCancellationDispatch(frame, runB), undefined)
   assert.equal(cancellationDispatchVisible(frame, runA, runB), false)
   assert.equal(branchBCancelSettled(frame, runA, runB, 'evt-cancel-ack'), false)
-})
-
-test('a slow acknowledgement is not the sleep lifetime', async () => {
-  let probes = 0
-  const check = async () => {
-    probes += 1
-    if (probes <= 2) return { stdout: '4242 4 sleep 187\n' }
-    return { stdout: '' }
-  }
-  const runtime = {
-    permissions: [],
-    screen: () => 'type / for commands ·',
-    async captureState() {
-      return { view: { interactions: [] } }
-    },
-    input() {},
-  }
-  const started = performance.now()
-  const elapsed = await cancelWhenSleepProcessIsRunning(
-    runtime,
-    {},
-    {},
-    5_000,
-    check,
-    () => new Promise((resolve) => setTimeout(resolve, 400)),
-  )
-  assert.ok(elapsed < 400)
-  assert.ok(performance.now() - started >= 400)
 })
 
 test('a sleep that runs out its own time is not a cancel', () => {

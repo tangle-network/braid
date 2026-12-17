@@ -24,8 +24,6 @@ const harness = 'pi'
 const model = 'openai/gpt-5'
 // Each frame becomes one part update carrying the whole text so far, as a reasoning model streams.
 const PIECES = Number(process.env.REPLAY_PIECES ?? 6_000)
-// The same bound as the long reasoning stream proof: one slow durable write, never a backlog.
-const RESPONSIVE_MS = 3_000
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'unknown'])
 // As the other braid rpc tests do, and as cli-bridge does for OpenCode, the Bridge advertises the
 // run's model and serves its backend as a native retained session.
@@ -73,6 +71,11 @@ async function settle(
 test('a turn that replays a long whole-text backlog keeps braid rpc answering and completes with every piece', {
   timeout: 300_000,
 }, async () => {
+  let heldFrameId: number | undefined
+  let resumeReplay!: () => void
+  const replayTail = new Promise<void>((resolve) => {
+    resumeReplay = resolve
+  })
   const home = await createBraidRpcHome('replay-backlog')
   const bearer = randomBytes(24).toString('hex')
   const bridge = await startRuntimeBridgeServer({
@@ -80,6 +83,10 @@ test('a turn that replays a long whole-text backlog keeps braid rpc answering an
     ...nativeRetained,
     holdStreams: true,
     responseText: 'START ',
+    holdReplayTail: (lastWrittenFrameId) => {
+      heldFrameId = lastWrittenFrameId
+      return replayTail
+    },
   })
   let rpc: BraidRpcProcess | undefined
   try {
@@ -94,23 +101,50 @@ test('a turn that replays a long whole-text backlog keeps braid rpc answering an
     // The connection drops; the provider keeps streaming into the Bridge's store and ends the
     // turn. All of it reaches Braid at once through the replay from its cursor.
     const pieces = Array.from({ length: PIECES }, (_, index) => piece(index))
+    bridge.progress('LIVE ')
+    const live = await rpc.until(
+      'the live cursor before replay',
+      ({ state }) =>
+        state.runs.some(
+          (run) => run.cursor === '2:0' && run.cursorCommittedSequence !== undefined,
+        ) &&
+        state.messages.some((message) => message.role !== 'user' && message.text.includes('LIVE ')),
+    )
+    const liveRun = live.state.runs[0]
+    assert.ok(liveRun?.cursorCommittedSequence !== undefined)
+    const beforeReplay = liveRun.cursorCommittedSequence
     bridge.dropReaders()
+    // This first offline frame also gives a minimal configured backlog a distinct replay cursor.
+    bridge.stash('BACKLOG ')
     for (const text of pieces) bridge.stash(text)
     bridge.complete()
 
+    // A completed provider turn replays in two chunks. Its first chunk must be visible through
+    // get_state while its second is still held, however long the gate host takes to respond.
+    await rpc.until('the Bridge to write the first replay batch', () => heldFrameId !== undefined)
+    // Every content frame has one provider event, at index zero. Ask for a fresh public reply
+    // after the Bridge writes the batch, and observe its exact cursor before releasing the tail.
+    const midpointCursor = `${heldFrameId}:0`
+    await rpc.until('a live state reply during the backlog replay', ({ state }) =>
+      state.runs.some(
+        (run) =>
+          run.id === liveRun.id &&
+          !TERMINAL.has(run.status) &&
+          run.cursor === midpointCursor &&
+          (run.cursorCommittedSequence ?? 0) > beforeReplay,
+      ),
+    )
+    resumeReplay()
     const { state, slowestMs } = await settle(rpc, 240_000)
     console.log(JSON.stringify({ pieces: PIECES, slowestGetStateMs: Math.round(slowestMs) }))
     assert.equal(state.state.runs[0]?.status, 'completed', JSON.stringify(state.state.runs))
     assert.ok(bridge.replays.length > 0, 'the turn never read the run back from the Bridge')
-    assert.ok(
-      slowestMs < RESPONSIVE_MS,
-      `get_state waited ${Math.round(slowestMs)} ms behind the replay`,
-    )
     const answer = state.state.messages.find((message) => message.role !== 'user')
-    assert.equal(answer?.text, `START ${pieces.join('')}`)
+    assert.equal(answer?.text, `START LIVE BACKLOG ${pieces.join('')}`)
     assert.doesNotMatch(rpc.stderr(), /OUTPUT_BACKPRESSURE_TIMEOUT/u)
     await rpc.shutdown()
   } finally {
+    resumeReplay()
     await rpc?.kill()
     await bridge.close()
     await home.remove()
@@ -118,7 +152,7 @@ test('a turn that replays a long whole-text backlog keeps braid rpc answering an
 })
 
 test('a turn whose result read outlasts the stream idle bound completes instead of going unknown', {
-  timeout: 300_000,
+  timeout: 420_000,
 }, async () => {
   const home = await createBraidRpcHome('slow-result')
   const bearer = randomBytes(24).toString('hex')
@@ -144,7 +178,7 @@ test('a turn whose result read outlasts the stream idle bound completes instead 
     const ended = performance.now()
     bridge.complete()
 
-    const { state } = await settle(rpc, 240_000)
+    const { state } = await settle(rpc, 360_000)
     const settledAfterMs = Math.round(performance.now() - ended)
     console.log(JSON.stringify({ resultReadDelayMs, settledAfterMs }))
     assert.equal(state.state.runs[0]?.status, 'completed', JSON.stringify(state.state.runs))

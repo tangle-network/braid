@@ -176,7 +176,6 @@ test('actual proof child captures suppress quoted credentials and split literal 
   const code = `const output=${JSON.stringify(output)};process.stdout.write(output.slice(0,25));setTimeout(()=>process.stdout.write(output.slice(25)),10)`
   const live = await runCommand(process.execPath, ['-e', code], {
     cwd: process.cwd(),
-    timeoutMs: 3_000,
     maxOutputBytes: 4_096,
   })
   const release = await executeArgv({
@@ -184,7 +183,6 @@ test('actual proof child captures suppress quoted credentials and split literal 
     args: ['-e', code],
     cwd: process.cwd(),
     environment: { PATH: process.env.PATH, TERM: 'xterm' },
-    timeoutMs: 3_000,
     maxLogBytes: 4_096,
   })
   assert.equal(live.code, 0)
@@ -685,7 +683,7 @@ test('command execution settles spawn, nonzero, signal, timeout, and parent-exit
     cwd: process.cwd(),
     environment,
     timeoutMs: 30,
-    settlementGraceMs: 300,
+    settlementGraceMs: 60_000,
   })
   assert.equal(timedOut.timedOut, true)
   assert.equal(timedOut.cleanupConfirmed, true)

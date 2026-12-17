@@ -103,7 +103,7 @@ function connection(
   }
 }
 
-async function waitForCondition(predicate: () => boolean, timeoutMs = 1_000): Promise<void> {
+async function waitForCondition(predicate: () => boolean, timeoutMs = 30_000): Promise<void> {
   const deadline = performance.now() + timeoutMs
   while (!predicate()) {
     if (performance.now() >= deadline)
@@ -346,7 +346,7 @@ test('production composition persists acknowledged CLI Bridge cancellation', asy
     app.initialize('/workspace')
     const send = app.send({ operationId: 'op-production-cancel', text: 'cancel production' })
     await send.admissionReady
-    await waitForCondition(() => app.state().runs[0]?.controlRef !== undefined, 5_000)
+    await waitForCondition(() => app.state().runs[0]?.controlRef !== undefined)
 
     const cancellation = app.cancel({
       operationId: 'op-production-cancel-request',

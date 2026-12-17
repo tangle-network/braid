@@ -1060,8 +1060,11 @@ test('keyboard review accepts, declines, cancels, and the bound branch survives 
     actions.openForkPreview(view)
     modals.handleInput('\r')
     await controller.waitForIdle()
-    for (let attempt = 0; attempt < 50 && modals.hasOpen(); attempt += 1)
+    const deadline = performance.now() + 30_000
+    while (modals.hasOpen()) {
+      assert.ok(performance.now() < deadline, 'the accepted fork preview did not close')
       await new Promise((resolve) => setTimeout(resolve, 10))
+    }
     assert.equal(modals.hasOpen(), false)
   } finally {
     modals.closeAll()

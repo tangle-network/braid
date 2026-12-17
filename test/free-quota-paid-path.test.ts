@@ -38,7 +38,7 @@ const FREE_QUOTA_REFUSAL =
   'Free usage exceeded, subscribe to Go; the provider asked opencode to wait 3942 s before retrying, reset at 2026-12-15T01:32:26.713Z'
 
 async function waitFor(predicate: () => boolean, detail: () => string): Promise<void> {
-  const deadline = performance.now() + 10_000
+  const deadline = performance.now() + 30_000
   while (!predicate()) {
     if (performance.now() >= deadline) throw new Error(`Free quota proof timed out: ${detail()}`)
     await new Promise((resolve) => setTimeout(resolve, 10))

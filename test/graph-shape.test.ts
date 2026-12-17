@@ -108,7 +108,7 @@ test('a Claude Code turn, a failed Read and a fork read as the conversation at 9
     return lines.join('\n')
   }
   const waitForScreen = async (text: string): Promise<string> => {
-    const deadline = performance.now() + 5_000
+    const deadline = performance.now() + 30_000
     while (true) {
       const current = await screen()
       if (current.includes(text)) return current
@@ -139,7 +139,7 @@ test('a Claude Code turn, a failed Read and a fork read as the conversation at 9
     terminal.sendInput('\r')
     await waitForScreen('New branch: branch 2')
     terminal.sendInput('\r')
-    const deadline = performance.now() + 5_000
+    const deadline = performance.now() + 30_000
     while (app.state().branches.length < 2) {
       assert.ok(performance.now() < deadline, 'the fork did not create branch 2')
       await new Promise((resolve) => setTimeout(resolve, 5))
