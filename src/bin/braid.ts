@@ -101,12 +101,7 @@ async function launch(): Promise<number> {
       if (result !== undefined) return result
     }
   }
-  const runtime = import('./braid-runtime.js')
-  // First-run setup waits seconds for the local Bridge; start it before loading the application.
-  await import('./first-run-bridge.js')
-    .then(({ beginFirstRunBridge }) => beginFirstRunBridge(options))
-    .catch(() => undefined)
-  const { runBraid } = await runtime
+  const { runBraid } = await import('./braid-runtime.js')
   return runBraid(options)
 }
 
