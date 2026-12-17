@@ -11,6 +11,8 @@ function workerState(status: string): AgentAttentionState | undefined {
     case 'queued':
     case 'pending':
       return 'working'
+    case 'waiting':
+      return 'needs-you'
     case 'failed':
     case 'down':
       return 'failed'
@@ -38,14 +40,20 @@ export function discoverySource(runId: string, place: string, readOnly = false):
           !readOnly && handles.control && state === 'working' && node.id !== tree.root,
         )
         const canSteer = canControl && node.status === 'running'
+        const parentId = node.parent
+          ? place + ':runtime-worker:' + runId + ':' + node.parent
+          : undefined
         return [
           {
             row: {
               id: place + ':runtime-worker:' + runId + ':' + node.id,
               binding: JSON.stringify([runId, node.id]),
-              ...(node.parent
-                ? { parentId: place + ':runtime-worker:' + runId + ':' + node.parent }
-                : {}),
+              ...(parentId ? { parentId } : {}),
+              ...(state !== 'needs-you'
+                ? { waitsOn: null }
+                : parentId
+                  ? { waitsOn: { kind: 'supervisor' as const, id: parentId } }
+                  : {}),
               place,
               source: 'runtime-worker' as const,
               title: attentionText(node.label, 80),

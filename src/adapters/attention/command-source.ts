@@ -5,6 +5,7 @@ import {
   attentionStates,
   type AgentAction,
   type AgentAnswerEffect,
+  type AgentWaitRecipient,
   type AgentAttentionState,
 } from '../../domain/agent-attention.js'
 import { redactSensitiveText } from '../../domain/secret-sanitizer.js'
@@ -76,6 +77,39 @@ function action(source: Source, value: unknown, readOnly: boolean): Command | un
   return
 }
 
+function waitRecipient(
+  v: Record<string, unknown>,
+  source: Source,
+): AgentWaitRecipient | null | undefined {
+  if (v.waitsOn === null) return null
+  const recipient = object(v.waitsOn)
+  if (recipient.kind === 'owner') return { kind: 'owner' }
+  if (
+    recipient.kind === 'supervisor' &&
+    typeof recipient.id === 'string' &&
+    recipient.id &&
+    attentionText(recipient.id, 512) === recipient.id
+  )
+    return { kind: 'supervisor', id: recipient.id }
+  if (v.waitsOn !== undefined) return undefined
+  if (v.state !== 'needs-you') return null
+  if (source === 'native-session') {
+    if (
+      typeof v.parentId === 'string' &&
+      v.parentId &&
+      attentionText(v.parentId, 512) === v.parentId
+    )
+      return { kind: 'supervisor', id: v.parentId }
+    if (
+      v.parentId === null &&
+      typeof v.lastHumanAt === 'string' &&
+      Number.isFinite(Date.parse(v.lastHumanAt))
+    )
+      return { kind: 'owner' }
+  }
+  return undefined
+}
+
 function entry(
   host: AgentHost,
   source: Source,
@@ -101,10 +135,21 @@ function entry(
     typeof v.since === 'string' && Number.isFinite(Date.parse(v.since))
       ? new Date(v.since).toISOString()
       : null
+  const waitsOn = waitRecipient(v, source)
   const row = {
+    ...(waitsOn !== undefined ? { waitsOn } : {}),
     id: v.id,
     binding: createHash('sha256')
-      .update(JSON.stringify([host.ssh ?? null, source, v.id, v.nativeSessionId ?? null, commands]))
+      .update(
+        JSON.stringify([
+          host.ssh ?? null,
+          source,
+          v.id,
+          v.nativeSessionId ?? null,
+          waitsOn,
+          commands,
+        ]),
+      )
       .digest('hex'),
     ...(typeof v.parentId === 'string' ? { parentId: attentionText(v.parentId, 512) } : {}),
     source,

@@ -10,10 +10,15 @@ export type AgentAttentionState = (typeof attentionStates)[number]
 
 export type AgentAnswerEffect = 'answers-question' | 'follow-up' | 'steer'
 
+export type AgentWaitRecipient =
+  | { readonly kind: 'owner' }
+  | { readonly kind: 'supervisor'; readonly id: string }
 export interface AgentRow {
   readonly id: string
   readonly binding: string
   readonly parentId?: string
+  /** Undefined when an older source cannot identify the recipient. */
+  readonly waitsOn?: AgentWaitRecipient | null
   readonly place: string
   readonly source: 'native-session' | 'fleet-lane' | 'runtime-worker' | 'braid-conversation'
   readonly title: string

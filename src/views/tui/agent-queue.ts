@@ -20,6 +20,14 @@ interface QueueActions {
   readonly conversation: () => void
 }
 
+interface QueueLine {
+  readonly key: string
+  readonly title: string
+  readonly row?: AgentRow
+  readonly supervisor?: string
+  readonly count: number
+}
+
 type Prompt = { kind: 'answer' | 'cancel'; row: AgentRow } | { kind: 'search' }
 
 const answerCopy = {
@@ -42,6 +50,8 @@ export class AgentQueueScreen {
   #queue: AgentQueue = { rows: [], loading: [], unavailable: [] }
   #selected: string | undefined
   #query = ''
+  #group: string | undefined
+  #all = false
   #prompt: Prompt | undefined
   #input = new Input()
   #notice = ''
@@ -68,15 +78,36 @@ export class AgentQueueScreen {
     this.actions.redraw()
   }
 
-  #list(): readonly AgentRow[] {
+  #list(): QueueLine[] {
+    const { rows } = this.#queue
+    const groups = new Map<string, number>()
+    for (const row of rows) {
+      if (row.waitsOn?.kind === 'supervisor')
+        groups.set(row.waitsOn.id, (groups.get(row.waitsOn.id) ?? 0) + 1)
+    }
     const query = this.#query.trim().toLowerCase()
-    return query
-      ? this.#queue.rows.filter((row) =>
-          [row.title, row.place, row.state, row.source, row.reason].some((field) =>
-            field.toLowerCase().includes(query),
-          ),
+    const lines: QueueLine[] = []
+    for (const row of rows) {
+      if (this.#group && (row.waitsOn?.kind !== 'supervisor' || row.waitsOn.id !== this.#group))
+        continue
+      if (!this.#all && !this.#group && !query && row.waitsOn?.kind !== 'owner') continue
+      if (
+        query &&
+        ![row.id, row.title, row.place, row.state, row.reason, row.source].some((field) =>
+          field.toLowerCase().includes(query),
         )
-      : this.#queue.rows
+      )
+        continue
+      lines.push({ key: row.id, row, title: row.title, count: groups.get(row.id) ?? 0 })
+      groups.delete(row.id)
+    }
+    if (!this.#all && !this.#group && !query) {
+      const titles = new Map(rows.map((row) => [row.id, row.title]))
+      for (const [id, count] of [...groups].sort(([left], [right]) => left.localeCompare(right))) {
+        lines.push({ key: '\0' + id, supervisor: id, title: titles.get(id) ?? id, count })
+      }
+    }
+    return lines
   }
 
   #act(row: AgentRow, kind: AgentAction, text = ''): void {
@@ -125,24 +156,35 @@ export class AgentQueueScreen {
       const rows = this.#list()
       const index = Math.max(
         0,
-        rows.findIndex((row) => row.id === this.#selected),
+        rows.findIndex((line) => line.key === this.#selected),
       )
-      const row = rows[index]
+      const line = rows[index]
+      const row = line?.row
       if (data === 'q' || matchesKey(data, 'ctrl+c')) this.actions.quit()
-      else if (data === 'r') this.actions.refresh()
+      else if (data === 'v') {
+        this.#all = Boolean(this.#group || this.#query || !this.#all)
+        this.#group = undefined
+        this.#query = ''
+      } else if (data === 'r') this.actions.refresh()
       else if (data === 'n') {
         this.#busy = true
         this.actions.conversation()
       } else if (data === '/') {
+        this.#group = undefined
         this.#prompt = { kind: 'search' }
         this.#input = new Input()
         this.#input.setValue(this.#query)
-      } else if (matchesKey(data, 'escape')) this.#query = ''
-      else if (matchesKey(data, 'down') || data === 'j')
-        this.#selected = rows[Math.min(rows.length - 1, index + 1)]?.id
+      } else if (matchesKey(data, 'escape')) {
+        this.#query = ''
+        this.#group = undefined
+      } else if (matchesKey(data, 'down') || data === 'j')
+        this.#selected = rows[Math.min(rows.length - 1, index + 1)]?.key
       else if (matchesKey(data, 'up') || data === 'k')
-        this.#selected = rows[Math.max(0, index - 1)]?.id
-      else if (row && (matchesKey(data, 'enter') || data === 'o')) this.#act(row, 'open')
+        this.#selected = rows[Math.max(0, index - 1)]?.key
+      else if (line?.supervisor && matchesKey(data, 'enter')) {
+        this.#group = line.supervisor
+        this.#selected = undefined
+      } else if (row && (matchesKey(data, 'enter') || data === 'o')) this.#act(row, 'open')
       else if (row && (data === 'a' || data === 'x')) {
         const kind = data === 'a' ? 'answer' : 'cancel'
         if (row.actions.includes(kind)) {
@@ -162,10 +204,11 @@ export class AgentQueueScreen {
     const rows = this.#list()
     const selected = Math.max(
       0,
-      rows.findIndex((row) => row.id === this.#selected),
+      rows.findIndex((line) => line.key === this.#selected),
     )
-    const row = rows[selected]
-    if (this.#selected && !rows.some((item) => item.id === this.#selected))
+    const selectedLine = rows[selected]
+    const row = selectedLine?.row
+    if (this.#selected && !rows.some((item) => item.key === this.#selected))
       this.#selected = undefined
     const size = Math.max(
       1,
@@ -176,7 +219,7 @@ export class AgentQueueScreen {
         Number(Boolean(this.#queue.unavailable.length)),
     )
     const start = Math.max(0, selected - size + 1)
-    const needs = this.#queue.rows.filter((r) => r.state === 'needs-you').length
+    const needs = this.#queue.rows.filter((r) => r.waitsOn?.kind === 'owner').length
     const fit = (s: string) => truncateToWidth(s, Math.max(1, width), '…')
     const theme = this.theme
     const lines = [
@@ -186,17 +229,36 @@ export class AgentQueueScreen {
         ' total · ' +
         needs +
         ' need you' +
-        (this.#query ? ' · /' + this.#query : ''),
+        (this.#query
+          ? ' · /' + this.#query
+          : this.#group
+            ? ' · waits on ' + this.#group
+            : this.#all
+              ? ' · all'
+              : ''),
     ]
-    for (const [i, r] of rows.slice(start, start + size).entries()) {
-      const state = r.state === 'needs-you' ? theme.warning('needs you') : theme.muted(r.state)
+    for (const [i, line] of rows.slice(start, start + size).entries()) {
+      const prefix = start + i === selected ? theme.accent('› ') : '  '
+      const count = line.count === 1 ? '1 agent waits on it' : line.count + ' agents wait on it'
+      const r = line.row
+      if (!r) {
+        lines.push(prefix + line.title + ' · ' + count)
+        continue
+      }
+      const state =
+        r.waitsOn?.kind === 'owner'
+          ? theme.warning('needs you')
+          : r.state === 'needs-you'
+            ? theme.muted('waiting')
+            : theme.muted(r.state)
       const wait = r.state === 'needs-you' ? waitLabel(r.since) : ''
       lines.push(
-        (start + i === selected ? theme.accent('› ') : '  ') +
+        prefix +
           state +
           (wait ? ' ' + wait : '') +
           '  ' +
           r.title +
+          (line.count ? ' · ' + count : '') +
           '  ' +
           theme.muted(
             r.place +
@@ -212,12 +274,26 @@ export class AgentQueueScreen {
           ? 'Reading agents…'
           : this.#query
             ? 'No matching agents'
-            : 'No agents reported',
+            : this.#group
+              ? 'No agents waiting on this supervisor'
+              : this.#queue.rows.length && !this.#all
+                ? 'No agents waiting on you'
+                : 'No agents reported',
       )
     if (row)
       lines.push(
         '',
-        theme.muted(row.place + ' · ' + row.source + (row.reason ? ' · ' + row.reason : '')),
+        theme.muted(
+          row.place +
+            ' · ' +
+            row.source +
+            (row.reason ? ' · ' + row.reason : '') +
+            (row.waitsOn?.kind === 'supervisor'
+              ? ' · waits on ' + row.waitsOn.id
+              : row.state === 'needs-you' && row.waitsOn === undefined
+                ? ' · recipient unknown'
+                : ''),
+        ),
         row.summary || row.title,
       )
     if (this.#queue.unavailable.length)
@@ -238,6 +314,7 @@ export class AgentQueueScreen {
       lines.push(...this.#input.render(width))
     } else {
       const keys = [
+        ...(selectedLine?.supervisor ? ['↵ show waiting agents'] : []),
         ...(row?.actions.map(
           (a) =>
             ({
@@ -249,7 +326,13 @@ export class AgentQueueScreen {
         '↑↓ select',
         '/ find',
       ]
-      lines.push(theme.muted(keys.join(' · ')), theme.muted('r refresh · n conversation · q quit'))
+      lines.push(
+        theme.muted(keys.join(' · ')),
+        theme.muted(
+          (this.#all && !this.#query && !this.#group ? 'v owner waits' : 'v show all') +
+            ' · r refresh · n conversation · q quit',
+        ),
+      )
     }
     // Preserve active prompts and command keys when the terminal shrinks.
     const height = Math.max(1, this.height())

@@ -47,6 +47,7 @@ export function journalSource(options: CliOptions, host: AgentHost): AgentSource
                     : active?.state === 'working'
                       ? 'working'
                       : 'idle',
+                waitsOn: active?.state === 'waiting' ? { kind: 'owner' } : null,
                 reason: active?.need ?? '',
                 since: run?.updatedAt ?? c.updatedAt,
                 summary: '',
