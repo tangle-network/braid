@@ -1,0 +1,63 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import type { AgentSource } from '../ports/agent-attention.js'
+import { conversationAttention, runAttention } from '../domain/attention.js'
+import { attentionText } from '../adapters/attention/command-source.js'
+import { openTerminal, type AgentHost } from '../adapters/attention/commands.js'
+import type { CliOptions } from './args.js'
+
+/** Open through the journal's existing protected, read-only composition on each snapshot. */
+export function journalSource(options: CliOptions, host: AgentHost): AgentSource {
+  return {
+    name: 'Braid conversations',
+    async read() {
+      if (!existsSync(options.config ?? join(options.workspace, '.braid', 'config.json'))) return []
+      const { openApplication } = await import('./open-application.js')
+      const handle = await openApplication({ ...options, readOnly: true }, options.workspace)
+      try {
+        const state = handle.app.state()
+        const runs = runAttention(state)
+        return state.conversations
+          .filter((c) => !c.deletedAt && !c.archived)
+          .map((c) => {
+            const active = conversationAttention(runs, c.id)
+            const run = state.runs.find((r) => r.id === active?.runId)
+            const id = String(c.id)
+            return {
+              row: {
+                id: host.place + ':braid-conversation:' + id,
+                place: host.place,
+                source: 'braid-conversation',
+                title: attentionText(c.title, 80),
+                state:
+                  active?.state === 'waiting'
+                    ? 'needs-you'
+                    : active?.state === 'working'
+                      ? 'working'
+                      : 'idle',
+                reason: active?.need ?? '',
+                since: run?.updatedAt ?? c.updatedAt,
+                summary: '',
+                actions: ['open'],
+              },
+              act: () =>
+                openTerminal(host, process.execPath, [
+                  process.argv[1]!,
+                  '--workspace',
+                  options.workspace,
+                  ...(options.config ? ['--config', options.config] : []),
+                  ...(options.databaseKeyFile
+                    ? ['--database-key-file', options.databaseKeyFile]
+                    : []),
+                  ...(options.readOnly ? ['--read-only'] : []),
+                  '--conversation',
+                  id,
+                ]),
+            }
+          })
+      } finally {
+        await handle.close()
+      }
+    },
+  }
+}

@@ -2,9 +2,9 @@
 
 ## Design vision
 
-Braid is a transcript-first terminal for operating one or many agent runs without hiding identity, capability, or uncertainty.
+Braid opens the [agent queue](agent-queue.md) when the operator has attention sources. Inside a conversation it presents the transcript first.
 
-The main screen keeps the current conversation readable and keeps the composer immediately available.
+The conversation screen keeps the current conversation readable and keeps the composer immediately available.
 
 Secondary work opens in a full-viewport surface or a modal only when the user asks for it.
 

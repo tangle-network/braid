@@ -38,11 +38,11 @@ export interface CliOptions {
   readonly version: boolean
 }
 
-export const HELP = `braid — a universal terminal interface for agent profiles
+export const HELP = `braid — supervise agents and open their work
 
 Usage:
   braid [options]
-  braid rpc [options]
+  braid agents [--json] [options]    List agents, oldest human wait first\n  braid rpc [options]
   braid assign <task-id> --skill <name> --repository <owner/name>
   braid canary pack|seal|status   (braid assign --help)
 

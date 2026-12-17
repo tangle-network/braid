@@ -36,6 +36,8 @@ function nodeTooOld(): string | undefined {
 
 async function launch(): Promise<number> {
   const command = process.argv[2]
+  const agents = command === 'agents'
+  const json = agents && process.argv.slice(3).includes('--json')
   if (command === 'assign' || command === 'canary') {
     const { runCanaryCommand } = await import('./canary-command.js')
     return runCanaryCommand(process.argv.slice(2))
@@ -43,7 +45,10 @@ async function launch(): Promise<number> {
   const { CliUsageError, HELP, parseArgs } = await import('./args.js')
   let options: ReturnType<typeof parseArgs>
   try {
-    options = parseArgs(process.argv.slice(2), process.cwd())
+    options = parseArgs(
+      agents ? process.argv.slice(3).filter((arg) => arg !== '--json') : process.argv.slice(2),
+      process.cwd(),
+    )
   } catch (error) {
     const message =
       error instanceof CliUsageError
@@ -65,6 +70,39 @@ async function launch(): Promise<number> {
   }
   const { enableCompileCache } = await import('node:module')
   enableCompileCache()
+  if (agents || (command === undefined && process.stdin.isTTY && process.stdout.isTTY)) {
+    const { installed } = await import('../adapters/attention/commands.js')
+    if (
+      agents ||
+      process.env.BRAID_AGENT_HOSTS?.trim() ||
+      process.env.BRAID_DISCOVERY_RUNS?.trim() ||
+      installed('fleet') ||
+      installed('harness-sessions')
+    ) {
+      if (
+        options.fixture ||
+        options.mode !== 'tui' ||
+        options.prompt ||
+        options.plain ||
+        options.reauthenticate ||
+        options.conversation ||
+        options.remoteEndpointEnv ||
+        options.profile ||
+        options.runner ||
+        options.model ||
+        options.connection ||
+        options.effort ||
+        options.recordState
+      ) {
+        process.stderr.write(
+          'Use braid agents with terminal appearance, workspace, configuration or read-only options.\\n',
+        )
+        return 2
+      }
+      const { runAgents } = await import('./agents.js')
+      return runAgents(options, json)
+    }
+  }
   // First-run setup waits seconds for the local Bridge; start it before loading the application.
   await import('./first-run-bridge.js')
     .then(({ beginFirstRunBridge }) => beginFirstRunBridge(options))
