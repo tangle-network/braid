@@ -4,6 +4,13 @@ import type { AgentIntent, AgentQueue, AgentSourceIssue } from '../domain/agent-
 import { AgentSourceUnavailable } from '../ports/agent-attention.js'
 import type { AgentEntry, AgentSource, PendingAgentReceipt } from '../ports/agent-attention.js'
 
+interface QueueItem {
+  readonly entry: AgentEntry
+  readonly source: AgentSource
+  /** The reader that supplied a matched session and may own its terminal target. */
+  readonly nativeSource?: AgentSource
+}
+
 /** Fleet owns the lane's recipient and controls. Native evidence can supply the terminal. */
 function joinSession(lane: AgentEntry, session: AgentEntry): AgentEntry {
   const nativeOpen = session.row.actions.includes('open')
@@ -43,14 +50,14 @@ function joinSession(lane: AgentEntry, session: AgentEntry): AgentEntry {
 }
 
 /** Join only one-to-one, same-host identities. Ambiguous rows keep their original controls. */
-function mergeLaneSessions(items: Map<string, AgentEntry>): void {
+function mergeLaneSessions(items: Map<string, QueueItem>): void {
   const groups = new Map<
     string,
-    { 'fleet-lane'?: AgentEntry; 'native-session'?: AgentEntry; ambiguous?: boolean }
+    { 'fleet-lane'?: QueueItem; 'native-session'?: QueueItem; ambiguous?: boolean }
   >()
   for (const item of items.values()) {
-    const key = item.nativeSessionKey
-    const source = item.row.source
+    const key = item.entry.nativeSessionKey
+    const source = item.entry.row.source
     if (!key || (source !== 'fleet-lane' && source !== 'native-session')) continue
     const group = groups.get(key) ?? {}
     if (group[source]) group.ambiguous = true
@@ -62,22 +69,30 @@ function mergeLaneSessions(items: Map<string, AgentEntry>): void {
     const lane = group['fleet-lane']
     const session = group['native-session']
     if (!lane || !session || group.ambiguous) continue
-    items.set(lane.row.id, joinSession(lane, session))
-    items.delete(session.row.id)
-    aliases.set(session.row.id, lane.row.id)
+    items.set(lane.entry.row.id, {
+      source: lane.source,
+      nativeSource: session.source,
+      entry: joinSession(lane.entry, session.entry),
+    })
+    items.delete(session.entry.row.id)
+    aliases.set(session.entry.row.id, lane.entry.row.id)
   }
   if (!aliases.size) return
   // Group children under the surviving lane, including those whose parent is itself a child.
   for (const [id, item] of items) {
-    const parent = item.row.parentId && aliases.get(item.row.parentId)
-    const supervisor = item.row.waitsOn?.kind === 'supervisor' && aliases.get(item.row.waitsOn.id)
+    const { row } = item.entry
+    const parent = row.parentId && aliases.get(row.parentId)
+    const supervisor = row.waitsOn?.kind === 'supervisor' && aliases.get(row.waitsOn.id)
     if (!parent && !supervisor) continue
     items.set(id, {
       ...item,
-      row: {
-        ...item.row,
-        ...(parent ? { parentId: parent } : {}),
-        ...(supervisor ? { waitsOn: { kind: 'supervisor', id: supervisor } } : {}),
+      entry: {
+        ...item.entry,
+        row: {
+          ...row,
+          ...(parent ? { parentId: parent } : {}),
+          ...(supervisor ? { waitsOn: { kind: 'supervisor', id: supervisor } } : {}),
+        },
       },
     })
   }
@@ -91,7 +106,7 @@ export class AgentQueueController {
   readonly #loading = new Set<AgentSource>()
   readonly #failed = new Map<AgentSource, AgentSourceIssue>()
   readonly #abort = new AbortController()
-  #items = new Map<string, { entry: AgentEntry; source: AgentSource }>()
+  #items = new Map<string, QueueItem>()
   readonly #pending = new Map<AgentSource, Promise<void>>()
   #acting: Promise<string | PendingAgentReceipt> | undefined
   readonly #verifications = new Set<Promise<void>>()
@@ -120,7 +135,9 @@ export class AgentQueueController {
 
   async #read(source: AgentSource): Promise<void> {
     try {
-      this.#entries.set(source, await source.read(this.#abort.signal))
+      // Register the pending refresh before a source can complete or throw synchronously.
+      const rows = await Promise.resolve().then(() => source.read(this.#abort.signal))
+      this.#entries.set(source, rows)
       this.#failed.delete(source)
     } catch (error) {
       const issue = error instanceof AgentSourceUnavailable ? error : undefined
@@ -171,17 +188,26 @@ export class AgentQueueController {
     const observed = this.#items.get(intent.id)
     if (!observed || observed.entry.row.binding !== intent.binding)
       throw new Error('This action is no longer available')
-    // An answer may have been composed before another operator resolved the question.
-    // Check only its own source; an unrelated slow host must not delay dispatch.
-    await this.#pending.get(observed.source)
-    if (this.#abort.signal.aborted) throw new Error('Queue closed')
-    const read = this.#read(observed.source)
-    this.#pending.set(observed.source, read)
-    await read
+    // Fleet owns answers and cancellation. Opening a matched lane also depends on the session
+    // continuing to advertise the same terminal (or still lacking one for the Fleet fallback).
+    const sources =
+      intent.kind === 'open' && observed.nativeSource
+        ? [observed.source, observed.nativeSource]
+        : [observed.source]
+    await Promise.all(
+      sources.map(async (source) => {
+        while (this.#pending.has(source)) await this.#pending.get(source)
+        if (this.#abort.signal.aborted) throw new Error('Queue closed')
+        const read = this.#read(source)
+        this.#pending.set(source, read)
+        await read
+      }),
+    )
     const current = this.#items.get(intent.id)
     if (
       this.#abort.signal.aborted ||
       current?.source !== observed.source ||
+      current.nativeSource !== observed.nativeSource ||
       current.entry.row.binding !== intent.binding ||
       !current.entry.row.actions.includes(intent.kind)
     )
