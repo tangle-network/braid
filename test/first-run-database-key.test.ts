@@ -306,12 +306,15 @@ test('with no keyring, setup refuses an unsafe key path, names the fix, and chan
           `the key notice (${scenario.name})`,
         )
         braid.write('\r')
-        await braid.waitFor(
-          () => braid.joined().includes('Setup did not create the database key.'),
-          `the refusal (${scenario.name})`,
-        )
-        assert.match(braid.joined(), scenario.fix, scenario.name)
-        assert.match(braid.joined(), /--database-key-file/u, scenario.name)
+        // The PTY can publish the refusal heading before the wrapped remedy reaches the viewport.
+        await braid.waitFor(() => {
+          const frame = braid.joined()
+          return (
+            frame.includes('Setup did not create the database key.') &&
+            scenario.fix.test(frame) &&
+            frame.includes('--database-key-file')
+          )
+        }, `the complete refusal and remedy (${scenario.name})`)
         assert.doesNotMatch(
           braid.screen(),
           /^\s+at\s/mu,
