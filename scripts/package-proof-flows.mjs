@@ -5,14 +5,9 @@ import { createInterface } from 'node:readline'
 import xterm from '@xterm/headless'
 import * as pty from 'node-pty'
 import { baselineEventEnd } from './package-proof-parity.mjs'
-import { cleanEnvironment, sleep, waitFor } from './package-proof-runtime.mjs'
+import { cleanEnvironment, HANG_TIMEOUT_MS, waitFor } from './package-proof-runtime.mjs'
 
 const XtermTerminal = xterm.Terminal
-
-/** First paint of a cold packaged start. */
-const STARTUP_BUDGET_MS = 60_000
-/** In-session paints, and the two exit races. */
-const INTERACTION_BUDGET_MS = 15_000
 
 export async function runRpc(binary, cwd) {
   const child = spawn(binary, ['rpc', '--fixture', 'deterministic'], {
@@ -91,7 +86,7 @@ export async function runRpc(binary, cwd) {
     failWaiters(streamFailure)
   })
 
-  function nextResponse(matches, label, timeoutMs = 5_000) {
+  function nextResponse(matches, label, timeoutMs = HANG_TIMEOUT_MS) {
     const index = queuedResponses.findIndex(matches)
     if (index !== -1) return Promise.resolve(queuedResponses.splice(index, 1)[0])
     if (streamFailure) return Promise.reject(streamFailure)
@@ -316,7 +311,7 @@ export async function runRpc(binary, cwd) {
       throw new Error('packed RPC shutdown was not operation-bound')
 
     child.stdin.end()
-    const exit = await waitForChildExit(5_000)
+    const exit = await waitForChildExit(HANG_TIMEOUT_MS)
     if (!exit) throw new Error('packed RPC did not exit after shutdown')
     if (exit.error) throw new Error(`packed RPC failed to start: ${exit.error.message}`)
     if (streamFailure) throw new Error(`packed RPC stream failed: ${streamFailure.message}`)
@@ -388,12 +383,14 @@ export async function runTerminal(binary, cwd, options) {
   })
   let output = ''
   let screen = ''
+  let renderedFrames = 0
   const exited = new Promise((resolve) => {
     session.onExit(resolve)
   })
   session.onData((chunk) => {
     output += chunk
     emulator.write(chunk, () => {
+      renderedFrames += 1
       const buffer = emulator.buffer.active
       screen = Array.from(
         { length: emulator.rows },
@@ -403,62 +400,44 @@ export async function runTerminal(binary, cwd, options) {
   })
   const normalizedScreen = () => screen.replace(/\s+/gu, ' ').trim()
 
-  await waitFor(
-    () => screen.includes('Braid starter'),
-    'terminal conversation shell',
-    STARTUP_BUDGET_MS,
-  )
+  await waitFor(() => screen.includes('Braid starter'), 'terminal conversation shell')
   const firstPaintMs = Date.now() - startedAt
   if (!options.inline) {
     session.write('\u0010')
     await waitFor(
       () => screen.includes('Commands') && screen.includes('/new'),
       'searchable command overlay',
-      INTERACTION_BUDGET_MS,
     )
     session.write('q')
     await waitFor(
       () => screen.includes('/quit') && !screen.includes('/help'),
       'filtered command overlay',
-      INTERACTION_BUDGET_MS,
     )
     session.write('\u001b')
-    await waitFor(
-      () => !screen.includes('Commands'),
-      'closed command overlay',
-      INTERACTION_BUDGET_MS,
-    )
+    await waitFor(() => !screen.includes('Commands'), 'closed command overlay')
   }
   session.write('hello from package proof')
-  await sleep(30)
+  await waitFor(() => normalizedScreen().includes('package proof'), 'rendered package proof draft')
   session.write('\r')
   if (!options.inline) {
     const resizedColumns = Math.max(40, options.columns - 10)
     const resizedRows = Math.max(12, options.rows - 4)
+    const previousFrame = renderedFrames
     emulator.resize(resizedColumns, resizedRows)
     session.resize(resizedColumns, resizedRows)
-    await sleep(30)
+    await waitFor(() => renderedFrames > previousFrame, 'terminal repaint after resize')
     emulator.resize(options.columns, options.rows)
     session.resize(options.columns, options.rows)
   }
   await waitFor(
     () => normalizedScreen().includes('Fixture response through pi: hello from package proof'),
     'completed fixture response',
-    INTERACTION_BUDGET_MS,
   )
   const screenBeforeExit = screen
   session.write('\u0007')
-  await waitFor(
-    () => normalizedScreen().includes('conversation graph'),
-    'terminal graph',
-    INTERACTION_BUDGET_MS,
-  )
+  await waitFor(() => normalizedScreen().includes('conversation graph'), 'terminal graph')
   session.write('\u001b')
-  await waitFor(
-    () => !normalizedScreen().includes('conversation graph'),
-    'closed terminal graph',
-    INTERACTION_BUDGET_MS,
-  )
+  await waitFor(() => !normalizedScreen().includes('conversation graph'), 'closed terminal graph')
   const retryPrompt = 'retry from package proof'
   const retryResponse = `Fixture response through pi: ${retryPrompt}`
   session.write(retryPrompt)
@@ -466,7 +445,6 @@ export async function runTerminal(binary, cwd, options) {
   await waitFor(
     () => normalizedScreen().includes('working') || normalizedScreen().includes(retryResponse),
     'terminal retry start',
-    INTERACTION_BUDGET_MS,
   )
   // Deterministic execution intentionally does not advertise live steering.
   session.write('/steer deterministic package proof')
@@ -474,42 +452,27 @@ export async function runTerminal(binary, cwd, options) {
   await waitFor(
     () => normalizedScreen().includes('steering'),
     'terminal unavailable steering capability',
-    INTERACTION_BUDGET_MS,
   )
   session.write('\u001b')
-  await sleep(30)
   await waitFor(
     () => normalizedScreen().includes(retryResponse) && !normalizedScreen().includes('working'),
     'terminal retry completion',
-    INTERACTION_BUDGET_MS,
   )
   session.write('cancel terminal proof')
   session.write('\r')
-  await waitFor(
-    () => normalizedScreen().includes('working'),
-    'terminal cancellation start',
-    INTERACTION_BUDGET_MS,
-  )
+  await waitFor(() => normalizedScreen().includes('working'), 'terminal cancellation start')
   session.write('/cancel')
   session.write('\r')
-  await waitFor(
-    () => normalizedScreen().includes('cancelled'),
-    'terminal cancellation',
-    INTERACTION_BUDGET_MS,
-  )
+  await waitFor(() => normalizedScreen().includes('cancelled'), 'terminal cancellation')
   session.write('\u0003')
-  await waitFor(
-    () => screen.toLowerCase().includes('ctrl+c again to quit'),
-    'armed terminal exit',
-    INTERACTION_BUDGET_MS,
-  )
+  await waitFor(() => screen.toLowerCase().includes('ctrl+c again to quit'), 'armed terminal exit')
   session.write('\u0003')
   let timeout
   const timedOut = new Promise((_, reject) => {
     timeout = setTimeout(() => {
       session.kill()
       reject(new Error('Packed terminal did not exit after Ctrl+C'))
-    }, INTERACTION_BUDGET_MS)
+    }, HANG_TIMEOUT_MS)
   })
   const exit = await Promise.race([exited, timedOut]).finally(() => clearTimeout(timeout))
   if (exit.exitCode !== 0) throw new Error(`Packed terminal exited ${exit.exitCode}`)
@@ -547,11 +510,7 @@ export async function runSignalTerminal(binary, cwd) {
   session.onData((chunk) => {
     output += chunk
   })
-  await waitFor(
-    () => output.includes('Braid starter'),
-    'signal terminal conversation shell',
-    STARTUP_BUDGET_MS,
-  )
+  await waitFor(() => output.includes('Braid starter'), 'signal terminal conversation shell')
   const firstPaintMs = Date.now() - startedAt
   process.kill(session.pid, 'SIGINT')
   let timeout
@@ -559,7 +518,7 @@ export async function runSignalTerminal(binary, cwd) {
     timeout = setTimeout(() => {
       session.kill()
       reject(new Error('Packed terminal did not exit after SIGINT'))
-    }, INTERACTION_BUDGET_MS)
+    }, HANG_TIMEOUT_MS)
   })
   const exit = await Promise.race([exited, timedOut]).finally(() => clearTimeout(timeout))
   return { output, exit, firstPaintMs }

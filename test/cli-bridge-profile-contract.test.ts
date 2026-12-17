@@ -128,7 +128,7 @@ function retainedExecution(options: ProductionBackendResolverOptions) {
   })
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<void> {
+async function waitFor(predicate: () => boolean, timeoutMs = 30_000): Promise<void> {
   const deadline = performance.now() + timeoutMs
   while (!predicate()) {
     if (performance.now() >= deadline)

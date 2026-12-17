@@ -12,21 +12,14 @@ import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import xterm from '@xterm/headless'
-import * as pty from 'node-pty'
+import { setTimeout as delay } from 'node:timers/promises'
+import { startTerminal } from './terminal.mjs'
 import { nativeInstallEnvironment } from '../native-install-environment.mjs'
 import { npmInvocation, pnpmInvocation } from '../release/platform.mjs'
 import { stagePackageSource } from '../release/stage-package-source.mjs'
 
 const run = promisify(execFile)
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const COLUMNS = 100
-const ROWS = 32
-/**
- * A harness's first turn on a clean machine can install its own dependencies before answering
- * (OpenCode 1.19.6 took 128 s in a fresh Tangle Sandbox on 2026-12-14), so the wait is long.
- */
-const VALIDATION_TURN_TIMEOUT_MS = 240_000
 /**
  * The Bridge Braid 0.3.28 and 0.3.29 install. It has no `GET /v1/seats`, and one an earlier Braid
  * started can still hold the port when a newer Braid runs.
@@ -136,49 +129,35 @@ function strangerEnvironment(home, port, binDirectories = []) {
   }
 }
 
-function startTerminal(binary, workspace, environment, args = []) {
-  const emulator = new xterm.Terminal({ cols: COLUMNS, rows: ROWS, allowProposedApi: true })
-  const child = pty.spawn(process.execPath, [binary, ...args], {
-    cwd: workspace,
-    env: environment,
-    cols: COLUMNS,
-    rows: ROWS,
-  })
-  let exited = false
-  child.onExit(() => {
-    exited = true
-  })
-  child.onData((chunk) => emulator.write(chunk))
-  const screen = () =>
-    Array.from(
-      { length: ROWS },
-      (_, row) =>
-        emulator.buffer.active
-          .getLine(emulator.buffer.active.viewportY + row)
-          ?.translateToString(true) ?? '',
-    ).join('\n')
-  const waitFor = async (predicate, label, timeoutMs = 90_000) => {
-    const deadline = Date.now() + timeoutMs
-    while (!predicate()) {
-      assert.ok(!exited, `braid exited before ${label}\n${screen()}`)
-      assert.ok(Date.now() < deadline, `timed out waiting for ${label}\n${screen()}`)
-      await new Promise((done) => setTimeout(done, 50))
+// The compatibility case starts with an already running older Bridge. A listening socket and a
+// 404 from /v1/seats alone do not establish that the installed runner has a discoverable model.
+async function waitForOlderBridge(port, child, signal) {
+  const endpoint = `http://127.0.0.1:${port}`
+  for (;;) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error('the older Bridge exited before its OpenCode catalog was ready')
     }
-  }
-  return {
-    screen,
-    waitFor,
-    write: (data) => child.write(data),
-    close: () => {
-      if (!exited) child.kill()
-      emulator.dispose()
-    },
+    let response
+    try {
+      response = await fetch(`${endpoint}/v1/models`, { signal })
+    } catch (error) {
+      if (error.cause?.code !== 'ECONNREFUSED') throw error
+    }
+    if (response?.ok) {
+      const catalog = await response.json()
+      assert.ok(Array.isArray(catalog.data), 'the older Bridge returned an invalid model catalog')
+      if (catalog.data.some((model) => model.id?.startsWith('opencode/'))) return
+    } else if (response !== undefined) {
+      await response.body?.cancel()
+      assert.equal(response.status, 503, 'the older Bridge refused catalog discovery')
+    }
+    await delay(250, undefined, { signal })
   }
 }
 
 test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
   timeout: 15 * 60_000,
-}, async () => {
+}, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'braid-first-run-'))
   let terminal
   try {
@@ -191,7 +170,7 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     const seatsCommand = await seatsCommandWitness(await mkdtemp(join(root, 'witness-')))
     const environment = { ...strangerEnvironment(home, port), ...seatsCommand.environment }
     const started = performance.now()
-    terminal = startTerminal(binary, workspace, environment)
+    terminal = startTerminal(binary, workspace, environment, t.signal)
     const setupScreens = [
       'review and start',
       'choose an AgentProfile',
@@ -242,7 +221,10 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
 
     // The command that screen names: the bundled profile resolves from the installed package and
     // setup offers a Tangle Sandbox for it, with no profile file in the project.
-    terminal = startTerminal(binary, workspace, environment, ['--profile', 'coding-agent'])
+    terminal = startTerminal(binary, workspace, environment, t.signal, [
+      '--profile',
+      'coding-agent',
+    ])
     await terminal.waitFor(
       () => terminal.screen().includes('choose an AgentProfile'),
       'setup with the bundled profile',
@@ -280,15 +262,19 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     const keylessPort = await freePort()
     const keylessSeatsCommand = await seatsCommandWitness(await mkdtemp(join(root, 'witness-')))
     const keylessStarted = performance.now()
-    terminal = startTerminal(binary, keylessWorkspace, {
-      ...strangerEnvironment(keylessHome, keylessPort, [join(runnerPrefix, 'bin')]),
-      ...keylessSeatsCommand.environment,
-    })
+    terminal = startTerminal(
+      binary,
+      keylessWorkspace,
+      {
+        ...strangerEnvironment(keylessHome, keylessPort, [join(runnerPrefix, 'bin')]),
+        ...keylessSeatsCommand.environment,
+      },
+      t.signal,
+    )
     const keylessSetup = /review and start|choose an AgentProfile|Connect a coding agent/u
     await terminal.waitFor(
       () => !terminal.screen().includes('ctrl+c quit') && keylessSetup.test(terminal.screen()),
       'setup with keyless OpenCode',
-      180_000,
     )
     const review = terminal.screen()
     const keylessSeconds = (performance.now() - keylessStarted) / 1_000
@@ -319,18 +305,12 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     // The same stranger picks the paid route, Tangle Sandbox. Setup moves to the bundled profile,
     // which runs through Tangle Router and bills their account. Carrying the keyless route into the
     // sandbox ran it on the sandbox's shared free quota: "Free usage exceeded" on 2026-12-15.
-    const keys = async (...chunks) => {
-      for (const chunk of chunks) {
-        terminal.write(chunk)
-        await new Promise((done) => setTimeout(done, 150))
-      }
-    }
     const flat = () => terminal.screen().replace(/\s+/gu, ' ')
-    await keys('\u001b[B', '\r')
+    await terminal.keys('\u001b[B', '\r')
     await terminal.waitFor(() => flat().includes('choose a connection'), 'the connection list')
-    await keys('Tangle Sandbox', '\r')
+    await terminal.keys('Tangle Sandbox', '\r')
     await terminal.waitFor(() => flat().includes('workspace · cloud sandbox'), 'the workspace form')
-    await keys('\r', '\r', '\r')
+    await terminal.keys('\r', '\r', '\r')
     await terminal.waitFor(() => flat().includes('credential · Tangle Sandbox'), 'the key prompt')
     // The prompt names the key and where to create one, so this path needs no docs.
     assert.match(flat(), /Tangle API key/u, `the key prompt names no key\n${terminal.screen()}`)
@@ -340,7 +320,7 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       `the key prompt names no place to create one\n${terminal.screen()}`,
     )
     // Setup stores the key without calling Tangle; nothing here reaches the network.
-    await keys('not-a-tangle-key', '\r')
+    await terminal.keys('not-a-tangle-key', '\r')
     await terminal.waitFor(
       () => flat().includes('review and start') && flat().includes('Tangle Sandbox'),
       'the review of the Sandbox choice',
@@ -357,28 +337,28 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     )
     // Back on this machine, the keyless route returns: the profile follows the connection until
     // the user picks one.
-    await keys('\u001b[B', '\u001b[B', '\r')
+    await terminal.keys('\u001b[B', '\u001b[B', '\r')
     await terminal.waitFor(
       () => flat().includes('choose a connection'),
       'the connection list again',
     )
-    await keys('Local CLI Bridge', '\r')
+    await terminal.keys('Local CLI Bridge', '\r')
     await terminal.waitFor(
       () => flat().includes('review and start') && flat().includes(chosen),
       'the review of the local route',
     )
     // Tangle Inference runs only direct-chat profiles: setup moves to the bundled one rather than
     // carrying a coding runner the first task would refuse (CONNECTION_MODEL_HARNESS_MISMATCH).
-    await keys('\u001b[B', '\r')
+    await terminal.keys('\u001b[B', '\r')
     await terminal.waitFor(() => flat().includes('choose a connection'), 'the connection list')
-    await keys('Tangle Inference', '\r')
+    await terminal.keys('Tangle Inference', '\r')
     await terminal.waitFor(() => flat().includes('credential · Tangle Inference'), 'its key prompt')
     assert.match(
       flat().replace(/ /gu, ''),
       /TangleRouterAPIkey.*https:\/\/router\.tangle\.tools\//u,
       `the Inference key prompt names no key source\n${terminal.screen()}`,
     )
-    await keys('not-a-tangle-key', '\r')
+    await terminal.keys('not-a-tangle-key', '\r')
     await terminal.waitFor(
       () => flat().includes('review and start') && flat().includes('Tangle Inference'),
       'the review of the Inference choice',
@@ -399,11 +379,11 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       binary,
       readerWorkspace,
       strangerEnvironment(readerHome, await freePort(), [join(runnerPrefix, 'bin')]),
+      t.signal,
     )
     await terminal.waitFor(
       () => flat().includes('review and start') && flat().includes(chosen),
       'the review of the keyless route for a stranger who only reads it',
-      180_000,
     )
     // The review is on screen and nobody has confirmed. Braid validates the preselected agent now,
     // with a real model turn through the Bridge it started, so reading the screen hides that turn.
@@ -416,12 +396,14 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
         .map((line) => JSON.parse(line))
         .filter((span) => typeof span.name === 'string' && span.name.startsWith('chat '))
     const waitForTurns = async (count, label) => {
-      const deadline = Date.now() + VALIDATION_TURN_TIMEOUT_MS
       for (;;) {
         const turns = await servedTurns()
         if (turns.length >= count) return turns
-        assert.ok(Date.now() < deadline, `timed out waiting for ${label}\n${terminal.screen()}`)
-        await new Promise((done) => setTimeout(done, 100))
+        try {
+          await delay(100, undefined, { signal: t.signal })
+        } catch (cause) {
+          throw new Error(`still waiting for ${label}\n${terminal.screen()}`, { cause })
+        }
       }
     }
     const reviewShown = performance.now()
@@ -443,7 +425,6 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     await terminal.waitFor(
       () => /selection applied|model validation at/u.test(flat()),
       'the outcome of the confirm',
-      120_000,
     )
     const confirmSeconds = (performance.now() - confirmed) / 1_000
     const outcome = flat()
@@ -509,22 +490,17 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       },
     })
     olderBridge.unref()
-    const olderDeadline = Date.now() + 90_000
-    for (;;) {
-      const health = await fetch(`http://127.0.0.1:${olderPort}/health`).catch(() => undefined)
-      await health?.body?.cancel()
-      if (health !== undefined) break
-      assert.ok(Date.now() < olderDeadline, 'the older Bridge did not answer /health in 90 s')
-      await new Promise((done) => setTimeout(done, 100))
-    }
+    await waitForOlderBridge(olderPort, olderBridge, t.signal)
+    const health = await fetch(`http://127.0.0.1:${olderPort}/health`, { signal: t.signal })
+    await health.body?.cancel()
+    assert.ok(health.ok, 'the older Bridge is healthy before setup starts')
     const olderSeats = await fetch(`http://127.0.0.1:${olderPort}/v1/seats`)
     await olderSeats.body?.cancel()
     assert.equal(olderSeats.status, 404, 'the older Bridge answers GET /v1/seats')
-    terminal = startTerminal(binary, olderWorkspace, olderEnvironment)
+    terminal = startTerminal(binary, olderWorkspace, olderEnvironment, t.signal)
     await terminal.waitFor(
       () => flat().includes('review and start'),
       'the review with a Bridge that has no GET /v1/seats',
-      180_000,
     )
     assert.match(flat(), AGENT_NOTICE, `the review names no agent that cannot run\n${flat()}`)
     assert.equal(

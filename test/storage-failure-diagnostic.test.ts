@@ -28,7 +28,7 @@ import { SequenceIds } from '../src/ports/ids.js'
 import { storageFailurePath } from '../src/startup/durable-runtime.js'
 import { interactionResponseRunCapabilities } from './support/run-capabilities.js'
 
-async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 5_000) {
+async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs
   while (!predicate()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`)

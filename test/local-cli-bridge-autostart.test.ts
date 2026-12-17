@@ -159,9 +159,12 @@ function startBraid(setup: Scenario, nodeArguments: readonly string[] = []) {
     { cwd: workspace, env, cols: COLUMNS, rows: ROWS },
   )
   let exited = false
-  child.onExit(() => {
-    exited = true
-  })
+  const closed = new Promise<void>((resolve) =>
+    child.onExit(() => {
+      exited = true
+      resolve()
+    }),
+  )
   child.onData((chunk) => emulator.write(chunk))
   const screen = () =>
     Array.from(
@@ -182,8 +185,9 @@ function startBraid(setup: Scenario, nodeArguments: readonly string[] = []) {
     screen,
     waitFor,
     write: (data: string) => child.write(data),
-    close: () => {
+    close: async () => {
       if (!exited) child.kill()
+      await closed
       emulator.dispose()
     },
   }
@@ -230,11 +234,10 @@ test('without the Bridge package, Local CLI Bridge starts cli-bridge from PATH',
     braid.write('\r')
     await braid.waitFor(() => braid.screen().includes('review and start'), 'review step')
   } finally {
-    braid.close()
+    await braid.close()
   }
   // The started bridge is detached: it keeps serving after Braid's terminal closes.
   assert.ok(bridgePid !== undefined)
-  await new Promise((resolve) => setTimeout(resolve, 300))
   assert.ok(alive(bridgePid), 'the started bridge exited with Braid')
   process.kill(bridgePid, 'SIGTERM')
   await rm(setup.root, { recursive: true, force: true })
@@ -268,7 +271,7 @@ test('with no Bridge package or cli-bridge on PATH, setup says a bridge is neede
     assert.ok(!screen.includes(setup.root), 'scenario path on screen')
     assert.ok(!(await exists(join(setup.dataHome, 'braid', 'cli-bridge'))))
   } finally {
-    braid.close()
+    await braid.close()
     await rm(setup.root, { recursive: true, force: true })
   }
 })
@@ -294,7 +297,7 @@ test('a bridge that already answers is used, and Braid starts none', {
     assert.ok(!(await exists(setup.record)), 'Braid started a second bridge')
     assert.ok(!(await exists(join(setup.dataHome, 'braid', 'cli-bridge'))))
   } finally {
-    braid.close()
+    await braid.close()
     server.close()
     await rm(setup.root, { recursive: true, force: true })
   }

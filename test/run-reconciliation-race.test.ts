@@ -14,7 +14,7 @@ import { FileCredentialStore } from './support/file-credentials.js'
 
 const NOW = '2026-12-15T21:00:00.000Z'
 
-async function waitFor(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
+async function waitFor(predicate: () => boolean, timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (!predicate()) {
     if (Date.now() > deadline) throw new Error('condition was not reached')

@@ -321,7 +321,7 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
   }, async (t) => {
     const w = await world({ conclusions: ALL_PASS })
     t.after(w.remove)
-    const startedAt = Date.now()
+    const beforeDriver = Date.now()
     const run = await start(w, [...w.args, '--mint-account', ACCOUNT]).exited
     assert.equal(run.code, 0, run.output)
     assert.match(run.output, /RESULT published /u)
@@ -330,12 +330,18 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
     assert.equal(keys.length, 2, 'the run minted something other than one pair')
     const router = keys.find((key) => key.product === 'router')
     const sandbox = keys.find((key) => key.product === 'sandbox')
+    // The driver sets its deadline after spawn and before this first whole-second log timestamp.
+    // Use those observations to bound the rounded expiry even when process startup is delayed.
+    const firstDriverLog = Date.parse(/^([\dT:.Z-]+) live release for /mu.exec(run.output)?.[1])
+    assert.ok(Number.isFinite(firstDriverLog), 'the driver reported its start')
     for (const key of keys) {
       assert.equal(key.user, ACCOUNT, 'a key was minted on another account')
       assert.equal(key.budget_usd, '2')
       // One hour past the one-hour deadline: the backstop for a revoke that never happens.
-      const minutes = (Date.parse(key.expires_at) - startedAt) / 60_000
-      assert.ok(minutes > 118 && minutes < 122, `expiry ${key.expires_at} is ${minutes} min out`)
+      const expiry = Date.parse(key.expires_at)
+      const lifetime = 2 * 60 * 60_000
+      assert.ok(expiry >= beforeDriver + lifetime, 'key expires before the deadline plus one hour')
+      assert.ok(expiry <= firstDriverLog + lifetime + 1_000, 'key outlives the requested lifetime')
       assert.ok(key.revoked_at, `${key.name} was left active`)
     }
     assert.equal(router.rpm_limit, 60)

@@ -496,14 +496,18 @@ for (const runner of RUNNERS.filter((entry) => selected?.includes(entry.harness)
       // and closes the session first. Until then /attach answers that a terminal is still open.
       const ended = /No retained native session/u
       const open = /A native terminal is already open/u
-      for (let attempt = 0; ; attempt += 1) {
+      const closeDeadline = performance.now() + 60_000
+      for (;;) {
         await own.submit('/attach')
         await own.until('/attach was never answered', () => {
           const shown = own.screen()
           return ended.test(shown) || open.test(shown)
         })
         if (ended.test(own.screen())) break
-        assert.ok(attempt < 20, `Braid still offers the ended session\n${own.screen()}`)
+        assert.ok(
+          performance.now() < closeDeadline,
+          `Braid still offers the ended session\n${own.screen()}`,
+        )
         own.write('\u001b')
         await own.until('the /attach answer never closed', () => !open.test(own.screen()))
         await new Promise((done) => setTimeout(done, 1_000))

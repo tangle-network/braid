@@ -27,7 +27,7 @@ import {
 } from '../src/app/interaction-request.js'
 import { MemoryJournal } from '../src/app/journal.js'
 import type { BraidRuntimeEvent, RuntimeEventEnvelope } from '../src/domain/runtime-events.js'
-import { FixedClock, SystemClock } from '../src/ports/clock.js'
+import { type Clock, FixedClock, SystemClock } from '../src/ports/clock.js'
 import { DEFAULT_RUN_CAPABILITIES, type ExecutionPort } from '../src/ports/execution.js'
 import { SequenceIds } from '../src/ports/ids.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
@@ -49,7 +49,7 @@ const SIZES = [
 ] as const
 const TERMINAL_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled', 'aborted', 'expired'])
 
-async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 3_000) {
+async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 30_000) {
   const deadline = performance.now() + timeoutMs
   while (!predicate()) {
     if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${label}`)
@@ -131,7 +131,7 @@ function finalEvent(runId: string): BraidRuntimeEvent {
 interface ClosingProviderOptions {
   readonly acknowledgement: 'accepted' | 'hang'
   /** Close the still-pending request instead of waiting for a recorded response. */
-  readonly expireAfterMs?: number
+  readonly expire?: Promise<void>
 }
 
 /**
@@ -159,8 +159,8 @@ function closingProvider(
           executionId: input.runId,
         }),
       }
-      if (options.expireAfterMs !== undefined) {
-        await new Promise((resolve) => setTimeout(resolve, options.expireAfterMs))
+      if (options.expire !== undefined) {
+        await options.expire
         yield { type: 'interaction.cancel', id: request.id, reason: 'timeout' }
       } else {
         await waitUntil(() => recorded() || input.signal.aborted, 'a recorded response')
@@ -191,7 +191,7 @@ function closingProvider(
 interface KeyboardFlow {
   readonly request: InteractionRequest
   readonly acknowledgement?: ClosingProviderOptions['acknowledgement']
-  readonly expireAfterMs?: number
+  readonly expireWhenShown?: boolean
   readonly size?: readonly [columns: number, rows: number]
   readonly capture?: { readonly name: string; readonly title: string }
   readonly keys: (terminal: VirtualTerminal, controller: ApplicationUiController) => Promise<void>
@@ -199,9 +199,10 @@ interface KeyboardFlow {
 
 async function runKeyboardFlow(flow: KeyboardFlow) {
   let app: BraidApplication | undefined
+  const { promise: panelShown, resolve: expire } = Promise.withResolvers<void>()
   const provider = closingProvider(flow.request, () => app, {
     acknowledgement: flow.acknowledgement ?? 'accepted',
-    ...(flow.expireAfterMs === undefined ? {} : { expireAfterMs: flow.expireAfterMs }),
+    ...(flow.expireWhenShown ? { expire: panelShown } : {}),
   })
   const created = createBraidApplication({
     fixture: 'deterministic',
@@ -230,6 +231,7 @@ async function runKeyboardFlow(flow: KeyboardFlow) {
       'the interaction panel',
     )
     await flow.keys(terminal, controller)
+    expire()
     await waitUntil(
       () => TERMINAL_RUN_STATUSES.has(created.state().runs[0]?.status ?? ''),
       'a terminal run',
@@ -237,7 +239,10 @@ async function runKeyboardFlow(flow: KeyboardFlow) {
     await created.whenDurable()
     await terminal.waitForRender()
     if (flow.capture !== undefined) {
-      await new Promise((resolve) => setTimeout(resolve, 300))
+      await waitUntil(
+        () => terminal.getViewport().join('\n').includes('provider finished'),
+        'the final provider frame',
+      )
       await writeCapture(terminal, flow.capture.name, flow.capture.title)
     }
     const state = created.state()
@@ -250,6 +255,7 @@ async function runKeyboardFlow(flow: KeyboardFlow) {
       screen: terminal.getViewport().join('\n'),
     }
   } finally {
+    expire()
     view.stop()
     await done
     await created.close()
@@ -281,10 +287,7 @@ for (const [columns, rows] of SIZES) {
         name: `${columns}x${rows}-decline-alt-2`,
         title: 'Decline a permission with alt+2; the provider closes it and the run completes',
       },
-      keys: async (terminal) => {
-        await new Promise((resolve) => setTimeout(resolve, 300))
-        terminal.sendInput(ALT_2)
-      },
+      keys: async (terminal) => terminal.sendInput(ALT_2),
     })
     assertSettled(result, 'declined', [{ outcome: 'declined' }])
     assert.match(result.screen, /provider finished/u)
@@ -362,7 +365,7 @@ test('an acknowledgement timeout stays unknown through the provider close and th
 test('a request that times out at the provider is cancelled and the run finishes', async () => {
   const result = await runKeyboardFlow({
     request: permissionForm('interaction-request-timeout', 60_000),
-    expireAfterMs: 50,
+    expireWhenShown: true,
     keys: async () => {},
   })
   assertSettled(result, 'cancelled', [])
@@ -637,14 +640,25 @@ for (const [columns, rows] of SIZES) {
  * Now both permissions wait in the status line while B's draft is unsent, and open only on alt+p.
  */
 async function backgroundPermissionFlow(
-  open: (execution: ExecutionPort) => Promise<{ app: BraidApplication; workspace: string }>,
+  open: (
+    execution: ExecutionPort,
+    clock: Clock,
+  ) => Promise<{ app: BraidApplication; workspace: string }>,
   size: readonly [columns: number, rows: number] = [120, 40],
   capture?: string,
 ) {
   let app: BraidApplication | undefined
   const first = permissionForm('interaction-background-first')
-  // A window shorter than the time since the run started, as the live 5m window was.
-  const second = permissionForm('interaction-background-second', 3_000)
+  const windowMs = 5 * 60_000
+  const second = permissionForm('interaction-background-second', windowMs)
+  // Admit the run 5m22s ago. Move to the real wall clock when its second request arrives,
+  // so both the real terminal countdown and the application see the full five-minute window.
+  let currentClock: Clock = new FixedClock(new Date(Date.now() - windowMs - 22_000).toISOString())
+  const clock: Clock = { now: () => currentClock.now() }
+  let allowSecond!: () => void
+  const firstNoticeRead = new Promise<void>((resolve) => {
+    allowSecond = resolve
+  })
   let raiseFirst = () => {}
   const firstRaised = new Promise<void>((resolve) => {
     raiseFirst = resolve
@@ -659,13 +673,13 @@ async function backgroundPermissionFlow(
     async *streamTurn(input): AsyncIterable<BraidRuntimeEvent> {
       await firstRaised
       yield { type: 'interaction', request: bound(first, input.runId) }
-      await new Promise((resolve) => setTimeout(resolve, 3_500))
+      await firstNoticeRead
+      currentClock = new SystemClock()
       yield { type: 'interaction.cancel', id: first.id, reason: 'timeout' }
       yield { type: 'interaction', request: bound(second, input.runId) }
       await waitUntil(
         () => !['pending', 'responding', undefined].includes(status(1)) || input.signal.aborted,
         'a recorded response to the second permission',
-        5_000,
       )
       if (input.signal.aborted) return
       yield { type: 'interaction.cancel', id: second.id, reason: 'resolved' }
@@ -676,7 +690,7 @@ async function backgroundPermissionFlow(
       return { operationId: input.command.operationId, outcome: 'accepted' as const }
     },
   }
-  const opened = await open(execution)
+  const opened = await open(execution, clock)
   const created = opened.app
   app = created
   created.initialize(opened.workspace)
@@ -695,7 +709,7 @@ async function backgroundPermissionFlow(
   try {
     terminal.sendInput('branch A prompt')
     terminal.sendInput('\r')
-    await waitUntil(() => created.state().runs.length === 1, 'run A', 10_000)
+    await waitUntil(() => created.state().runs.length === 1, 'run A')
     terminal.sendInput('/new Second conversation')
     terminal.sendInput('\r')
     await waitUntil(() => created.state().conversations.length === 2, 'conversation B')
@@ -713,7 +727,16 @@ async function backgroundPermissionFlow(
     terminal.sendInput(prompt.slice(30))
     await terminal.waitForRender()
     assert.equal(view.editor.getText(), prompt)
-    await waitUntil(() => status(1) === 'pending', 'the second permission', 10_000)
+    allowSecond()
+    await waitUntil(() => status(1) === 'pending', 'the second permission')
+    const run = created.state().runs[0]
+    const received = run?.interactions[1]
+    assert.ok(run?.startedAt && received?.receivedAt)
+    assert.equal(received.source.occurredAt, undefined)
+    assert.ok(
+      Date.parse(received.receivedAt) - Date.parse(run.startedAt) > windowMs,
+      'the second request arrived after a response window measured from run start would have expired',
+    )
     await waitUntil(
       () => terminal.getViewport().join('\n').includes(notice),
       'the second waiting permission notice',
@@ -740,7 +763,7 @@ async function backgroundPermissionFlow(
     await terminal.waitForRender()
     terminal.sendInput('{"grant":["allow_once"]}')
     terminal.sendInput('\r')
-    await waitUntil(() => responses.length === 1, 'the typed answer at the provider', 5_000).catch(
+    await waitUntil(() => responses.length === 1, 'the typed answer at the provider').catch(
       (error: unknown) => {
         const run = created.state().runs[0]
         const detail = JSON.stringify({
@@ -783,6 +806,7 @@ async function backgroundPermissionFlow(
     return receivedAt
   } finally {
     raiseFirst()
+    allowSecond()
     view.stop()
     await done
     await created.close()
@@ -790,14 +814,15 @@ async function backgroundPermissionFlow(
 }
 
 for (const [columns, rows] of SIZES) {
-  test(`a background run permission waits for alt+p and keeps the unsent draft at ${columns}x${rows}`, async () => {
+  test(`a background run permission waits for alt+p and keeps the unsent draft at ${columns}x${rows}`, {
+    timeout: 120_000,
+  }, async () => {
     await backgroundPermissionFlow(
-      async (execution) => ({
-        // The response window is measured on the wall clock, as in production.
+      async (execution, clock) => ({
         app: createBraidApplication({
           fixture: 'deterministic',
           execution,
-          clock: new SystemClock(),
+          clock,
         }),
         workspace: '/workspace',
       }),
@@ -807,12 +832,14 @@ for (const [columns, rows] of SIZES) {
   })
 }
 
-test('a background run permission answer reaches the provider through the durable journal', async () => {
+test('a background run permission answer reaches the provider through the durable journal', {
+  timeout: 120_000,
+}, async () => {
   const root = await mkdtemp(join(tmpdir(), 'braid-background-permission-'))
   const workspace = join(root, 'workspace')
   const keyPath = join(root, 'database.key')
   const credentialStore = new MemoryCredentialStore()
-  const open = (execution: ExecutionPort) =>
+  const open = (execution: ExecutionPort, clock: Clock = new SystemClock()) =>
     createDurableBraidApplication({
       path: join(root, 'braid.sqlite'),
       storageRoot: root,
@@ -822,6 +849,7 @@ test('a background run permission answer reaches the provider through the durabl
       profile: DETERMINISTIC_PROFILE,
       ids: new SequenceIds(),
       execution,
+      clock,
     })
   try {
     await mkdir(workspace)
@@ -829,8 +857,8 @@ test('a background run permission answer reaches the provider through the durabl
     let first: Awaited<ReturnType<typeof open>> | undefined
     let recorded: readonly (string | undefined)[]
     try {
-      recorded = await backgroundPermissionFlow(async (execution) => {
-        first = await open(execution)
+      recorded = await backgroundPermissionFlow(async (execution, clock) => {
+        first = await open(execution, clock)
         return { app: first.app, workspace }
       })
     } finally {

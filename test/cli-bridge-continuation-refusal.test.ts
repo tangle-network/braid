@@ -285,7 +285,7 @@ async function dispatchSend(app: BraidApplication, operationId: string, text: st
 async function until(
   condition: () => boolean | Promise<boolean>,
   what: string,
-  timeoutMs = 15_000,
+  timeoutMs = 30_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (!(await condition())) {

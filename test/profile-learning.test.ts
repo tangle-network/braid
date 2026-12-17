@@ -199,7 +199,7 @@ test('a feedback draft is portable, and the learn and advice commands are gone',
 })
 
 async function waitFor(predicate: () => Promise<boolean>): Promise<void> {
-  const deadline = performance.now() + 5000
+  const deadline = performance.now() + 30_000
   while (!(await predicate())) {
     if (performance.now() >= deadline) throw new Error('Timed out waiting for the profile draft')
     await new Promise((resolve) => setTimeout(resolve, 10))

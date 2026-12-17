@@ -141,6 +141,8 @@ interface ScreenStep {
   readonly until?: string
   /** Saves the matched frame and the recording so far under this name. */
   readonly capture?: string
+  /** Tell the driving process when this frame is on screen. */
+  readonly notify?: boolean
 }
 
 /**
@@ -152,6 +154,7 @@ interface ScreenStep {
 async function drawn(
   steps: readonly ScreenStep[],
   operationId: string,
+  onFrame: () => void,
 ): Promise<{ frames: string[][]; reports: ProgramStatusReport[] }> {
   app.initialize(root)
   await app.whenDurable()
@@ -183,7 +186,7 @@ async function drawn(
       await terminal.waitForRender()
       if (step.until === undefined) continue
       const pattern = new RegExp(step.until, 'u')
-      const deadline = Date.now() + 10_000
+      const deadline = Date.now() + 30_000
       while (!pattern.test(terminal.getViewport().join('\n'))) {
         if (Date.now() > deadline) {
           const shown = terminal.getViewport().filter((line) => line.trim().length > 0)
@@ -194,6 +197,7 @@ async function drawn(
       await terminal.waitForRender()
       const frame = terminal.getViewport()
       frames.push(frame)
+      if (step.notify) onFrame()
       const captureRoot = process.env.BRAID_ATTENTION_CAPTURE_ROOT
       if (step.capture !== undefined && captureRoot) {
         await mkdir(captureRoot, { recursive: true })
@@ -409,7 +413,9 @@ process.on(
           },
         })
       } else if (input.command === 'screen') {
-        result = await drawn(input.steps ?? [], input.operationId)
+        result = await drawn(input.steps ?? [], input.operationId, () =>
+          process.send?.({ id: input.id, frameReady: true }),
+        )
       } else if (input.command === 'state') result = app.state()
       else throw new Error(`Unknown command: ${input.command}`)
       await app.whenDurable()

@@ -113,6 +113,8 @@ export interface RuntimeBridgeServerOptions {
   readonly statusRunId?: string
   /** Answer a run event replay with this HTTP status, as a provider past its retained window. */
   readonly replayFailureStatus?: number
+  /** Holds the second half of an ended run's replay until its caller has observed the first. */
+  readonly holdReplayTail?: (lastWrittenFrameId: number) => Promise<void>
   /**
    * Hold each read of an ended run's events from the first one this long before answering, as a
    * Bridge does while it replays a long run's whole store for the provider's result read.
@@ -684,14 +686,26 @@ export async function startRuntimeBridgeServer(
     return { provider, environmentId, sessionId, executionId }
   }
 
-  const attachReader = (
+  const attachReader = async (
     run: RetainedFixtureRun,
     response: ServerResponse,
     afterSequence = 0,
-  ): void => {
+  ): Promise<void> => {
     response.writeHead(200, runHeaders(run))
     for (const frame of run.frames) {
-      if (frame.id > afterSequence) response.write(frame.wire)
+      if (frame.id <= afterSequence) continue
+      response.write(frame.wire)
+      if (
+        options.holdReplayTail &&
+        afterSequence > 0 &&
+        run.terminal &&
+        // A composite cursor replays its source frame. Hold after at least one newer frame,
+        // even when the caller configures a very short backlog.
+        frame.id === Math.max(afterSequence + 2, Math.ceil(run.frames.length / 2))
+      ) {
+        await options.holdReplayTail(frame.id)
+        if (response.destroyed) return
+      }
     }
     if (run.terminal) {
       response.end('data: [DONE]\n\n')
@@ -954,7 +968,7 @@ export async function startRuntimeBridgeServer(
         response.end(JSON.stringify({ error: { type: 'replay_unavailable' } }))
         return
       }
-      attachReader(run, response, afterSequence)
+      await attachReader(run, response, afterSequence)
       return
     }
     const statusMatch = /^\/v1\/runs\/([^/]+)$/u.exec(path)
@@ -1402,7 +1416,7 @@ export async function startRuntimeBridgeServer(
       return
     }
     runs.set(runId, run)
-    if (options.holdStreams) attachReader(run, response)
+    if (options.holdStreams) await attachReader(run, response)
     else {
       response.writeHead(200, runHeaders(run))
       response.end(runtimeResponseStream(run.frames))

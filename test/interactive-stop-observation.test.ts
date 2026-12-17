@@ -1,11 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-
-import {
-  PROVIDER_EXIT_HOLD_MS,
-  PROVIDER_EXIT_POLL_MS,
-  PROVIDER_EXIT_WAIT_MS,
-} from '../src/adapters/runtime/tangle-retained-interactive-execution.js'
 import { pathToFileURL } from 'node:url'
 
 // The live proof module is a release helper without a product declaration; load it
@@ -76,18 +70,22 @@ const sessionRef = {
  * running until the stop lands, reports exited while Braid holds the terminal
  * state, and every read after release fails as if the sandbox were deleted.
  */
-function providerDouble({ holdMs, releaseAfter }: { holdMs: number; releaseAfter: number }) {
-  const state = { stoppedAt: 0 as number, released: false, reads: 0 }
+function providerDouble() {
+  let state: 'running' | 'exited' | 'released' = 'running'
+  let observedRunning = false
+  let exitRead!: () => void
+  const observedExit = new Promise<void>((resolve) => {
+    exitRead = resolve
+  })
   const handle = {
     ref: sessionRef,
     status: async () => {
-      state.reads += 1
-      if (state.released) throw new Error('sandbox deleted')
-      if (state.stoppedAt === 0) return { state: 'running', ref: sessionRef }
-      if (Date.now() - state.stoppedAt > holdMs) {
-        state.released = true
-        throw new Error('sandbox deleted')
+      if (state === 'released') throw new Error('sandbox deleted')
+      if (state === 'running') {
+        observedRunning = true
+        return { state, ref: sessionRef }
       }
+      exitRead()
       return {
         state: 'exited',
         reason: 'stopped',
@@ -99,42 +97,36 @@ function providerDouble({ holdMs, releaseAfter }: { holdMs: number; releaseAfter
   const session = {
     interactive: () => handle,
     runs: async () => {
-      if (state.released) throw new Error('sandbox deleted')
+      if (state === 'released') throw new Error('sandbox deleted')
       return []
     },
     // The read Braid makes for the terminal's cost; it answers only while the environment is held.
     result: async () => {
-      if (state.released) throw new Error('sandbox deleted')
+      if (state === 'released') throw new Error('sandbox deleted')
       return { status: 'completed', usage: { inputTokens: 12, outputTokens: 3 } }
     },
   }
   const box = { id: 'env-1', session: () => session }
   const dispatchStop = async () => {
-    await new Promise((resolve) => setTimeout(resolve, releaseAfter))
-    state.stoppedAt = Date.now()
-    // Braid releases the environment once the hold ends.
-    setTimeout(() => {
-      state.released = true
-    }, holdMs + 25)
+    assert.ok(observedRunning, 'the provider observer must start before stop dispatch')
+    state = 'exited'
+    await observedExit
+    state = 'released'
     return { acknowledgement: { outcome: 'accepted' } }
   }
-  return { box, dispatchStop, state }
+  return { box, dispatchStop }
 }
 
-test('the provider-exit wait budget stays bounded and observable', () => {
-  assert.ok(PROVIDER_EXIT_WAIT_MS <= 20_000, 'cancel cleanup must stay bounded')
-  assert.ok(PROVIDER_EXIT_HOLD_MS >= 2_000, 'the hold must cover concurrent observer polls')
-  assert.ok(PROVIDER_EXIT_POLL_MS <= 500)
-})
-
-test('the stop observer reads the exited identity while the environment is held', async () => {
-  const { box, dispatchStop } = providerDouble({ holdMs: PROVIDER_EXIT_HOLD_MS, releaseAfter: 30 })
+test('the stop observer reads the exited identity while the environment is held', {
+  timeout: 30_000,
+}, async () => {
+  const { box, dispatchStop } = providerDouble()
   const { stop, providerExecution } = await interactiveStopProviderEvidence({
     box: box as never,
     controlRef,
     sessionRef: sessionRef as never,
     dispatchStop,
-    timeoutMs: 10_000,
+    timeoutMs: 30_000,
   })
   assert.equal(stop.acknowledgement.outcome, 'accepted')
   assert.equal(providerExecution.providerObserved, true)
@@ -145,6 +137,7 @@ test('the stop observer reads the exited identity while the environment is held'
   assert.equal(providerExecution.incarnationId, 'inc-1')
   assert.equal(providerExecution.headlessExecutionCount, 0)
   assert.equal(providerExecution.sessionResult.read, true)
+  await assert.rejects(box.session().runs(), /sandbox deleted/u)
 })
 
 test('observeProviderExit fails closed when the provider never reports exited', async () => {

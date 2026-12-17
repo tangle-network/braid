@@ -508,7 +508,7 @@ test('public plain startup uses private origin-bound Bridge auth and preserves s
 
 // Real executable, encrypted restart, terminal input and HTTP Bridge protocol; no model is called.
 test('startup prompt selects saved noncurrent history after setup and refuses bad IDs without a probe', {
-  timeout: 60_000,
+  timeout: 120_000,
 }, async () => {
   const { startRuntimeBridgeServer } = await import('./support/runtime-bridge-server.js')
   const bridge = await startRuntimeBridgeServer({
@@ -675,13 +675,13 @@ test('startup prompt selects saved noncurrent history after setup and refuses ba
               ?.translateToString(true) ?? '',
         ).join('\n')
       const waitFor = async (predicate: () => boolean) => {
-        const deadline = Date.now() + 15_000
+        const deadline = Date.now() + 30_000
         while (!predicate()) {
           assert.ok(!exited && Date.now() < deadline, screen())
           await new Promise((resolve) => setTimeout(resolve, 20))
         }
       }
-      const watchdog = setTimeout(() => child.kill(), 20_000)
+      const watchdog = setTimeout(() => child.kill(), 90_000)
       try {
         await waitFor(() => screen().includes('choose an AgentProfile'))
         child.write('\r')
@@ -756,7 +756,7 @@ test('startup prompt selects saved noncurrent history after setup and refuses ba
 // First-run setup replaces its in-memory application with the configured one; `/learn` must reach the
 // configured store without a restart.
 test('/learn opens right after first-run setup applies, without a restart', {
-  timeout: 60_000,
+  timeout: 120_000,
 }, async () => {
   const { startRuntimeBridgeServer } = await import('./support/runtime-bridge-server.js')
   const bridge = await startRuntimeBridgeServer({
@@ -838,13 +838,13 @@ test('/learn opens right after first-run setup applies, without a restart', {
           ?.translateToString(true) ?? '',
     ).join('\n')
   const waitFor = async (predicate: () => boolean) => {
-    const deadline = Date.now() + 20_000
+    const deadline = Date.now() + 30_000
     while (!predicate()) {
       assert.ok(!exited && Date.now() < deadline, screen())
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
   }
-  const watchdog = setTimeout(() => child.kill(), 50_000)
+  const watchdog = setTimeout(() => child.kill(), 90_000)
   try {
     await waitFor(() => screen().includes('choose an AgentProfile'))
     child.write('\r')

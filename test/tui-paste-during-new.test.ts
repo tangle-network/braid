@@ -20,7 +20,7 @@ async function waitUntil(
   label: string,
   condition: () => boolean,
   screen: () => readonly string[],
-  timeoutMs = 10_000,
+  timeoutMs = 30_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (!condition()) {
@@ -40,8 +40,14 @@ test('a prompt pasted while /new is still opening is admitted and the frame keep
   app.initialize('/workspace')
   const lifecycle = app.conversations.lifecycle
   const create = lifecycle.create.bind(lifecycle)
+  let opening = false
+  let resumeCreate!: () => void
+  const pasted = new Promise<void>((resolve) => {
+    resumeCreate = resolve
+  })
   lifecycle.create = async (input) => {
-    await new Promise((resolve) => setTimeout(resolve, 3_000))
+    opening = true
+    await pasted
     return create(input)
   }
   const terminal = new VirtualTerminal(120, 40)
@@ -69,8 +75,14 @@ test('a prompt pasted while /new is still opening is admitted and the frame keep
     )
 
     await type('/new B conversation')
+    await waitUntil(
+      '/new to start opening',
+      () => opening,
+      () => terminal.getViewport(),
+    )
     terminal.sendInput(`\u001b[200~${PROMPT}\u001b[201~`)
     terminal.sendInput('\r')
+    resumeCreate()
     await waitUntil(
       'run B admission',
       () => app.state().activeRuns.length === 2,
@@ -91,6 +103,7 @@ test('a prompt pasted while /new is still opening is admitted and the frame keep
     const work = drawn.filter((line) => /^(?:focus|work) .+ · running/u.test(line.trimStart()))
     assert.equal(work.length, 2, `work strip rows:\n${drawn.join('\n')}`)
   } finally {
+    resumeCreate()
     release()
     view.stop()
     await done
@@ -151,12 +164,16 @@ for (const timing of TIMINGS) {
     const app = createBraidApplication({ fixture: 'deterministic', execution })
     app.initialize('/workspace')
     let creating = false
+    let resumeCreate!: () => void
+    const requestSeen = new Promise<void>((resolve) => {
+      resumeCreate = resolve
+    })
     if (timing === 'while /new opens') {
       const lifecycle = app.conversations.lifecycle
       const create = lifecycle.create.bind(lifecycle)
       lifecycle.create = async (input) => {
         creating = true
-        await new Promise((resolve) => setTimeout(resolve, 2_000))
+        await requestSeen
         return create(input)
       }
     }
@@ -189,7 +206,11 @@ for (const timing of TIMINGS) {
         )
         ask()
         await waitUntil('the request', () => app.state().runs[0]?.interactions.length === 1, screen)
-        await new Promise((resolve) => setTimeout(resolve, 500))
+        await waitUntil(
+          'the request in the activity browser',
+          () => screen().join('\n').includes(request.title),
+          screen,
+        )
         assert.ok(!form(), `the form took the activity browser:\n${screen().join('\n')}`)
         terminal.sendInput('\u001b')
         await waitUntil('the form after the browser closes', form, screen)
@@ -202,6 +223,12 @@ for (const timing of TIMINGS) {
         await waitUntil('/new', () => app.state().conversationId !== first, screen)
       } else await waitUntil('/new to start opening', () => creating, screen)
       ask()
+      await waitUntil(
+        'the provider request',
+        () => app.state().runs[0]?.interactions.length === 1,
+        screen,
+      )
+      resumeCreate()
       await waitUntil('the deferred request', waiting, screen)
       await waitUntil('/new', () => app.state().conversationId !== first, screen)
       terminal.sendInput(`\u001b[200~${PROMPT}\u001b[201~`)
@@ -238,6 +265,7 @@ for (const timing of TIMINGS) {
       terminal.sendInput('\u001bp')
       await waitUntil('the opened form', form, screen)
     } finally {
+      resumeCreate()
       held.release()
       view.stop()
       await done

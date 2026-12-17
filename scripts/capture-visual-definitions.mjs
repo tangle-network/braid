@@ -110,7 +110,10 @@ export function createStateDefinitions(normalized) {
       run: async (terminal) => {
         terminal.input('/new Parallel run A')
         terminal.input('\r')
-        await new Promise((resolve) => setTimeout(resolve, 100))
+        await terminal.waitForState(
+          (record) => record.view.conversationTitle === 'Parallel run A',
+          'opening Parallel run A',
+        )
         terminal.input('parallel run A')
         terminal.input('\r')
         await terminal.waitFor(
@@ -119,7 +122,10 @@ export function createStateDefinitions(normalized) {
         )
         terminal.input('/new Parallel run B')
         terminal.input('\r')
-        await new Promise((resolve) => setTimeout(resolve, 100))
+        await terminal.waitForState(
+          (record) => record.view.conversationTitle === 'Parallel run B',
+          'opening Parallel run B',
+        )
         terminal.input('parallel run B')
         terminal.input('\r')
         await terminal.waitFor(
@@ -144,29 +150,24 @@ export function createStateDefinitions(normalized) {
         terminal.input('\u001bOQ')
         await terminal.waitFor(() => /^\s*activity\b/iu.test(terminal.screen()), 'activity browser')
         terminal.input('\t')
-        await new Promise((resolve) => setTimeout(resolve, 250))
+        const runsList = () => /^\s*runs\b/iu.test(terminal.screen())
+        await terminal.waitFor(runsList, 'runs filter in Activity')
         terminal.input('\u001b[B')
-        await new Promise((resolve) => setTimeout(resolve, 250))
-        await terminal.waitForStable('background Activity row')
-        const selectedLine = terminal
-          .screen()
-          .split('\n')
-          .find((line) => /^\s*›\s/u.test(line))
-        if (!selectedLine?.includes(targetTitle)) {
-          throw new Error(
-            `multi-run capture could not select ${JSON.stringify(targetTitle)} in Activity; selected=${JSON.stringify(selectedLine ?? '')}`,
-          )
-        }
+        const backgroundRow = () =>
+          terminal
+            .screen()
+            .split('\n')
+            .some((line) => /^\s*›\s/u.test(line) && line.includes(targetTitle))
+        await terminal.waitFor(backgroundRow, 'selection of the background Activity row')
         terminal.input('\r')
-        await terminal.waitForStable('background focus selection')
-        terminal.input('\u001b[D')
-        await terminal.waitForStable('activity list return')
-        terminal.input('\u001b')
-        await new Promise((resolve) => setTimeout(resolve, 250))
-        await terminal.waitFor(
-          () => !/^\s*runs\b/iu.test(terminal.screen()),
-          'activity browser dismissal',
+        await terminal.waitForState(
+          (record) => record.view.focusedRunId === targetRunId,
+          'focus on the background run',
         )
+        terminal.input('\u001b[D')
+        await terminal.waitFor(() => runsList() && backgroundRow(), 'return to the Activity list')
+        terminal.input('\u001b')
+        await terminal.waitFor(() => !runsList(), 'activity browser dismissal')
         const { point, record } = await terminal.captureState()
         await terminal.closeWithSignal()
         return { point, record, switchedFrom, targetRunId }
@@ -383,26 +384,20 @@ function connectionForkPreviewDefinition(columns, normalized) {
     presentableFrame: { allowConnectionName: true },
     run: async (terminal) => {
       terminal.input('/connection select connection-local-cli-bridge')
-      await terminal.waitForStable('connection selection draft')
+      await terminal.waitForState(
+        (record) => record.state.draft === '/connection select connection-local-cli-bridge',
+        'connection selection draft',
+      )
       terminal.input('\r')
-      await terminal.waitForStable('connection selection submitted')
-      // A settled screen can precede the durable write; read the state until it lands.
-      const deadline = Date.now() + 5_000
-      let selected = await terminal.captureState()
-      while (
-        selected.record.state?.runConfiguration?.connectionId !== 'connection-local-cli-bridge' &&
-        Date.now() < deadline
-      ) {
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        selected = await terminal.captureState()
-      }
-      if (selected.record.state?.runConfiguration?.connectionId !== 'connection-local-cli-bridge')
-        throw new Error(
-          `keyboard connection selection did not update the durable catalog: ${selected.point.screen}`,
-        )
-      await terminal.waitForStable('selected connection rendered')
+      await terminal.waitForState(
+        (record) => record.state.runConfiguration.connectionId === 'connection-local-cli-bridge',
+        'keyboard connection selection in the durable catalog',
+      )
       terminal.input('/fork --connection connection-local-cli-bridge')
-      await terminal.waitForStable('connection fork command draft')
+      await terminal.waitForState(
+        (record) => record.state.draft === '/fork --connection connection-local-cli-bridge',
+        'connection fork command draft',
+      )
       terminal.input('\r')
       await terminal.waitFor(
         () => normalized(terminal.screen()).includes('fork preview'),
@@ -419,15 +414,16 @@ function connectionForkPreviewDefinition(columns, normalized) {
       )
         throw new Error('connection fork fixture did not preserve its destination or fail closed')
       terminal.input('\r')
-      await terminal.waitForStable('unavailable fork ignores confirmation')
-      const afterConfirm = await terminal.captureState()
-      if (afterConfirm.record.state?.revision !== record.state?.revision)
-        throw new Error('an unavailable fork admitted a durable operation')
+      // Dismissing the preview is a later input on the same PTY. Once consumed, the preceding
+      // Enter has also been processed and a forbidden admission would be in the durable revision.
       terminal.input('\u001b')
       await terminal.waitFor(
         () => !normalized(terminal.screen()).includes('fork preview'),
         'cancel connection fork preview',
       )
+      const afterConfirm = await terminal.captureState()
+      if (afterConfirm.record.state?.revision !== record.state?.revision)
+        throw new Error('an unavailable fork admitted a durable operation')
       await terminal.closeNormally()
       return { point, record }
     },

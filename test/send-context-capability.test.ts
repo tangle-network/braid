@@ -350,16 +350,20 @@ for (const [columns, rows] of SIZES) {
     try {
       const before = runRequests(app)
       await terminal.waitForRender()
-      await new Promise((resolve) => setTimeout(resolve, 300))
       terminal.sendInput('retry the task')
       terminal.sendInput('\r')
-      const deadline = performance.now() + 3_000
-      while (!terminal.getViewport().join('\n').includes('Send unavailable')) {
+      const deadline = performance.now() + 30_000
+      const refusalShown = () => {
+        const frame = terminal.getViewport().join('\n').replace(/\s+/gu, ' ')
+        return (
+          frame.includes('Send unavailable') && frame.includes('The last run on this branch failed')
+        )
+      }
+      while (!refusalShown()) {
         if (performance.now() > deadline) throw new Error(terminal.getViewport().join('\n'))
         await new Promise((resolve) => setTimeout(resolve, 10))
       }
       await app.whenDurable()
-      await new Promise((resolve) => setTimeout(resolve, 300))
       await terminal.waitForRender()
       const frame = terminal.getViewport().join('\n')
       assert.match(frame, /Send unavailable/u)

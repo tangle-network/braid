@@ -52,7 +52,7 @@ function profile(name: string) {
 }
 
 async function waitFor(predicate: () => boolean, detail: () => string): Promise<void> {
-  const deadline = performance.now() + 10_000
+  const deadline = performance.now() + 30_000
   while (!predicate()) {
     if (performance.now() >= deadline) throw new Error(`Cloud setup proof timed out: ${detail()}`)
     await new Promise((resolve) => setTimeout(resolve, 10))

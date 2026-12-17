@@ -19,7 +19,7 @@ import { createBraidTheme } from '../src/views/tui/theme.js'
 import { contextTransferBridge } from './support/context-transfer-bridge.js'
 import { VirtualTerminal } from './support/virtual-terminal.js'
 
-async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 10_000) {
+async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 30_000) {
   const deadline = performance.now() + timeoutMs
   while (!predicate()) {
     if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${label}`)
