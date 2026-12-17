@@ -22,6 +22,13 @@ interface QueueActions {
 
 type Prompt = { kind: 'answer' | 'cancel'; row: AgentRow } | { kind: 'search' }
 
+const answerCopy = {
+  'answers-question': { label: 'Answer question', hint: 'Enter answers the pending question' },
+  'follow-up': { label: 'Send follow-up', hint: 'Enter queues text for after this turn' },
+  steer: { label: 'Steer', hint: 'Enter steers the running turn' },
+  unknown: { label: 'Send message', hint: 'Enter sends · delivery timing unknown' },
+} as const
+
 function waitLabel(since: string | null): string {
   if (!since) return ''
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 60_000))
@@ -164,6 +171,7 @@ export class AgentQueueScreen {
       1,
       this.height() -
         6 -
+        Number(this.#prompt?.kind === 'answer') -
         Number(Boolean(this.#notice)) -
         Number(Boolean(this.#queue.unavailable.length)),
     )
@@ -190,7 +198,12 @@ export class AgentQueueScreen {
           '  ' +
           r.title +
           '  ' +
-          theme.muted(r.place),
+          theme.muted(
+            r.place +
+              (r.actions.includes('answer')
+                ? ' · ' + answerCopy[r.answerEffect ?? 'unknown'].label
+                : ''),
+          ),
       )
     }
     if (!rows.length)
@@ -214,16 +227,27 @@ export class AgentQueueScreen {
     if (prompt?.kind === 'cancel')
       lines.push(theme.warning('Cancel ' + prompt.row.title + '?  y / n'))
     else if (prompt) {
-      lines.push(prompt.kind === 'search' ? 'Find agent' : 'Answer ' + prompt.row.title)
+      lines.push(
+        prompt.kind === 'search'
+          ? 'Find agent'
+          : answerCopy[prompt.row.answerEffect ?? 'unknown'].label + ' · ' + prompt.row.title,
+      )
+      if (prompt.kind === 'answer')
+        lines.push(theme.muted(answerCopy[prompt.row.answerEffect ?? 'unknown'].hint))
       this.#input.focused = this.focused
       lines.push(...this.#input.render(width))
     } else {
       const keys = [
+        ...(row?.actions.map(
+          (a) =>
+            ({
+              open: '↵ open',
+              answer: 'a ' + answerCopy[row.answerEffect ?? 'unknown'].label.toLowerCase(),
+              cancel: 'x cancel',
+            })[a],
+        ) ?? []),
         '↑↓ select',
         '/ find',
-        ...(row?.actions.map(
-          (a) => ({ open: '↵ open', answer: 'a answer', cancel: 'x cancel' })[a],
-        ) ?? []),
       ]
       lines.push(theme.muted(keys.join(' · ')), theme.muted('r refresh · n conversation · q quit'))
     }

@@ -37,6 +37,7 @@ export function discoverySource(runId: string, place: string, readOnly = false):
         const canControl = Boolean(
           !readOnly && handles.control && state === 'working' && node.id !== tree.root,
         )
+        const canSteer = canControl && node.status === 'running'
         return [
           {
             row: {
@@ -52,10 +53,11 @@ export function discoverySource(runId: string, place: string, readOnly = false):
               since: null,
               reason: '',
               summary: attentionText(node.status, 40),
-              actions: canControl ? (['answer', 'cancel'] as const) : [],
+              ...(canSteer ? { answerEffect: 'steer' as const } : {}),
+              actions: canControl ? (canSteer ? ['answer', 'cancel'] : ['cancel']) : [],
             },
             async act(intent) {
-              if (!canControl || intent.kind === 'open')
+              if (!canControl || intent.kind === 'open' || (intent.kind === 'answer' && !canSteer))
                 throw new Error('Worker control unavailable')
               const receipt =
                 intent.kind === 'answer'

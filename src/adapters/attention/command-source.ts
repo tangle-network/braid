@@ -4,6 +4,7 @@ import { oneLine } from '../../domain/text.js'
 import {
   attentionStates,
   type AgentAction,
+  type AgentAnswerEffect,
   type AgentAttentionState,
 } from '../../domain/agent-attention.js'
 import { redactSensitiveText } from '../../domain/secret-sanitizer.js'
@@ -13,6 +14,7 @@ import { runSourceCommand, openTerminal, type AgentHost } from './commands.js'
 type Source = 'native-session' | 'fleet-lane'
 type Command = {
   readonly kind: AgentAction
+  readonly effect?: AgentAnswerEffect
   readonly program: string
   readonly args: readonly string[]
 }
@@ -33,7 +35,7 @@ function target(value: unknown): value is string {
 
 // Treat source argv as capabilities. Reconstruct each supported action from its narrow grammar.
 function action(source: Source, value: unknown, readOnly: boolean): Command | undefined {
-  const { kind, via, argv } = object(value)
+  const { kind, via, argv, effect } = object(value)
   if (!Array.isArray(argv)) return
   const flags = argv.slice(2, -2)
   if (
@@ -61,7 +63,14 @@ function action(source: Source, value: unknown, readOnly: boolean): Command | un
   if (kind === 'open' && argv[1] === 'watch')
     return { kind, program: 'fleet', args: ['watch', argv[2]] }
   if (kind === 'answer' && via === 'fleet-send' && argv[1] === 'send')
-    return { kind, program: 'fleet', args: ['send', argv[2]] }
+    return {
+      kind,
+      program: 'fleet',
+      args: ['send', argv[2]],
+      ...(effect === 'answers-question' || effect === 'follow-up' || effect === 'steer'
+        ? { effect }
+        : {}),
+    }
   if (kind === 'cancel' && via === 'fleet-stop' && argv[1] === 'stop')
     return { kind, program: 'fleet', args: ['stop', argv[2]] }
   return
@@ -87,6 +96,7 @@ function entry(
   const commands = (Array.isArray(v.actions) ? v.actions : [])
     .map((a) => action(source, a, readOnly))
     .filter((a) => a !== undefined)
+  const answerEffect = commands.find((command) => command.kind === 'answer')?.effect
   const since =
     typeof v.since === 'string' && Number.isFinite(Date.parse(v.since))
       ? new Date(v.since).toISOString()
@@ -108,6 +118,7 @@ function entry(
     reason: attentionText(v.reason, 60),
     since,
     summary: attentionText(v.summary, 200),
+    ...(answerEffect ? { answerEffect } : {}),
     actions: commands.map((c) => c.kind),
   }
   return {

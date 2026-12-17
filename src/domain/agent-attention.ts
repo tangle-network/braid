@@ -8,6 +8,8 @@ export const attentionStates = [
 ] as const
 export type AgentAttentionState = (typeof attentionStates)[number]
 
+export type AgentAnswerEffect = 'answers-question' | 'follow-up' | 'steer'
+
 export interface AgentRow {
   readonly id: string
   readonly binding: string
@@ -19,6 +21,7 @@ export interface AgentRow {
   readonly reason: string
   readonly since: string | null
   readonly summary: string
+  readonly answerEffect?: AgentAnswerEffect
   readonly actions: readonly AgentAction[]
 }
 
