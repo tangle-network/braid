@@ -59,6 +59,9 @@ test('the queue publishes bounded identifiers from a live Runtime tree', async (
                         progress: { kind: 'text_delta', text: 'report complete' },
                       }
                     },
+                    async teardown() {
+                      return { destroyed: true }
+                    },
                     resultArtifact() {
                       return {
                         outRef: 'report',
@@ -132,6 +135,10 @@ test('the queue publishes bounded identifiers from a live Runtime tree', async (
                 row.id.length <= 512 &&
                 !stdout.includes(worker),
             )
+            // Join the real child before closing its coordination endpoint.
+            while (await scope.next()) {
+              // Consume the remaining child outcomes.
+            }
             return {}
           } finally {
             await new Promise((resolve) => handles.close(resolve))
