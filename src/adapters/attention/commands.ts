@@ -50,7 +50,7 @@ export function runSourceCommand(
     readonly input?: string
     readonly timeout?: number
   } = {},
-): Promise<{ code: number; output: string }> {
+): Promise<{ code: number; output: string; unsupported?: boolean }> {
   const [program, argv] = commandLine(host, command, args)
   return new Promise((resolve, reject) => {
     const child = execFile(
@@ -62,9 +62,21 @@ export function runSourceCommand(
         timeout: options.timeout ?? 20_000,
         ...(options.signal ? { signal: options.signal } : {}),
       },
-      (error, stdout) => {
-        if (error && typeof error.code !== 'number') reject(new Error(command + ' unavailable'))
-        else resolve({ code: typeof error?.code === 'number' ? error.code : 0, output: stdout })
+      (error, stdout, stderr) => {
+        if (error && typeof error.code !== 'number') {
+          reject(new Error('Could not run source command'))
+          return
+        }
+        // Report a missing capability only for recognized CLI usage errors. Never project stderr.
+        const unsupported =
+          error?.code === 2 &&
+          (/^usage: harness-sessions read\b/imu.test(stderr) ||
+            /argument [\w-]+: invalid choice: ['"]attention['"]/iu.test(stderr))
+        resolve({
+          code: typeof error?.code === 'number' ? error.code : 0,
+          output: stdout,
+          ...(unsupported ? { unsupported: true } : {}),
+        })
       },
     )
     child.stdin?.on('error', () => {})

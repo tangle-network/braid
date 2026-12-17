@@ -16,6 +16,15 @@ export type AgentWaitRecipient =
 export interface AgentRow {
   readonly id: string
   readonly binding: string
+  readonly nativeSessionId?: string
+  readonly evidence?: { readonly path: string; readonly at: string | number }
+  /** Native evidence attached to the Fleet lane which owns this session. */
+  readonly nativeSession?: Pick<
+    AgentRow,
+    'id' | 'title' | 'state' | 'reason' | 'summary' | 'since' | 'evidence'
+  > & {
+    readonly openSource?: 'native-session' | 'fleet-lane'
+  }
   readonly parentId?: string
   /** Undefined when an older source cannot identify the recipient. */
   readonly waitsOn?: AgentWaitRecipient | null
@@ -46,7 +55,15 @@ export type AgentIntent =
       readonly text: string
     }
 
+export interface AgentSourceIssue {
+  readonly name: string
+  readonly reason: string
+  /** Run on the named source host unless the reason identifies the local SSH client. */
+  readonly command?: string
+}
+
 export interface AgentQueue {
+  readonly sourceIssues?: readonly AgentSourceIssue[]
   readonly rows: readonly AgentRow[]
   readonly loading: readonly string[]
   readonly unavailable: readonly string[]

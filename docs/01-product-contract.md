@@ -4,7 +4,7 @@
 
 Braid is the terminal where an operator sees which agents need a decision and opens their work.
 
-The operator supervises native sessions, fleet lanes, Runtime workers and Braid conversations in one queue. Within a conversation, the user chooses an `AgentProfile`, connection and optional run overrides across local subscriptions, Tangle inference and Tangle cloud sandboxes.
+The operator supervises native sessions, Fleet lanes, Runtime workers and Braid conversations in one queue. Braid ships its local session reader. A Fleet lane with a matching native session appears once, with the session as evidence. If a source needs installation or an update, the queue names the host and gives the command. Within a conversation, the user chooses an `AgentProfile`, connection and optional run overrides across local subscriptions, Tangle inference and Tangle cloud sandboxes.
 
 The profile defines who the agent is.
 

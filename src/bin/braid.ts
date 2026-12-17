@@ -3,7 +3,6 @@
 // Static imports link before any code runs, so this entry imports nothing that only a newer Node
 // provides: an older Node reaches the version check below instead of a link-time SyntaxError.
 import { readFileSync } from 'node:fs'
-import { installed } from '../adapters/attention/installed.js'
 
 const FALLBACK_NODE_FLOOR = '22.19.0'
 
@@ -75,31 +74,29 @@ async function launch(): Promise<number> {
     const configured = Boolean(
       process.env.BRAID_AGENT_HOSTS?.trim() || process.env.BRAID_DISCOVERY_RUNS?.trim(),
     )
-    if (agents || configured || installed('fleet') || installed('harness-sessions')) {
-      if (
-        options.fixture ||
-        options.mode !== 'tui' ||
-        options.prompt ||
-        options.plain ||
-        options.reauthenticate ||
-        options.conversation ||
-        options.remoteEndpointEnv ||
-        options.profile ||
-        options.runner ||
-        options.model ||
-        options.connection ||
-        options.effort ||
-        options.recordState
-      ) {
-        process.stderr.write(
-          'Use braid agents with terminal appearance, workspace, configuration or read-only options.\n',
-        )
-        return 2
-      }
-      const { runAgents } = await import('./agents.js')
-      const result = await runAgents(options, json, !agents && !configured)
-      if (result !== undefined) return result
+    if (
+      options.fixture ||
+      options.mode !== 'tui' ||
+      options.prompt ||
+      options.plain ||
+      options.reauthenticate ||
+      options.conversation ||
+      options.remoteEndpointEnv ||
+      options.profile ||
+      options.runner ||
+      options.model ||
+      options.connection ||
+      options.effort ||
+      options.recordState
+    ) {
+      process.stderr.write(
+        'Use braid agents with terminal appearance, workspace, configuration or read-only options.\n',
+      )
+      return 2
     }
+    const { runAgents } = await import('./agents.js')
+    const result = await runAgents(options, json, !agents && !configured)
+    if (result !== undefined) return result
   }
   const { runBraid } = await import('./braid-runtime.js')
   return runBraid(options)

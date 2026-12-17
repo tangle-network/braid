@@ -10,6 +10,7 @@ import {
 } from '../../domain/agent-attention.js'
 import { redactSensitiveText } from '../../domain/secret-sanitizer.js'
 import type { AgentEntry, AgentSource } from '../../ports/agent-attention.js'
+import { readAttentionProgram } from './reader.js'
 import { runSourceCommand, openTerminal, type AgentHost } from './commands.js'
 
 // Bound the synchronous projection and subsequent sorting work before visiting any source rows.
@@ -139,7 +140,28 @@ function entry(
       ? new Date(v.since).toISOString()
       : null
   const waitsOn = waitRecipient(v, source)
+  const nativeSessionId =
+    typeof v.nativeSessionId === 'string' &&
+    v.nativeSessionId &&
+    attentionText(v.nativeSessionId, 512) === v.nativeSessionId
+      ? v.nativeSessionId
+      : undefined
+  const nativeSessionKey =
+    nativeSessionId &&
+    typeof v.place === 'string' &&
+    v.place &&
+    attentionText(v.place, 100) === v.place
+      ? JSON.stringify([host.ssh ?? null, v.place, nativeSessionId])
+      : undefined
+  const evidence = object(v.evidence)
+  const path = attentionText(evidence.path, 1024)
+  const at =
+    typeof evidence.at === 'number' && Number.isSafeInteger(evidence.at) && evidence.at >= 0
+      ? evidence.at
+      : attentionText(evidence.at, 100)
   const row = {
+    ...(nativeSessionId ? { nativeSessionId } : {}),
+    ...(path && (at || at === 0) ? { evidence: { path, at } } : {}),
     ...(waitsOn !== undefined ? { waitsOn } : {}),
     id: v.id,
     binding: createHash('sha256')
@@ -176,6 +198,7 @@ function entry(
     actions: commands.map((c) => c.kind),
   }
   return {
+    ...(nativeSessionKey ? { nativeSessionKey } : {}),
     row,
     async act(intent, signal) {
       const command = commands.find((c) => c.kind === intent.kind)
@@ -251,14 +274,7 @@ export function commandSource(host: AgentHost, source: Source, readOnly: boolean
   return {
     name: host.place + ' ' + (fleet ? 'fleet' : 'sessions'),
     async read(signal) {
-      const result = await runSourceCommand(
-        host,
-        fleet ? 'fleet' : 'harness-sessions',
-        [fleet ? 'attention' : 'live', '--json'],
-        { signal },
-      )
-      if (result.code !== 0) throw new Error('Source unavailable')
-      const values: unknown = JSON.parse(result.output)
+      const values: unknown = JSON.parse(await readAttentionProgram(host, fleet, signal))
       if (!Array.isArray(values) || values.length > MAX_ATTENTION_ITEMS_PER_SOURCE)
         throw new Error('Invalid or oversized attention list')
       return values.flatMap((value) => {

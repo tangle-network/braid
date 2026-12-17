@@ -3,8 +3,8 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { hostname, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
 import {
@@ -115,17 +115,25 @@ test('the queue publishes bounded identifiers from a live Runtime tree', async (
             })
             assert.ok(response.ok && !(await response.json()).result.isError)
             stage = 'reading the worker from the built CLI'
-            const { stdout } = await execute(process.execPath, [cli, 'agents', '--json'], {
+            const processResult = await execute(process.execPath, [cli, 'agents', '--json'], {
               cwd: home,
               env: {
                 HOME: home,
                 XDG_RUNTIME_DIR: home,
-                PATH: dirname(process.execPath),
+                PATH: home,
                 BRAID_DISCOVERY_RUNS: run,
               },
               timeout: 20_000,
+            }).catch((error) => {
+              if (error.code !== 1) throw error
+              return error
             })
+            // This isolated PATH has no Fleet CLI. The Runtime worker must survive that failure.
+            assert.equal(processResult.code, 1)
+            const { stdout } = processResult
             const queue = JSON.parse(stdout)
+            const place = process.platform === 'darwin' ? 'mac' : hostname().toLowerCase()
+            assert.deepEqual(queue.unavailable, [place + ' fleet'])
             const row = queue.rows.find((row) => row.source === 'runtime-worker')
             assert.ok(row, 'the real Runtime worker must be present')
             stage = 'checking the worker and parent identifiers'

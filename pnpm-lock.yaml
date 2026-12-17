@@ -11,7 +11,7 @@ overrides:
   tar@>=7.5.22 <8.0.0: 8.0.4
   '@tangle-network/agent-core@>=1.0.0 <1.0.7': 1.0.7
   '@tangle-network/agent-knowledge@>=23.0.0 <23.0.19': 23.0.19
-  '@tangle-network/harness-sessions@>=1.0.0 <1.0.26': 1.0.26
+  '@tangle-network/harness-sessions@>=1.0.0 <1.0.29': 1.0.29
   b4a@>=1.0.0 <1.9.1: 1.9.1
   graceful-fs@>=4.0.0 <4.2.12: 4.2.12
   ml-matrix@>=6.0.0 <6.15.1: 6.15.1
@@ -31,6 +31,9 @@ importers:
       '@tangle-network/cli-bridge':
         specifier: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz
         version: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(tsx@4.23.16)
+      '@tangle-network/harness-sessions':
+        specifier: 1.0.29
+        version: 1.0.29(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       better-sqlite3-multiple-ciphers:
         specifier: 13.0.3
         version: 13.0.3
@@ -1005,8 +1008,8 @@ packages:
       tsx:
         optional: true
 
-  '@tangle-network/harness-sessions@1.0.26':
-    resolution: {integrity: sha512-XXgwl7Mq22Jy2+ALK5fZOyj2pryKe5Kp9q2Hs5/aSV6vW1OWeAZIZfh1PVkfJqPoCMNMADMEO2jcEzYNL69SiA==}
+  '@tangle-network/harness-sessions@1.0.29':
+    resolution: {integrity: sha512-Pzke+CBxLpN6E2dMXN6uBLUtFmk0PP5ZPbgGa+No8BKBrElZ8/GfJ+GeqyKG2sHXElKX4oo4WYkbJgMok0uehw==}
     engines: {node: '>=22.13.0'}
     hasBin: true
 
@@ -2893,7 +2896,7 @@ snapshots:
       '@tangle-network/agent-core': 1.0.7(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/agent-interface': 5.10.53
       '@tangle-network/agent-trace-contract': 2.2.2
-      '@tangle-network/harness-sessions': 1.0.26(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+      '@tangle-network/harness-sessions': 1.0.29(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       hono: 4.13.18
       linear-sum-assignment: 1.0.9
       re2js: 2.9.0
@@ -2954,7 +2957,7 @@ snapshots:
       '@tangle-network/agent-knowledge': 23.0.19(@tangle-network/agent-eval@3.0.6(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))(@tangle-network/agent-interface@5.10.53)
       '@tangle-network/agent-profile-materialize': 1.1.452(@tangle-network/agent-interface@5.10.53)
       '@tangle-network/agent-trace-contract': 2.2.2
-      '@tangle-network/harness-sessions': 1.0.26(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+      '@tangle-network/harness-sessions': 1.0.29(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/sandbox': 1.0.917(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       tar-stream: 3.2.2
       yaml: 2.9.1
@@ -2980,7 +2983,7 @@ snapshots:
       '@tangle-network/agent-interface': 5.10.53
       '@tangle-network/agent-profile-materialize': 1.1.480(@tangle-network/agent-interface@5.10.53)
       '@tangle-network/agent-trace-contract': 2.2.2
-      '@tangle-network/harness-sessions': 1.0.26(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+      '@tangle-network/harness-sessions': 1.0.29(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/hub-sdk': 1.0.60
       hono: 4.13.18
       zod: 4.6.7
@@ -2991,7 +2994,7 @@ snapshots:
       - '@modelcontextprotocol/sdk'
       - supports-color
 
-  '@tangle-network/harness-sessions@1.0.26(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
+  '@tangle-network/harness-sessions@1.0.29(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
     dependencies:
       '@tangle-network/agent-core': 1.0.7(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/agent-trace-contract': 2.2.2

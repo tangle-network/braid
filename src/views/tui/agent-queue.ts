@@ -1,11 +1,12 @@
 import { Input } from '@earendil-works/pi-tui/dist/components/input.js'
 import { matchesKey } from '@earendil-works/pi-tui/dist/keys.js'
-import { truncateToWidth } from '@earendil-works/pi-tui/dist/utils.js'
+import { truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui/dist/utils.js'
 import type {
   AgentAction,
   AgentIntent,
   AgentQueue,
   AgentRow,
+  AgentSourceIssue,
 } from '../../domain/agent-attention.js'
 import { redactSensitiveText } from '../../domain/secret-sanitizer.js'
 import { oneLine } from '../../domain/text.js'
@@ -47,6 +48,16 @@ function waitLabel(since: string | null): string {
   return Math.floor(minutes / 1440) + 'd'
 }
 
+function sourceFix(issue: AgentSourceIssue): string[] {
+  const lines = [`${issue.name} · ${issue.reason}`]
+  if (issue.command) {
+    const host = issue.name.replace(/ (?:sessions|fleet)$/u, '')
+    const where = issue.command.startsWith('ssh ') ? 'From this machine' : `On ${host}`
+    lines.push(`${where}: ${issue.command}`)
+  }
+  return lines.map((line) => redactSensitiveText(line))
+}
+
 export class AgentQueueScreen {
   #queue: AgentQueue = { rows: [], loading: [], unavailable: [] }
   #selected: string | undefined
@@ -57,6 +68,7 @@ export class AgentQueueScreen {
   #input = new Input()
   #answer: MaskedSecretInput | undefined
   #notice = ''
+  #sourceOffset: number | undefined
   #busy = false
   focused = false
   constructor(
@@ -66,6 +78,11 @@ export class AgentQueueScreen {
   ) {}
 
   setQueue(queue: AgentQueue): void {
+    for (const { id, nativeSession } of queue.rows) {
+      if (!nativeSession) continue
+      if (this.#selected === nativeSession.id) this.#selected = id
+      if (this.#group === nativeSession.id) this.#group = id
+    }
     this.#queue = queue
     this.actions.redraw()
   }
@@ -78,6 +95,34 @@ export class AgentQueueScreen {
   receipt(message: string): void {
     this.#notice = oneLine(redactSensitiveText(message), 200) ?? ''
     this.actions.redraw()
+  }
+
+  #sourceIssues(): readonly AgentSourceIssue[] {
+    const issues = new Map(this.#queue.sourceIssues?.map((issue) => [issue.name, issue]))
+    return this.#queue.unavailable.map(
+      (name) => issues.get(name) ?? { name, reason: 'Unavailable' },
+    )
+  }
+
+  #renderSources(width: number): string[] {
+    const issues = this.#sourceIssues()
+    const w = Math.max(1, width)
+    const header = this.theme.brand(`Unavailable sources · ${issues.length}`)
+    const body = issues.flatMap((issue, i) => [
+      ...(i ? [''] : []),
+      ...sourceFix(issue).flatMap((line) => wrapTextWithAnsi(line, w)),
+    ])
+    if (!body.length) body.push('All sources are available')
+    const count = Math.max(1, this.height() - 2 - Number(Boolean(this.#notice)))
+    const offset = Math.max(0, Math.min(this.#sourceOffset ?? 0, body.length - count))
+    this.#sourceOffset = offset
+    const scroll = body.length > count ? '↑↓ scroll · ' : ''
+    return [
+      header,
+      ...body.slice(offset, offset + count),
+      ...(this.#notice ? [this.#notice] : []),
+      this.theme.muted(scroll + 'Esc back · r refresh'),
+    ].map((line) => truncateToWidth(line, w, '…'))
   }
 
   #list(): QueueLine[] {
@@ -95,9 +140,17 @@ export class AgentQueueScreen {
       if (!this.#all && !this.#group && !query && row.waitsOn?.kind !== 'owner') continue
       if (
         query &&
-        ![row.id, row.title, row.place, row.state, row.reason, row.source].some((field) =>
-          field.toLowerCase().includes(query),
-        )
+        ![
+          row.id,
+          row.title,
+          row.place,
+          row.state,
+          row.reason,
+          row.source,
+          row.nativeSessionId,
+          row.nativeSession?.id,
+          row.nativeSession?.title,
+        ].some((field) => field?.toLowerCase().includes(query))
       )
         continue
       lines.push({ key: row.id, row, title: row.title, count: groups.get(row.id) ?? 0 })
@@ -135,7 +188,17 @@ export class AgentQueueScreen {
 
   handleInput(data: string): void {
     if (this.#busy) return
-    if (this.#prompt) {
+    if (this.#sourceOffset !== undefined) {
+      if (matchesKey(data, 'escape') || data === '!') this.#sourceOffset = undefined
+      else if (data === 'q' || matchesKey(data, 'ctrl+c')) this.actions.quit()
+      else if (data === 'r') this.actions.refresh()
+      else if (matchesKey(data, 'down') || data === 'j') this.#sourceOffset++
+      else if (matchesKey(data, 'up') || data === 'k') this.#sourceOffset--
+      else if (matchesKey(data, 'pageDown')) this.#sourceOffset += Math.max(1, this.height() - 3)
+      else if (matchesKey(data, 'pageUp')) this.#sourceOffset -= Math.max(1, this.height() - 3)
+      else if (matchesKey(data, 'home')) this.#sourceOffset = 0
+      else if (matchesKey(data, 'end')) this.#sourceOffset = Number.MAX_SAFE_INTEGER
+    } else if (this.#prompt) {
       const prompt = this.#prompt
       if (matchesKey(data, 'escape') || matchesKey(data, 'ctrl+c')) {
         this.dispose()
@@ -164,6 +227,7 @@ export class AgentQueueScreen {
       const line = rows[index]
       const row = line?.row
       if (data === 'q' || matchesKey(data, 'ctrl+c')) this.actions.quit()
+      else if (data === '!' && this.#queue.unavailable.length) this.#sourceOffset = 0
       else if (data === 'v') {
         this.#all = Boolean(this.#group || this.#query || !this.#all)
         this.#group = undefined
@@ -222,6 +286,25 @@ export class AgentQueueScreen {
   }
 
   render(width: number): string[] {
+    if (this.#sourceOffset !== undefined) return this.#renderSources(width)
+    const issues = this.#sourceIssues()
+    const first = issues[0]
+    let sourceLines: string[] = []
+    if (first) {
+      const full =
+        issues.length === 1 && !this.#prompt && width >= 60 && this.height() >= 12
+          ? sourceFix(first).flatMap((line) => wrapTextWithAnsi(line, width))
+          : []
+      if (full.length && full.length <= Math.floor(this.height() / 2)) {
+        sourceLines = [this.theme.warning('! source details · 1 unavailable'), ...full]
+      } else {
+        sourceLines = [
+          this.theme.warning(
+            `! source details · unavailable: ${issues.map((issue) => issue.name).join(', ')}`,
+          ),
+        ]
+      }
+    }
     const rows = this.#list()
     const selected = Math.max(
       0,
@@ -235,9 +318,10 @@ export class AgentQueueScreen {
       1,
       this.height() -
         6 -
+        Number(Boolean(row?.nativeSession)) -
         Number(this.#prompt?.kind === 'answer') -
         Number(Boolean(this.#notice)) -
-        Number(Boolean(this.#queue.unavailable.length)),
+        sourceLines.length,
     )
     const start = Math.max(0, selected - size + 1)
     const needs = this.#queue.rows.filter((r) => r.waitsOn?.kind === 'owner').length
@@ -316,9 +400,15 @@ export class AgentQueueScreen {
                 : ''),
         ),
         row.summary || row.title,
+        ...(row.nativeSession
+          ? [
+              theme.muted(
+                'Native session · ' + row.nativeSession.state + ' · ' + row.nativeSessionId,
+              ),
+            ]
+          : []),
       )
-    if (this.#queue.unavailable.length)
-      lines.push(theme.warning('Unavailable · ' + this.#queue.unavailable.join(', ')))
+    lines.push(...sourceLines)
     if (this.#notice) lines.push(this.#notice)
     const prompt = this.#prompt
     if (prompt?.kind === 'cancel')
@@ -344,7 +434,12 @@ export class AgentQueueScreen {
         ...(row?.actions.map(
           (a) =>
             ({
-              open: '↵ open',
+              open:
+                row.nativeSession?.openSource === 'native-session'
+                  ? '↵ open session'
+                  : row.nativeSession?.openSource === 'fleet-lane'
+                    ? '↵ open lane'
+                    : '↵ open',
               answer: 'a ' + answerCopy[row.answerEffect ?? 'unknown'].label.toLowerCase(),
               cancel: 'x cancel',
             })[a],
