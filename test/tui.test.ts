@@ -1271,7 +1271,7 @@ test('Claude Code tool cards through a CLI Bridge name their target and outcome'
     try {
       terminal.sendInput('Make the failing test pass.')
       terminal.sendInput('\r')
-      await waitUntil(() => app.state().runs[0]?.complete === true, 10_000).catch(() => {
+      await waitUntil(() => app.state().runs[0]?.complete === true).catch(() => {
         const run = app.state().runs[0]
         assert.fail(
           JSON.stringify({
@@ -1325,7 +1325,7 @@ test('the / completion menu lists only runnable commands in plain words', async 
   try {
     terminal.sendInput('/a')
     const menu = () => terminal.getViewport().map((line) => line.trimEnd())
-    await waitUntil(() => menu().some((line) => /\banalyze\b/u.test(line)), 5_000)
+    await waitUntil(() => menu().some((line) => /\banalyze\b/u.test(line)))
     await terminal.waitForRender()
     const text = menu().join('\n')
     assert.match(text, /\bask\s+Ask what a finished run proved/u, text)
