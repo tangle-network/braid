@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { defineAgentProfile } from '@tangle-network/agent-interface'
 import xterm from '@xterm/headless'
 import * as pty from 'node-pty'
+import { readFreshStateFrame, stateFrameVersion } from './interface-state-frame.mjs'
 
 // The composer is ready when it offers a new message, or explains why Send is unavailable.
 const COMPOSER_READY = /new message|send unavailable/u
@@ -343,20 +344,13 @@ function capture(label) {
 }
 async function snapshot() {
   const path = `${statePath}.frame`
-  await rm(path, { force: true })
+  const previousVersion = await stateFrameVersion(path)
   process.kill(child.pid, 'SIGUSR2')
   let value
   await until(async () => {
-    try {
-      value = JSON.parse(await readFile(path, 'utf8'))
-      return true
-    } catch (error) {
-      if (error.code === 'ENOENT' || error instanceof SyntaxError) return false
-      throw error
-    }
+    value = await readFreshStateFrame(path, previousVersion)
+    return value !== undefined
   }, 'SIGUSR2 state snapshot')
-  // The child verifies its atomic signal snapshot after rename; leave it a quiet interval before the next capture.
-  await sleep(100)
   return value
 }
 async function waitForUnknownRun(previousRunCount, label, previousRequestCount) {

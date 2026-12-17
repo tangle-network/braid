@@ -2,9 +2,9 @@
 
 ## Definition
 
-Braid is the terminal home for a portable agent.
+Braid is the terminal where an operator sees which agents need a decision and opens their work.
 
-The user chooses an `AgentProfile`, chooses a connection and optional run overrides, and gets one consistent conversation experience across local runner subscriptions, Tangle inference, and Tangle cloud sandboxes.
+The operator supervises native sessions, fleet lanes, Runtime workers and Braid conversations in one queue. Within a conversation, the user chooses an `AgentProfile`, connection and optional run overrides across local subscriptions, Tangle inference and Tangle cloud sandboxes.
 
 The profile defines who the agent is.
 
@@ -30,11 +30,13 @@ The missing product is a fast, legible terminal client that composes those capab
 
 ## Product thesis
 
-A runner-neutral terminal can be better than a runner's native terminal because it can make execution location, branching, analysis, worker activity, and permission policy explicit across every run.
-
-Braid wins if changing the runner feels like changing a compiler target rather than changing the agent or abandoning the conversation.
+An operator can supervise more agents when one list shows which decisions would move work forward. Braid orders human waits oldest first, hands the terminal to the selected agent and shows the queue again when the operator returns. Each source owns its state and confirms the controls it supports.
 
 ## Users and jobs
+
+### Agent operator
+
+The operator opens Braid to find agents waiting across workstations and sandboxes, see how long they have waited and answer the oldest actionable request. The operator opens a native terminal for decisions that need context and uses Runtime control for the selected worker.
 
 ### Individual developer
 
@@ -49,12 +51,6 @@ The cloud user wants the same profile and conversation experience in an isolated
 Reconnect, workspace operations, checkpoints, environment forks, and placement appear only when the provider proves them.
 
 They need to know what persisted, what moved to the cloud, and the exact state a fork copied.
-
-### Agent operator
-
-The operator launches or supervises agents that may create worker trees.
-
-They need live status, spend, tokens, latency, logs, steering, cancellation, and a graph connecting worker activity to the originating conversation.
 
 ### Agent researcher
 
@@ -78,6 +74,13 @@ They need analyses to remain separate from the conversation they analyze unless 
 | Supervisor tree | Runtime-owned parent and worker state | `agent-runtime` |
 
 ## Core journeys
+
+### Supervise agents
+
+1. Start `braid` on a machine with attention sources, or run `braid agents`.
+2. Select an agent by its state, wait, place and summary. A failed source appears by name while other sources continue to refresh.
+3. Open the source terminal and return, send an answer or confirm cancellation when the source offers it. Read the source acknowledgement.
+4. Press `n` to work in a Braid conversation.
 
 ### Use a local subscription
 

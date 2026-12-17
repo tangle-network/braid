@@ -1,9 +1,5 @@
 import { lstatSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import {
-  beginLocalCliBridge,
-  DEFAULT_CLI_BRIDGE_ENDPOINT,
-} from '../adapters/connections/local-cli-bridge-process.js'
 import type { CliOptions } from './args.js'
 import { defaultBraidDataDirectory } from './state-path.js'
 
@@ -39,6 +35,9 @@ export async function beginFirstRunBridge(
   environment: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   if (!isFirstRun(options)) return
+  const { beginLocalCliBridge, DEFAULT_CLI_BRIDGE_ENDPOINT } = await import(
+    '../adapters/connections/local-cli-bridge-process.js'
+  )
   await beginLocalCliBridge(environment.BRAID_CLI_BRIDGE_ENDPOINT ?? DEFAULT_CLI_BRIDGE_ENDPOINT, {
     dataDirectory: defaultBraidDataDirectory(environment),
     environment,
