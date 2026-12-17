@@ -27,21 +27,48 @@ test('the queue publishes bounded identifiers from a live Runtime tree', async (
   const ctx = createInMemoryRunContext()
   const cli = resolve('dist/bin/braid.js')
   let passed = false
+  let stage = 'starting the supervisor'
   try {
     await mkdir(directory, { recursive: true, mode: 0o700 })
     const result = await createSupervisor().run(
       {
         name: 'report',
         async act(_, scope) {
+          stage = 'opening Runtime MCP'
           const server = await serveCoordinationMcp({
             scope,
             blobs: ctx.blobs,
             authentication: true,
             identity: { runId: worker, actorId: 'reporter' },
             perWorker: { maxIterations: 1, maxTokens: 10 },
-            toolNames: ['observe_agent'],
-            makeWorkerAgent() {
-              throw new Error('This proof reads the root only')
+            toolNames: ['spawn_worker', 'observe_agent'],
+            makeWorkerAgent(profile) {
+              return {
+                name: 'report-worker',
+                async act() {
+                  return 'report complete'
+                },
+                executorSpec: {
+                  profile,
+                  harness: null,
+                  executor: {
+                    runtime: 'inline',
+                    async *execute() {
+                      yield {
+                        kind: 'progress',
+                        progress: { kind: 'text_delta', text: 'report complete' },
+                      }
+                    },
+                    resultArtifact() {
+                      return {
+                        outRef: 'report',
+                        out: 'report complete',
+                        spent: { iterations: 1, tokens: { input: 0, output: 0 }, usd: 0, ms: 1 },
+                      }
+                    },
+                  },
+                },
+              }
             },
           })
           const handles = createServer((connection) => {
@@ -61,6 +88,30 @@ test('the queue publishes bounded identifiers from a live Runtime tree', async (
           try {
             await new Promise((resolve) => handles.listen(socket, resolve))
             await chmod(socket, 0o600)
+            stage = 'creating one fixture worker'
+            const response = await fetch(server.url, {
+              method: 'POST',
+              headers: {
+                ...server.headers,
+                'content-type': 'application/json',
+                accept: 'application/json, text/event-stream',
+              },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'tools/call',
+                params: {
+                  name: 'spawn_worker',
+                  arguments: {
+                    profile: { name: 'report-worker' },
+                    label: 'report-worker',
+                    task: 'Prepare a report',
+                  },
+                },
+              }),
+            })
+            assert.ok(response.ok && !(await response.json()).result.isError)
+            stage = 'reading the worker from the built CLI'
             const { stdout } = await execute(process.execPath, [cli, 'agents', '--json'], {
               cwd: home,
               env: {
@@ -73,8 +124,14 @@ test('the queue publishes bounded identifiers from a live Runtime tree', async (
             })
             const queue = JSON.parse(stdout)
             const row = queue.rows.find((row) => row.source === 'runtime-worker')
-            assert.ok(row, 'the real Runtime root must be present')
-            passed = row.id.length <= 512 && !stdout.includes(worker)
+            assert.ok(row, 'the real Runtime worker must be present')
+            stage = 'checking the worker and parent identifiers'
+            passed = Boolean(
+              row.parentId &&
+                row.parentId.length <= 512 &&
+                row.id.length <= 512 &&
+                !stdout.includes(worker),
+            )
             return {}
           } finally {
             await new Promise((resolve) => handles.close(resolve))
@@ -85,7 +142,7 @@ test('the queue publishes bounded identifiers from a live Runtime tree', async (
       {},
       { ...ctx, runId: worker, budget: { maxIterations: 5, maxTokens: 100, deadlineMs: 30_000 } },
     )
-    assert.equal(result.kind, 'winner', 'the Runtime read must complete')
+    assert.equal(result.kind, 'winner', 'Runtime fixture stopped while ' + stage)
     assert.ok(passed, 'a long Runtime identity must stay out of the public snapshot')
   } finally {
     await rm(home, { recursive: true, force: true })
