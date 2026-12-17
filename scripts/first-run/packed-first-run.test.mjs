@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -16,6 +16,7 @@ import xterm from '@xterm/headless'
 import * as pty from 'node-pty'
 import { nativeInstallEnvironment } from '../native-install-environment.mjs'
 import { npmInvocation, pnpmInvocation } from '../release/platform.mjs'
+import { stagePackageSource } from '../release/stage-package-source.mjs'
 
 const run = promisify(execFile)
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -52,8 +53,13 @@ async function installPacked(root) {
   const installDirectory = join(root, 'install')
   await mkdir(packDirectory)
   await mkdir(installDirectory)
+  const source = join(root, 'source')
+  await mkdir(source)
+  await stagePackageSource(repository, source)
+  // Keep the declarations from the build. Prepack regenerates the JavaScript in this copy.
+  await cp(join(repository, 'dist'), join(source, 'dist'), { recursive: true })
   const pnpm = pnpmInvocation(['pack', '--pack-destination', packDirectory])
-  await run(pnpm.file, pnpm.args, { cwd: repository, maxBuffer: 16 * 1024 * 1024 })
+  await run(pnpm.file, pnpm.args, { cwd: source, maxBuffer: 16 * 1024 * 1024 })
   const tarball = (await readdir(packDirectory)).find((name) => name.endsWith('.tgz'))
   assert.ok(tarball, 'pnpm pack produced no tarball')
   await writeFile(
@@ -193,7 +199,9 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       'CLI Bridge must be installed',
     ]
     await terminal.waitFor(
-      () => setupScreens.some((text) => terminal.screen().includes(text)),
+      () =>
+        !terminal.screen().includes('ctrl+c quit') &&
+        setupScreens.some((text) => terminal.screen().includes(text)),
       'the setup screen',
     )
     const screen = terminal.screen()
@@ -278,7 +286,7 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     })
     const keylessSetup = /review and start|choose an AgentProfile|Connect a coding agent/u
     await terminal.waitFor(
-      () => keylessSetup.test(terminal.screen()),
+      () => !terminal.screen().includes('ctrl+c quit') && keylessSetup.test(terminal.screen()),
       'setup with keyless OpenCode',
       180_000,
     )

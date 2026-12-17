@@ -1,4 +1,5 @@
 import type { ProfileConnectionDispatchOptions } from '../adapters/tui/profile-connection-dispatch.js'
+import type { SetupCatalog } from '../startup/setup-catalog.js'
 import type { BraidApplication } from '../app/application.js'
 import type { ConnectionRegistry } from '../app/connections.js'
 import type { NativeInteractiveExecutionControl } from '../ports/native-interactive-execution.js'
@@ -37,6 +38,7 @@ export interface OpenedApplication {
 export async function openApplication(
   options: CliOptions,
   workspace: string,
+  catalog?: SetupCatalog,
 ): Promise<OpenedApplication> {
   if (options.fixture) return openFixtureApplication(options)
   const { startupOptions, credentialContext } = createRuntimeStartupOptions(options, workspace)
@@ -87,7 +89,7 @@ export async function openApplication(
       throw error
     }
     try {
-      const setup = await loadProductionSetup(startupOptions)
+      const setup = await loadProductionSetup(startupOptions, catalog)
       return openSetupApplication(setup, startupOptions, credentialContext)
     } catch (setupError) {
       credentialContext?.dispose()
