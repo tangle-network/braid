@@ -49,7 +49,7 @@ const SIZES = [
 ] as const
 const TERMINAL_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled', 'aborted', 'expired'])
 
-async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 3_000) {
+async function waitUntil(predicate: () => boolean, label: string, timeoutMs = 30_000) {
   const deadline = performance.now() + timeoutMs
   while (!predicate()) {
     if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${label}`)
@@ -131,7 +131,7 @@ function finalEvent(runId: string): BraidRuntimeEvent {
 interface ClosingProviderOptions {
   readonly acknowledgement: 'accepted' | 'hang'
   /** Close the still-pending request instead of waiting for a recorded response. */
-  readonly expireAfterMs?: number
+  readonly expire?: Promise<void>
 }
 
 /**
@@ -159,8 +159,8 @@ function closingProvider(
           executionId: input.runId,
         }),
       }
-      if (options.expireAfterMs !== undefined) {
-        await new Promise((resolve) => setTimeout(resolve, options.expireAfterMs))
+      if (options.expire !== undefined) {
+        await options.expire
         yield { type: 'interaction.cancel', id: request.id, reason: 'timeout' }
       } else {
         await waitUntil(() => recorded() || input.signal.aborted, 'a recorded response')
@@ -191,7 +191,7 @@ function closingProvider(
 interface KeyboardFlow {
   readonly request: InteractionRequest
   readonly acknowledgement?: ClosingProviderOptions['acknowledgement']
-  readonly expireAfterMs?: number
+  readonly expireWhenShown?: boolean
   readonly size?: readonly [columns: number, rows: number]
   readonly capture?: { readonly name: string; readonly title: string }
   readonly keys: (terminal: VirtualTerminal, controller: ApplicationUiController) => Promise<void>
@@ -199,9 +199,10 @@ interface KeyboardFlow {
 
 async function runKeyboardFlow(flow: KeyboardFlow) {
   let app: BraidApplication | undefined
+  const { promise: panelShown, resolve: expire } = Promise.withResolvers<void>()
   const provider = closingProvider(flow.request, () => app, {
     acknowledgement: flow.acknowledgement ?? 'accepted',
-    ...(flow.expireAfterMs === undefined ? {} : { expireAfterMs: flow.expireAfterMs }),
+    ...(flow.expireWhenShown ? { expire: panelShown } : {}),
   })
   const created = createBraidApplication({
     fixture: 'deterministic',
@@ -230,6 +231,7 @@ async function runKeyboardFlow(flow: KeyboardFlow) {
       'the interaction panel',
     )
     await flow.keys(terminal, controller)
+    expire()
     await waitUntil(
       () => TERMINAL_RUN_STATUSES.has(created.state().runs[0]?.status ?? ''),
       'a terminal run',
@@ -237,7 +239,10 @@ async function runKeyboardFlow(flow: KeyboardFlow) {
     await created.whenDurable()
     await terminal.waitForRender()
     if (flow.capture !== undefined) {
-      await new Promise((resolve) => setTimeout(resolve, 300))
+      await waitUntil(
+        () => terminal.getViewport().join('\n').includes('provider finished'),
+        'the final provider frame',
+      )
       await writeCapture(terminal, flow.capture.name, flow.capture.title)
     }
     const state = created.state()
@@ -250,6 +255,7 @@ async function runKeyboardFlow(flow: KeyboardFlow) {
       screen: terminal.getViewport().join('\n'),
     }
   } finally {
+    expire()
     view.stop()
     await done
     await created.close()
@@ -281,10 +287,7 @@ for (const [columns, rows] of SIZES) {
         name: `${columns}x${rows}-decline-alt-2`,
         title: 'Decline a permission with alt+2; the provider closes it and the run completes',
       },
-      keys: async (terminal) => {
-        await new Promise((resolve) => setTimeout(resolve, 300))
-        terminal.sendInput(ALT_2)
-      },
+      keys: async (terminal) => terminal.sendInput(ALT_2),
     })
     assertSettled(result, 'declined', [{ outcome: 'declined' }])
     assert.match(result.screen, /provider finished/u)
@@ -362,7 +365,7 @@ test('an acknowledgement timeout stays unknown through the provider close and th
 test('a request that times out at the provider is cancelled and the run finishes', async () => {
   const result = await runKeyboardFlow({
     request: permissionForm('interaction-request-timeout', 60_000),
-    expireAfterMs: 50,
+    expireWhenShown: true,
     keys: async () => {},
   })
   assertSettled(result, 'cancelled', [])

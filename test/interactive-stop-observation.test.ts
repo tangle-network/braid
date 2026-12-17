@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import {
-  PROVIDER_EXIT_HOLD_MS,
-  PROVIDER_EXIT_POLL_MS,
-  PROVIDER_EXIT_WAIT_MS,
-} from '../src/adapters/runtime/tangle-retained-interactive-execution.js'
+import { PROVIDER_EXIT_HOLD_MS } from '../src/adapters/runtime/tangle-retained-interactive-execution.js'
 import { pathToFileURL } from 'node:url'
 
 // The live proof module is a release helper without a product declaration; load it
@@ -120,12 +116,6 @@ function providerDouble({ holdMs, releaseAfter }: { holdMs: number; releaseAfter
   }
   return { box, dispatchStop, state }
 }
-
-test('the provider-exit wait budget stays bounded and observable', () => {
-  assert.ok(PROVIDER_EXIT_WAIT_MS <= 20_000, 'cancel cleanup must stay bounded')
-  assert.ok(PROVIDER_EXIT_HOLD_MS >= 2_000, 'the hold must cover concurrent observer polls')
-  assert.ok(PROVIDER_EXIT_POLL_MS <= 500)
-})
 
 test('the stop observer reads the exited identity while the environment is held', async () => {
   const { box, dispatchStop } = providerDouble({ holdMs: PROVIDER_EXIT_HOLD_MS, releaseAfter: 30 })

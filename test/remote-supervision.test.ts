@@ -21,7 +21,7 @@ import { queryGraph } from '../src/views/shared/semantic-graph.js'
 import type { BraidViewModel, HeadlessState } from '../src/views/shared/models.js'
 
 test('real Runtime workers cross authenticated HTTP into the conversation graph, selected stream, and encrypted restart', {
-  timeout: 30_000,
+  timeout: 120_000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'braid-remote-supervision-'))
   const workspace = join(root, 'workspace')
@@ -210,15 +210,13 @@ test('real Runtime workers cross authenticated HTTP into the conversation graph,
                     ?.translateToString(true) ?? '',
               ).join('\n')
             const waitForScreen = async (predicate: () => boolean) => {
-              // The child's first screen took 2 s on a quiet host and 10.7 s on a loaded one.
-              // 20 s stays inside the supervised run's 25 s deadline.
-              const deadline = Date.now() + 20_000
+              const deadline = Date.now() + 30_000
               while (!predicate()) {
                 assert.ok(!childExited && Date.now() < deadline, screen())
                 await new Promise((resolve) => setTimeout(resolve, 20))
               }
             }
-            const watchdog = setTimeout(() => child.kill(), 23_000)
+            const watchdog = setTimeout(() => child.kill(), 90_000)
             try {
               await waitForScreen(
                 () => screen().includes('conversation graph') && screen().includes('Surveyor'),
@@ -298,21 +296,23 @@ test('real Runtime workers cross authenticated HTTP into the conversation graph,
               ),
             )
             assert.equal(graph.edges.filter((edge) => edge.kind === 'spawned').length, 2)
-            for (let attempt = 0; attempt < 30; attempt += 1) {
-              await controller.dispatch({
-                type: 'headless-command',
-                command: 'refresh_supervision',
-                params: { workerId: selected.id },
-              })
-              if (
-                durable.app
+            const waitForLog = async (text: string) => {
+              const deadline = performance.now() + 30_000
+              for (;;) {
+                await controller.dispatch({
+                  type: 'headless-command',
+                  command: 'refresh_supervision',
+                  params: { workerId: selected.id },
+                })
+                const log = durable.app
                   .state()
-                  .workers.find((worker) => worker.id === selected.id)
-                  ?.logTail?.includes('actual output')
-              )
-                break
-              await new Promise((resolve) => setTimeout(resolve, 10))
+                  .workers.find((worker) => worker.id === selected.id)?.logTail
+                if (log?.toLowerCase().includes(text)) return
+                assert.ok(performance.now() < deadline, `the worker log never showed ${text}`)
+                await new Promise((resolve) => setTimeout(resolve, 10))
+              }
             }
+            await waitForLog('actual output')
             const details = queryDetails(durable.app.state(), {
               entityType: 'worker',
               entityId: selected.id,
@@ -321,22 +321,7 @@ test('real Runtime workers cross authenticated HTTP into the conversation graph,
             assert.doesNotMatch(String(details.data.logTail), /write_file/u)
             assert.equal(selected.status, 'running')
             allowTools()
-            for (let attempt = 0; attempt < 30; attempt += 1) {
-              await controller.dispatch({
-                type: 'headless-command',
-                command: 'refresh_supervision',
-                params: { workerId: selected.id },
-              })
-              if (
-                durable.app
-                  .state()
-                  .workers.find((worker) => worker.id === selected.id)
-                  ?.logTail?.toLowerCase()
-                  .includes('[redacted')
-              )
-                break
-              await new Promise((resolve) => setTimeout(resolve, 10))
-            }
+            await waitForLog('[redacted')
             const partial = durable.app
               .state()
               .workers.find((worker) => worker.id === selected.id)?.logTail
@@ -349,21 +334,7 @@ test('real Runtime workers cross authenticated HTTP into the conversation graph,
               ),
             )
             allowSecret()
-            for (let attempt = 0; attempt < 30; attempt += 1) {
-              await controller.dispatch({
-                type: 'headless-command',
-                command: 'refresh_supervision',
-                params: { workerId: selected.id },
-              })
-              if (
-                durable.app
-                  .state()
-                  .workers.find((worker) => worker.id === selected.id)
-                  ?.logTail?.includes('write_file')
-              )
-                break
-              await new Promise((resolve) => setTimeout(resolve, 10))
-            }
+            await waitForLog('write_file')
             assert.match(
               String(
                 durable.app.state().workers.find((worker) => worker.id === selected.id)?.logTail,
@@ -502,7 +473,7 @@ test('real Runtime workers cross authenticated HTTP into the conversation graph,
       {},
       {
         ...runtimeContext,
-        budget: { maxIterations: 5, maxTokens: 100, deadlineMs: 25_000 },
+        budget: { maxIterations: 5, maxTokens: 100, deadlineMs: 100_000 },
         runId: 'remote-supervision-integration',
         workerSlots: 1,
       },

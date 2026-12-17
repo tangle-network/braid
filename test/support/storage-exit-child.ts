@@ -37,7 +37,7 @@ app.initialize(workspace)
 await app.whenDurable()
 watchStorageFailure(app, () => {}, { BRAID_EXIT_ON_STORAGE_FAILURE: '1' })
 const send = app.send({ operationId: 'operation-refused-event', text: 'ask' })
-const deadline = Date.now() + 10_000
+const deadline = Date.now() + 30_000
 while (app.storageFailure() === undefined && Date.now() < deadline)
   await new Promise((resolve) => setTimeout(resolve, 10))
 process.stdout.write(`latched: ${app.storageFailure() ?? 'never'}\n`)

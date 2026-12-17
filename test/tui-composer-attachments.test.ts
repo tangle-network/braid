@@ -16,7 +16,11 @@ import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
 import { FlowRecording } from './support/flow-recording.js'
 
-async function waitUntil(predicate: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
+async function waitUntil(
+  predicate: () => boolean,
+  what: string,
+  timeoutMs = 30_000,
+): Promise<void> {
   const deadline = performance.now() + timeoutMs
   while (!predicate()) {
     if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${what}`)

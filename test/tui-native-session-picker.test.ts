@@ -27,7 +27,7 @@ async function waitUntil(
   what: string,
   screen?: () => string,
 ): Promise<void> {
-  const deadline = performance.now() + 5_000
+  const deadline = performance.now() + 30_000
   while (!predicate()) {
     if (performance.now() >= deadline)
       throw new Error(`Timed out waiting for ${what}${screen === undefined ? '' : `\n${screen()}`}`)

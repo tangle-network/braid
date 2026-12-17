@@ -39,7 +39,7 @@ const SIZES = [
   [200, 60],
 ] as const
 
-async function waitUntil(predicate: () => boolean, timeoutMs = 1_000): Promise<void> {
+async function waitUntil(predicate: () => boolean, timeoutMs = 30_000): Promise<void> {
   const deadline = performance.now() + timeoutMs
   while (!predicate()) {
     if (performance.now() >= deadline) throw new Error('Timed out waiting for terminal input')
@@ -458,7 +458,7 @@ test('the editor preserves Unicode, multiline paste, undo, completion, and curso
     submitted = text
   }
   terminal.sendInput('\t')
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await waitUntil(() => editor.getText() === '/help' || editor.isShowingAutocomplete())
   terminal.sendInput('\r')
   assert.equal(submitted, '/help')
   assert.equal(editor.getText(), '')

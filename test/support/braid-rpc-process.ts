@@ -16,7 +16,11 @@ export type BraidRpcReply = Exclude<BraidResponse, { readonly type: 'event' }>
 
 export interface BraidRpcFullState {
   readonly state: {
-    readonly runs: ReadonlyArray<{ readonly id: string; readonly status: string }>
+    readonly runs: ReadonlyArray<{
+      readonly id: string
+      readonly status: string
+      readonly lastProviderSequence?: number
+    }>
     readonly messages: ReadonlyArray<{ readonly role: string; readonly text: string }>
   }
   readonly view: {

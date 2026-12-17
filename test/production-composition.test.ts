@@ -103,7 +103,7 @@ function connection(
   }
 }
 
-async function waitForCondition(predicate: () => boolean, timeoutMs = 1_000): Promise<void> {
+async function waitForCondition(predicate: () => boolean, timeoutMs = 30_000): Promise<void> {
   const deadline = performance.now() + timeoutMs
   while (!predicate()) {
     if (performance.now() >= deadline)

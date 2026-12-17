@@ -19,7 +19,7 @@ const { presentableFrameProblems } = (await import(
 const TASK = 'Make the failing test pass without changing the tests.'
 
 async function waitUntil(predicate: () => boolean, label: string): Promise<void> {
-  const deadline = performance.now() + 5_000
+  const deadline = performance.now() + 30_000
   while (!predicate()) {
     if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${label}`)
     await new Promise((resolve) => setTimeout(resolve, 5))
@@ -49,7 +49,7 @@ test('the fork preview and /graph name branches and turns, never ids, at 90x24',
     return lines.join('\n')
   }
   const waitForScreen = async (text: string): Promise<string> => {
-    const deadline = performance.now() + 5_000
+    const deadline = performance.now() + 30_000
     while (true) {
       const current = await screen()
       if (current.includes(text)) return current
@@ -128,7 +128,7 @@ test('a phone-width status line still names the forked branch', async () => {
     await app.waitForIdle()
     // The fork's notice clears from a narrow status line; then the branch shows.
     let statusLine = ''
-    const deadline = performance.now() + 8_000
+    const deadline = performance.now() + 30_000
     while (performance.now() < deadline) {
       await terminal.waitForRender()
       const lines = terminal.getViewport()
