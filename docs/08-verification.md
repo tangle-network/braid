@@ -799,6 +799,8 @@ Performance measures Braid overhead separately from provider latency.
 
 Reference measurements run from the packed production build on a named dedicated Linux x64 CI machine with no competing job, and repeat on one current macOS arm64 machine.
 
+Shared functional gates wait for observable results. For example, Enter on a checking route must open its review while discovery is still pending. An outer timeout detects a hung process. The dedicated performance run (`pnpm test:performance`) measures frame and key latency against PERF-01 through PERF-03.
+
 Every report includes hardware, operating system, Node version, terminal, dimensions, database size, event count, warm or cold state, repetitions, minimum, median, p90, p95, p99, and maximum.
 
 Startup reports split production composition, encrypted storage open, journal restore, application creation, terminal import, and first render.

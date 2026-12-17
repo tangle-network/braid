@@ -7,31 +7,36 @@ import { join } from 'node:path'
 
 import { StreamingRedactor } from './capture.mjs'
 import { runCommand } from './command.mjs'
-import { appendBounded, RpcSession, sleep } from './process.mjs'
+import { appendBounded, managedSpawn, RpcSession, sleep, terminateProcess } from './process.mjs'
 import { evidenceValue, redactString } from './redaction.mjs'
 
-async function waitForPidGone(pid, attempts = 30) {
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
+const HANG_TIMEOUT_MS = 120_000
+
+async function waitForPidGone(pid) {
+  const deadline = performance.now() + HANG_TIMEOUT_MS
+  for (;;) {
     try {
       process.kill(pid, 0)
-    } catch {
-      return true
+    } catch (error) {
+      if (error.code === 'ESRCH') return true
+      throw error
     }
+    if (performance.now() >= deadline) return false
     await sleep(50)
   }
-  return false
 }
 
-async function waitForPidFile(path, child, stderr, timeoutMs = 30_000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
+async function waitForPidFile(path, child, stderr, timeoutMs = HANG_TIMEOUT_MS) {
+  const deadline = performance.now() + timeoutMs
+  for (;;) {
     const value = Number(await readFile(path, 'utf8').catch(() => '0'))
     if (Number.isInteger(value) && value > 0) return value
     if (childHasExited(child))
       throw new Error(`Parent-crash fixture exited before writing ${path}: ${stderr()}`)
+    if (performance.now() >= deadline)
+      throw new Error(`Fixture did not write ${path} within ${timeoutMs}ms: ${stderr()}`)
     await sleep(25)
   }
-  throw new Error(`Parent-crash fixture did not write ${path} within ${timeoutMs}ms: ${stderr()}`)
 }
 
 async function runRedactionMatrix() {
@@ -68,8 +73,8 @@ async function runProcessMatrix() {
     "import { spawn } from 'node:child_process'",
     "import { writeFileSync } from 'node:fs'",
     "const child = spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)\"], { stdio: 'ignore' })",
-    'writeFileSync(process.env.PID_PATH, String(child.pid))',
     "process.on('SIGTERM', () => {})",
+    'writeFileSync(process.env.PID_PATH, String(child.pid))',
     'setInterval(() => {}, 1000)',
   ].join(';')
   let descendantPid
@@ -78,22 +83,25 @@ async function runProcessMatrix() {
   let crashTargetPid
   let crashDescendantPid
   try {
-    const result = await runCommand(process.execPath, ['-e', script], {
+    const parent = await managedSpawn(process.execPath, ['-e', script], {
       cwd: root,
-      timeoutMs: 5_000,
-      env: { PID_PATH: pidPath },
+      env: { ...process.env, PID_PATH: pidPath },
+      stdio: 'ignore',
     })
-    descendantPid = Number(await readFile(pidPath, 'utf8').catch(() => '0'))
-    assert.equal(Number.isInteger(descendantPid) && descendantPid > 0, true, JSON.stringify(result))
-    assert.equal(result.timedOut, true)
-    assert.equal(result.termination.forcedKill, true)
+    let termination
+    try {
+      descendantPid = await waitForPidFile(pidPath, parent, () => '')
+    } finally {
+      termination = await terminateProcess(parent, { killTimeoutMs: HANG_TIMEOUT_MS })
+    }
+    assert.equal(termination.forcedKill, true)
     assert.equal(
-      result.termination.strategy,
+      termination.strategy,
       process.platform === 'win32' ? 'windows-job-object' : 'process-group',
     )
-    assert.equal(result.cleanupOk, true, JSON.stringify(result.termination))
-    assert.equal(result.termination.descendantsExited, true)
-    assert.equal(result.termination.descendantsVerified, true)
+    assert.equal(termination.exited, true, JSON.stringify(termination))
+    assert.equal(termination.descendantsExited, true)
+    assert.equal(termination.descendantsVerified, true)
     assert.equal(await waitForPidGone(descendantPid), true)
 
     const naturalPidPath = join(root, 'natural-descendant.pid')
@@ -107,11 +115,11 @@ async function runProcessMatrix() {
     const naturalScript = [
       "import { spawn } from 'node:child_process'",
       `const child = spawn(process.execPath, ['-e', ${JSON.stringify(orphanSource)}], { env: process.env, stdio: 'ignore' })`,
-      "child.once('close', () => setTimeout(() => process.exit(0), 20))",
+      "child.once('close', () => process.exit(0))",
     ].join(';')
     const natural = await runCommand(process.execPath, ['-e', naturalScript], {
       cwd: root,
-      timeoutMs: 5_000,
+      timeoutMs: HANG_TIMEOUT_MS,
       env: { PID_PATH: naturalPidPath },
     })
     const naturalDescendantPid = Number(await readFile(naturalPidPath, 'utf8'))
@@ -127,7 +135,8 @@ async function runProcessMatrix() {
       "import { spawn } from 'node:child_process'",
       "import { writeFileSync } from 'node:fs'",
       'process.stdin.resume()',
-      "process.stdin.on('end', () => { const child = spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)\"], { detached: process.platform === 'win32', stdio: 'ignore' }); child.unref(); writeFileSync(process.env.PID_PATH, String(child.pid)); setTimeout(() => process.exit(0), 20) })",
+      "process.stdin.on('end', () => { const child = spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)\"], { detached: process.platform === 'win32', stdio: 'ignore' }); child.unref(); writeFileSync(process.env.PID_PATH, String(child.pid)); process.exit(0) })",
+      "process.stdout.write(JSON.stringify({ type: 'ready' }) + '\\n')",
     ].join('\n')
     await writeFile(rpcScript, rpcSource)
     const rpc = await RpcSession.create(
@@ -137,8 +146,9 @@ async function runProcessMatrix() {
         ...process.env,
         PID_PATH: rpcPidPath,
       },
-      1_000,
+      HANG_TIMEOUT_MS,
     )
+    await rpc.waitFor('end-of-input handler installed', (event) => event.type === 'ready')
     const rpcResult = await rpc.close()
     const rpcDescendantPid = Number(await readFile(rpcPidPath, 'utf8').catch(() => '0'))
     assert.equal(
@@ -224,9 +234,9 @@ async function runProcessMatrix() {
       assert.equal(crashParent.kill('SIGKILL'), true)
       const crashExit = await crashParentExit
       assert.equal(crashExit.code === null || crashExit.code !== 0, true, JSON.stringify(crashExit))
-      assert.equal(await waitForPidGone(crashHostPid, 100), true)
-      assert.equal(await waitForPidGone(crashTargetPid, 100), true)
-      assert.equal(await waitForPidGone(crashDescendantPid, 100), true)
+      assert.equal(await waitForPidGone(crashHostPid), true)
+      assert.equal(await waitForPidGone(crashTargetPid), true)
+      assert.equal(await waitForPidGone(crashDescendantPid), true)
     }
 
     const canary = 'chunked-boundary-canary-3e6a'
