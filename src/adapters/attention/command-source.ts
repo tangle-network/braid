@@ -139,7 +139,28 @@ function entry(
       ? new Date(v.since).toISOString()
       : null
   const waitsOn = waitRecipient(v, source)
+  const nativeSessionId =
+    typeof v.nativeSessionId === 'string' &&
+    v.nativeSessionId &&
+    attentionText(v.nativeSessionId, 512) === v.nativeSessionId
+      ? v.nativeSessionId
+      : undefined
+  const nativeSessionKey =
+    nativeSessionId &&
+    typeof v.place === 'string' &&
+    v.place &&
+    attentionText(v.place, 100) === v.place
+      ? JSON.stringify([host.ssh ?? null, v.place, nativeSessionId])
+      : undefined
+  const evidence = object(v.evidence)
+  const path = attentionText(evidence.path, 1024)
+  const at =
+    typeof evidence.at === 'number' && Number.isSafeInteger(evidence.at) && evidence.at >= 0
+      ? evidence.at
+      : attentionText(evidence.at, 100)
   const row = {
+    ...(nativeSessionId ? { nativeSessionId } : {}),
+    ...(path && (at || at === 0) ? { evidence: { path, at } } : {}),
     ...(waitsOn !== undefined ? { waitsOn } : {}),
     id: v.id,
     binding: createHash('sha256')
@@ -170,6 +191,7 @@ function entry(
     actions: commands.map((c) => c.kind),
   }
   return {
+    ...(nativeSessionKey ? { nativeSessionKey } : {}),
     row,
     async act(intent, signal) {
       const command = commands.find((c) => c.kind === intent.kind)

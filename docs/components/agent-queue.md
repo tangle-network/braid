@@ -9,6 +9,8 @@ Run `braid` for the operator home when local sources report agents or remote sou
 | Discovery workers | Comma-separated local run ids in `BRAID_DISCOVERY_RUNS` | Answer or cancel a live worker through the run's owner-scoped Runtime control handle |
 | Braid conversations | The current workspace's configured journal | Open that exact conversation |
 
+A Fleet lane and native session with the same reported place and native session ID appear as one lane when exactly one row from each source matches on that connection. The lane keeps its waiting state, answer and stop controls. Its details show the native session and state. Enter opens the native terminal when the session supplies a supported target, or the lane when Fleet supplies the open action. In `braid agents --json`, `nativeSession` carries the session's source row ID, state, summary, evidence and open source. Children of a merged session link to the lane. Incomplete or ambiguous identities stay separate.
+
 Set `BRAID_AGENT_HOSTS` to a comma-separated list of SSH aliases for operator machines or existing sandboxes. Braid runs the same two projection commands on each host. Remote actions go back through the SSH connection that supplied the row. Every alias must be usable with batch-mode authentication.
 
 The default queue shows agents waiting on the owner, oldest wait first. Each supervisor has a count of the agents waiting on it. Enter on a supervisor group lists its waiting agents. Press `v` for all agents and again for owner waits. Search spans all agents. Items whose source cannot identify a recipient remain available in the full view. Fleet determines whether a later message resolved an older ask from its own records.

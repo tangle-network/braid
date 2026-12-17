@@ -66,6 +66,11 @@ export class AgentQueueScreen {
   ) {}
 
   setQueue(queue: AgentQueue): void {
+    for (const { id, nativeSession } of queue.rows) {
+      if (!nativeSession) continue
+      if (this.#selected === nativeSession.id) this.#selected = id
+      if (this.#group === nativeSession.id) this.#group = id
+    }
     this.#queue = queue
     this.actions.redraw()
   }
@@ -95,9 +100,17 @@ export class AgentQueueScreen {
       if (!this.#all && !this.#group && !query && row.waitsOn?.kind !== 'owner') continue
       if (
         query &&
-        ![row.id, row.title, row.place, row.state, row.reason, row.source].some((field) =>
-          field.toLowerCase().includes(query),
-        )
+        ![
+          row.id,
+          row.title,
+          row.place,
+          row.state,
+          row.reason,
+          row.source,
+          row.nativeSessionId,
+          row.nativeSession?.id,
+          row.nativeSession?.title,
+        ].some((field) => field?.toLowerCase().includes(query))
       )
         continue
       lines.push({ key: row.id, row, title: row.title, count: groups.get(row.id) ?? 0 })
@@ -235,6 +248,7 @@ export class AgentQueueScreen {
       1,
       this.height() -
         6 -
+        Number(Boolean(row?.nativeSession)) -
         Number(this.#prompt?.kind === 'answer') -
         Number(Boolean(this.#notice)) -
         Number(Boolean(this.#queue.unavailable.length)),
@@ -316,6 +330,13 @@ export class AgentQueueScreen {
                 : ''),
         ),
         row.summary || row.title,
+        ...(row.nativeSession
+          ? [
+              theme.muted(
+                'Native session · ' + row.nativeSession.state + ' · ' + row.nativeSessionId,
+              ),
+            ]
+          : []),
       )
     if (this.#queue.unavailable.length)
       lines.push(theme.warning('Unavailable · ' + this.#queue.unavailable.join(', ')))
@@ -344,7 +365,12 @@ export class AgentQueueScreen {
         ...(row?.actions.map(
           (a) =>
             ({
-              open: '↵ open',
+              open:
+                row.nativeSession?.openSource === 'native-session'
+                  ? '↵ open session'
+                  : row.nativeSession?.openSource === 'fleet-lane'
+                    ? '↵ open lane'
+                    : '↵ open',
               answer: 'a ' + answerCopy[row.answerEffect ?? 'unknown'].label.toLowerCase(),
               cancel: 'x cancel',
             })[a],

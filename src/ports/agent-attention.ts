@@ -7,6 +7,8 @@ export interface PendingAgentReceipt {
 
 /** The source binds an action to the same host and native identity that supplied the row. */
 export interface AgentEntry {
+  /** Exact transport, source-reported place and native session id. Absent if any identity is missing. */
+  readonly nativeSessionKey?: string
   readonly row: AgentRow
   readonly act: (intent: AgentIntent, signal: AbortSignal) => Promise<string | PendingAgentReceipt>
 }

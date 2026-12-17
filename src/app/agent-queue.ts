@@ -1,6 +1,86 @@
+import { createHash } from 'node:crypto'
 import { redactSensitiveText } from '../domain/secret-sanitizer.js'
 import type { AgentIntent, AgentQueue } from '../domain/agent-attention.js'
 import type { AgentEntry, AgentSource, PendingAgentReceipt } from '../ports/agent-attention.js'
+
+/** Fleet owns the lane's recipient and controls. Native evidence can supply the terminal. */
+function joinSession(lane: AgentEntry, session: AgentEntry): AgentEntry {
+  const nativeOpen = session.row.actions.includes('open')
+  const { id, title, state, reason, summary, since, evidence } = session.row
+  const openSource = nativeOpen
+    ? 'native-session'
+    : lane.row.actions.includes('open')
+      ? 'fleet-lane'
+      : undefined
+  const binding = createHash('sha256')
+    .update(JSON.stringify([lane.nativeSessionKey, lane.row.binding, session.row.binding]))
+    .digest('hex')
+  return {
+    row: {
+      ...lane.row,
+      binding,
+      nativeSession: {
+        id,
+        title,
+        state,
+        reason,
+        summary,
+        since,
+        ...(evidence ? { evidence } : {}),
+        ...(openSource ? { openSource } : {}),
+      },
+      actions:
+        nativeOpen && !lane.row.actions.includes('open')
+          ? ['open', ...lane.row.actions]
+          : lane.row.actions,
+    },
+    act(intent, signal) {
+      const target = intent.kind === 'open' && nativeOpen ? session : lane
+      return target.act({ ...intent, id: target.row.id, binding: target.row.binding }, signal)
+    },
+  }
+}
+
+/** Join only one-to-one, same-host identities. Ambiguous rows keep their original controls. */
+function mergeLaneSessions(items: Map<string, AgentEntry>): void {
+  const groups = new Map<
+    string,
+    { 'fleet-lane'?: AgentEntry; 'native-session'?: AgentEntry; ambiguous?: boolean }
+  >()
+  for (const item of items.values()) {
+    const key = item.nativeSessionKey
+    const source = item.row.source
+    if (!key || (source !== 'fleet-lane' && source !== 'native-session')) continue
+    const group = groups.get(key) ?? {}
+    if (group[source]) group.ambiguous = true
+    group[source] = item
+    groups.set(key, group)
+  }
+  const aliases = new Map<string, string>()
+  for (const group of groups.values()) {
+    const lane = group['fleet-lane']
+    const session = group['native-session']
+    if (!lane || !session || group.ambiguous) continue
+    items.set(lane.row.id, joinSession(lane, session))
+    items.delete(session.row.id)
+    aliases.set(session.row.id, lane.row.id)
+  }
+  if (!aliases.size) return
+  // Group children under the surviving lane, including those whose parent is itself a child.
+  for (const [id, item] of items) {
+    const parent = item.row.parentId && aliases.get(item.row.parentId)
+    const supervisor = item.row.waitsOn?.kind === 'supervisor' && aliases.get(item.row.waitsOn.id)
+    if (!parent && !supervisor) continue
+    items.set(id, {
+      ...item,
+      row: {
+        ...item.row,
+        ...(parent ? { parentId: parent } : {}),
+        ...(supervisor ? { waitsOn: { kind: 'supervisor', id: supervisor } } : {}),
+      },
+    })
+  }
+}
 
 /** A slow or unreachable host cannot hold the first available list behind its refresh. */
 export class AgentQueueController {
@@ -53,6 +133,7 @@ export class AgentQueueController {
           if (!this.#items.has(entry.row.id)) this.#items.set(entry.row.id, entry)
         }
       }
+      mergeLaneSessions(this.#items)
       if (!this.#abort.signal.aborted) this.#changed()
     }
   }

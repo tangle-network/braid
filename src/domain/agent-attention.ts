@@ -16,6 +16,15 @@ export type AgentWaitRecipient =
 export interface AgentRow {
   readonly id: string
   readonly binding: string
+  readonly nativeSessionId?: string
+  readonly evidence?: { readonly path: string; readonly at: string | number }
+  /** Native evidence attached to the Fleet lane which owns this session. */
+  readonly nativeSession?: Pick<
+    AgentRow,
+    'id' | 'title' | 'state' | 'reason' | 'summary' | 'since' | 'evidence'
+  > & {
+    readonly openSource?: 'native-session' | 'fleet-lane'
+  }
   readonly parentId?: string
   /** Undefined when an older source cannot identify the recipient. */
   readonly waitsOn?: AgentWaitRecipient | null
