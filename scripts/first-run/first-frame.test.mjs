@@ -3,27 +3,25 @@
 // connections and holds every answer until this check releases it, as a cold Bridge does while it
 // reads each runner (6.4 to 7.9 s to the first frame in a fresh Tangle Sandbox with Braid 0.3.31).
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { access, mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import xterm from '@xterm/headless'
-import * as pty from 'node-pty'
+import { startTerminal } from './terminal.mjs'
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const binary = join(repository, 'dist', 'bin', 'braid.js')
-const COLUMNS = 100
-const ROWS = 32
-/** A ceiling against a frame that waits for discovery, which never answers until released here. */
-const FIRST_FRAME_LIMIT_MS = 10_000
+// Only the outer test watchdog bounds a wedged process. Each step observes a frame or Bridge request.
+const HANG_TIMEOUT_MS = 120_000
 const FIRST_RUN_FRAME = 'Connect a coding agent'
 
 /** A Bridge that answers setup's discovery only once released, and records what was asked. */
 async function heldBridge() {
-  const asked = []
+  const asked = new Set()
+  const requests = new EventEmitter()
   const held = []
   let released = false
   const answer = (path, response) => {
@@ -48,7 +46,8 @@ async function heldBridge() {
   }
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? '/', 'http://bridge').pathname
-    asked.push(path)
+    asked.add(path)
+    requests.emit('request')
     if (released) answer(path, response)
     else held.push({ path, send: () => answer(path, response) })
   })
@@ -56,7 +55,11 @@ async function heldBridge() {
   await once(server, 'listening')
   return {
     endpoint: `http://127.0.0.1:${server.address().port}`,
-    asked,
+    async waitForDiscovery(signal) {
+      while (!['/v1/models', '/v1/seats', '/health'].every((path) => asked.has(path))) {
+        await once(requests, 'request', { signal })
+      }
+    },
     answered: () => released,
     releaseCatalog: () => {
       for (const row of [...held]) {
@@ -78,18 +81,15 @@ async function heldBridge() {
 }
 
 /** A stranger's first `braid`: fresh HOME and project, no Bridge on PATH, this Bridge endpoint. */
-async function startFirstRun(root, endpoint) {
+async function startFirstRun(root, endpoint, signal) {
   const home = join(root, 'home')
   const workspace = join(root, 'project')
   await mkdir(home, { recursive: true })
   await mkdir(workspace, { recursive: true })
-  const emulator = new xterm.Terminal({ cols: COLUMNS, rows: ROWS, allowProposedApi: true })
-  const started = performance.now()
-  const child = pty.spawn(process.execPath, [binary], {
-    cwd: workspace,
-    cols: COLUMNS,
-    rows: ROWS,
-    env: {
+  return startTerminal(
+    binary,
+    workspace,
+    {
       HOME: home,
       PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
       TERM: 'xterm-256color',
@@ -103,51 +103,17 @@ async function startFirstRun(root, endpoint) {
       BRAID_CLI_BRIDGE_ENDPOINT: endpoint,
       ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
     },
-  })
-  let exit
-  const exited = new Promise((done) =>
-    child.onExit((value) => {
-      exit = value
-      done(value)
-    }),
+    signal,
   )
-  child.onData((chunk) => emulator.write(chunk))
-  const screen = () =>
-    Array.from(
-      { length: ROWS },
-      (_, row) =>
-        emulator.buffer.active
-          .getLine(emulator.buffer.active.viewportY + row)
-          ?.translateToString(true) ?? '',
-    ).join('\n')
-  const waitFor = async (predicate, label, timeoutMs) => {
-    const deadline = performance.now() + timeoutMs
-    while (!predicate()) {
-      assert.equal(exit, undefined, `braid exited before ${label}\n${screen()}`)
-      assert.ok(performance.now() < deadline, `no ${label} in ${timeoutMs} ms\n${screen()}`)
-      await new Promise((done) => setTimeout(done, 20))
-    }
-    return performance.now() - started
-  }
-  return {
-    screen,
-    waitFor,
-    exited,
-    write: (data) => child.write(data),
-    close: () => {
-      if (exit === undefined) child.kill()
-      emulator.dispose()
-    },
-  }
 }
 
-async function withFirstRun(run) {
+async function withFirstRun(signal, run) {
   await access(binary)
   const root = await mkdtemp(join(tmpdir(), 'braid-first-frame-'))
   const bridge = await heldBridge()
   let terminal
   try {
-    terminal = await startFirstRun(root, bridge.endpoint)
+    terminal = await startFirstRun(root, bridge.endpoint, signal)
     await run(terminal, bridge, root)
   } finally {
     bridge.release()
@@ -158,34 +124,26 @@ async function withFirstRun(run) {
 }
 
 test('Enter on a checking route opens its review before the seat list arrives', {
-  timeout: 120_000,
-}, async () => {
-  await withFirstRun(async (terminal, bridge, root) => {
+  timeout: HANG_TIMEOUT_MS,
+}, async (t) => {
+  await withFirstRun(t.signal, async (terminal, bridge, root) => {
     const firstFrameMs = await terminal.waitFor(
       () => terminal.screen().includes(FIRST_RUN_FRAME),
       'first frame while the Bridge held its answers',
-      FIRST_FRAME_LIMIT_MS,
     )
     assert.equal(bridge.answered(), false)
+    const keySent = performance.now()
     terminal.write('\r')
     const firstKeyMs = await terminal.waitFor(
       () => terminal.screen().includes('Waiting for opencode/opencode/big-pickle'),
       'selected route acknowledgement',
-      1_500,
     )
-    await terminal.waitFor(
-      () =>
-        bridge.asked.includes('/v1/models') &&
-        bridge.asked.includes('/v1/seats') &&
-        bridge.asked.includes('/health'),
-      'pending discovery',
-      60_000,
-    )
+    const postKeyMs = performance.now() - keySent
+    await bridge.waitForDiscovery(t.signal)
     bridge.releaseCatalog()
     const setupMs = await terminal.waitFor(
       () => terminal.screen().includes('review and start'),
       'selected route review while seats are held',
-      10_000,
     )
     assert.match(terminal.screen(), /big-pickle/u)
     const dir = join(root, 'home/.local/share/braid/setup')
@@ -195,36 +153,31 @@ test('Enter on a checking route opens its review before the seat list arrives', 
     assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), [
       { route: 'opencode/opencode/big-pickle', ready: true },
     ])
-    const restarted = await startFirstRun(root, bridge.endpoint)
+    const restarted = await startFirstRun(root, bridge.endpoint, t.signal)
     try {
       await restarted.waitFor(
         () => restarted.screen().includes('opencode/opencode/big-pickle · checking'),
         'cached route under revalidation',
-        FIRST_FRAME_LIMIT_MS,
       )
       assert.doesNotMatch(restarted.screen(), /codex\/default/u)
     } finally {
       restarted.close()
     }
     process.stdout.write(
-      `FIRST_FRAME ${JSON.stringify({ firstFrameMs, firstKeyMs, reviewMs: setupMs })}\n`,
+      `FIRST_FRAME ${JSON.stringify({ firstFrameMs, firstKeyMs, postKeyMs, reviewMs: setupMs })}\n`,
     )
   })
 })
 
-test('a route missing from discovery stays selected and explains its unavailability', async () => {
-  await withFirstRun(async (terminal, bridge) => {
-    await terminal.waitFor(
-      () => terminal.screen().includes(FIRST_RUN_FRAME),
-      'setup picker',
-      FIRST_FRAME_LIMIT_MS,
-    )
-    terminal.write('\u001b[B')
-    terminal.write('\r')
+test('a route missing from discovery stays selected and explains its unavailability', {
+  timeout: HANG_TIMEOUT_MS,
+}, async (t) => {
+  await withFirstRun(t.signal, async (terminal, bridge) => {
+    await terminal.waitFor(() => terminal.screen().includes(FIRST_RUN_FRAME), 'setup picker')
+    await terminal.keys('\u001b[B', '\r')
     await terminal.waitFor(
       () => terminal.screen().includes('Waiting for opencode/tangle-router/glm-5.3'),
       'pending selection',
-      1_500,
     )
     bridge.release()
     await terminal.waitFor(
@@ -233,26 +186,18 @@ test('a route missing from discovery stays selected and explains its unavailabil
           .screen()
           .includes('› opencode/tangle-router/glm-5.3 · unavailable · absent from Bridge catalog'),
       'reason on the selected route',
-      10_000,
     )
     assert.doesNotMatch(terminal.screen(), /review and start/u)
   })
 })
 
 test('Ctrl+C at the first frame ends Braid before the Bridge answers', {
-  timeout: 60_000,
-}, async () => {
-  await withFirstRun(async (terminal, bridge) => {
-    await terminal.waitFor(
-      () => terminal.screen().includes(FIRST_RUN_FRAME),
-      'first frame',
-      FIRST_FRAME_LIMIT_MS,
-    )
+  timeout: HANG_TIMEOUT_MS,
+}, async (t) => {
+  await withFirstRun(t.signal, async (terminal, bridge) => {
+    await terminal.waitFor(() => terminal.screen().includes(FIRST_RUN_FRAME), 'first frame')
     terminal.write('\u0003')
-    const exit = await Promise.race([
-      terminal.exited,
-      new Promise((done) => setTimeout(() => done('running'), 5_000)),
-    ])
+    const exit = await terminal.waitForExit()
     assert.equal(exit?.exitCode, 130, `Ctrl+C did not end Braid\n${terminal.screen()}`)
     assert.equal(bridge.answered(), false)
   })

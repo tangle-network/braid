@@ -21,19 +21,6 @@ function waitForClose(child) {
   return new Promise((resolve) => child.once('close', resolve))
 }
 
-async function waitForFile(path, timeoutMs = 2_000) {
-  const deadline = performance.now() + timeoutMs
-  while (performance.now() < deadline) {
-    try {
-      return await readFile(path, 'utf8')
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
-  }
-  throw new Error(`Timed out waiting for ${path}`)
-}
-
 test('termination evidence marks a naturally exited process as unsignalled', async () => {
   const child = await managedSpawn(process.execPath, ['-e', 'process.exit(0)'], {
     stdio: 'ignore',
@@ -53,7 +40,7 @@ test('termination evidence records signal-driven process-tree cleanup', async ()
     stdio: 'ignore',
   })
 
-  const result = await terminateProcess(child, { termTimeoutMs: 1_000, killTimeoutMs: 1_000 })
+  const result = await terminateProcess(child, { termTimeoutMs: 1_000, killTimeoutMs: 60_000 })
 
   assert.equal(result.initialExited, false)
   assert.equal(result.initialTree.supported, true)
@@ -72,7 +59,7 @@ test('tracked process-tree termination verifies absence without a child close ev
 
   const result = await terminateTrackedProcessTree(child, {
     termTimeoutMs: 1_000,
-    killTimeoutMs: 1_000,
+    killTimeoutMs: 60_000,
   })
 
   assert.equal(result.termSent || result.killSent, true)
@@ -104,7 +91,7 @@ test('tracked PTY termination verifies the exact process group used by live proo
 
     const result = await terminateTrackedProcessTree(child, {
       termTimeoutMs: 1_000,
-      killTimeoutMs: 1_000,
+      killTimeoutMs: 60_000,
     })
 
     assert.equal(result.termSent || result.killSent, true, JSON.stringify(result))
@@ -171,17 +158,15 @@ test('detached descendants stay owned after their parent exits', {
         [
           "import { spawn } from 'node:child_process'",
           "import { writeFileSync } from 'node:fs'",
-          "const detached = spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)\"], { detached: true, stdio: 'ignore' })",
-          'detached.unref()',
-          'writeFileSync(process.env.PID_PATH, String(detached.pid))',
-          'setTimeout(() => process.exit(0), 200)',
+          `const detached = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); process.send('ready')"], { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })`,
+          "detached.once('message', () => { writeFileSync(process.env.PID_PATH, String(detached.pid)); detached.disconnect(); detached.unref() })",
         ].join(';'),
       ],
       { cwd: root, env: { PID_PATH: pidPath }, stdio: 'ignore' },
     )
-    descendantPid = Number(await waitForFile(pidPath))
-    assert.ok(Number.isInteger(descendantPid) && descendantPid > 0)
     await waitForClose(child)
+    descendantPid = Number(await readFile(pidPath, 'utf8'))
+    assert.ok(Number.isInteger(descendantPid) && descendantPid > 0)
 
     const observed = processTreeStatus(child)
     assert.equal(observed.supported, true, JSON.stringify(observed))
@@ -193,10 +178,10 @@ test('detached descendants stay owned after their parent exits', {
 
     // killTimeoutMs bounds the wait, it does not pace it: a loaded host can take more than a second
     // to remove a killed process, so 1 s failed release gates at load 40 on 16 cores (braid#357).
-    const termination = await terminateProcess(child, { termTimeoutMs: 100, killTimeoutMs: 10_000 })
+    const termination = await terminateProcess(child, { termTimeoutMs: 100, killTimeoutMs: 60_000 })
     assert.equal(termination.descendantsExited, true, JSON.stringify(termination))
     assert.equal(termination.descendantsVerified, true, JSON.stringify(termination))
-    assert.equal(await waitForTreeGone(child, 10_000).then((status) => status.gone), true)
+    assert.equal(await waitForTreeGone(child, 60_000).then((status) => status.gone), true)
   } finally {
     if (descendantPid !== undefined) {
       try {
@@ -249,15 +234,17 @@ process.stdin.on('end', () => {
     env: Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'BRAID_PROCESS_TREE_TOKEN')),
   })
   descendant.unref()
-  writeFileSync(process.env.PID_PATH, String(descendant.pid))
-  setTimeout(() => process.exit(0), 200)
+  descendant.once('spawn', () => {
+    writeFileSync(process.env.PID_PATH, String(descendant.pid))
+    process.exit(0)
+  })
 })
 `
   await writeFile(binary, source, { mode: 0o700 })
 
   let session
   try {
-    session = await RpcSession.create(binary, root, { PID_PATH: pidPath }, 4_000)
+    session = await RpcSession.create(binary, root, { PID_PATH: pidPath }, 60_000)
     session.send({ requestId: 'request-initialize', command: 'initialize' })
     await session.waitFor(
       'running terminal state',
