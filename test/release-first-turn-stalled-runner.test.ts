@@ -15,14 +15,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 // @ts-expect-error The first-turn check is a JavaScript release script without a declaration.
-import { firstTurn } from '../scripts/release/first-turn-attempts.mjs'
+import { firstTurn, TURN_LIMITS } from '../scripts/release/first-turn-attempts.mjs'
 import {
   type RuntimeBridgeServerOptions,
   startRuntimeBridgeServer,
 } from './support/runtime-bridge-server.js'
 
-/** The release's deadlines, shortened: a turn gets 10 s, `braid rpc` 20 s per answer. */
-const LIMITS = { answerMs: 10_000, replyMs: 20_000, cancelMs: 3_000 }
 const MARKER = /FIRST_TURN_[0-9A-F]+_OK/u
 
 interface TriedTurn {
@@ -44,7 +42,10 @@ interface FirstTurnOutcome {
   readonly tried?: readonly TriedTurn[]
 }
 
-async function frozenFirstTurn(cancellation?: RuntimeBridgeServerOptions['cancellation']) {
+async function frozenFirstTurn(
+  cancellation?: RuntimeBridgeServerOptions['cancellation'],
+  cancelMs: number = TURN_LIMITS.cancelMs,
+) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'braid-first-turn-stalled-')))
   const home = join(root, 'home')
   await mkdir(home, { mode: 0o700 })
@@ -91,7 +92,7 @@ async function frozenFirstTurn(cancellation?: RuntimeBridgeServerOptions['cancel
         harness: 'opencode',
         model: { provider: 'opencode', default: 'big-pickle' },
       },
-      limits: LIMITS,
+      limits: { answerMs: 10_000, replyMs: 20_000, cancelMs },
     })
     return { outcome, bridge }
   } finally {
@@ -137,7 +138,8 @@ test('a first turn whose cancel is never answered ends braid rpc, says so, and t
   timeout: 180_000,
 }, async () => {
   // The Bridge holds the cancel far past the check's bound for an answer to it.
-  const { outcome } = await frozenFirstTurn({ delayMs: LIMITS.cancelMs + 7_000 })
+  const cancelMs = 3_000
+  const { outcome } = await frozenFirstTurn({ delayMs: cancelMs + 7_000 }, cancelMs)
   const [stalled] = assertRetryPassedAlone(outcome)
   const killed = stalled.stopped?.killed
   assert.ok(killed, JSON.stringify(stalled))
