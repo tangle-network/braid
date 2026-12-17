@@ -22,7 +22,17 @@ interface QueueActions {
   readonly conversation: () => void
 }
 
+type OwnerSection = 'Asks you' | 'Your turn'
+
+function ownerSection(row: AgentRow): OwnerSection | undefined {
+  if (row.waitsOn?.kind !== 'owner') return undefined
+  if (row.state === 'needs-you') return 'Asks you'
+  if (row.state === 'idle' && row.reason === 'turn-ended') return 'Your turn'
+  return undefined
+}
+
 interface QueueLine {
+  readonly section?: OwnerSection | 'Supervisors'
   readonly key: string
   readonly title: string
   readonly row?: AgentRow
@@ -125,6 +135,10 @@ export class AgentQueueScreen {
     ].map((line) => truncateToWidth(line, w, '…'))
   }
 
+  #ownerView(): boolean {
+    return !this.#all && !this.#group && !this.#query.trim()
+  }
+
   #list(): QueueLine[] {
     const { rows } = this.#queue
     const groups = new Map<string, number>()
@@ -133,11 +147,13 @@ export class AgentQueueScreen {
         groups.set(row.waitsOn.id, (groups.get(row.waitsOn.id) ?? 0) + 1)
     }
     const query = this.#query.trim().toLowerCase()
+    const ownerView = this.#ownerView()
     const lines: QueueLine[] = []
     for (const row of rows) {
       if (this.#group && (row.waitsOn?.kind !== 'supervisor' || row.waitsOn.id !== this.#group))
         continue
-      if (!this.#all && !this.#group && !query && row.waitsOn?.kind !== 'owner') continue
+      const section = ownerView ? ownerSection(row) : undefined
+      if (ownerView && !section) continue
       if (
         query &&
         ![
@@ -153,13 +169,31 @@ export class AgentQueueScreen {
         ].some((field) => field?.toLowerCase().includes(query))
       )
         continue
-      lines.push({ key: row.id, row, title: row.title, count: groups.get(row.id) ?? 0 })
+      lines.push({
+        key: row.id,
+        row,
+        title: row.title,
+        count: groups.get(row.id) ?? 0,
+        ...(section ? { section } : {}),
+      })
       groups.delete(row.id)
     }
-    if (!this.#all && !this.#group && !query) {
+    if (ownerView) {
+      lines.sort((a, b) => {
+        if (a.section !== b.section) return a.section === 'Asks you' ? -1 : 1
+        const left = a.row?.since ? Date.parse(a.row.since) : Infinity
+        const right = b.row?.since ? Date.parse(b.row.since) : Infinity
+        return left - right || a.title.localeCompare(b.title) || a.key.localeCompare(b.key)
+      })
       const titles = new Map(rows.map((row) => [row.id, row.title]))
       for (const [id, count] of [...groups].sort(([left], [right]) => left.localeCompare(right))) {
-        lines.push({ key: '\0' + id, supervisor: id, title: titles.get(id) ?? id, count })
+        lines.push({
+          key: '\0' + id,
+          supervisor: id,
+          title: titles.get(id) ?? id,
+          count,
+          section: 'Supervisors',
+        })
       }
     }
     return lines
@@ -228,7 +262,10 @@ export class AgentQueueScreen {
       const row = line?.row
       if (data === 'q' || matchesKey(data, 'ctrl+c')) this.actions.quit()
       else if (data === '!' && this.#queue.unavailable.length) this.#sourceOffset = 0
-      else if (data === 'v') {
+      else if (data === 't' && this.#ownerView()) {
+        const firstTurn = rows.find((item) => item.section === 'Your turn')
+        if (firstTurn) this.#selected = firstTurn.key
+      } else if (data === 'v') {
         this.#all = Boolean(this.#group || this.#query || !this.#all)
         this.#group = undefined
         this.#query = ''
@@ -323,17 +360,30 @@ export class AgentQueueScreen {
         Number(Boolean(this.#notice)) -
         sourceLines.length,
     )
-    const start = Math.max(0, selected - size + 1)
-    const needs = this.#queue.rows.filter((r) => r.waitsOn?.kind === 'owner').length
+    // Keep the selected section's heading with its rows. Jumping to the first waiting turn
+    // starts a fresh viewport even when the asks above it fill several screens.
+    const sectionStart = selectedLine?.section
+      ? rows.findIndex((item) => item.section === selectedLine.section)
+      : 0
+    const start = Math.max(
+      sectionStart,
+      selected - size + 1 + Number(Boolean(selectedLine?.section) && size > 1),
+    )
+    let asks = 0
+    let turns = 0
+    for (const item of this.#queue.rows) {
+      const section = ownerSection(item)
+      if (section === 'Asks you') asks++
+      if (section === 'Your turn') turns++
+    }
     const fit = (s: string) => truncateToWidth(s, Math.max(1, width), '…')
     const theme = this.theme
     const lines = [
       theme.brand('Agents') +
         '  ' +
-        this.#queue.rows.length +
-        ' total · ' +
-        needs +
-        ' need you' +
+        `Asks you ${asks} · Your turn ${turns}` +
+        (turns && this.#ownerView() ? ' [t]' : '') +
+        ` · ${this.#queue.rows.length} total` +
         (this.#query
           ? ' · /' + this.#query
           : this.#group
@@ -342,7 +392,19 @@ export class AgentQueueScreen {
               ? ' · all'
               : ''),
     ]
+    let previousSection: QueueLine['section']
+    let remaining = size
     for (const [i, line] of rows.slice(start, start + size).entries()) {
+      if (remaining <= 0) break
+      if (line.section && line.section !== previousSection) {
+        if (remaining === 1 && i > 0) break
+        if (remaining > 1) {
+          lines.push(theme.accent(line.section))
+          remaining--
+        }
+        previousSection = line.section
+      }
+      remaining--
       const prefix = start + i === selected ? theme.accent('› ') : '  '
       const count = line.count === 1 ? '1 agent waits on it' : line.count + ' agents wait on it'
       const r = line.row
@@ -350,13 +412,16 @@ export class AgentQueueScreen {
         lines.push(prefix + line.title + ' · ' + count)
         continue
       }
+      const section = ownerSection(r)
       const state =
-        r.waitsOn?.kind === 'owner'
+        section === 'Asks you'
           ? theme.warning('needs you')
-          : r.state === 'needs-you'
-            ? theme.muted('waiting')
-            : theme.muted(r.state)
-      const wait = r.state === 'needs-you' ? waitLabel(r.since) : ''
+          : section === 'Your turn'
+            ? theme.muted('your turn')
+            : r.state === 'needs-you'
+              ? theme.muted('waiting')
+              : theme.muted(r.state)
+      const wait = r.state === 'needs-you' || section === 'Your turn' ? waitLabel(r.since) : ''
       lines.push(
         prefix +
           state +
