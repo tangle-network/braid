@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 
@@ -25,11 +25,19 @@ test('agents emits a partial snapshot when individual source settings are invali
     const queue = JSON.parse(child.stdout)
     assert.deepEqual(queue.rows, [])
     assert.deepEqual(queue.loading, [])
-    assert.deepEqual(queue.unavailable.sort(), [
-      'Discovery absent-run',
-      'Discovery run entry 1',
-      'SSH host entry 1',
-    ])
+    const fleet = (process.platform === 'darwin' ? 'mac' : hostname().toLowerCase()) + ' fleet'
+    assert.deepEqual(
+      queue.unavailable.sort(),
+      ['Discovery absent-run', 'Discovery run entry 1', 'SSH host entry 1', fleet].sort(),
+    )
+    assert.deepEqual(
+      queue.sourceIssues.find((issue) => issue.name === fleet),
+      {
+        name: fleet,
+        reason: 'fleet not installed',
+        command: 'tangle-tools-deploy install',
+      },
+    )
   } finally {
     await rm(workspace, { recursive: true, force: true })
   }

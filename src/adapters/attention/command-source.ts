@@ -10,6 +10,7 @@ import {
 } from '../../domain/agent-attention.js'
 import { redactSensitiveText } from '../../domain/secret-sanitizer.js'
 import type { AgentEntry, AgentSource } from '../../ports/agent-attention.js'
+import { readAttentionProgram } from './reader.js'
 import { runSourceCommand, openTerminal, type AgentHost } from './commands.js'
 
 // Bound the synchronous projection and subsequent sorting work before visiting any source rows.
@@ -267,14 +268,7 @@ export function commandSource(host: AgentHost, source: Source, readOnly: boolean
   return {
     name: host.place + ' ' + (fleet ? 'fleet' : 'sessions'),
     async read(signal) {
-      const result = await runSourceCommand(
-        host,
-        fleet ? 'fleet' : 'harness-sessions',
-        [fleet ? 'attention' : 'live', '--json'],
-        { signal },
-      )
-      if (result.code !== 0) throw new Error('Source unavailable')
-      const values: unknown = JSON.parse(result.output)
+      const values: unknown = JSON.parse(await readAttentionProgram(host, fleet, signal))
       if (!Array.isArray(values) || values.length > MAX_ATTENTION_ITEMS_PER_SOURCE)
         throw new Error('Invalid or oversized attention list')
       return values.flatMap((value) => {

@@ -55,7 +55,15 @@ export type AgentIntent =
       readonly text: string
     }
 
+export interface AgentSourceIssue {
+  readonly name: string
+  readonly reason: string
+  /** Run on the named source host unless the reason identifies the local SSH client. */
+  readonly command?: string
+}
+
 export interface AgentQueue {
+  readonly sourceIssues?: readonly AgentSourceIssue[]
   readonly rows: readonly AgentRow[]
   readonly loading: readonly string[]
   readonly unavailable: readonly string[]

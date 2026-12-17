@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { redactSensitiveText } from '../domain/secret-sanitizer.js'
-import type { AgentIntent, AgentQueue } from '../domain/agent-attention.js'
+import type { AgentIntent, AgentQueue, AgentSourceIssue } from '../domain/agent-attention.js'
+import { AgentSourceUnavailable } from '../ports/agent-attention.js'
 import type { AgentEntry, AgentSource, PendingAgentReceipt } from '../ports/agent-attention.js'
 
 /** Fleet owns the lane's recipient and controls. Native evidence can supply the terminal. */
@@ -88,7 +89,7 @@ export class AgentQueueController {
   readonly #changed: () => void
   readonly #entries = new Map<AgentSource, readonly AgentEntry[]>()
   readonly #loading = new Set<AgentSource>()
-  readonly #failed = new Set<AgentSource>()
+  readonly #failed = new Map<AgentSource, AgentSourceIssue>()
   readonly #abort = new AbortController()
   #items = new Map<string, AgentEntry>()
   readonly #pending = new Map<AgentSource, Promise<void>>()
@@ -121,8 +122,13 @@ export class AgentQueueController {
     try {
       this.#entries.set(source, await source.read(this.#abort.signal))
       this.#failed.delete(source)
-    } catch {
-      this.#failed.add(source)
+    } catch (error) {
+      const issue = error instanceof AgentSourceUnavailable ? error : undefined
+      this.#failed.set(source, {
+        name: source.name,
+        reason: issue?.message ?? 'Could not read this source',
+        ...(issue?.command ? { command: issue.command } : {}),
+      })
       this.#entries.delete(source)
     } finally {
       this.#loading.delete(source)
@@ -151,10 +157,12 @@ export class AgentQueueController {
         }
         return a.title.localeCompare(b.title) || a.id.localeCompare(b.id)
       })
+    const sourceIssues = this.#sources.flatMap((s) => this.#failed.get(s) ?? [])
     return {
       rows,
       loading: [...this.#loading].map((s) => s.name),
-      unavailable: [...this.#failed].map((s) => s.name),
+      unavailable: sourceIssues.map((s) => s.name),
+      sourceIssues,
     }
   }
 

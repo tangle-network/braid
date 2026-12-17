@@ -1,5 +1,15 @@
 import type { AgentIntent, AgentRow } from '../domain/agent-attention.js'
 
+/** Only operator-safe reasons and repair commands belong in the queue. */
+export class AgentSourceUnavailable extends Error {
+  constructor(
+    reason: string,
+    readonly command?: string,
+  ) {
+    super(reason)
+  }
+}
+
 export interface PendingAgentReceipt {
   readonly message: string
   readonly verify: (signal: AbortSignal) => Promise<string | undefined>
