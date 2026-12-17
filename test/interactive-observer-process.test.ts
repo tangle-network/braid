@@ -99,6 +99,7 @@ async function braid(root: string, endpoint: string, env: Record<string, string>
       process.send({ id, command, operationId: `op-${command}-${id}`, ...params })
     })
   return {
+    pid: String(process.pid),
     request,
     /** Reads the journal until it satisfies `ready`, and fails with what it holds otherwise. */
     journal: async (label: string, ready: (reply: Reply) => boolean): Promise<Reply> => {
@@ -145,8 +146,8 @@ function texts(reply: Reply): string[] {
 }
 
 /** Waits until `ready` holds, and fails with `label` when it never does. */
-async function settled(ready: () => boolean, label: string): Promise<void> {
-  const deadline = Date.now() + 5_000
+async function settled(ready: () => boolean, label: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
   while (!ready()) {
     if (Date.now() > deadline) assert.fail(label)
     await new Promise((resolve) => setTimeout(resolve, 20))
@@ -632,6 +633,16 @@ test('a native terminal run that stays quiet past the stream idle bound stays li
   // A runner at its prompt sends nothing until its user types: silence is its normal state.
   const idleMs = 900
   const owner = await braid(root, server.endpoint, { STEER_TEST_STREAM_IDLE: String(idleMs) })
+  const statusReads = () => server.calls.filter((call) => call === 'status').length
+  const waitForQuiet = (readsBefore: number, idleBounds: number, minimumReads: number) => {
+    const intervalMs = idleMs * idleBounds
+    const until = performance.now() + intervalMs
+    return settled(
+      () => performance.now() >= until && statusReads() - readsBefore >= minimumReads,
+      `the quiet follow did not make ${minimumReads} status reads over ${idleBounds} idle bounds`,
+      intervalMs + 5_000,
+    )
+  }
   try {
     const started = await owner.request('send', { text: 'Wait for me.' })
     const run = started.state.runs[0]
@@ -647,13 +658,13 @@ test('a native terminal run that stays quiet past the stream idle bound stays li
     fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
     const before = await owner.journal(
       'the run never showed that its runner waits for the user',
-      (reply) => reply.state.runs[0]?.status === 'waiting',
+      (reply) =>
+        reply.state.runs[0]?.status === 'waiting' && texts(reply).includes('Ready when you are.'),
     )
 
     // The user thinks for five idle bounds. The process is alive the whole time.
-    const statusReads = () => server.calls.filter((call) => call === 'status').length
     const readsBefore = statusReads()
-    await new Promise((resolve) => setTimeout(resolve, idleMs * 5))
+    await waitForQuiet(readsBefore, 5, 3)
     const quiet = await owner.request('state')
     assert.equal(
       quiet.state.runs[0]?.status,
@@ -678,8 +689,10 @@ test('a native terminal run that stays quiet past the stream idle bound stays li
       textPart(sessionId, 'part-answer-2', 'message-2', 'Back to work.'),
     )
     fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
-    const resumed = await owner.journal('what the runner wrote after the quiet was lost', (reply) =>
-      parts(reply).some((part) => part.kind === 'text' && part.text === 'Back to work.'),
+    const resumed = await owner.journal(
+      'what the runner wrote after the quiet was lost',
+      (reply) =>
+        reply.state.runs[0]?.status === 'waiting' && texts(reply).includes('Back to work.'),
     )
     assert.deepEqual(
       parts(resumed).flatMap((part) => (part.kind === 'text' ? [part.text] : [])),
@@ -687,7 +700,7 @@ test('a native terminal run that stays quiet past the stream idle bound stays li
       'nothing is repeated and nothing is lost across the quiet',
     )
 
-    await new Promise((resolve) => setTimeout(resolve, idleMs * 3))
+    await waitForQuiet(statusReads(), 3, 1)
     const settled = await owner.request('state')
     assert.equal(settled.state.runs[0]?.status, 'waiting')
     assert.deepEqual(
@@ -737,25 +750,47 @@ test('a native terminal run whose provider answers too slowly for a while is fol
       'message.part.updated',
       textPart(sessionId, 'part-answer-1', 'message-1', 'Ready when you are.'),
     )
-    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
-    await owner.journal(
+    const waitingCursor = fixture.observe('status', {
+      status: 'completed',
+      detail: 'waiting-for-input',
+    })
+    const before = await owner.journal(
       'the run never showed that its runner waits for the user',
-      (reply) => reply.state.runs[0]?.status === 'waiting',
+      (reply) =>
+        reply.state.runs[0]?.status === 'waiting' && texts(reply).includes('Ready when you are.'),
     )
 
     // Every status read now outlasts the follow's bound on it, so the follow cannot say that its
     // process lives. The application's own, longer status read still gets an answer, and it
     // follows the run again while the first follow is open.
-    const follows = () => server.calls.filter((call) => call === 'get').length
-    const followsBefore = follows()
+    const callsBefore = server.callsFrom(owner.pid).length
+    const readsBefore = fixture.observedReads.length
+    const eventsBefore = before.events?.length ?? 0
     server.delay('status', 500)
     await owner.journal(
       'a follow that could not prove its process alive was not noticed',
-      (reply) => reply.state.runs[0]?.status === 'reconnecting',
+      (reply) =>
+        (reply.events ?? [])
+          .slice(eventsBefore)
+          .some(({ event }) => event.kind === 'run.reconnecting' && event.runId === run.id),
     )
-    await owner.journal(
-      'the application never followed the run again',
-      () => follows() - followsBefore >= 2,
+    // Recovery gets the terminal handle, then its observer gets the environment to resume reads.
+    // Replay the fixture's request history so a cursor read between two polls still counts.
+    await settled(
+      () => {
+        let gets = 0
+        let read = readsBefore
+        for (const call of server.callsFrom(owner.pid).slice(callsBefore)) {
+          if (call === 'get') gets += 1
+          if (call === 'observedAfter') {
+            if (gets >= 2 && fixture.observedReads[read] === waitingCursor) return true
+            read += 1
+          }
+        }
+        return false
+      },
+      'the application never resumed the provider event stream after the waiting cursor',
+      10_000,
     )
     server.delay('status', 0)
 
