@@ -65,17 +65,18 @@ export async function runAgents(
     process.stderr.write('Agents needs a terminal. Use braid agents --json for a snapshot.\n')
     return 2
   }
-  // A CLI on PATH is only a hint. An empty or unavailable set of local sources
-  // leaves bare startup in the existing conversation and first-run workflow.
+  // A saved Braid conversation alone still opens in its original workspace, even
+  // when an installed Fleet or harness CLI currently has no agents to supervise.
   if (detectHome) {
+    const hasAgents = () => queue.view().rows.some((row) => row.source !== 'braid-conversation')
     const firstRows = new Promise<void>((resolve) => {
       changed = () => {
-        if (queue.view().rows.length) resolve()
+        if (hasAgents()) resolve()
       }
     })
     await Promise.race([firstRows, queue.refresh()])
     changed = () => {}
-    if (!queue.view().rows.length) {
+    if (!hasAgents()) {
       await queue.close()
       return undefined
     }
