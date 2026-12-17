@@ -18,6 +18,7 @@ import { MemoryCredentialStore } from '../src/adapters/credentials/memory.js'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import { createDurableBraidApplication } from '../src/app/composition.js'
 import { queryDetails } from '../src/views/shared/semantic-details.js'
+import { queueDraftHidden } from './support/queue-answer-draft.js'
 
 // The run side of braid-parity I4, exactly as disco's runner/run-handles.mjs serves it: Runtime's own
 // onReadReady/onControlReady values, kept in memory and answered on one owner-only socket per run.
@@ -81,6 +82,7 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
     credentialStore: new MemoryCredentialStore(),
   })
   const runtimeContext = createInMemoryRunContext()
+  let draftHidden = false
   const delivered = new Map<string, string[]>()
   const releases = new Map<string, () => void>()
   let read: CoordinationReadAccess | undefined
@@ -269,6 +271,7 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
               await new Promise((resolve) => setTimeout(resolve, 25))
             }
 
+            draftHidden = await queueDraftHidden(runId, runtimeDir, workspace)
             const queue = new AgentQueueController([discoverySource(runId, 'local')], () => {})
             try {
               await queue.refresh()
@@ -304,7 +307,8 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
         runId,
       },
     )
-    assert.equal(result.kind, 'winner', JSON.stringify(result))
+    assert.equal(result.kind, 'winner', 'the isolated worker controls must complete')
+    assert.ok(draftHidden, 'a queue draft must stay out of terminal frames')
     assert.ok(read !== undefined && control !== undefined)
     // Neither capability reaches the journal or state: they keep only the run id.
     const journaled = `${JSON.stringify(durable.app.events())}${JSON.stringify(durable.app.state())}`
