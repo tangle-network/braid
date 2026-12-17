@@ -228,17 +228,14 @@ process.stdin.on('data', (chunk) => {
     if (line.length > 0) respond(JSON.parse(line))
   }
 })
-process.stdin.on('end', () => {
-  const descendant = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-    stdio: 'inherit',
-    env: Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'BRAID_PROCESS_TREE_TOKEN')),
-  })
-  descendant.unref()
-  descendant.once('spawn', () => {
-    writeFileSync(process.env.PID_PATH, String(descendant.pid))
-    process.exit(0)
-  })
+// Spawn during the run, while the RPC owner is alive and can establish lineage.
+const descendant = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+  stdio: 'inherit',
+  env: Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'BRAID_PROCESS_TREE_TOKEN')),
 })
+descendant.unref()
+descendant.once('spawn', () => writeFileSync(process.env.PID_PATH, String(descendant.pid)))
+process.stdin.on('end', () => process.exit(0))
 `
   await writeFile(binary, source, { mode: 0o700 })
 
@@ -264,6 +261,10 @@ process.stdin.on('end', () => {
         candidate.type === 'state' && candidate.state?.runs?.[0]?.status === 'cancelled',
     )
     assert.equal(stopped.state.runs[0].id, 'run-stop-proof')
+    // A group without a witnessed member cannot safely be signalled after its leader exits.
+    // Observe the same unmarked descendant while its parent is still alive, then close the RPC.
+    const descendantPid = Number(await readFile(pidPath, 'utf8'))
+    assert.ok(processTreeStatus(session.child).pids?.includes(descendantPid))
     const closed = await session.close()
     assert.equal(closed.natural.cleanupStatus, 'still-running', JSON.stringify(closed))
     assert.equal(closed.termination.initialTree.processGroup, true, JSON.stringify(closed))
