@@ -27,7 +27,7 @@ async function waitUntil(
   label: string,
   condition: () => boolean,
   screen: () => readonly string[],
-  timeoutMs = 10_000,
+  timeoutMs = 30_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (!condition()) {
@@ -186,7 +186,7 @@ test('a run that waits in another conversation is marked in the work strip, the 
     }
     const waitingRun = app.state().runs.find((run) => run.conversationId === first)
     let written = await laneState()
-    const deadline = Date.now() + 5_000
+    const deadline = Date.now() + 30_000
     while (written?.attention?.kind !== 'permission' && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 20))
       written = await laneState()

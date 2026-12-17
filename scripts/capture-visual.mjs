@@ -1,8 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { once } from 'node:events'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import xterm from '@xterm/headless'
@@ -60,7 +59,10 @@ function sleep(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds))
 }
 
-async function waitFor(predicate, label, timeoutMs = 5_000) {
+// Frame capture qualifies content and ordering. Only a hung render or child should exhaust this bound.
+const CAPTURE_HANG_MS = 120_000
+
+async function waitFor(predicate, label, timeoutMs = CAPTURE_HANG_MS) {
   const deadline = Date.now() + timeoutMs
   while (!predicate()) {
     if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${label}`)
@@ -72,10 +74,6 @@ async function sha256(path) {
   return createHash('sha256')
     .update(await readFile(path))
     .digest('hex')
-}
-
-function shellArgument(value) {
-  return `'${value.replaceAll("'", "'\\''")}'`
 }
 
 function screenFrom(emulator, rows) {
@@ -147,7 +145,10 @@ async function spawnTerminal(
       return await Promise.race([
         exitPromise,
         new Promise((_, reject) => {
-          timeout = setTimeout(() => reject(new Error(`${name} did not exit ${label}`)), 15_000)
+          timeout = setTimeout(
+            () => reject(new Error(`${name} did not exit ${label}`)),
+            CAPTURE_HANG_MS,
+          )
         }),
       ])
     } finally {
@@ -218,9 +219,7 @@ async function spawnTerminal(
   }
   const readRecord = async (suffix = '', previousVersion) => {
     const path = `${recordPath}${suffix}`
-    // 15 s, like the interface handoff: a loaded gate host took longer than 5 s to answer
-    // SIGUSR2 with a fresh state frame (connection-fork-preview-120, 2026-12-02).
-    const deadline = Date.now() + 15_000
+    const deadline = performance.now() + CAPTURE_HANG_MS
     while (true) {
       try {
         if (suffix === '.frame') {
@@ -233,7 +232,8 @@ async function spawnTerminal(
       } catch {
         // The packed process may still be flushing its final state file.
       }
-      if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${name} semantic state`)
+      if (performance.now() >= deadline)
+        throw new Error(`Timed out waiting for ${name} semantic state`)
       await sleep(20)
     }
   }
@@ -244,7 +244,6 @@ async function spawnTerminal(
     waitFor(
       () => output.includes('\u001b[?1049h') && output.includes(fullInterfaceMarker),
       `${name} full interface handoff`,
-      15_000,
     )
   const captureState = async () => {
     await waitForStable()
@@ -252,6 +251,16 @@ async function spawnTerminal(
     const previousVersion = await stateFrameVersion(`${recordPath}.frame`)
     process.kill(session.pid, 'SIGUSR2')
     return { point, record: await readRecord('.frame', previousVersion) }
+  }
+  const waitForState = async (predicate, label) => {
+    const deadline = performance.now() + CAPTURE_HANG_MS
+    for (;;) {
+      const { record, point } = await captureState()
+      if (predicate(record)) return
+      if (performance.now() >= deadline)
+        throw new Error(`Still waiting for ${label}: ${point.screen}`)
+      await sleep(50)
+    }
   }
   const dispose = async () => {
     if (!exited) {
@@ -280,6 +289,7 @@ async function spawnTerminal(
     closeWithSignal,
     readRecord,
     captureState,
+    waitForState,
     dispose,
   }
 }
@@ -309,54 +319,37 @@ function castFor(result, events, title, command = 'packed braid --fixture determ
 
 async function plainFrame() {
   const environment = { ...process.env, NO_COLOR: '1', NODE_NO_WARNINGS: '1' }
-  const fifoRoot = await mkdtemp(join(tmpdir(), 'braid-plain-capture-'))
-  const stdoutPath = join(fifoRoot, 'stdout')
-  const stderrPath = join(fifoRoot, 'stderr')
-  await run('mkfifo', [stdoutPath, stderrPath])
-  const output = { value: '' }
-  const error = { value: '' }
-  const readFifo = (path, sink) =>
-    new Promise((resolve, reject) => {
-      const stream = createReadStream(path, { encoding: 'utf8' })
-      stream.on('data', (chunk) => {
-        sink.value += chunk
-      })
-      stream.on('error', reject)
-      stream.on('end', resolve)
-    })
-  const session = spawn(
-    '/bin/sh',
-    [
-      '-c',
-      `{ printf '%s\\n' 'W6 plain proof'; sleep 4; } | exec ${shellArgument(binary)} --plain --fixture deterministic --no-color > ${shellArgument(stdoutPath)} 2> ${shellArgument(stderrPath)}`,
-    ],
+  const prompt = 'W6 plain proof'
+  const completion = `run.finished; status: completed: Fixture response through pi: ${prompt}`
+  const child = spawn(
+    process.execPath,
+    [binary, '--plain', '--fixture', 'deterministic', '--no-color'],
     {
       cwd: repository,
       env: { ...environment, BRAID_JOURNAL_PATH: join(rawRoot, `plain-${randomUUID()}.journal`) },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
+      timeout: CAPTURE_HANG_MS,
     },
   )
-  let wrapperStderr = ''
-  session.stdout.resume()
-  session.stderr.setEncoding('utf8')
-  session.stderr.on('data', (chunk) => {
-    wrapperStderr += chunk
+  let stdout = ''
+  let stderr = ''
+  child.stdout.setEncoding('utf8').on('data', (chunk) => {
+    stdout += chunk
+    if (!child.stdin.writableEnded && stdout.includes(completion)) child.stdin.end()
   })
-  const exited = new Promise((resolve, reject) => {
-    session.on('error', reject)
-    session.on('close', (code) => resolve({ exitCode: code }))
+  child.stderr.setEncoding('utf8').on('data', (chunk) => {
+    stderr += chunk
   })
-  const timeout = setTimeout(() => session.kill(), 10_000)
-  const [exit] = await Promise.all([
-    exited,
-    readFifo(stdoutPath, output),
-    readFifo(stderrPath, error),
-  ])
-  clearTimeout(timeout)
-  await rm(fifoRoot, { force: true, recursive: true })
-  if (exit.exitCode !== 0) throw new Error(`plain capture exited ${exit.exitCode}`)
-  const stdout = output.value
-  const stderr = `${wrapperStderr}${error.value}`
+  let inputError
+  child.stdin.on('error', (error) => {
+    inputError = error
+  })
+  const closed = once(child, 'close')
+  child.stdin.write(`${prompt}\n`)
+  const [code, signal] = await closed
+  if (code !== 0) throw new Error(`plain capture exited ${code ?? signal}: ${stderr}`)
+  if (inputError) throw inputError
+  if (!stdout.includes(completion)) throw new Error('plain capture ended before its run finished')
   const normalizedOutput = stdout.replace(/\r\n/gu, '\n').replace(/\r/gu, '')
   if ([0x1b, 0x9b].some((code) => normalizedOutput.includes(String.fromCharCode(code))))
     throw new Error('plain output contains terminal controls')
@@ -424,7 +417,6 @@ async function transcriptKeyboardCapture() {
     await terminal.waitFor(
       () => normalized(terminal.screen()).includes(prompts[0]),
       'Alt+Home first turn',
-      15_000,
     )
     await terminal.waitForStable('Alt+Home frame')
     terminal.input('\u001b[6~')
@@ -433,7 +425,6 @@ async function transcriptKeyboardCapture() {
     await terminal.waitFor(
       () => normalized(terminal.screen()).includes(prompts.at(-1)),
       'Alt+End final turn',
-      15_000,
     )
     await terminal.waitForStable('Alt+End frame')
     const events = [...terminal.events]

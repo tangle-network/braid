@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { hostname } from 'node:os'
+import { installedPath } from './installed.js'
 
 export interface AgentHost {
   readonly place: string
@@ -14,17 +15,19 @@ export function configuredHost(alias: string): AgentHost | undefined {
   return /^[a-zA-Z0-9][\w.-]{0,252}$/u.test(alias) ? { place: alias, ssh: alias } : undefined
 }
 
-function commandLine(
+export function commandLine(
   host: AgentHost,
   command: string,
   args: readonly string[],
   tty = false,
 ): [string, string[]] {
-  if (!host.ssh) return [command, [...args]]
+  const program = installedPath(host.ssh ? 'ssh' : command)
+  if (!program) throw new Error('Command unavailable')
+  if (!host.ssh) return [program, [...args]]
   // SSH transports one shell command. Quote every operand, including a fleet target.
   const quoted = [command, ...args].map((arg) => "'" + arg.replaceAll("'", "'\\''") + "'").join(' ')
   return [
-    'ssh',
+    program,
     [
       '-o',
       'BatchMode=yes',

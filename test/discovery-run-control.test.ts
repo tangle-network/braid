@@ -181,7 +181,8 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
             }
             const controller = createApplicationUiController(durable.app)
             // Attach by run id: Braid asks the run's socket; no environment variable names a handle.
-            for (let attempt = 0; ; attempt += 1) {
+            const workersDeadline = performance.now() + 30_000
+            for (;;) {
               const attached = await controller.dispatch({
                 type: 'headless-command',
                 command: 'refresh_supervision',
@@ -191,7 +192,10 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
               const { workers } = durable.app.state()
               if (workers.length === 2 && workers.every((worker) => worker.status === 'running'))
                 break
-              assert.ok(attempt < 200, JSON.stringify(durable.app.state().workers))
+              assert.ok(
+                performance.now() < workersDeadline,
+                JSON.stringify(durable.app.state().workers),
+              )
               await new Promise((resolve) => setTimeout(resolve, 25))
             }
             const [supervisor] = durable.app.state().supervisors
@@ -261,8 +265,9 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
             })
             assert.equal(cancelled.kind, 'accepted', JSON.stringify(cancelled))
             assert.match(JSON.stringify(cancelled), /"effect":"cancelled"/u)
-            for (let attempt = 0; worker('Checker').status !== 'cancelled'; attempt += 1) {
-              assert.ok(attempt < 200, JSON.stringify(worker('Checker')))
+            const cancelDeadline = performance.now() + 30_000
+            while (worker('Checker').status !== 'cancelled') {
+              assert.ok(performance.now() < cancelDeadline, JSON.stringify(worker('Checker')))
               await controller.dispatch({
                 type: 'headless-command',
                 command: 'refresh_supervision',

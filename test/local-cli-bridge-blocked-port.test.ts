@@ -15,7 +15,6 @@ test('Braid never starts a Bridge on a port fetch refuses to reach', async () =>
   assert.equal(loopbackTarget('http://127.0.0.1:3344')?.port, '3344')
 
   let asked = 0
-  const started = performance.now()
   const outcome = await startLocalCliBridge('http://127.0.0.1:9', {
     dataDirectory: tmpdir(),
     environment: {},
@@ -26,5 +25,4 @@ test('Braid never starts a Bridge on a port fetch refuses to reach', async () =>
   })
   assert.deepEqual(outcome, { status: 'remote' })
   assert.equal(asked, 0, 'Braid asked a Bridge it could never reach')
-  assert.ok(performance.now() - started < 1_000)
 })

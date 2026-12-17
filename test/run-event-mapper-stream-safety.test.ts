@@ -331,8 +331,11 @@ test('cancellation finalization retains only sanitized pending text', async () =
   app.initialize('/workspace')
   const receipt = app.send({ operationId: 'op-stream-cancel', text: 'hello' })
   await receipt.admissionReady
-  for (let attempt = 0; attempt < 100 && !app.canCancel(); attempt += 1)
+  const cancelDeadline = performance.now() + 30_000
+  while (!app.canCancel()) {
+    assert.ok(performance.now() < cancelDeadline, 'the admitted stream never became cancellable')
     await new Promise<void>((resolve) => setImmediate(resolve))
+  }
   assert.equal(app.canCancel(), true)
   const cancellation = await app.cancelRun({
     operationId: 'op-stream-cancel-control',

@@ -170,6 +170,7 @@ let child
 let emulator
 let statePath
 let screen = ''
+let renderedFrames = 0
 let exit
 let raw = ''
 const frames = []
@@ -320,7 +321,9 @@ function assertSnapshotRedacted(value) {
   assert.ok(!serialized.includes(credentialB), 'credential B appeared in a saved snapshot')
 }
 
-async function until(predicate, label, timeout = 20_000) {
+const HANG_TIMEOUT_MS = 120_000
+
+async function until(predicate, label, timeout = HANG_TIMEOUT_MS) {
   const deadline = Date.now() + timeout
   while (!(await predicate())) {
     assert.equal(
@@ -334,8 +337,9 @@ async function until(predicate, label, timeout = 20_000) {
 }
 const expect = (pattern) => until(() => pattern.test(screen), String(pattern))
 async function key(value) {
+  const before = renderedFrames
   child.write(value)
-  await sleep(100)
+  await until(() => renderedFrames > before, 'a rendered frame after input')
 }
 function capture(label) {
   assert.ok(!raw.includes(credential), 'credential appeared in terminal output')
@@ -361,18 +365,16 @@ async function waitForUnknownRun(previousRunCount, label, previousRequestCount) 
         .filter((request) => request.method === 'POST' && request.path === '/v1/sandboxes')
         .length === 6,
     `${label} six bounded create attempts`,
-    60_000,
   )
   await waitForRequestBodies(`${label} request bodies`)
   let value
-  const deadline = Date.now() + 10_000
-  while (Date.now() < deadline) {
+  await until(async () => {
     value = await snapshot()
-    if (value.state.runs.length > previousRunCount && value.state.runs.at(-1)?.status === 'unknown')
-      return value
-    await sleep(250)
-  }
-  throw new Error(`Timed out: ${label} did not become unknown after six create attempts`)
+    return (
+      value.state.runs.length > previousRunCount && value.state.runs.at(-1)?.status === 'unknown'
+    )
+  }, `${label} terminal state after six create attempts`)
+  return value
 }
 async function waitForConversationCount(previousCount, label) {
   let value
@@ -448,6 +450,7 @@ async function start(endpoint, phase) {
     if (castPath)
       castEvents.push([Number(((performance.now() - castStartedAt) / 1000).toFixed(3)), 'o', chunk])
     emulator.write(chunk, () => {
+      renderedFrames += 1
       const buffer = emulator.buffer.active
       screen = Array.from(
         { length: rows },
@@ -460,8 +463,11 @@ async function start(endpoint, phase) {
 }
 async function stop() {
   await expect(COMPOSER_READY)
-  await key('\u0015')
-  await key('/quit\r')
+  if ((await snapshot()).state.draft.length > 0) {
+    child.write('\u0015')
+    await until(async () => (await snapshot()).state.draft.length === 0, 'empty draft before /quit')
+  }
+  child.write('/quit\r')
   await until(() => exit !== undefined, 'CLI /quit')
   assert.equal(exit.exitCode, 0)
   evidence.processExitCodes.push(exit.exitCode)
@@ -483,7 +489,7 @@ async function reopenedWorkspace(label) {
 try {
   evidence.version = execFileSync(process.execPath, [binary, '--version'], {
     encoding: 'utf8',
-    timeout: 10_000,
+    timeout: HANG_TIMEOUT_MS,
   }).trim()
   await new Promise((done) => server.listen(0, '127.0.0.1', done))
   const endpoint = `http://127.0.0.1:${server.address().port}`
@@ -559,6 +565,7 @@ try {
     await key('\u001b[B')
     await key('\r')
     await key('\u0005\u00151800')
+    await expect(/1800/u)
     capture('retained lifetime')
     await key('\r')
     await expect(/credential|API key|api key/u)
@@ -658,7 +665,7 @@ try {
     evidence.taskRunStatuses.push(afterTask.state.runs.at(-1)?.status)
     assert.equal(afterTask.state.runConfiguration.connectionId, 'connection-tangle-sandbox')
     capture('later explicit submission; unchanged provider refusal')
-    await key('\u001b')
+    if (!COMPOSER_READY.test(screen)) await key('\u001b')
     await stop()
     const beforeReloadRequests = requests.length
     await start(endpoint, 'disk-reloaded-cli')
@@ -783,7 +790,7 @@ try {
     await waitForRequestBodies('final loopback request bodies')
     assertNoCredentialLeak()
     capture('reloaded credential used by later submission')
-    await key('\u001b')
+    if (!COMPOSER_READY.test(screen)) await key('\u001b')
     evidence.afterSaveRunCount = afterSave.state.runs.length
     evidence.savedWorkspaceRequest = saved.workspaceRequest
     evidence.savedLifecycle = connection.providerOptions.lifecycle
@@ -796,7 +803,7 @@ try {
   let forcedCleanupExitMissing = false
   if (child && exit === undefined) {
     child.kill('SIGKILL')
-    const deadline = Date.now() + 5_000
+    const deadline = Date.now() + HANG_TIMEOUT_MS
     while (exit === undefined && Date.now() < deadline) await sleep(25)
     evidence.forcedCleanupExitObserved = exit !== undefined
     forcedCleanupExitMissing = exit === undefined

@@ -22,7 +22,7 @@ async function waitUntil(
   predicate: () => boolean,
   what: string,
   screen: () => string,
-  timeoutMs = 10_000,
+  timeoutMs = 30_000,
 ): Promise<void> {
   const deadline = performance.now() + timeoutMs
   while (!predicate()) {

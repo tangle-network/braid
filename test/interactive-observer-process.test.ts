@@ -12,6 +12,7 @@ import { interactiveProviderServer } from './support/interactive-provider-networ
 interface Reply {
   readonly id?: number
   readonly ready?: boolean
+  readonly frameReady?: boolean
   readonly error?: string
   readonly result?: {
     readonly acknowledgement?: { readonly outcome: string }
@@ -64,7 +65,7 @@ async function braid(root: string, endpoint: string, env: Record<string, string>
   })
   const pending = new Map<
     number,
-    { resolve: (reply: Reply) => void; reject: (error: Error) => void }
+    { resolve: (reply: Reply) => void; reject: (error: Error) => void; onFrame?: () => void }
   >()
   let nextId = 0
   let started!: (reply: Reply) => void
@@ -80,6 +81,10 @@ async function braid(root: string, endpoint: string, env: Record<string, string>
     }
     const waiter = pending.get(reply.id ?? -1)
     if (waiter === undefined) return
+    if (reply.frameReady) {
+      waiter.onFrame?.()
+      return
+    }
     pending.delete(reply.id ?? -1)
     if (reply.error) waiter.reject(new Error(`${reply.error}\n${stderr}`))
     else waiter.resolve(reply)
@@ -92,10 +97,10 @@ async function braid(root: string, endpoint: string, env: Record<string, string>
     pending.clear()
   })
   await ready
-  const request = (command: string, params: Record<string, unknown> = {}) =>
+  const request = (command: string, params: Record<string, unknown> = {}, onFrame?: () => void) =>
     new Promise<Reply>((resolve, reject) => {
       const id = ++nextId
-      pending.set(id, { resolve, reject })
+      pending.set(id, { resolve, reject, ...(onFrame ? { onFrame } : {}) })
       process.send({ id, command, operationId: `op-${command}-${id}`, ...params })
     })
   return {
@@ -103,7 +108,7 @@ async function braid(root: string, endpoint: string, env: Record<string, string>
     request,
     /** Reads the journal until it satisfies `ready`, and fails with what it holds otherwise. */
     journal: async (label: string, ready: (reply: Reply) => boolean): Promise<Reply> => {
-      const deadline = Date.now() + 10_000
+      const deadline = Date.now() + 30_000
       for (;;) {
         const reply = await request('state')
         if (ready(reply)) return reply
@@ -146,7 +151,7 @@ function texts(reply: Reply): string[] {
 }
 
 /** Waits until `ready` holds, and fails with `label` when it never does. */
-async function settled(ready: () => boolean, label: string, timeoutMs = 5_000): Promise<void> {
+async function settled(ready: () => boolean, label: string, timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (!ready()) {
     if (Date.now() > deadline) assert.fail(label)
@@ -551,7 +556,7 @@ test('a native terminal session whose runner ended while no Braid ran is settled
     )
     assert.equal(finished[0]?.usage.costUsd, 0.0425)
     // The release follows the settled run and holds nothing else up.
-    const deadline = Date.now() + 10_000
+    const deadline = Date.now() + 30_000
     while (fixture.destroyedIds.length === 0 && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 25))
     }
@@ -626,7 +631,7 @@ test('a native terminal session is left and attached again twice in one Braid pr
 })
 
 test('a native terminal run that stays quiet past the stream idle bound stays live and journals what follows', {
-  timeout: 60_000,
+  timeout: 120_000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'braid-terminal-quiet-'))
   const server = await interactiveProviderServer()
@@ -732,7 +737,7 @@ test('a native terminal run that stays quiet past the stream idle bound stays li
 })
 
 test('a native terminal run whose provider answers too slowly for a while is followed again and keeps its journal', {
-  timeout: 60_000,
+  timeout: 120_000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'braid-terminal-slow-'))
   const server = await interactiveProviderServer()
@@ -1027,17 +1032,19 @@ test('a native terminal session left while its runner works is journaled on, rea
     assert.equal(away.state.runs[0]?.status, 'detached', 'reading a session does not attach it')
 
     // Its turn ends while a screen is up: the screen turns to "waiting for you" by itself.
-    const shown = owner.request('screen', {
-      steps: [
-        { until: 'waiting for you · /attach', capture: '80x24-terminal-left-working-now-waits' },
-      ],
-    })
-    await new Promise((resolve) => setTimeout(resolve, 1_000))
-    fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' })
-    const waits = await shown
+    const waits = await owner.request(
+      'screen',
+      {
+        steps: [
+          { until: 'running remotely', notify: true },
+          { until: 'waiting for you · /attach', capture: '80x24-terminal-left-working-now-waits' },
+        ],
+      },
+      () => fixture.observe('status', { status: 'completed', detail: 'waiting-for-input' }),
+    )
     assert.ok(
-      waits.result?.frames?.[0]?.some((line) => /waiting for you · \/attach/u.test(line)),
-      `the session waits for its user once its turn ended:\n${waits.result?.frames?.[0]?.join('\n')}`,
+      waits.result?.frames?.at(-1)?.some((line) => /waiting for you · \/attach/u.test(line)),
+      `the session waits for its user once its turn ended:\n${waits.result?.frames?.at(-1)?.join('\n')}`,
     )
     assert.equal(waits.state.runs[0]?.status, 'detached', 'the run is still detached')
     assert.equal(attention(waits).at(-1), 'detached:TERMINAL_TURN_COMPLETED')
