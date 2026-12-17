@@ -12,6 +12,8 @@ import {
   createSupervisor,
   serveCoordinationMcp,
 } from '@tangle-network/agent-runtime/kernel'
+import { discoverySource } from '../src/adapters/attention/discovery-source.js'
+import { AgentQueueController } from '../src/app/agent-queue.js'
 import { MemoryCredentialStore } from '../src/adapters/credentials/memory.js'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import { createDurableBraidApplication } from '../src/app/composition.js'
@@ -267,6 +269,23 @@ test('a Discovery run attached by run id is steered and cancelled through Runtim
               await new Promise((resolve) => setTimeout(resolve, 25))
             }
 
+            const queue = new AgentQueueController([discoverySource(runId, 'local')], () => {})
+            try {
+              await queue.refresh()
+              const surveyor = queue.view().rows.find((row) => row.title === 'Surveyor')
+              assert.ok(surveyor && surveyor.actions.includes('cancel'))
+              const receipt = await queue.dispatch({
+                kind: 'cancel',
+                id: surveyor.id,
+                binding: surveyor.binding,
+                operationId: 'console-cancel-surveyor',
+              })
+              assert.match(receipt, /Runtime acknowledged · cancelled/u)
+              await queue.refresh()
+              assert.equal(queue.view().rows.find((row) => row.id === surveyor.id)?.state, 'done')
+            } finally {
+              await queue.close()
+            }
             releases.get('Surveyor')?.()
             for (;;) {
               const settled = await scope.next()

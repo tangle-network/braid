@@ -246,4 +246,9 @@ export class RemoteSupervisorWatcher {
       )
     }
   }
+  async close(): Promise<void> {
+    const connections = [...this.#connections.values()]
+    this.#connections.clear()
+    await Promise.allSettled(connections.map(({ reader }) => reader.close()))
+  }
 }

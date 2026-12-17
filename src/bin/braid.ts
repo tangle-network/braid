@@ -3,6 +3,7 @@
 // Static imports link before any code runs, so this entry imports nothing that only a newer Node
 // provides: an older Node reaches the version check below instead of a link-time SyntaxError.
 import { readFileSync } from 'node:fs'
+import { installed } from '../adapters/attention/installed.js'
 
 const FALLBACK_NODE_FLOOR = '22.19.0'
 
@@ -36,6 +37,8 @@ function nodeTooOld(): string | undefined {
 
 async function launch(): Promise<number> {
   const command = process.argv[2]
+  const agents = command === 'agents'
+  const json = agents && process.argv.slice(3).includes('--json')
   if (command === 'assign' || command === 'canary') {
     const { runCanaryCommand } = await import('./canary-command.js')
     return runCanaryCommand(process.argv.slice(2))
@@ -43,7 +46,10 @@ async function launch(): Promise<number> {
   const { CliUsageError, HELP, parseArgs } = await import('./args.js')
   let options: ReturnType<typeof parseArgs>
   try {
-    options = parseArgs(process.argv.slice(2), process.cwd())
+    options = parseArgs(
+      agents ? process.argv.slice(3).filter((arg) => arg !== '--json') : process.argv.slice(2),
+      process.cwd(),
+    )
   } catch (error) {
     const message =
       error instanceof CliUsageError
@@ -65,10 +71,36 @@ async function launch(): Promise<number> {
   }
   const { enableCompileCache } = await import('node:module')
   enableCompileCache()
-  // First-run setup waits seconds for the local Bridge; start it before loading the application.
-  await import('./first-run-bridge.js')
-    .then(({ beginFirstRunBridge }) => beginFirstRunBridge(options))
-    .catch(() => undefined)
+  if (agents || (command === undefined && process.stdin.isTTY && process.stdout.isTTY)) {
+    const configured = Boolean(
+      process.env.BRAID_AGENT_HOSTS?.trim() || process.env.BRAID_DISCOVERY_RUNS?.trim(),
+    )
+    if (agents || configured || installed('fleet') || installed('harness-sessions')) {
+      if (
+        options.fixture ||
+        options.mode !== 'tui' ||
+        options.prompt ||
+        options.plain ||
+        options.reauthenticate ||
+        options.conversation ||
+        options.remoteEndpointEnv ||
+        options.profile ||
+        options.runner ||
+        options.model ||
+        options.connection ||
+        options.effort ||
+        options.recordState
+      ) {
+        process.stderr.write(
+          'Use braid agents with terminal appearance, workspace, configuration or read-only options.\n',
+        )
+        return 2
+      }
+      const { runAgents } = await import('./agents.js')
+      const result = await runAgents(options, json, !agents && !configured)
+      if (result !== undefined) return result
+    }
+  }
   const { runBraid } = await import('./braid-runtime.js')
   return runBraid(options)
 }

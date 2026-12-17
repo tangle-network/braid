@@ -16,8 +16,9 @@
  */
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -41,7 +42,7 @@ import { SequenceIds } from '../src/ports/ids.js'
 const AT = '2026-12-15T00:00:00.000Z'
 
 /** Claude Code's stream-json protocol, reduced to what the Bridge reads. */
-function claudeStandIn(log: string, selfStart: boolean): string {
+function claudeStandIn(log: string): string {
   return String.raw`
 const fs = require('node:fs')
 const readline = require('node:readline')
@@ -60,40 +61,45 @@ const emit = (value) => process.stdout.write(JSON.stringify(value) + '\n')
 const init = () =>
   emit({ type: 'system', subtype: 'init', session_id: session, uuid: uuid(), model: 'claude-sonnet', permissionMode: 'default' })
 const answer = (text) => {
-  emit({ type: 'assistant', uuid: uuid(), session_id: session, parent_tool_use_id: null,
+  const assistantId = uuid()
+  emit({ type: 'assistant', uuid: assistantId, session_id: session, parent_tool_use_id: null,
     message: { id: 'msg-' + counter, role: 'assistant', model: 'claude-sonnet', content: [{ type: 'text', text }] } })
   emit({ type: 'result', subtype: 'success', session_id: session, result: text, is_error: false,
     usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 0 })
+  return assistantId
 }
 init()
-let turns = 0
+let firstAnswer = true
+let awaitingRead
 readline.createInterface({ input: process.stdin }).on('line', (raw) => {
   const message = JSON.parse(raw)
+  if (awaitingRead && message.type === 'control_response' && message.response?.request_id === awaitingRead) {
+    fs.writeFileSync(log + '.read.' + awaitingRead, '')
+    awaitingRead = undefined
+  }
   if (message.type !== 'user') return
-  turns += 1
   const text = String(message.message.content[0].text)
   fs.appendFileSync(log, 'turn ' + JSON.stringify(text) + '\n')
   emit({ type: 'command_lifecycle', command_uuid: message.uuid, state: 'queued' })
   emit({ type: 'command_lifecycle', command_uuid: message.uuid, state: 'started' })
   emit({ type: 'user', uuid: uuid(), session_id: session, parent_tool_use_id: null,
     message: { role: 'user', content: [{ type: 'text', text }] } })
-  answer('Noted: heron.')
+  const assistantId = answer('Noted: heron.')
+  if (firstAnswer) fs.writeFileSync(log + '.first.' + session, 'claude:' + session + ':' + assistantId)
+  firstAnswer = false
   emit({ type: 'command_lifecycle', command_uuid: message.uuid, state: 'completed' })
-  if (turns !== 1 || !${JSON.stringify(selfStart)}) return
-  // The turn Claude Code takes by itself when a background task ends after the caller's turn.
-  setTimeout(selfStartedTurn, 300)
 })
-function selfStartedTurn() {
-  init()
-  answer('The background check finished.')
-  fs.appendFileSync(log, 'self-started turn\n')
-}
-// The test asks this session's runner for another turn of its own by creating this file.
+// The fixture releases this session after the Bridge's first durable revision matches its reply.
 const again = log + '.move.' + session
 setInterval(() => {
-  if (!fs.existsSync(again)) return
+  if (firstAnswer || !fs.existsSync(again)) return
+  awaitingRead = fs.readFileSync(again, 'utf8')
   fs.rmSync(again)
-  selfStartedTurn()
+  init()
+  answer('The background check finished.')
+  // The Bridge consumes stdout in order and replies to unsupported control requests.
+  // Its response proves it observed the preceding assistant UUID before the test sends again.
+  emit({ type: 'control_request', request_id: awaitingRead, request: { subtype: 'fixture_read_barrier' } })
 }, 50).unref()
 `
 }
@@ -276,9 +282,13 @@ async function dispatchSend(app: BraidApplication, operationId: string, text: st
   return result
 }
 
-async function until(condition: () => boolean, what: string, timeoutMs = 15_000): Promise<void> {
+async function until(
+  condition: () => boolean | Promise<boolean>,
+  what: string,
+  timeoutMs = 15_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs
-  while (!condition()) {
+  while (!(await condition())) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
@@ -296,19 +306,12 @@ const FRESH_SESSION =
   "conversation's earlier turns, or start over with /new."
 
 /** One conversation against its own Bridge process, relay and stand-in runner. */
-async function conversation(options: {
-  readonly selfStart: boolean
-  readonly hideObservedBoundaryContinuation?: boolean
-}) {
+async function conversation(options: { readonly hideObservedBoundaryContinuation?: boolean } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'braid-continuation-refusal-')))
   const workspace = await realpath(await mkdtemp(join(root, 'workspace-')))
   const runnerLog = join(root, 'claude.log')
   const claudeBin = join(root, 'claude.cjs')
-  await writeFile(
-    claudeBin,
-    `#!${process.execPath}\n${claudeStandIn(runnerLog, options.selfStart)}`,
-    { mode: 0o700 },
-  )
+  await writeFile(claudeBin, `#!${process.execPath}\n${claudeStandIn(runnerLog)}`, { mode: 0o700 })
   let bridge = await startBridge(root, claudeBin)
   const relay = await startRelay(bridge.endpoint, {
     ...(options.hideObservedBoundaryContinuation === undefined
@@ -317,10 +320,19 @@ async function conversation(options: {
   })
   const app = await bridgeApp(relay.endpoint, workspace)
   const runnerLines = () => (existsSync(runnerLog) ? readFileSync(runnerLog, 'utf8') : '')
+  async function moveRunner(session: string): Promise<void> {
+    const marker = runnerLog + '.move.' + session
+    const readId = randomUUID()
+    writeFileSync(marker + '.tmp', readId)
+    renameSync(marker + '.tmp', marker)
+    await until(
+      () => existsSync(runnerLog + '.read.' + readId),
+      'the Bridge reading the independent turn',
+    )
+  }
   return {
     app,
     relay,
-    runnerLines,
     /** The messages the runner received, in order. */
     runnerTurns: () =>
       runnerLines()
@@ -336,8 +348,32 @@ async function conversation(options: {
             request.method === 'POST' &&
             /^\/v1\/sessions\/[^/?]+\/(?:turns|continue)(?:\?|$)/u.test(request.path),
         ),
-    /** The runner of the native session `session` takes another turn of its own, outside Braid. */
-    moveRunnerAgain: (session: string) => writeFileSync(`${runnerLog}.move.${session}`, ''),
+    moveRunner,
+    async moveRunnerPastCommittedTurn(providerSessionId: string | undefined) {
+      assert.ok(providerSessionId)
+      let nativeSession = ''
+      await until(async () => {
+        const response = await fetch(
+          relay.endpoint + '/v1/sessions/' + encodeURIComponent(providerSessionId),
+        )
+        assert.equal(response.status, 200)
+        const session = (await response.json()) as {
+          status: string
+          internal_session_id?: string
+          context_boundary?: { boundary?: { revision?: string } } | null
+        }
+        if (session.status !== 'idle' || !session.internal_session_id) return false
+        const first = runnerLog + '.first.' + session.internal_session_id
+        if (
+          !existsSync(first) ||
+          session.context_boundary?.boundary?.revision !== readFileSync(first, 'utf8')
+        )
+          return false
+        nativeSession = session.internal_session_id
+        return true
+      }, "the Bridge's committed first reply")
+      await moveRunner(nativeSession)
+    },
     async restartBridge() {
       await stopBridge(bridge.child)
       bridge = await startBridge(root, claudeBin, bridge.port)
@@ -397,16 +433,14 @@ function assertRefused(
 test('after the runner takes a turn outside Braid, the refused message is not sent again and the next one runs', {
   timeout: 180_000,
 }, async () => {
-  const chat = await conversation({ selfStart: true, hideObservedBoundaryContinuation: true })
+  const chat = await conversation({ hideObservedBoundaryContinuation: true })
   try {
     const first = await dispatchSend(chat.app, 'operation-heron', 'remember the word heron')
     assert.equal(first.kind, 'accepted', chat.evidence())
     const answered = chat.app.state().runs.at(-1)
     assert.equal(answered?.status, 'completed', chat.evidence())
 
-    // Claude takes its own turn after the reply; give the Bridge a moment to read its output.
-    await until(() => chat.runnerLines().includes('self-started turn'), 'the self-started turn')
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    await chat.moveRunnerPastCommittedTurn(answered?.providerSessionId)
 
     assert.ok(
       chat.app.nativeContinuationRunId() !== undefined,
@@ -457,7 +491,7 @@ test('after the runner takes a turn outside Braid, the refused message is not se
 test('after the Bridge loses the session in a restart, the next message runs in a fresh session', {
   timeout: 180_000,
 }, async () => {
-  const chat = await conversation({ selfStart: false })
+  const chat = await conversation()
   try {
     const first = await dispatchSend(chat.app, 'operation-heron', 'remember the word heron')
     assert.equal(first.kind, 'accepted', chat.evidence())
@@ -507,7 +541,7 @@ test('after the Bridge loses the session in a restart, the next message runs in 
 test('after the runner takes turns outside Braid, a Bridge that admits the observed boundary continues the same session from there', {
   timeout: 180_000,
 }, async () => {
-  const chat = await conversation({ selfStart: true })
+  const chat = await conversation()
   try {
     const root = (await fetch(`${chat.relay.endpoint}/`).then((response) => response.json())) as {
       readonly capabilities?: { readonly nativeContinuation?: unknown }
@@ -522,8 +556,7 @@ test('after the runner takes turns outside Braid, a Bridge that admits the obser
     const answered = chat.app.state().runs.at(-1)
     assert.ok(answered?.status === 'completed', chat.evidence())
 
-    await until(() => chat.runnerLines().includes('self-started turn'), 'the self-started turn')
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    await chat.moveRunnerPastCommittedTurn(answered?.providerSessionId)
 
     const refused = await dispatchSend(
       chat.app,
@@ -554,12 +587,7 @@ test('after the runner takes turns outside Braid, a Bridge that admits the obser
     // The runner moves on again before the message is sent again: the continuation is refused
     // the same way, naming where the session is now, and still continues from there.
     assert.ok(answered.harnessSessionId !== undefined, chat.evidence())
-    chat.moveRunnerAgain(answered.harnessSessionId)
-    await until(
-      () => chat.runnerLines().split('self-started turn').length === 3,
-      `the second turn outside Braid; ${chat.evidence()}`,
-    )
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    await chat.moveRunner(answered.harnessSessionId)
     const refusedAgain = await dispatchSend(
       chat.app,
       'operation-recall-moved-again',

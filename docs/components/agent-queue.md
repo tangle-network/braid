@@ -1,0 +1,18 @@
+# Agent queue
+
+Run `braid` for the operator home when local sources report agents or remote sources are configured. An installed CLI with an empty list still leads to conversation setup. `braid agents` opens the queue explicitly. An empty first-run machine follows the existing setup flow. Explicit conversation and runner invocations open their original surfaces.
+
+| Source | How Braid finds it | Available controls |
+| --- | --- | --- |
+| Fleet | `fleet attention --json` | Open the advertised terminal, answer with a delivery receipt, confirm a stop |
+| Native sessions | `harness-sessions live --json` | Open when the projection supplies a supported terminal target |
+| Discovery workers | Comma-separated local run ids in `BRAID_DISCOVERY_RUNS` | Answer or cancel a live worker through the run's owner-scoped Runtime control handle |
+| Braid conversations | The current workspace's configured journal | Open that exact conversation |
+
+Set `BRAID_AGENT_HOSTS` to a comma-separated list of SSH aliases for operator machines or existing sandboxes. Braid runs the same two projection commands on each host. Remote actions go back through the SSH connection that supplied the row. Every alias must be usable with batch-mode authentication.
+
+The default queue shows agents waiting on the owner, oldest wait first. Each supervisor has a count of the agents waiting on it. Enter on a supervisor group lists its waiting agents. Press `v` for all agents and again for owner waits. Search spans all agents. Items whose source cannot identify a recipient remain available in the full view. Fleet determines whether a later message resolved an older ask from its own records.
+
+The queue refreshes sources independently every ten seconds. Failed sources appear by name. Selection follows the agent id as other rows move. Use the arrow keys to select, `/` to find an agent and Enter to open its advertised terminal. Exit the viewer or detach the tmux client to return. Press `a` to compose the action shown, `x` then `y` to cancel, or `n` to open a Braid conversation. The row, keyboard shortcut and composer name the delivery effect. **Answer question** reaches the pending question. **Send follow-up** queues text until the running turn finishes. **Steer** delivers text into the current turn. Older sources that omit the effect show **Send message**, with delivery timing marked unknown in the composer. Enter submits the message. Only source-supported actions appear in the footer. If Fleet accepts an answer before the recipient reads it, the queue follows the same message id for two minutes and updates the receipt when Fleet confirms delivery.
+
+`braid agents --json` takes one snapshot. It returns all sorted rows, their reported `waitsOn` recipients, and the names of unavailable sources. A partial snapshot exits with status 1. Source diagnostics, capability handles and conversation transcripts stay outside this projection.

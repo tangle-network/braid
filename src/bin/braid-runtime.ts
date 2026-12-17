@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import type { StartupPreview } from '../startup/preview-runtime.js'
 import type { SetupCatalog } from '../startup/setup-catalog.js'
 import type { CliOptions } from './args.js'
-import { isFirstRun } from './first-run-bridge.js'
+import { beginFirstRunBridge, isFirstRun } from './first-run-bridge.js'
 import type { OpenedApplication } from './open-application.js'
 
 // This module loads only what a first run's frame needs; the application modules load after it.
@@ -12,6 +12,8 @@ export async function runBraid(options: CliOptions): Promise<number> {
     options.mode === 'tui' && !options.plain && process.stdin.isTTY && process.stdout.isTTY
       ? import('../startup/preview-runtime.js')
       : undefined
+  // Start the Bridge while the setup frame loads. Discovery joins it before opening a session.
+  const bridge = beginFirstRunBridge(options).catch(() => undefined)
   const style = {
     workspace,
     inline: options.inline,
@@ -41,6 +43,7 @@ export async function runBraid(options: CliOptions): Promise<number> {
       })
     }
     opening = await import('./open-application.js')
+    await bridge
     opened = await opening.openApplication(options, workspace, catalog)
   } catch (error) {
     startupPreview?.close()
