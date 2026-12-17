@@ -11,19 +11,8 @@ export function localAgentHost(): AgentHost {
   return { place: process.platform === 'darwin' ? 'mac' : hostname().toLowerCase() }
 }
 
-export function configuredHosts(): AgentHost[] {
-  return [
-    ...new Set(
-      (process.env.BRAID_AGENT_HOSTS ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
-    ),
-  ].map((ssh) => {
-    if (!/^[a-zA-Z0-9][\w.-]{0,252}$/u.test(ssh))
-      throw new Error('BRAID_AGENT_HOSTS requires comma-separated SSH host aliases')
-    return { place: ssh, ssh }
-  })
+export function configuredHost(alias: string): AgentHost | undefined {
+  return /^[a-zA-Z0-9][\w.-]{0,252}$/u.test(alias) ? { place: alias, ssh: alias } : undefined
 }
 
 export function commandLine(

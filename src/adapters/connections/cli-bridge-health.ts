@@ -2,6 +2,7 @@ import type { ConnectionHealth, IsoDateTime } from '../../domain/entities.js'
 
 export interface CliBridgeHealthParse {
   readonly health: ConnectionHealth
+  readonly readyRunners?: readonly string[]
   readonly diagnostic?: string
 }
 
@@ -135,13 +136,15 @@ export function parseCliBridgeHealth(
   const readyBackends = parsed.backends.filter(
     (backend): backend is Record<string, unknown> => isRecord(backend) && backend.state === 'ready',
   )
-  const readyNames = readyBackends.map((backend) => String(backend.name).trim()).join(', ')
+  const readyRunners = readyBackends.map((backend) => String(backend.name).trim())
+  const readyNames = readyRunners.join(', ')
   if (parsed.status === 'ok' && readyBackends.length > 0) {
-    return { health: { status: 'healthy', checkedAt } }
+    return { health: { status: 'healthy', checkedAt }, readyRunners }
   }
 
   if (parsed.status === 'degraded' && readyBackends.length > 0) {
     return {
+      readyRunners,
       health: {
         status: 'healthy',
         checkedAt,
