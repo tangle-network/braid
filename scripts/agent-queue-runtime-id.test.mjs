@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import test from 'node:test'
+import { promisify } from 'node:util'
+import {
+  createInMemoryRunContext,
+  createSupervisor,
+  serveCoordinationMcp,
+} from '@tangle-network/agent-runtime/kernel'
+
+const execute = promisify(execFile)
+
+test('the queue publishes bounded identifiers from a live Runtime tree', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'bqi-'))
+  const run = 'public-test-run'
+  const worker = 'record-'.repeat(85)
+  const directory = join(home, 'disco', 'run-handles')
+  const socket = join(
+    directory,
+    createHash('sha256').update(run).digest('hex').slice(0, 32) + '.sock',
+  )
+  const ctx = createInMemoryRunContext()
+  const cli = resolve('dist/bin/braid.js')
+  let passed = false
+  try {
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    const result = await createSupervisor().run(
+      {
+        name: 'report',
+        async act(_, scope) {
+          const server = await serveCoordinationMcp({
+            scope,
+            blobs: ctx.blobs,
+            authentication: true,
+            identity: { runId: worker, actorId: 'reporter' },
+            perWorker: { maxIterations: 1, maxTokens: 10 },
+            toolNames: ['observe_agent'],
+            makeWorkerAgent() {
+              throw new Error('This proof reads the root only')
+            },
+          })
+          const handles = createServer((connection) => {
+            let request = ''
+            connection.setEncoding('utf8')
+            connection.on('data', (chunk) => {
+              request += chunk
+              if (!request.includes('\n')) return
+              const query = JSON.parse(request)
+              const reply =
+                query.runId === run && query.verb === 'handles'
+                  ? { runId: run, handles: [{ read: server.readOnly }] }
+                  : { error: 'Unknown run' }
+              connection.end(JSON.stringify(reply) + '\n')
+            })
+          })
+          try {
+            await new Promise((resolve) => handles.listen(socket, resolve))
+            await chmod(socket, 0o600)
+            const { stdout } = await execute(process.execPath, [cli, 'agents', '--json'], {
+              cwd: home,
+              env: {
+                HOME: home,
+                XDG_RUNTIME_DIR: home,
+                PATH: dirname(process.execPath),
+                BRAID_DISCOVERY_RUNS: run,
+              },
+              timeout: 20_000,
+            })
+            const queue = JSON.parse(stdout)
+            const row = queue.rows.find((row) => row.source === 'runtime-worker')
+            assert.ok(row, 'the real Runtime root must be present')
+            passed = row.id.length <= 512 && !stdout.includes(worker)
+            return {}
+          } finally {
+            await new Promise((resolve) => handles.close(resolve))
+            await server.close()
+          }
+        },
+      },
+      {},
+      { ...ctx, runId: worker, budget: { maxIterations: 5, maxTokens: 100, deadlineMs: 30_000 } },
+    )
+    assert.equal(result.kind, 'winner', 'the Runtime read must complete')
+    assert.ok(passed, 'a long Runtime identity must stay out of the public snapshot')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
