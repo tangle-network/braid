@@ -1,4 +1,5 @@
 import { DiscoveryWorkerControl } from '../../app/discovery-worker-control.js'
+import { canonicalDigest } from '../../domain/canonical.js'
 import type { AgentAttentionState } from '../../domain/agent-attention.js'
 import type { AgentEntry, AgentSource } from '../../ports/agent-attention.js'
 import { RemoteSupervisorWatcher } from '../runtime/remote-supervisor.js'
@@ -25,6 +26,13 @@ function workerState(status: string): AgentAttentionState | undefined {
   }
 }
 
+// Keep identity and parent links stable even when a Runtime identifier cannot be displayed.
+function workerItemId(place: string, runId: string, worker: string): string {
+  const id = place + ':runtime-worker:' + runId + ':' + worker
+  if (id.length <= 512 && attentionText(id, 512) === id) return id
+  return 'runtime-worker:opaque:' + canonicalDigest([place, runId, worker])
+}
+
 export function discoverySource(runId: string, place: string, readOnly = false): AgentSource {
   const reader = new RemoteSupervisorWatcher()
   const control = new DiscoveryWorkerControl()
@@ -40,14 +48,19 @@ export function discoverySource(runId: string, place: string, readOnly = false):
           !readOnly && handles.control && state === 'working' && node.id !== tree.root,
         )
         const canSteer = canControl && node.status === 'running'
-        const parentId = node.parent
-          ? place + ':runtime-worker:' + runId + ':' + node.parent
-          : undefined
+        const parentId = node.parent ? workerItemId(place, runId, node.parent) : undefined
         return [
           {
             row: {
-              id: place + ':runtime-worker:' + runId + ':' + node.id,
-              binding: JSON.stringify([runId, node.id]),
+              id: workerItemId(place, runId, node.id),
+              binding: canonicalDigest([
+                runId,
+                node.id,
+                node.parent ?? null,
+                node.status,
+                handles.read.fingerprint,
+                handles.control?.fingerprint ?? null,
+              ]),
               ...(parentId ? { parentId } : {}),
               ...(state !== 'needs-you'
                 ? { waitsOn: null }
