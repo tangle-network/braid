@@ -6,8 +6,9 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
-test('a replacement Fleet decision gets a new binding in the Braid snapshot', async () => {
+test('a replacement Fleet decision invalidates the open answer in Braid', async () => {
   const fleet = process.env.BRAID_PROOF_FLEET ?? join(homedir(), '.local/bin/fleet')
   assert.ok(existsSync(fleet), 'install the Fleet attention producer to run this proof')
   const home = await mkdtemp(join(tmpdir(), 'braid-fleet-binding-'))
@@ -85,6 +86,35 @@ test('a replacement Fleet decision gets a new binding in the Braid snapshot', as
     const second = await snapshot('Choose the report date')
     assert.equal(first.id, second.id)
     assert.notEqual(first.binding, second.binding, 'the replacement decision needs a new binding')
+    const consolePane = tmux(
+      'new-window',
+      '-d',
+      '-P',
+      '-F',
+      '#{pane_id}',
+      '-t',
+      'op-proof',
+      '-n',
+      'console',
+      process.execPath,
+      cli,
+      'agents',
+    )
+    const waitForScreen = async (text) => {
+      const until = Date.now() + 20_000
+      while (Date.now() < until) {
+        if (tmux('capture-pane', '-p', '-t', consolePane).includes(text)) return
+        await delay(50)
+      }
+      assert.fail('Braid did not show ' + text)
+    }
+    await waitForScreen('Choose the report date')
+    tmux('send-keys', '-t', consolePane, 'a')
+    await waitForScreen('Plain message only')
+    tmux('send-keys', '-t', consolePane, '-l', 'Use the documented date')
+    await writeFile(status, 'Outcome: needs owner: Choose the report audience\n')
+    tmux('send-keys', '-t', consolePane, 'Enter')
+    await waitForScreen('This action is no longer available')
   } finally {
     if (started) tmux('kill-server')
     await rm(home, { recursive: true, force: true })
