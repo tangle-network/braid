@@ -1,3 +1,8 @@
+import type { SetupCatalog } from '../startup/setup-catalog.js'
+import {
+  bridgeCatalogTarget,
+  bridgeRunnerSupportsModel,
+} from '../adapters/connections/cli-bridge-model-route.js'
 import { harnessDisplayName } from '@tangle-network/agent-interface/harness'
 import {
   DEFAULT_TANGLE_INFERENCE_ENDPOINT,
@@ -32,7 +37,11 @@ import { recoverPendingConnectionCredentialRemoval } from './production-connecti
 import { configuredDatabaseKeyFile } from './production-credential-context.js'
 import { databaseKeyNotice, plannedDatabaseKeyFile } from './production-database-key.js'
 import { productionConfigPath, resolveProductionDatabaseKeyFile } from './production-key-path.js'
-import { projectSetupProfiles, trustedProfileSources } from './production-profile-projection.js'
+import {
+  projectSetupProfiles,
+  targetKey,
+  trustedProfileSources,
+} from './production-profile-projection.js'
 import { recoverPendingProductionCredential } from './production-setup-credentials.js'
 import type { ProductionStartupSetup } from './production-setup-types.js'
 import {
@@ -150,18 +159,27 @@ function seatProblem(seat: CliBridgeSeat): string | undefined {
  */
 export function agentNotices(seats: readonly CliBridgeSeat[] | undefined): readonly string[] {
   if (seats === undefined) return []
+  return [...unavailableSeats(seats)].map(
+    ([runner, seat]) =>
+      `${harnessDisplayName(runner)}: ${seatProblem(seat)}${seat.fix ? ` · run: ${seat.fix}` : ''}`,
+  )
+}
+
+function unavailableSeats(seats: readonly CliBridgeSeat[]): ReadonlyMap<string, CliBridgeSeat> {
   const usable = new Set(
     seats.filter((seat) => seatProblem(seat) === undefined).map((seat) => seat.harness),
   )
-  const notices = new Map<string, string>()
+  const unavailable = new Map<string, CliBridgeSeat>()
   for (const seat of seats) {
-    const problem = seatProblem(seat)
-    if (problem === undefined || usable.has(seat.harness) || notices.has(seat.harness)) continue
-    if (!BRAID_RUNNERS.has(seat.harness)) continue
-    const name = harnessDisplayName(seat.harness)
-    notices.set(seat.harness, `${name}: ${problem}${seat.fix ? ` · run: ${seat.fix}` : ''}`)
+    if (
+      !usable.has(seat.harness) &&
+      BRAID_RUNNERS.has(seat.harness) &&
+      !unavailable.has(seat.harness)
+    ) {
+      unavailable.set(seat.harness, seat)
+    }
   }
-  return [...notices.values()]
+  return unavailable
 }
 
 function cliBridgeConnection(
@@ -263,9 +281,40 @@ export function withCloudProfiles(
   return { profiles: listed, connectionProfiles }
 }
 
+function refreshCatalog(catalog: SetupCatalog, bridge: BridgeDiscoveryResult): void {
+  catalog.update(
+    bridge.models.flatMap((model) => {
+      const target = bridgeCatalogTarget(model.id, model.backend)
+      if (!target || !bridgeRunnerSupportsModel(target.runner, target.model)) return []
+      const route = target.route
+      if (bridge.health.status !== 'healthy') return [{ route, problem: 'Bridge is not ready' }]
+      if (!bridge.readyRunners?.includes(target.runner))
+        return [{ route, problem: 'Bridge reports runner unavailable' }]
+      const status = model.authentication?.status
+      if (status === 'configured' || status === 'authenticated') return [{ route }]
+      if (status)
+        return [
+          {
+            route,
+            problem: status === 'missing' ? 'runner not installed' : 'runner sign-in required',
+          },
+        ]
+      // Earlier Bridges publish routes and backend readiness without per-model sign-in facts.
+      // Their local command fallback describes this machine, not necessarily this Bridge.
+      return [{ route }]
+    }),
+    bridge.health.status !== 'healthy'
+      ? 'Bridge is not ready'
+      : bridge.models.length === 0
+        ? 'Bridge returned no usable model list'
+        : 'absent from Bridge catalog',
+  )
+}
+
 /** Composes first-run setup from independently bounded bridge and profile services. */
 export async function loadProductionSetup(
   options: ProductionStartupLoadOptions,
+  catalog?: SetupCatalog,
 ): Promise<ProductionStartupSetup> {
   if (!options.workspace) {
     throw new ProductionStartupError(
@@ -295,7 +344,23 @@ export async function loadProductionSetup(
   const endpoint = canonicalBridgeEndpoint(options)
   const [bridge, discovered, cloud, keyFile] = await Promise.all([
     // Seats describe this machine's runners, so discovery reads them only from a loopback Bridge.
-    discoverLocalBridge(options, endpoint, { seats: true }),
+    discoverLocalBridge(options, endpoint, {
+      seats: true,
+      ...(catalog
+        ? {
+            onSeats: (seats: readonly CliBridgeSeat[]) => {
+              const problems = new Map<string, string>()
+              for (const [runner, seat] of unavailableSeats(seats)) {
+                if (seat.status === 'signed_out') problems.set(runner, 'signed out')
+                if (seat.status === 'missing') problems.set(runner, 'not installed')
+              }
+              catalog.updateSeats(problems)
+            },
+            onCatalog: (result: BridgeDiscoveryResult) => refreshCatalog(catalog, result),
+            selection: catalog.selected.promise,
+          }
+        : {}),
+    }),
     discoverProfiles({
       explicit: trustedProfileSources(options),
       resolverContext: { workspaceRoot: options.workspace },
@@ -303,8 +368,16 @@ export async function loadProductionSetup(
     discoverCloudProfiles(options),
     plannedDatabaseKeyFile(options, configuredDatabaseKeyFile(configPath)),
   ])
+  if (catalog) {
+    refreshCatalog(catalog, bridge)
+    await catalog.save()
+  }
+  const route = await catalog?.finish()
   const seats = bridge.seats
-  const projected = projectSetupProfiles(options, endpoint, bridge.models, discovered)
+  const models = catalog
+    ? bridge.models.filter((model) => catalog.status(model.id) === 'confirmed')
+    : bridge.models
+  const projected = projectSetupProfiles(options, endpoint, models, discovered)
   // Setup also offers each Tangle connection's bundled profile, which runs through Tangle Router
   // billed to the account, and selects it for that connection. They join a list that already has a
   // choice, so the preselected route and the no-agent recovery screen stay as they were.
@@ -314,8 +387,17 @@ export async function loadProductionSetup(
   const now = new Date().toISOString()
   const workspaceRequest = snapshotWorkspaceRequest(options.workspaceRequest)
   const local = cliBridgeConnection(endpoint, bridge.health)
-  const notices = agentNotices(seats)
-  const reviewFirst = profiles.initialReady === true && bridge.health.status === 'healthy'
+  const selected = route && profiles.profiles.find((record) => targetKey(record.profile) === route)
+  const notices = [...agentNotices(seats)]
+  for (const route of catalog?.initialRows ?? []) {
+    const status = catalog?.status(route)
+    if (status?.startsWith('unavailable')) notices.push(route + ' · ' + status)
+  }
+  const initialProfileId = selected ? selected.id : profiles.initialProfileId
+  const reviewFirst =
+    !catalog?.browseProfiles &&
+    (route ? Boolean(selected) : profiles.initialReady === true) &&
+    bridge.health.status === 'healthy'
   return {
     configPath,
     profiles: profiles.profiles,
@@ -324,10 +406,14 @@ export async function loadProductionSetup(
       tangleConnection('tangle-inference', now),
       tangleConnection('tangle-sandbox', now),
     ],
-    diagnostics: [...bridge.diagnostics, ...profiles.diagnostics],
-    ...(profiles.initialProfileId === undefined
-      ? {}
-      : { initialProfileId: profiles.initialProfileId }),
+    diagnostics: [
+      ...bridge.diagnostics,
+      ...profiles.diagnostics,
+      ...(route && !selected
+        ? [route + ' · unavailable · cannot create a compatible AgentProfile']
+        : []),
+    ],
+    ...(initialProfileId === undefined ? {} : { initialProfileId }),
     ...(reviewFirst ? { initialConnectionId: local.id, startAt: 'confirm' as const } : {}),
     ...(offered === undefined || Object.keys(offered.connectionProfiles).length === 0
       ? {}
