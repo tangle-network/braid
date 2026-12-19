@@ -139,6 +139,10 @@ function entry(
     typeof v.since === 'string' && Number.isFinite(Date.parse(v.since))
       ? new Date(v.since).toISOString()
       : null
+  const ownerRepliedAt =
+    typeof v.lastHumanAt === 'string' && Number.isFinite(Date.parse(v.lastHumanAt))
+      ? new Date(v.lastHumanAt).toISOString()
+      : undefined
   const waitsOn = waitRecipient(v, source)
   const nativeSessionId =
     typeof v.nativeSessionId === 'string' &&
@@ -193,6 +197,7 @@ function entry(
     state: v.state as AgentAttentionState,
     reason: attentionText(v.reason, 60),
     since,
+    ...(ownerRepliedAt ? { ownerRepliedAt } : {}),
     summary: attentionText(v.summary, 200),
     ...(answerEffect ? { answerEffect } : {}),
     actions: commands.map((c) => c.kind),
