@@ -34,6 +34,8 @@ export interface AgentRow {
   readonly state: AgentAttentionState
   readonly reason: string
   readonly since: string | null
+  /** When the owner last wrote to this agent, as its source reports it; absent when unreported. */
+  readonly ownerRepliedAt?: string
   readonly summary: string
   readonly answerEffect?: AgentAnswerEffect
   readonly actions: readonly AgentAction[]

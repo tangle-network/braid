@@ -140,6 +140,15 @@ function entry(
       ? new Date(v.since).toISOString()
       : null
   const waitsOn = waitRecipient(v, source)
+  // Only a native session with no supervisor reports a time the owner typed. Fleet cannot tell who
+  // wrote into a lane, and a lead's send or steer reads as human input, so lane rows carry none.
+  const ownerRepliedAt =
+    source === 'native-session' &&
+    waitsOn?.kind === 'owner' &&
+    typeof v.lastHumanAt === 'string' &&
+    Number.isFinite(Date.parse(v.lastHumanAt))
+      ? new Date(v.lastHumanAt).toISOString()
+      : undefined
   const nativeSessionId =
     typeof v.nativeSessionId === 'string' &&
     v.nativeSessionId &&
@@ -193,6 +202,7 @@ function entry(
     state: v.state as AgentAttentionState,
     reason: attentionText(v.reason, 60),
     since,
+    ...(ownerRepliedAt ? { ownerRepliedAt } : {}),
     summary: attentionText(v.summary, 200),
     ...(answerEffect ? { answerEffect } : {}),
     actions: commands.map((c) => c.kind),

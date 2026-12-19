@@ -31,6 +31,15 @@ function ownerSection(row: AgentRow): OwnerSection | undefined {
   return undefined
 }
 
+/** The owner wrote to this agent after its wait began, so the ask may already be answered. */
+function answeredSince(row: AgentRow): boolean {
+  return (
+    row.ownerRepliedAt !== undefined &&
+    row.since !== null &&
+    Date.parse(row.ownerRepliedAt) >= Date.parse(row.since)
+  )
+}
+
 interface QueueLine {
   readonly section?: OwnerSection | 'Supervisors'
   readonly key: string
@@ -413,15 +422,21 @@ export class AgentQueueScreen {
         continue
       }
       const section = ownerSection(r)
-      const state =
-        section === 'Asks you'
+      const answered = section === 'Asks you' && answeredSince(r)
+      const state = answered
+        ? theme.muted('you replied')
+        : section === 'Asks you'
           ? theme.warning('needs you')
           : section === 'Your turn'
             ? theme.muted('your turn')
             : r.state === 'needs-you'
               ? theme.muted('waiting')
               : theme.muted(r.state)
-      const wait = r.state === 'needs-you' || section === 'Your turn' ? waitLabel(r.since) : ''
+      const wait = answered
+        ? waitLabel(r.ownerRepliedAt ?? null) + ' ago'
+        : r.state === 'needs-you' || section === 'Your turn'
+          ? waitLabel(r.since)
+          : ''
       lines.push(
         prefix +
           state +
@@ -465,6 +480,15 @@ export class AgentQueueScreen {
                 : ''),
         ),
         row.summary || row.title,
+        ...(row.ownerRepliedAt && (row.state === 'needs-you' || ownerSection(row) === 'Your turn')
+          ? [
+              answeredSince(row)
+                ? theme.warning(
+                    'You wrote ' + waitLabel(row.ownerRepliedAt) + ' ago, after this began',
+                  )
+                : theme.muted('You last wrote ' + waitLabel(row.ownerRepliedAt) + ' ago'),
+            ]
+          : []),
         ...(row.nativeSession
           ? [
               theme.muted(
