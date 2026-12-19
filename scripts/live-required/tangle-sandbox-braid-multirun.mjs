@@ -31,6 +31,7 @@ import {
   observeRetainedResource,
   readRetainedWorkspaceFile,
   retainedBox,
+  settledUsage,
 } from './tangle-sandbox-braid-stress.mjs'
 import {
   argument,
@@ -380,10 +381,11 @@ function identifiersForControl(controlRef) {
   ]
 }
 
-async function accountSnapshot(client, phase) {
+/** With a baseline, the usage reading waits for the gauge to return to it (see settledUsage). */
+async function accountSnapshot(client, phase, baseline) {
   const [identity, usage, resources] = await Promise.all([
     client.getIdentity(),
-    client.usage(),
+    baseline === undefined ? client.usage() : settledAccountUsage(client, phase, baseline),
     listBraidResources(client),
   ])
   const customerId = identity?.customerId
@@ -405,6 +407,13 @@ async function accountSnapshot(client, phase) {
     },
     resources,
   }
+}
+
+async function settledAccountUsage(client, phase, baseline) {
+  const reading = await settledUsage(client, phase, baseline)
+  if (reading.error !== undefined || reading.value === undefined)
+    throw new Error(`${phase} account usage was unavailable`)
+  return reading.value
 }
 
 async function listBraidResources(client) {
@@ -1397,10 +1406,11 @@ export async function runProof({
   )
   if (client !== undefined) {
     try {
+      const baseline = beforeAccount?.usage
       afterAccount =
         proofWindow === undefined
-          ? await accountSnapshot(client, 'after')
-          : await proofWindow.after(proofScope, () => accountSnapshot(client, 'after'))
+          ? await accountSnapshot(client, 'after', baseline)
+          : await proofWindow.after(proofScope, () => accountSnapshot(client, 'after', baseline))
       cleanup.activeResourceDelta =
         beforeAccount === undefined || afterAccount === undefined
           ? null

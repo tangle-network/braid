@@ -65,6 +65,7 @@ import {
   providerWorkspaceReadbackEvidence,
   publicAccountIdentityEvidence,
   singleRunSpendDisclosure,
+  settledUsage,
   telemetryDisclosure,
   usage,
 } from './tangle-sandbox-braid-stress.mjs'
@@ -82,7 +83,12 @@ import { workspaceRequestFor } from './workspace-request.mjs'
 
 const scriptPath = fileURLToPath(import.meta.url)
 const repository = resolve(dirname(scriptPath), '../..')
-const DEFAULT_TIMEOUT_MS = 180_000
+/**
+ * Every phase waits for an observed state, so this is a hang guard, set to the multirun proof's
+ * 300 s phase guard. Release Live Evidence for 0.3.36 failed its first run with the native session
+ * admitted and silent for 180 s and passed on its retry; no record shows why it was silent.
+ */
+const DEFAULT_TIMEOUT_MS = 300_000
 /** How long a typed command may leave no file before the proof presses Enter once more. */
 const READBACK_ENTER_AGAIN_MS = 15_000
 /**
@@ -318,21 +324,30 @@ export async function waitForProviderReadback(
 }
 
 /** Waits for the runner's answer, accepting its folder trust dialog on the way. */
-function waitForNativeAnswer(runtime, marker, rawCountBefore, timeoutMs) {
-  return waitForValue(
-    'native interactive output',
-    async () => {
-      await runtime.answerWorkspaceTrust()
-      if (/This action is unavailable with the selected connection/iu.test(runtime.screen))
-        throw new Error(
-          `native interactive command was unavailable: ${terminalDiagnostic(runtime)}`,
+async function waitForNativeAnswer(runtime, marker, rawCountBefore, timeoutMs) {
+  try {
+    return await waitForValue(
+      'native interactive output',
+      async () => {
+        await runtime.answerWorkspaceTrust()
+        if (/This action is unavailable with the selected connection/iu.test(runtime.screen))
+          throw new Error(
+            `native interactive command was unavailable: ${terminalDiagnostic(runtime)}`,
+          )
+        // Codex and OpenCode redraw only the cells that changed, so a streamed answer can reach
+        // the raw output in pieces; the rendered screen holds it whole.
+        return (
+          occurrences(runtime.output, marker) > rawCountBefore || runtime.screen.includes(marker)
         )
-      // Codex and OpenCode redraw only the cells that changed, so a streamed answer can reach
-      // the raw output in pieces; the rendered screen holds it whole.
-      return occurrences(runtime.output, marker) > rawCountBefore || runtime.screen.includes(marker)
-    },
-    timeoutMs,
-  )
+      },
+      timeoutMs,
+    )
+  } catch (error) {
+    // The bare timeout names no cause; the screen shows whether the runner or Braid was waiting.
+    if (/timed out after/u.test(String(error?.message)))
+      throw new Error(`${error.message}: ${terminalDiagnostic(runtime)}`, { cause: error })
+    throw error
+  }
 }
 
 function terminalDiagnostic(runtime) {
@@ -1584,7 +1599,13 @@ async function runProof({
   }
   if (client !== undefined) {
     const observeAfter = async () => {
-      usageRecords.push(await usage(client, 'after'))
+      usageRecords.push(
+        await settledUsage(
+          client,
+          'after',
+          usageRecords.find((entry) => entry.phase === 'before')?.value,
+        ),
+      )
       identityRecords.push(await accountIdentity(client, 'after'))
     }
     if (proofWindow === undefined) await observeAfter()

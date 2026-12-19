@@ -657,6 +657,10 @@ The protected command also requires the cohort's account-wide active Sandbox cou
 
 That count includes every workload on the execution account, so `LIVE-07` needs an account that nothing else uses during the proof; a failure names the delta and both counts.
 
+The provider's gauge keeps counting a deleted Sandbox until its teardown finishes, so the after-cleanup reading waits for the gauge to return to its before value, for up to 120 seconds, before it is judged.
+Release Live Evidence for 0.3.35 read 0 before and 2 after on its first run, and passed on its retry with nothing changed.
+A gauge that stays above its baseline for the whole wait still fails the delta check, and `tangle-sandbox-braid-usage-settle.test.mjs` proves both outcomes against a real HTTP gauge.
+
 The multirun proof creates two independent conversations, streams both retained runs concurrently, and switches focus to each run.
 
 It closes the activity browser before sending cancellation to the selected run.
@@ -670,7 +674,7 @@ It then reads the marker file from the exact retained provider environment that 
 The file bytes must equal the marker and a newline, and `git -C . rev-parse --is-inside-work-tree` must print `true`.
 The artifact records those values under `workspace.branchA`; schema `braid.live-required.multirun.v3` requires them.
 
-The proof holds each provider turn for 180 seconds and allows 300 seconds per phase by default to absorb public startup variance.
+The proof holds each provider turn for 180 seconds and allows 300 seconds per phase by default to absorb public startup variance; the native interactive proof uses the same 300 seconds, and its timeout names the terminal's last rows.
 
 When a phase fails, its artifact retains the latest semantic terminal frame and the latest frame-capture error.
 
