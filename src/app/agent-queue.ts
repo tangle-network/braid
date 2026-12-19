@@ -23,15 +23,9 @@ function joinSession(lane: AgentEntry, session: AgentEntry): AgentEntry {
   const binding = createHash('sha256')
     .update(JSON.stringify([lane.nativeSessionKey, lane.row.binding, session.row.binding]))
     .digest('hex')
-  // The owner writes into the native session, so its reply time is the one that answers a lane's ask.
-  const ownerRepliedAt = [lane.row.ownerRepliedAt, session.row.ownerRepliedAt]
-    .filter((at) => at !== undefined)
-    .sort()
-    .at(-1)
   return {
     row: {
       ...lane.row,
-      ...(ownerRepliedAt ? { ownerRepliedAt } : {}),
       binding,
       nativeSession: {
         id,

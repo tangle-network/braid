@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,14 +12,18 @@ const ROWS = 30
 const has = (pattern) => (screen) => pattern.test(screen)
 const hoursAgo = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString()
 
-function lane(project, since, lastHumanAt, summary) {
+const PLACE = process.platform === 'darwin' ? 'mac' : hostname().toLowerCase()
+const JOINED_SESSION = '33333333-3333-4333-8333-333333333333'
+
+/** Fleet cannot tell who typed into a lane, so its rows never carry a human time. */
+function lane(project, since, nativeSessionId, summary) {
   return {
     schema: 'attention/0',
     id: `proof:fleet-lane:op-proof:${project}`,
-    place: 'proof',
+    place: PLACE,
     source: 'fleet-lane',
-    harness: 'codex',
-    nativeSessionId: null,
+    harness: 'claude-code',
+    nativeSessionId,
     parentId: null,
     project,
     title: `op-proof:${project}`,
@@ -27,7 +31,7 @@ function lane(project, since, lastHumanAt, summary) {
     reason: 'question',
     waitsOn: { kind: 'owner' },
     since,
-    lastHumanAt,
+    lastHumanAt: null,
     lastAgentAt: since,
     summary,
     actions: [],
@@ -40,6 +44,44 @@ async function fleetThatReports(directory, rows) {
   const json = JSON.stringify(rows).replaceAll("'", "'\\''")
   await writeFile(path, `#!/bin/sh\nprintf '%s' '${json}'\n`)
   await chmod(path, 0o755)
+}
+
+const typed = (hours, text, cwd) => ({
+  type: 'user',
+  timestamp: hoursAgo(hours),
+  cwd,
+  message: { role: 'user', content: text },
+})
+const asked = (hours, cwd, ...questions) => ({
+  type: 'assistant',
+  timestamp: hoursAgo(hours),
+  cwd,
+  message: {
+    role: 'assistant',
+    model: 'claude-proof',
+    stop_reason: 'tool_use',
+    content: [
+      {
+        type: 'tool_use',
+        id: `call-${hours}`,
+        name: 'AskUserQuestion',
+        input: {
+          questions: questions.map((question) => ({
+            question,
+            options: [{ label: 'yes' }, { label: 'no' }],
+          })),
+        },
+      },
+    ],
+  },
+})
+
+/** Real Claude Code transcripts, which Braid's bundled harness-sessions reader projects. */
+async function claudeSession(home, id, project, records) {
+  const directory = join(home, '.claude', 'projects', `-work-${project}`)
+  await mkdir(directory, { recursive: true })
+  const lines = records.map((record) => JSON.stringify(record))
+  await writeFile(join(directory, `${id}.jsonl`), `${lines.join('\n')}\n`)
 }
 
 function openQueue(directory, record) {
@@ -84,33 +126,45 @@ function openQueue(directory, record) {
   }
 }
 
-test('an ask the owner wrote after is marked replied, and the reply time shows beside the question', async () => {
+test('the owner reply shows only for native asks the owner wrote to, never on a lane a lead typed into', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'braid-owner-reply-'))
   const record = []
   try {
-    await mkdir(directory, { recursive: true })
+    // Two questions: the owner's free-text reply cannot settle both, so the ask stays pending.
+    await claudeSession(directory, '11111111-1111-4111-8111-111111111111', 'native-answered', [
+      typed(8, 'Start the release.', '/work/native-answered'),
+      asked(6, '/work/native-answered', 'Which seat?', 'Which branch?'),
+      typed(2, 'Let me check the seat first.', '/work/native-answered'),
+    ])
+    await claudeSession(directory, '22222222-2222-4222-8222-222222222222', 'native-ask', [
+      typed(5, 'Check the gate.', '/work/native-ask'),
+      asked(4, '/work/native-ask', 'Publish the fix?'),
+    ])
+    // A lead ran `fleet send` into this lane's session after its ask began. The owner never wrote.
+    await claudeSession(directory, JOINED_SESSION, 'joined', [
+      typed(6, 'Run the lane.', '/work/joined'),
+      asked(4, '/work/joined', 'Use the new seat?'),
+      typed(1, 'Use the release seat for this run.', '/work/joined'),
+    ])
     await fleetThatReports(directory, [
-      lane('answered', hoursAgo(3), hoursAgo(2), 'Which seat should the release use?'),
-      lane('waiting', hoursAgo(1), hoursAgo(5), 'May I publish the fix?'),
-      lane('silent', hoursAgo(0.5), null, 'Which branch is current?'),
-      lane('garbled', hoursAgo(0.4), 'yesterday', 'Is the gate green?'),
+      lane('joined', hoursAgo(3), JOINED_SESSION, 'Which seat should the release use?'),
     ])
     const view = openQueue(directory, record)
     try {
-      await view.until('both questions', has(/answered[\s\S]*waiting/u))
+      await view.until('all three asks', has(/native-answered[\s\S]*native-ask[\s\S]*op-proof:joined/u))
       const frame = view.screen().split('\n')
-      const rowFor = (project) => frame.find((line) => line.includes(`op-proof:${project}`)) ?? ''
-      assert.match(rowFor('answered'), /you replied 2h ago/u)
-      assert.match(rowFor('waiting'), /needs you 1h/u)
-      assert.doesNotMatch(rowFor('waiting'), /replied/u)
-      assert.match(rowFor('silent'), /needs you/u)
-      assert.match(rowFor('garbled'), /needs you/u)
+      const rowFor = (title) => frame.find((line) => line.includes(title)) ?? ''
+      assert.match(rowFor('native-answered'), /you replied 2h ago/u)
+      assert.match(rowFor('native-ask'), /needs you/u)
+      assert.doesNotMatch(rowFor('native-ask'), /replied/u)
+      assert.match(rowFor('op-proof:joined'), /needs you 3h/u)
+      assert.doesNotMatch(rowFor('op-proof:joined'), /replied/u)
       await view.until('answered details', has(/You wrote 2h ago, after this began/u))
       view.write('\u001b[B')
       await view.until('open ask details', has(/You last wrote 5h ago/u))
       assert.doesNotMatch(view.screen(), /after this began/u)
       view.write('\u001b[B')
-      await view.until('unreplied details', has(/Which branch is current\?/u))
+      await view.until('lane details', has(/Which seat should the release use\?/u))
       assert.doesNotMatch(view.screen(), /You (last )?wrote/u)
       await writeCapture(record, view.screen())
     } finally {
