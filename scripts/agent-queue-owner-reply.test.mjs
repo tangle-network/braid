@@ -151,7 +151,10 @@ test('the owner reply shows only for native asks the owner wrote to, never on a 
     ])
     const view = openQueue(directory, record)
     try {
-      await view.until('all three asks', has(/native-answered[\s\S]*native-ask[\s\S]*op-proof:joined/u))
+      await view.until(
+        'all three asks',
+        has(/native-answered[\s\S]*native-ask[\s\S]*op-proof:joined/u),
+      )
       const frame = view.screen().split('\n')
       const rowFor = (title) => frame.find((line) => line.includes(title)) ?? ''
       assert.match(rowFor('native-answered'), /you replied 2h ago/u)
