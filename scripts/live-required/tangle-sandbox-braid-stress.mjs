@@ -954,6 +954,45 @@ export async function usage(client, phase) {
   }
 }
 
+/** How long the account's active-Sandbox gauge may trail confirmed deletions before it is judged. */
+export const USAGE_SETTLE_TIMEOUT_MS = 120_000
+const USAGE_SETTLE_INTERVAL_MS = 2_000
+
+/**
+ * The after-cleanup account reading. The provider's active-Sandbox gauge keeps counting a deleted
+ * Sandbox until its teardown finishes, so one read straight after confirmed cleanup can still show
+ * the proof's own resources (Release Live Evidence for 0.3.35 read 0 before and 2 after on its first
+ * run and passed on its retry with nothing changed). This reads until the gauge returns to the
+ * baseline and returns the last reading when it does not, so a real residue still fails the delta
+ * check. `settle` records how long the return took.
+ */
+export async function settledUsage(
+  client,
+  phase,
+  baseline,
+  { timeoutMs = USAGE_SETTLE_TIMEOUT_MS, intervalMs = USAGE_SETTLE_INTERVAL_MS } = {},
+) {
+  const startedAt = Date.now()
+  let polls = 0
+  for (;;) {
+    const record = await usage(client, phase)
+    polls += 1
+    const waitedMs = Date.now() - startedAt
+    const converged =
+      record.value?.activeSandboxes !== undefined &&
+      record.value.activeSandboxes === baseline?.activeSandboxes
+    if (
+      record.error !== undefined ||
+      record.value === undefined ||
+      baseline?.activeSandboxes === undefined ||
+      converged ||
+      waitedMs + intervalMs > timeoutMs
+    )
+      return { ...record, settle: { polls, waitedMs, converged } }
+    await sleep(intervalMs)
+  }
+}
+
 function publicAccountIdentity(value) {
   if (!value || typeof value !== 'object') return undefined
   const customerId = typeof value.customerId === 'string' ? value.customerId : undefined
@@ -2180,7 +2219,11 @@ export async function runBraidSandboxStress({
         cleanupConfirmed && cleanupError === undefined && failure === undefined,
       )
       const observeAfter = async () => {
-        finalUsage = await usage(client, 'after')
+        finalUsage = await settledUsage(
+          client,
+          'after',
+          usageRecords.find((entry) => entry.phase === 'before')?.value,
+        )
         usageRecords.push(finalUsage)
         identityRecords.push(await accountIdentity(client, 'after'))
       }

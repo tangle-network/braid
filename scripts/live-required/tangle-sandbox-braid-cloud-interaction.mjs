@@ -18,6 +18,7 @@ import {
   cleanupRetainedResourceByRunId,
   providerExecutionLedgerEvidence,
   retainedBox,
+  settledUsage,
   usage,
 } from './tangle-sandbox-braid-stress.mjs'
 import {
@@ -719,7 +720,7 @@ export async function runCloudInteractionProof({
       if (client !== undefined) {
         await proofWindow
           .after(proofScope, async () => {
-            const afterUsage = await usage(client, 'after')
+            const afterUsage = await settledUsage(client, 'after', beforeUsage?.value)
             identityRecords.push(await accountIdentity(client, 'after'))
             assert.equal(
               afterUsage.value?.activeSandboxes,
