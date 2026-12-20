@@ -1,4 +1,4 @@
-import { RELEASE_LIVE_CONFIG } from './live-config.mjs'
+import { RELEASE_LIVE_CONFIG, releaseCredentials, releaseEnvironment } from './live-config.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -568,43 +568,15 @@ async function main() {
     )
     return
   }
-  let protectedEnvironment
-  try {
-    protectedEnvironment = JSON.parse(process.env.BRAID_LIVE_TANGLE_ENV_JSON ?? 'null')
-  } catch {
-    throw new Error('Protected live environment is not valid JSON')
-  }
-  assert(
-    protectedEnvironment &&
-      typeof protectedEnvironment === 'object' &&
-      !Array.isArray(protectedEnvironment),
-    'Protected live environment must be an object',
-  )
-  for (const [name, value] of Object.entries(protectedEnvironment)) {
-    assert(
-      /^[A-Z][A-Z0-9_]*$/u.test(name) && typeof value === 'string',
-      'Invalid protected environment field',
-    )
-    assert(
-      !/^(?:BASH_ENV|ENV|LD_PRELOAD|NODE_OPTIONS|NODE_PATH|GITHUB_.*|BRAID_RELEASE_.*|BRAID_LIVE_(?:BINARY|PACKAGE_ROOT|TARBALL_SHA256))$/u.test(
-        name,
-      ),
-      'Protected environment cannot override execution identity',
-    )
-  }
+  const credentials = releaseCredentials(process.env.BRAID_SCRIPTED_TANGLE_ENV_JSON)
+  assertFrozenConfiguration({ ...CONFIGURATION, ...credentials })
   const environment = {
-    ...Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([name]) => !/^(?:BRAID_(?:LIVE_)?TANGLE|TANGLE_)/u.test(name),
-      ),
-    ),
-    ...protectedEnvironment,
+    ...releaseEnvironment(process.env, credentials),
     BRAID_RELEASE_CHECKOUT: app,
     BRAID_PROTECTED_OVERLAP: receipt.flag,
     BRAID_PROTECTED_ROLLOUT: receipt.rollout,
     BRAID_PROTECTED_COUNTERS: '1',
   }
-  assertFrozenConfiguration(protectedEnvironment)
   receipt.effectiveConfiguration = CONFIGURATION
   receipt.requiredDefaults = {
     stressRuns: 3,
@@ -615,7 +587,6 @@ async function main() {
     workspaceGitRef: 'main',
     workspaceCommitPinned: false,
   }
-  delete environment.BRAID_LIVE_TANGLE_ENV_JSON
   const { collectReleaseEvidence } = await moduleAt(app, 'scripts/release/collector.mjs')
   const { executeCatalogCheck } = await moduleAt(harness, 'scripts/release/command-runner.mjs')
   const bindings = JSON.parse(await regular(join(app, 'release/requirement-bindings.json')))

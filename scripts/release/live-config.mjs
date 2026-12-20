@@ -82,7 +82,7 @@ export function releaseEnvironment(environment, credentials) {
   const clean = Object.fromEntries(
     Object.entries(environment).filter(
       ([name]) =>
-        !/^(?:BRAID_(?:LIVE_)?TANGLE|TANGLE_)/u.test(name) ||
+        !/^(?:BRAID_(?:LIVE_|SCRIPTED_)?TANGLE|TANGLE_)/u.test(name) ||
         /^(?:BRAID_LIVE_TANGLE_RECEIPTS|BRAID_TANGLE_CONFIDENTIAL_[A-Z_]+)$/u.test(name),
     ),
   )

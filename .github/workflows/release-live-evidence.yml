@@ -36,6 +36,7 @@ jobs:
       - name: Confirm the exact protected main commit
         env:
           REQUESTED_COMMIT: ${{ inputs.commit }}
+          DISPATCH_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$REQUESTED_COMMIT"
@@ -43,7 +44,7 @@ jobs:
           git fetch origin main
           git merge-base --is-ancestor "$REQUESTED_COMMIT" origin/main
           # Never run a historical first-turn or Sandbox driver with a live provider.
-          git diff --quiet "$REQUESTED_COMMIT" "$GITHUB_SHA" -- package.json scripts/first-run scripts/packed-rpc scripts/release scripts/live-required scripts/live-required.mjs
+          git diff --quiet "$REQUESTED_COMMIT" "$DISPATCH_COMMIT" -- package.json pnpm-lock.yaml pnpm-workspace.yaml scripts test
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
       - name: Download the endorsed candidate
@@ -102,7 +103,7 @@ jobs:
 
       - name: Collect protected Tangle live evidence
         env:
-          BRAID_LIVE_TANGLE_ENV_JSON: ${{ secrets.BRAID_LIVE_TANGLE_ENV_JSON }}
+          BRAID_SCRIPTED_TANGLE_ENV_JSON: ${{ secrets.BRAID_SCRIPTED_TANGLE_ENV_JSON }}
           BRAID_PROTECTED_OVERLAP: ${{ vars.BRAID_PROTECTED_OVERLAP || 'off' }}
           BRAID_PROTECTED_COUNTERS: ${{ vars.BRAID_PROTECTED_COUNTERS || '1' }}
           BRAID_PROTECTED_ROLLOUT: ${{ vars.BRAID_PROTECTED_ROLLOUT || 'internal' }}

@@ -332,7 +332,10 @@ test('the release Sandbox connection uses the built-in scripted model and the co
           '--checks',
           'LIVE-06',
         ],
-        { cwd: repository, env: { PATH: process.env.PATH, BRAID_LIVE_TANGLE_ENV_JSON: secret } },
+        {
+          cwd: repository,
+          env: { PATH: process.env.PATH, BRAID_SCRIPTED_TANGLE_ENV_JSON: secret },
+        },
       )
       let output = ''
       child.stdout.on('data', (chunk) => (output += chunk))

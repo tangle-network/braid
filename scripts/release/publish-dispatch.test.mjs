@@ -31,10 +31,7 @@ function git(cwd, ...args) {
 
 // Plumbing only: no commit or checkout hook of the host runs for this fixture history.
 function commit(cwd, message, parent) {
-  const tree = execFileSync('git', ['-C', cwd, 'hash-object', '-t', 'tree', '-w', '--stdin'], {
-    encoding: 'utf8',
-    input: '',
-  }).trim()
+  const tree = git(cwd, 'write-tree')
   return git(cwd, 'commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', message)
 }
 
@@ -50,7 +47,11 @@ test('a publish run is refused unless it was dispatched at the commit it publish
   git(origin, 'config', 'user.name', 'Release test')
   const a = commit(origin, 'A')
   const b = commit(origin, 'B', a)
-  git(origin, 'update-ref', 'refs/heads/main', b)
+  const blob = git(origin, 'hash-object', '-w', '--stdin')
+  const driver = 'scripts/release/first-turn.mjs'
+  git(origin, 'update-index', '--add', '--cacheinfo', '100644', blob, driver)
+  const c = commit(origin, 'new scripted driver', b)
+  git(origin, 'update-ref', 'refs/heads/main', c)
   git(checkout, 'init', '-q', '-b', 'main')
   git(checkout, 'remote', 'add', 'origin', origin)
   git(checkout, 'fetch', '-q', 'origin', 'main')
@@ -70,6 +71,9 @@ test('a publish run is refused unless it was dispatched at the commit it publish
     0,
     `an older main commit was refused as a candidate:\n${candidate.stderr}`,
   )
+
+  const stale = run({ PUBLISH: 'false', DISPATCH_COMMIT: c })
+  assert.equal(stale.status, 1, 'an older first-turn driver was accepted as a candidate')
 
   const moved = run({ PUBLISH: 'true', DISPATCH_COMMIT: b })
   assert.notEqual(moved.status, 0, 'a publish dispatched at another main head was accepted')
