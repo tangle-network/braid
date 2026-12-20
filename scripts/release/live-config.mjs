@@ -6,9 +6,8 @@ import {
 // The protected release's public configuration. It is committed so a release proves the route
 // its source names. The `release-live` secret and the operator's key files hold only the two keys.
 //
-// LIVE-06 runs the Router's synthetic model: a deterministic, free answer that exercises Braid's
-// whole model-call path. The Sandbox proofs need an agent that runs tools across turns, so they
-// run a served model (model-defaults.mjs says why it is the Fireworks host).
+// Both keys admit only the Router's built-in deterministic stream. The Sandbox proofs drive
+// real tools and check their effects independently. Neither key can select a provider.
 export const RELEASE_LIVE_CONFIG = Object.freeze({
   BRAID_TANGLE_ENDPOINT: 'https://router.tangle.tools/v1',
   BRAID_TANGLE_MODEL: SYNTHETIC_ROUTER_MODEL_ID,
@@ -39,7 +38,7 @@ export const RELEASE_PROOF_KEYS = Object.freeze({
   sandbox: Object.freeze({
     product: 'sandbox',
     capUsd: 2,
-    models: Object.freeze(['fireworks/glm-5p3', RELEASE_SANDBOX_MODEL_ID]),
+    models: Object.freeze([RELEASE_SANDBOX_MODEL_ID]),
   }),
 })
 
@@ -77,4 +76,15 @@ export function releaseCredentialsJson({ router, sandbox }) {
       }),
     ),
   )
+}
+
+export function releaseEnvironment(environment, credentials) {
+  const clean = Object.fromEntries(
+    Object.entries(environment).filter(
+      ([name]) =>
+        !/^(?:BRAID_(?:LIVE_)?TANGLE|TANGLE_)/u.test(name) ||
+        /^(?:BRAID_LIVE_TANGLE_RECEIPTS|BRAID_TANGLE_CONFIDENTIAL_[A-Z_]+)$/u.test(name),
+    ),
+  )
+  return { ...clean, ...RELEASE_LIVE_CONFIG, ...credentials }
 }

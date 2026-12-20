@@ -1,3 +1,4 @@
+import { RELEASE_LIVE_CONFIG } from './live-config.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -11,14 +12,9 @@ const APP_RUN = '36294457062'
 const APP_SHA256 = '476307aaf09ecca00eb9b8a7e21ccff5b1129bb807b0f3fb0c155d46d7ba096d'
 const VERSION = '0.3.2'
 const PUBLIC_URL = 'https://registry.npmjs.org/@tangle-network/braid/-/braid-0.3.2.tgz'
+
 const CHECKS = ['live-tangle', 'LIVE-06', 'LIVE-07', 'LIVE-08', 'LIVE-09', 'LIVE-10']
-const CONFIGURATION = Object.freeze({
-  BRAID_TANGLE_ENDPOINT: 'https://router.tangle.tools/v1',
-  BRAID_TANGLE_MODEL: 'glm-5.3',
-  BRAID_TANGLE_SANDBOX_ENDPOINT: 'https://sandbox.tangle.tools',
-  BRAID_TANGLE_SANDBOX_MODEL: 'tangle-router/glm-5.3',
-  BRAID_TANGLE_SANDBOX_RUNNER: 'opencode',
-})
+const CONFIGURATION = RELEASE_LIVE_CONFIG
 const WIRING = new Set([
   'scripts/protected-work.ts',
   'scripts/live-required.mjs',

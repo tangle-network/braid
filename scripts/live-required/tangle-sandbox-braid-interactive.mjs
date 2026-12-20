@@ -1,3 +1,4 @@
+import { scriptedShell } from './scripted-prompt.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile, rm, writeFile } from 'node:fs/promises'
@@ -49,7 +50,7 @@ import {
   waitForValue,
   writeRecording,
 } from './interactive-terminal.mjs'
-import { DEFAULT_TANGLE_ROUTER_MODEL } from './model-defaults.mjs'
+import { RELEASE_SANDBOX_MODEL } from './model-defaults.mjs'
 import {
   assertProviderObservationDeadline,
   createProviderObservationDeadline,
@@ -169,7 +170,7 @@ export function sandboxConfiguration(environment) {
       providerNames: ['BRAID_TANGLE_SANDBOX_PROVIDER'],
       modelProviderNames: ['BRAID_TANGLE_SANDBOX_MODEL_PROVIDER'],
       fallbackEndpoint: 'https://sandbox.tangle.tools',
-      fallbackModel: DEFAULT_TANGLE_ROUTER_MODEL,
+      fallbackModel: RELEASE_SANDBOX_MODEL,
       fallbackRunner: 'pi',
       fallbackModelProvider: 'tangle-router',
     }),
@@ -195,7 +196,7 @@ export function interactiveProofCommandSequence(markers) {
   const inputPath = markers.inputPath ?? `.braid-live/${proofId}/native-input.txt`
   const reconnectPath = markers.reconnectPath ?? `.braid-live/${proofId}/native-reconnect.txt`
   return [
-    `/interactive Use the current Tangle Sandbox workspace and reply with exactly the uppercase version of ${markers.outputSeed}.`,
+    `/interactive ${scriptedShell(`printf '%s\\n' ${shellLiteral(markers.outputSeed)} | tr '[:lower:]' '[:upper:]'`, 'pi')}`,
     interactiveShellMutationCommand(input, inputPath),
     DETACH,
     '/help',

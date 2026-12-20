@@ -1,3 +1,4 @@
+import { refuseConnectedAutomation } from '../release/connected-usage.mjs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -1354,6 +1355,7 @@ function isMainModule() {
 
 if (isMainModule()) {
   try {
+    refuseConnectedAutomation()
     const result = await executeNativeContinuationReleaseCheck()
     process.stdout.write(
       `${JSON.stringify({

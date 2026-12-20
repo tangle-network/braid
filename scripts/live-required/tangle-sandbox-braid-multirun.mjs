@@ -1,3 +1,4 @@
+import { scriptedShell } from './scripted-prompt.mjs'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -22,7 +23,7 @@ import { connectionConfiguration } from './configuration.mjs'
 import { safeJson, safeMessage } from './contracts.mjs'
 import { configEvidence, prepareReleaseSandboxWorkspace, resolveBinary } from './headless.mjs'
 import { terminalText } from './interactive-terminal.mjs'
-import { DEFAULT_TANGLE_ROUTER_MODEL } from './model-defaults.mjs'
+import { RELEASE_SANDBOX_MODEL } from './model-defaults.mjs'
 import { MULTIRUN_PROOF_SCHEMA } from './multirun-contract.mjs'
 import { presentSandbox } from './provider-observation.mjs'
 import {
@@ -37,7 +38,7 @@ import {
   argument,
   configurationEnvironment,
   positiveEnvironment,
-  RELEASE_TEST_PURPOSE,
+  shellQuote,
   withoutEnvironment,
 } from './tangle-sandbox-braid-stress-support.mjs'
 import {
@@ -95,7 +96,7 @@ export function sandboxConfiguration(environment) {
     providerNames: ['BRAID_TANGLE_SANDBOX_PROVIDER'],
     modelProviderNames: ['BRAID_TANGLE_SANDBOX_MODEL_PROVIDER'],
     fallbackEndpoint: 'https://sandbox.tangle.tools',
-    fallbackModel: DEFAULT_TANGLE_ROUTER_MODEL,
+    fallbackModel: RELEASE_SANDBOX_MODEL,
     fallbackRunner: 'opencode',
     fallbackModelProvider: 'tangle-router',
   })
@@ -114,16 +115,15 @@ function markerPathFor(marker) {
 }
 
 export function promptFor(marker, holdSeconds) {
-  return [
-    RELEASE_TEST_PURPOSE,
-    'It checks that two conversations can run at the same time and keep separate results.',
-    'Use the current Tangle Sandbox working directory for every command in this turn.',
-    `Write exactly ${marker} followed by a newline to ${markerPathFor(marker)}.`,
-    `Read ${markerPathFor(marker)} and report the result before sleep as contents=${marker} on one line. Do not print the file contents as a bare line or code block.`,
-    'Run git -C . rev-parse --is-inside-work-tree and print its result.',
-    `Run sleep ${holdSeconds} before the final response, so the test can observe this run and the other conversation's run active at the same time.`,
-    `After sleep, reply with exactly ${marker} on its own line.`,
-  ].join(' ')
+  const path = markerPathFor(marker)
+  return scriptedShell([
+    `mkdir -p ${shellQuote(dirname(path))}`,
+    `printf '%s\\n' ${shellQuote(marker)} > ${shellQuote(path)}`,
+    'git -C . rev-parse --is-inside-work-tree',
+    `sleep ${holdSeconds}`,
+    `cat ${shellQuote(path)}`,
+    'echo done',
+  ].join(' && '))
 }
 
 /** Distinct from branch A's hold, so a process check cannot match the other run. */
@@ -135,13 +135,11 @@ export function sleepProcessProbe(seconds = BRANCH_B_SLEEP_SECONDS) {
 
 /** Branch B runs a distinctive sleep. The sandbox process list is the signal, not a file the model must write. */
 export function promptForBranchB(marker) {
-  return [
-    RELEASE_TEST_PURPOSE,
-    'It checks that two conversations can run at the same time and keep separate results.',
-    'Use the current Tangle Sandbox working directory for every command in this turn.',
-    `Run sleep ${BRANCH_B_SLEEP_SECONDS} before the final response.`,
-    `After sleep, reply with exactly ${marker} on its own line.`,
-  ].join(' ')
+  return scriptedShell(
+    `sleep ${BRANCH_B_SLEEP_SECONDS} && printf '%s\\n' ${shellQuote(marker)}`,
+    'opencode',
+    `Run sleep ${BRANCH_B_SLEEP_SECONDS} before the final response`,
+  )
 }
 
 export function terminalRecordPath(basePath, instance) {

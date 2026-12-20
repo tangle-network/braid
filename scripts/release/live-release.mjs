@@ -39,7 +39,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { RELEASE_CREDENTIALS, RELEASE_LIVE_CONFIG, releaseCredentialsJson } from './live-config.mjs'
+import { RELEASE_CREDENTIALS, RELEASE_LIVE_CONFIG, releaseCredentialsJson, releaseEnvironment } from './live-config.mjs'
 import { MainLock } from './main-lock.mjs'
 import { ProofKeys } from './proof-keys.mjs'
 
@@ -58,27 +58,15 @@ const CODE_GATE = [
 ].join('; ')
 // A gate starts its own process environment. Forward only explicitly chosen public
 // selectors. The two release keys always come from their existing files on the host.
-async function operatorModelArguments(environment) {
-  const { directProofRouting, sandboxProofSeat } = await import(
-    '../live-required/model-defaults.mjs'
-  )
-  const args = []
-  for (const name of ['BRAID_TANGLE_MODEL', 'BRAID_TANGLE_SANDBOX_MODEL']) {
-    if (environment[name] === undefined) continue
-    const model = environment[name].trim()
-    if (!/^[a-z0-9][a-z0-9._/-]{0,191}(?::free)?$/u.test(model) || redact(model) !== model)
-      throw new Error(`${name} must be a public, exact model id`)
-    if (name === 'BRAID_TANGLE_MODEL') directProofRouting(model)
-    args.push(`${name}=${model}`)
+function refuseProviderOverride(environment) {
+  for (const [name, value] of Object.entries(RELEASE_LIVE_CONFIG)) {
+    if (environment[name] !== undefined && environment[name] !== value)
+      throw new Error(`${name} cannot override a scripted release`)
   }
-  const seat = sandboxProofSeat(
-    environment,
-    'opencode',
-    environment.BRAID_TANGLE_SANDBOX_MODEL?.trim(),
-  )
-  if (seat) args.push(`BRAID_TANGLE_SANDBOX_MODEL_CREDENTIALS=${JSON.stringify(seat)}`)
-  return args
+  if (environment.BRAID_TANGLE_SANDBOX_MODEL_CREDENTIALS !== undefined)
+    throw new Error('Release proofs do not accept stored model credentials')
 }
+
 const KEY_FILES = { router: 'router.key', sandbox: 'sandbox.key' }
 const MINUTE = 60_000
 const SETTLED_AGE_MINUTES = 10
@@ -511,13 +499,12 @@ async function liveRun(n, keyDir) {
   const logFile = path.join(os.tmpdir(), `braid-live-release-${n}.log`)
   fs.rmSync(receipts, { force: true })
   const key = (name) => fs.readFileSync(path.join(dir, name), 'utf8').trim()
-  const env = {
-    ...RELEASE_LIVE_CONFIG,
-    ...process.env,
+  refuseProviderOverride(process.env)
+  const env = releaseEnvironment(process.env, {
+    [RELEASE_CREDENTIALS.router]: key(KEY_FILES.router),
+    [RELEASE_CREDENTIALS.sandbox]: key(KEY_FILES.sandbox),
     BRAID_LIVE_TANGLE_RECEIPTS: receipts,
-  }
-  env[RELEASE_CREDENTIALS.router] = key(KEY_FILES.router)
-  env[RELEASE_CREDENTIALS.sandbox] = key(KEY_FILES.sandbox)
+  })
   const start = Date.now()
   const code = await new Promise((resolve) => {
     const out = fs.openSync(logFile, 'w')
@@ -889,7 +876,14 @@ class Driver {
       sha = pr.headRefOid
     }
     sha ??= await this.gh(['api', `repos/${REPO}/commits/main`, '--jq', '.sha'])
-    this.modelArguments = pr ? await operatorModelArguments(process.env) : []
+    refuseProviderOverride(process.env)
+    // A historical target runs its own code. Refuse a pre-migration driver before handling keys.
+    const proof = await this.gh([
+      'api', `repos/${REPO}/contents/scripts/release/live-config.mjs?ref=${sha}`, '--jq', '.content',
+    ])
+    if (Buffer.from(proof, 'base64').toString('utf8') !== fs.readFileSync(new URL('./live-config.mjs', import.meta.url), 'utf8'))
+      fail('The candidate uses different release routes or key scopes')
+
     this.dir = path.join(os.homedir(), '.local/state/braid-live-release', sha)
     fs.mkdirSync(this.dir, { recursive: true })
     const target = pr ? `PR #${o.pr} head ${sha}` : `main commit ${sha}`
@@ -1066,8 +1060,6 @@ class Driver {
       const r = await this.gate(
         sha,
         [
-          'env',
-          ...this.modelArguments,
           'node',
           'scripts/release/live-release.mjs',
           'live-run',

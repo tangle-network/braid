@@ -7,35 +7,34 @@ import * as pty from 'node-pty'
 import { readJson } from '../live-core/discovery.mjs'
 import { sleep, waitFor } from '../package-proof-runtime.mjs'
 
-const LIVE_BRIDGE_ENDPOINT = process.env.BRAID_LIVE_BRIDGE_ENDPOINT ?? 'http://127.0.0.1:3344'
-const LIVE_GLM_MODEL = 'opencode/zai-coding-plan/glm-5.2'
-const LIVE_GLM_PORTABLE_MODEL = 'zai-coding-plan/glm-5.2'
+import { SCRIPTED_ROUTE } from '../release/scripted-opencode.mjs'
 
-export async function runPackedFirstRun(binary, repository) {
+export async function runPackedFirstRun({ binary, home, environment: clean, endpoint, provider }) {
+  assert.match(endpoint, /^http:\/\/127\.0\.0\.1:\d+$/u)
   const workspace = await mkdtemp(join(tmpdir(), 'braid-packed-first-run-'))
   const keyDirectory = await mkdtemp(join(tmpdir(), 'braid-packed-key-'))
   const keyPath = join(keyDirectory, 'database.key')
   await writeFile(keyPath, Buffer.alloc(32, 7), { mode: 0o600 })
   await chmod(keyPath, 0o600)
-  const health = await readJson(LIVE_BRIDGE_ENDPOINT, '/health?ready=1')
-  assert.equal(health.status, 'ok', `live Bridge health is not ok: ${JSON.stringify(health)}`)
+  const health = await readJson(endpoint, '/health?ready=1')
+  assert.equal(health.status, 'ok', `isolated Bridge health is not ok: ${JSON.stringify(health)}`)
   assert.ok(
     Array.isArray(health.backends) &&
       health.backends.some((backend) => backend?.name === 'opencode' && backend?.state === 'ready'),
-    `live Bridge has no ready opencode backend: ${JSON.stringify(health)}`,
+    `isolated Bridge has no ready opencode backend: ${JSON.stringify(health)}`,
   )
-  const models = await readJson(LIVE_BRIDGE_ENDPOINT, '/v1/models')
+  const models = await readJson(endpoint, '/v1/models')
   assert.ok(
-    Array.isArray(models.data) && models.data.some((model) => model?.id === LIVE_GLM_MODEL),
-    `live Bridge does not advertise ${LIVE_GLM_MODEL}: ${JSON.stringify(models)}`,
+    Array.isArray(models.data) && models.data.some((model) => model?.id === SCRIPTED_ROUTE),
+    `isolated Bridge does not advertise ${SCRIPTED_ROUTE}: ${JSON.stringify(models)}`,
   )
   const environment = {
-    ...process.env,
+    ...clean,
     TERM: 'xterm-256color',
     NO_COLOR: '1',
     NODE_NO_WARNINGS: '1',
     BRAID_STATE_PATH: join(workspace, 'braid.sqlite'),
-    BRAID_CLI_BRIDGE_ENDPOINT: LIVE_BRIDGE_ENDPOINT,
+    BRAID_CLI_BRIDGE_ENDPOINT: endpoint,
     BRAID_MODEL_VALIDATION_TIMEOUT_MS: '120000',
   }
   delete environment.FORCE_COLOR
@@ -49,7 +48,7 @@ export async function runPackedFirstRun(binary, repository) {
         name: 'xterm-256color',
         cols: 100,
         rows: 30,
-        cwd: repository,
+        cwd: home,
         env: environment,
       },
     )
@@ -156,6 +155,7 @@ export async function runPackedFirstRun(binary, repository) {
       )
       assert.equal(promptRuns.length, 1, 'startup prompt must admit exactly one user turn')
       assert.equal(recorded.state.runs.filter((run) => run.id === promptRuns[0].runId).length, 1)
+      provider.verifyMarker(expectedResponse)
       completed = true
       return output
     } finally {
@@ -172,22 +172,22 @@ export async function runPackedFirstRun(binary, repository) {
         '--runner',
         'opencode',
         '--model',
-        LIVE_GLM_MODEL,
+        SCRIPTED_ROUTE,
         '--database-key-file',
         keyPath,
       ],
-      'BRAID_LIVE_GLM_OK',
+      'BRAID_PACKED_OK',
       true,
-      'Join these pieces without spaces and reply only with the result: BRAID_ + LIVE_ + GLM_OK',
+      'Join these pieces: BRAID_ + PACKED_OK',
     )
     const configPath = join(workspace, '.braid', 'config.json')
     const saved = JSON.parse(await readFile(configPath, 'utf8'))
     const savedProfile = saved.profile
     if (savedProfile?.harness !== 'opencode')
       throw new Error(`packed setup saved the wrong runner\n${firstOutput}`)
-    if (savedProfile?.model?.default !== LIVE_GLM_PORTABLE_MODEL)
+    if (savedProfile?.model?.default !== SCRIPTED_ROUTE.slice('opencode/'.length))
       throw new Error(`packed setup did not persist the discovered model\n${JSON.stringify(saved)}`)
-    if (saved.connections?.[0]?.endpoint !== LIVE_BRIDGE_ENDPOINT)
+    if (saved.connections?.[0]?.endpoint !== endpoint)
       throw new Error(
         `packed setup did not persist the selected bridge endpoint\n${JSON.stringify(saved)}`,
       )
@@ -201,11 +201,11 @@ export async function runPackedFirstRun(binary, repository) {
     await writeFile(configPath, `${JSON.stringify(saved)}\n`, { mode: 0o600 })
     await runTui(
       ['--workspace', workspace, '--no-color'],
-      'BRAID_LIVE_GLM_RESTART_OK',
+      'BRAID_PACKED_RESTART_OK',
       false,
-      'Join these pieces without spaces and reply only with the result: BRAID_ + LIVE_ + GLM_ + RESTART_OK',
+      'Join these pieces: BRAID_ + PACKED_RESTART_OK',
     )
-    return { model: LIVE_GLM_MODEL, workspace }
+    return { model: SCRIPTED_ROUTE, workspace }
   } finally {
     await Promise.all([
       rm(workspace, { force: true, recursive: true }),

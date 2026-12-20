@@ -205,7 +205,9 @@ export function assertCloudInteractionEvidence({
   assert.equal(responded[0].event.payload.value.outcome, 'accepted')
   const run = runFromState(terminalState, runId)
   assert.equal(run?.status, 'completed', 'cloud run did not continue to completion')
-  assert.equal(terminalMessage(terminalState, runId)?.text?.trim(), marker)
+  const returned = terminalMessage(terminalState, runId)?.text?.trim()
+  const answer = /^Tool [\w.-]*ask_user returned: (\S+)$/u.exec(returned ?? '')
+  assert.equal(answer?.[1], marker, 'the reconnected tool did not return the submitted answer')
   return {
     interactionId,
     kind: request.kind,
@@ -224,13 +226,9 @@ export function assertCloudInteractionEvidence({
   }
 }
 
-function proofPrompt(marker) {
-  return [
-    'Before answering, call the ask_user question tool exactly once.',
-    'Ask which proof action to take. Offer the options Continue and Stop.',
-    'Wait for the answer. After any accepted answer, use no other tools.',
-    `Then reply with exactly ${marker} and no other text.`,
-  ].join(' ')
+function proofPrompt() {
+  // Only the reconnected user has the answer. It must return through the question tool.
+  return 'Call the tool *ask_user with exactly {"questions":[{"question":"Which marker confirms the reconnected conversation?"}]}'
 }
 
 function diagnosticToken(value) {
@@ -537,7 +535,7 @@ export async function runCloudInteractionProof({
         {
           conversationId: first.state.state.conversationId,
           branchId: first.state.state.branchId,
-          text: proofPrompt(marker),
+          text: proofPrompt(),
         },
         `op-braid-cloud-interaction-send-${randomUUID()}`,
       ),

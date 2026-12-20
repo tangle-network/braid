@@ -346,7 +346,7 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
     }
     assert.equal(router.rpm_limit, 60)
     assert.deepEqual(router.allowed_models, ['tangle/canary-echo'])
-    assert.deepEqual(sandbox.allowed_models, ['fireworks/glm-5p3', 'fireworks/glm-5p3-flash'])
+    assert.deepEqual(sandbox.allowed_models, ['tangle/canary-echo'])
 
     // The protected workflow and the account observation both ran on this run's pair.
     const github = await w.github()

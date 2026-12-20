@@ -1,3 +1,4 @@
+import { scriptedShell } from './scripted-prompt.mjs'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -10,11 +11,11 @@ import { presentSandbox } from './provider-observation.mjs'
 import {
   closeSession,
   configEvidence,
-  prepareProductionWorkspace,
+  prepareReleaseSandboxWorkspace,
   resolveBinary,
   runHeadlessTurn,
 } from './headless.mjs'
-import { DEFAULT_TANGLE_ROUTER_MODEL } from './model-defaults.mjs'
+import { RELEASE_SANDBOX_MODEL } from './model-defaults.mjs'
 import {
   argument,
   boundedInteger,
@@ -51,7 +52,7 @@ export function sandboxEnvironment(environment) {
     BRAID_TANGLE_SANDBOX_ENDPOINT:
       environment.BRAID_TANGLE_SANDBOX_ENDPOINT?.trim() || 'https://sandbox.tangle.tools',
     BRAID_TANGLE_SANDBOX_MODEL:
-      environment.BRAID_TANGLE_SANDBOX_MODEL?.trim() || DEFAULT_TANGLE_ROUTER_MODEL,
+      environment.BRAID_TANGLE_SANDBOX_MODEL?.trim() || RELEASE_SANDBOX_MODEL,
     BRAID_TANGLE_SANDBOX_RUNNER: environment.BRAID_TANGLE_SANDBOX_RUNNER?.trim() || 'opencode',
     ...(!environment.BRAID_TANGLE_SANDBOX_API_KEY && environment.TANGLE_API_KEY
       ? { BRAID_TANGLE_SANDBOX_API_KEY: environment.TANGLE_API_KEY }
@@ -163,7 +164,7 @@ async function runAttempt({ index, proofId, client, binary, values, environment 
   let automaticCleanup = false
   let result
   try {
-    config = await prepareProductionWorkspace({
+    config = await prepareReleaseSandboxWorkspace({
       repository,
       environment,
       ...values,
@@ -173,15 +174,13 @@ async function runAttempt({ index, proofId, client, binary, values, environment 
     turn = await runHeadlessTurn({
       binary,
       config,
-      marker,
-      prompt: [
-        'Use shell tools in the sandbox.',
-        `Create ./${connectionName}.txt in the current working directory containing exactly ${marker} followed by a newline.`,
-        `Read ./${connectionName}.txt and verify its exact contents.`,
-        'Run git -C . init if needed.',
-        'Verify git -C . rev-parse --is-inside-work-tree prints true.',
-        `Reply with exactly ${marker}.`,
-      ].join(' '),
+      marker: `Tool bash returned: ${marker}`,
+      prompt: scriptedShell([
+        `printf '%s\\n' '${marker}' > './${connectionName}.txt'`,
+        '(git -C . rev-parse --is-inside-work-tree || git -C . init) >/dev/null 2>&1',
+        'test "$(git -C . rev-parse --is-inside-work-tree)" = true',
+        `cat './${connectionName}.txt'`,
+      ].join(' && ')),
     })
     const state = turn.terminal.state
     const run = state.runs.find((candidate) => candidate.id === turn.run.id)

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import { collectReleaseEvidence } from './collector.mjs'
-import { RELEASE_LIVE_CONFIG, releaseCredentials } from './live-config.mjs'
+import { releaseCredentials, releaseEnvironment } from './live-config.mjs'
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -31,9 +31,7 @@ assert(protectedEnvironment, 'BRAID_LIVE_TANGLE_ENV_JSON is required')
 // The secret holds only the two keys; every public value comes from the committed configuration.
 const credentials = releaseCredentials(protectedEnvironment)
 const environment = {
-  ...process.env,
-  ...RELEASE_LIVE_CONFIG,
-  ...credentials,
+  ...releaseEnvironment(process.env, credentials),
   BRAID_PROTECTED_OVERLAP: process.env.BRAID_PROTECTED_OVERLAP ?? 'off',
   BRAID_PROTECTED_COUNTERS: process.env.BRAID_PROTECTED_COUNTERS ?? '0',
   BRAID_PROTECTED_ROLLOUT: process.env.BRAID_PROTECTED_ROLLOUT ?? 'internal',

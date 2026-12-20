@@ -27,6 +27,7 @@ import {
   directProofRouting,
   isSyntheticRouterModel,
   syntheticUsageInstruction,
+  verifyScriptedKey,
 } from './model-defaults.mjs'
 import { assertMultirunProof } from './multirun-contract.mjs'
 import {
@@ -310,6 +311,16 @@ export async function runInference({ repository, environment, binary, invocation
     fallbackModelProvider: 'tangle-router',
     fallbackRunner: 'cli-base',
   })
+  if (!/^http:\/\/127\.0\.0\.1:\d+\/v1$/u.test(values.endpoint)) {
+    if (
+      values.endpoint !== 'https://router.tangle.tools/v1' ||
+      !isSyntheticRouterModel(values.model) ||
+      values.modelProvider !== 'tangle-router' ||
+      values.runner !== 'cli-base' ||
+      values.credentialRef !== undefined
+    ) throw new Error('Direct release proofs require the scripted Router endpoint')
+    await verifyScriptedKey('router', values.credentialValue)
+  }
   const profile = profileFor(values)
   profile.model.metadata = { stream: true }
   const config = await prepareProductionWorkspace({

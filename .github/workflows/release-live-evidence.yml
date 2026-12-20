@@ -42,6 +42,8 @@ jobs:
           test "$(printf '%s' "$REQUESTED_COMMIT" | wc -c)" = 40
           git fetch origin main
           git merge-base --is-ancestor "$REQUESTED_COMMIT" origin/main
+          # Never run a historical first-turn or Sandbox driver with a live provider.
+          git diff --quiet "$REQUESTED_COMMIT" "$GITHUB_SHA" -- package.json scripts/first-run scripts/packed-rpc scripts/release scripts/live-required scripts/live-required.mjs
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
       - name: Download the endorsed candidate
