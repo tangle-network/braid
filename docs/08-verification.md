@@ -16,7 +16,7 @@ The blocking pre-merge user check is the fresh-workspace first-run check, `scrip
 
 The existing CLI setup proof exercises the real executable and encrypted storage against loopback responses; it does not prove execution in a live Tangle sandbox. For its separate current-public-package comparison, retain `npm view @tangle-network/braid dist-tags --json` and `npm view @tangle-network/braid@latest version dist.integrity gitHead --json`, install that package under an owned temporary prefix, and run `node scripts/proof-cloud-setup-cli.mjs <prefix>/node_modules/@tangle-network/braid/dist/bin/braid.js --public-probe`; record its observed identity separately from candidate proof and clean up the owned prefix. This comparison does not publish.
 
-The protected release and release-live-evidence workflows and their independent exact-source/package/live qualification remain unchanged; a local source result is not release acceptance.
+The protected release and release-live-evidence workflows require the selected package and proof scripts to match the workflow revision. This prevents an older candidate from selecting an earlier provider route. Publication still requires separate evidence for the exact package.
 
 ## Completion rule
 
@@ -101,7 +101,7 @@ The executable [first task example](../examples/rpc-first-task.mjs) initializes 
 
 It sends with the current conversation and branch IDs, waits for terminal state, and then shuts down with mode 'wait'.
 
-Run `pnpm test:rpc:packed:deterministic` for its deterministic packed-binary proof. Run `pnpm test:rpc:packed` to include the separate live-provider stage.
+Run `pnpm test:rpc:packed:deterministic` for its deterministic packed-binary proof. Run `pnpm test:rpc:packed` to include OpenCode on a dedicated loopback stream, the installed terminal and a restart with its saved selection.
 
 Mutation IDs accept the `op-` or `operation-` prefix, such as `op-<uuid>`.
 

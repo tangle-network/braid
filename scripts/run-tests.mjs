@@ -148,6 +148,10 @@ if (nativeStorageRequired) {
 const isolatedTestFiles = new Set([
   'cli-bridge-retained-restart.test.js',
   'production-composition.test.js',
+  // The RPC seed and retry must start within their original deadlines. Keep them
+  // separate from the crash campaign that repeatedly starts and kills SQLite writers.
+  'production-connection-setup.test.js',
+  'release-first-turn-stalled-runner.test.js',
   // Measures how long braid rpc takes to answer while it replays a backlog.
   'rpc-replay-recovery.test.js',
   'security.test.js',
