@@ -534,7 +534,7 @@ The [release configuration](../scripts/release/live-config.mjs) fixes both endpo
 
 LIVE-06 streams a fresh marker and fixed token counts through Runtime. LIVE-07 to LIVE-10 use the same deterministic Router with OpenCode and Pi. The Router issues a specific tool call, then streams the actual result. Braid must read back a hidden digest, keep concurrent conversations separate, stop a running process and recover a user question across a restart. Independent file, event, identity and cleanup checks still apply. These results establish execution and recovery only. They make no claim about model quality.
 
-Release scripts refuse profile overrides, alternate model routes and stored subscription credentials. Automation cannot use connected CLI Bridge, seat, analysis or supervisor commands. For the local package and TUI use `pnpm test:first-run` and `pnpm test:rpc:packed`. The interactive package check restarts the TUI and requires both replies to reach its own isolated stream.
+Release scripts refuse profile overrides, alternate model routes and stored subscription credentials. Automation cannot use connected CLI Bridge, seat, analysis, semantic judge or supervisor commands. For the local package and TUI use `pnpm test:first-run` and `pnpm test:rpc:packed`. The interactive package check restarts the TUI and requires both replies to reach its own isolated stream.
 
 `LIVE-08` requires separate native terminal and canonical cloud interaction observations from the same candidate tarball.
 The native Pi proof checks terminal input, detach, reconnect, provider readback, and cleanup.
