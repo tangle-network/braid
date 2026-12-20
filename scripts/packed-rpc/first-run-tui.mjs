@@ -3,9 +3,8 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 
-import * as pty from 'node-pty'
+import { startTerminal } from '../first-run/terminal.mjs'
 import { readJson } from '../live-core/discovery.mjs'
-import { sleep, waitFor } from '../package-proof-runtime.mjs'
 
 import { SCRIPTED_ROUTE } from '../release/scripted-opencode.mjs'
 
@@ -41,114 +40,70 @@ export async function runPackedFirstRun({ binary, home, environment: clean, endp
 
   async function runTui(args, expectedResponse, expectSetup, prompt) {
     const recordPath = join(workspace, `startup-${expectSetup ? 'first' : 'restart'}.json`)
-    const session = pty.spawn(
-      process.execPath,
-      [binary, ...args, '--prompt', prompt, '--record-state', recordPath],
-      {
-        name: 'xterm-256color',
-        cols: 100,
-        rows: 30,
-        cwd: home,
-        env: environment,
-      },
-    )
-    let output = ''
-    const exited = new Promise((resolve) => session.onExit(resolve))
-    session.onData((chunk) => {
-      output += chunk
-    })
-    let completed = false
-    try {
-      await waitFor(
-        () => (expectSetup ? output.includes('braid setup') : output.includes('new message')),
-        'packed TUI startup surface',
-        15_000,
-        () => output,
-      )
-      if (expectSetup) {
-        session.write('\r')
-        await waitFor(
-          () => output.includes('choose a connection'),
-          'packed profile selection',
-          15_000,
-        )
-        session.write('\r')
-        await waitFor(
-          () => output.includes('review and start'),
-          'packed setup confirmation',
-          15_000,
-        )
-        for (const value of [
-          'runner:',
-          'model:',
-          'effort:',
-          'workdir:',
-          'verification:',
-          'unsupported:',
-        ]) {
-          if (!output.includes(value))
-            throw new Error(`packed confirmation omitted ${value}\n${output}`)
-        }
-        session.write('\r')
-        try {
-          await waitFor(
-            () => output.includes('selection applied'),
-            'packed in-process activation',
-            120_000,
-          )
-        } catch (error) {
-          throw new Error(`packed setup did not activate\n${output}`, { cause: error })
-        }
-        session.write('\r')
-      }
-      try {
-        await waitFor(
-          () => {
-            const replyOffset = output.indexOf(expectedResponse)
-            if (replyOffset < 0) return false
-            const completedOutput = output.slice(replyOffset + expectedResponse.length)
-            return completedOutput.includes('new message')
-          },
-          'packed real response',
-          120_000,
-        )
-      } catch (error) {
-        throw new Error(`packed response missing ${expectedResponse}\n${output}`, { cause: error })
-      }
-      if (expectSetup) {
-        let offset = output.length
-        const select = async (keys, expected) => {
-          session.write(keys)
-          await waitFor(
-            () => output.slice(offset).includes(expected),
-            expected,
-            15_000,
-            () => output,
-          )
-          offset = output.length
-        }
-        await select('\u000b', 'Setup')
-        await select('\u001b[B\r', 'choose an AgentProfile')
-        await select('\r', 'choose a connection')
-        await select('\r', 'review and start')
-        await select('\r', 'selection applied')
-        session.write('\r')
-      }
-      session.write('\u0003')
-      await waitFor(
-        () => output.toLowerCase().includes('ctrl+c again to quit'),
-        'packed safe exit',
-        15_000,
-      )
-      session.write('\u0003')
-      const exit = await Promise.race([
-        exited,
-        sleep(10_000).then(() => {
-          session.kill()
-          throw new Error('packed TUI did not exit')
-        }),
+    const terminal = startTerminal(binary, home, environment, AbortSignal.timeout(180_000), [
+      ...args,
+      '--prompt',
+      prompt,
+      '--record-state',
+      recordPath,
+    ])
+    const screen = () => terminal.screen().replace(/\s+/gu, ' ')
+    const see = (text) => terminal.waitFor(() => screen().includes(text), text)
+    const confirm = async () => {
+      await see('review and start')
+      const review = screen()
+      for (const value of [
+        'OpenCode',
+        SCRIPTED_ROUTE.slice('opencode/'.length),
+        'Local CLI Bridge',
+        'effort:',
+        'workdir:',
+        'verification:',
+        'unsupported:',
       ])
-      if (exit.exitCode !== 0) throw new Error(`packed TUI exited ${exit.exitCode}\n${output}`)
+        assert.ok(review.includes(value), `missing ${value} on the review\n${review}`)
+      terminal.write('\r')
+      await see('selection applied')
+      terminal.write('\r')
+    }
+    try {
+      if (expectSetup) {
+        // A ready runner opens on review. An explicit profile list can open one
+        // step earlier. Read the rendered frame before sending the first Enter.
+        await terminal.waitFor(
+          () => /choose an AgentProfile|choose a connection|review and start/u.test(screen()),
+          'first-run setup',
+        )
+        if (screen().includes('choose an AgentProfile')) {
+          terminal.write('\r')
+          await see('choose a connection')
+        }
+        if (screen().includes('choose a connection')) terminal.write('\r')
+        await confirm()
+      }
+      await terminal.waitFor(
+        () => screen().includes(expectedResponse) && screen().includes('new message'),
+        'the complete scripted answer and the composer',
+      )
+      if (expectSetup) {
+        terminal.write('\u000b')
+        await see('Setup')
+        await terminal.keys('\u001b[B', '\r')
+        await see('choose an AgentProfile')
+        terminal.write('\r')
+        await see('choose a connection')
+        terminal.write('\r')
+        await confirm()
+        await see('new message')
+      }
+      terminal.write('\u0003')
+      await terminal.waitFor(
+        () => screen().toLowerCase().includes('ctrl+c again to quit'),
+        'safe exit',
+      )
+      terminal.write('\u0003')
+      const exit = await terminal.waitForExit()
+      assert.equal(exit.exitCode, 0, `packed TUI exited ${exit.exitCode}\n${screen()}`)
       const recorded = JSON.parse(await readFile(recordPath, 'utf8'))
       const promptRuns = recorded.state.messages.filter(
         (message) => message.role === 'user' && message.text === prompt,
@@ -156,10 +111,9 @@ export async function runPackedFirstRun({ binary, home, environment: clean, endp
       assert.equal(promptRuns.length, 1, 'startup prompt must admit exactly one user turn')
       assert.equal(recorded.state.runs.filter((run) => run.id === promptRuns[0].runId).length, 1)
       provider.verifyMarker(expectedResponse)
-      completed = true
-      return output
+      return screen()
     } finally {
-      if (!completed) session.kill()
+      terminal.close()
     }
   }
 
