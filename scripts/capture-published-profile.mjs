@@ -7,6 +7,9 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { writeCastGif } from './capture-visual-support.mjs'
 import { castFor, createCapturedTerminal, pause } from './live-demo/terminal.mjs'
+import { refuseConnectedCI } from './release/connected-usage.mjs'
+
+refuseConnectedCI()
 
 const root = resolve(process.env.BRAID_OPERATOR_PROOF_ROOT)
 const run = promisify(execFile)

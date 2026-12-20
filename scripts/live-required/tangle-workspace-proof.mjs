@@ -1,3 +1,4 @@
+import { scriptedShell } from './scripted-prompt.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -24,11 +25,10 @@ import {
   scalarMeasurement,
 } from './contracts.mjs'
 import { configEvidence, prepareReleaseSandboxWorkspace } from './headless.mjs'
-import { DEFAULT_TANGLE_ROUTER_MODEL } from './model-defaults.mjs'
+import { RELEASE_SANDBOX_MODEL } from './model-defaults.mjs'
 import {
   configurationEnvironment,
   permissionFormAnswer,
-  RELEASE_TEST_PURPOSE,
   shellQuote,
 } from './tangle-sandbox-braid-stress-support.mjs'
 import { workspaceRequestFor } from './workspace-request.mjs'
@@ -78,7 +78,7 @@ export function sandboxConfiguration(environment) {
     providerNames: ['BRAID_TANGLE_SANDBOX_PROVIDER'],
     modelProviderNames: ['BRAID_TANGLE_SANDBOX_MODEL_PROVIDER'],
     fallbackEndpoint: DEFAULT_ENDPOINT,
-    fallbackModel: DEFAULT_TANGLE_ROUTER_MODEL,
+    fallbackModel: RELEASE_SANDBOX_MODEL,
     fallbackRunner: DEFAULT_RUNNER,
     fallbackModelProvider: 'tangle-router',
   })
@@ -644,15 +644,7 @@ function sourceCommands(marker, path) {
 }
 
 function sourcePrompt(marker, path) {
-  return [
-    RELEASE_TEST_PURPOSE,
-    'Use the current Tangle Sandbox working directory for every command in this turn.',
-    'Run these exact shell commands as three separate tool calls, in order. Do not combine or alter them:',
-    ...sourceCommands(marker, path).map(
-      (command, index) => `${index + 1}.\n\`\`\`sh\n${command}\n\`\`\``,
-    ),
-    `Verify the cat output is exactly ${shellQuote(marker)}, then reply with exactly ${marker}.`,
-  ].join('\n\n')
+  return scriptedShell(sourceCommands(marker, path).join(' && '))
 }
 
 /**

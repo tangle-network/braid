@@ -4,6 +4,7 @@
 //   BRAID_LIVE_CAPABILITIES=1 pnpm test:live:capabilities -- --cell '09-permissions/*/bridge/structured'
 //
 // Every selected cell ends green, red (with its failing assertion and owner lane) or blocked; none is skipped.
+import { refuseConnectedAutomation } from '../release/connected-usage.mjs'
 import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -488,6 +489,7 @@ export async function main(argv = process.argv.slice(2)) {
     process.stdout.write(markdown)
     return
   }
+  refuseConnectedAutomation()
   if (process.env.BRAID_LIVE_CAPABILITIES !== '1') {
     process.stderr.write(
       'The live capability matrix is opt-in; set BRAID_LIVE_CAPABILITIES=1 to run it.\n',

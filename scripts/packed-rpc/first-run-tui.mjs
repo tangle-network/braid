@@ -3,163 +3,117 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 
-import * as pty from 'node-pty'
+import { startTerminal } from '../first-run/terminal.mjs'
 import { readJson } from '../live-core/discovery.mjs'
-import { sleep, waitFor } from '../package-proof-runtime.mjs'
 
-const LIVE_BRIDGE_ENDPOINT = process.env.BRAID_LIVE_BRIDGE_ENDPOINT ?? 'http://127.0.0.1:3344'
-const LIVE_GLM_MODEL = 'opencode/zai-coding-plan/glm-5.2'
-const LIVE_GLM_PORTABLE_MODEL = 'zai-coding-plan/glm-5.2'
+import { SCRIPTED_ROUTE } from '../release/scripted-opencode.mjs'
 
-export async function runPackedFirstRun(binary, repository) {
+export async function runPackedFirstRun({ binary, home, environment: clean, endpoint, provider }) {
+  assert.match(endpoint, /^http:\/\/127\.0\.0\.1:\d+$/u)
   const workspace = await mkdtemp(join(tmpdir(), 'braid-packed-first-run-'))
   const keyDirectory = await mkdtemp(join(tmpdir(), 'braid-packed-key-'))
   const keyPath = join(keyDirectory, 'database.key')
   await writeFile(keyPath, Buffer.alloc(32, 7), { mode: 0o600 })
   await chmod(keyPath, 0o600)
-  const health = await readJson(LIVE_BRIDGE_ENDPOINT, '/health?ready=1')
-  assert.equal(health.status, 'ok', `live Bridge health is not ok: ${JSON.stringify(health)}`)
+  const health = await readJson(endpoint, '/health?ready=1')
+  assert.equal(health.status, 'ok', `isolated Bridge health is not ok: ${JSON.stringify(health)}`)
   assert.ok(
     Array.isArray(health.backends) &&
       health.backends.some((backend) => backend?.name === 'opencode' && backend?.state === 'ready'),
-    `live Bridge has no ready opencode backend: ${JSON.stringify(health)}`,
+    `isolated Bridge has no ready opencode backend: ${JSON.stringify(health)}`,
   )
-  const models = await readJson(LIVE_BRIDGE_ENDPOINT, '/v1/models')
+  const models = await readJson(endpoint, '/v1/models')
   assert.ok(
-    Array.isArray(models.data) && models.data.some((model) => model?.id === LIVE_GLM_MODEL),
-    `live Bridge does not advertise ${LIVE_GLM_MODEL}: ${JSON.stringify(models)}`,
+    Array.isArray(models.data) && models.data.some((model) => model?.id === SCRIPTED_ROUTE),
+    `isolated Bridge does not advertise ${SCRIPTED_ROUTE}: ${JSON.stringify(models)}`,
   )
   const environment = {
-    ...process.env,
+    ...clean,
     TERM: 'xterm-256color',
     NO_COLOR: '1',
     NODE_NO_WARNINGS: '1',
     BRAID_STATE_PATH: join(workspace, 'braid.sqlite'),
-    BRAID_CLI_BRIDGE_ENDPOINT: LIVE_BRIDGE_ENDPOINT,
+    BRAID_CLI_BRIDGE_ENDPOINT: endpoint,
     BRAID_MODEL_VALIDATION_TIMEOUT_MS: '120000',
   }
   delete environment.FORCE_COLOR
 
   async function runTui(args, expectedResponse, expectSetup, prompt) {
     const recordPath = join(workspace, `startup-${expectSetup ? 'first' : 'restart'}.json`)
-    const session = pty.spawn(
-      process.execPath,
-      [binary, ...args, '--prompt', prompt, '--record-state', recordPath],
-      {
-        name: 'xterm-256color',
-        cols: 100,
-        rows: 30,
-        cwd: repository,
-        env: environment,
-      },
-    )
-    let output = ''
-    const exited = new Promise((resolve) => session.onExit(resolve))
-    session.onData((chunk) => {
-      output += chunk
-    })
-    let completed = false
-    try {
-      await waitFor(
-        () => (expectSetup ? output.includes('braid setup') : output.includes('new message')),
-        'packed TUI startup surface',
-        15_000,
-        () => output,
-      )
-      if (expectSetup) {
-        session.write('\r')
-        await waitFor(
-          () => output.includes('choose a connection'),
-          'packed profile selection',
-          15_000,
-        )
-        session.write('\r')
-        await waitFor(
-          () => output.includes('review and start'),
-          'packed setup confirmation',
-          15_000,
-        )
-        for (const value of [
-          'runner:',
-          'model:',
-          'effort:',
-          'workdir:',
-          'verification:',
-          'unsupported:',
-        ]) {
-          if (!output.includes(value))
-            throw new Error(`packed confirmation omitted ${value}\n${output}`)
-        }
-        session.write('\r')
-        try {
-          await waitFor(
-            () => output.includes('selection applied'),
-            'packed in-process activation',
-            120_000,
-          )
-        } catch (error) {
-          throw new Error(`packed setup did not activate\n${output}`, { cause: error })
-        }
-        session.write('\r')
-      }
-      try {
-        await waitFor(
-          () => {
-            const replyOffset = output.indexOf(expectedResponse)
-            if (replyOffset < 0) return false
-            const completedOutput = output.slice(replyOffset + expectedResponse.length)
-            return completedOutput.includes('new message')
-          },
-          'packed real response',
-          120_000,
-        )
-      } catch (error) {
-        throw new Error(`packed response missing ${expectedResponse}\n${output}`, { cause: error })
-      }
-      if (expectSetup) {
-        let offset = output.length
-        const select = async (keys, expected) => {
-          session.write(keys)
-          await waitFor(
-            () => output.slice(offset).includes(expected),
-            expected,
-            15_000,
-            () => output,
-          )
-          offset = output.length
-        }
-        await select('\u000b', 'Setup')
-        await select('\u001b[B\r', 'choose an AgentProfile')
-        await select('\r', 'choose a connection')
-        await select('\r', 'review and start')
-        await select('\r', 'selection applied')
-        session.write('\r')
-      }
-      session.write('\u0003')
-      await waitFor(
-        () => output.toLowerCase().includes('ctrl+c again to quit'),
-        'packed safe exit',
-        15_000,
-      )
-      session.write('\u0003')
-      const exit = await Promise.race([
-        exited,
-        sleep(10_000).then(() => {
-          session.kill()
-          throw new Error('packed TUI did not exit')
-        }),
+    const terminal = startTerminal(binary, home, environment, AbortSignal.timeout(180_000), [
+      ...args,
+      '--prompt',
+      prompt,
+      '--record-state',
+      recordPath,
+    ])
+    const screen = () => terminal.screen().replace(/\s+/gu, ' ')
+    const see = (text) => terminal.waitFor(() => screen().includes(text), text)
+    const confirm = async () => {
+      await see('review and start')
+      const review = screen()
+      for (const value of [
+        'OpenCode',
+        SCRIPTED_ROUTE.slice('opencode/'.length),
+        'Local CLI Bridge',
+        'effort:',
+        'workdir:',
+        'verification:',
+        'unsupported:',
       ])
-      if (exit.exitCode !== 0) throw new Error(`packed TUI exited ${exit.exitCode}\n${output}`)
+        assert.ok(review.includes(value), `missing ${value} on the review\n${review}`)
+      terminal.write('\r')
+      await see('selection applied')
+      terminal.write('\r')
+    }
+    try {
+      if (expectSetup) {
+        // A ready runner opens on review. An explicit profile list can open one
+        // step earlier. Read the rendered frame before sending the first Enter.
+        await terminal.waitFor(
+          () => /choose an AgentProfile|choose a connection|review and start/u.test(screen()),
+          'first-run setup',
+        )
+        if (screen().includes('choose an AgentProfile')) {
+          terminal.write('\r')
+          await see('choose a connection')
+        }
+        if (screen().includes('choose a connection')) terminal.write('\r')
+        await confirm()
+      }
+      await terminal.waitFor(
+        () => screen().includes(expectedResponse) && screen().includes('new message'),
+        'the complete scripted answer and the composer',
+      )
+      if (expectSetup) {
+        terminal.write('\u000b')
+        await see('Setup')
+        await terminal.keys('\u001b[B', '\r')
+        await see('choose an AgentProfile')
+        terminal.write('\r')
+        await see('choose a connection')
+        terminal.write('\r')
+        await confirm()
+        await see('new message')
+      }
+      terminal.write('\u0003')
+      await terminal.waitFor(
+        () => screen().toLowerCase().includes('ctrl+c again to quit'),
+        'safe exit',
+      )
+      terminal.write('\u0003')
+      const exit = await terminal.waitForExit()
+      assert.equal(exit.exitCode, 0, `packed TUI exited ${exit.exitCode}\n${screen()}`)
       const recorded = JSON.parse(await readFile(recordPath, 'utf8'))
       const promptRuns = recorded.state.messages.filter(
         (message) => message.role === 'user' && message.text === prompt,
       )
       assert.equal(promptRuns.length, 1, 'startup prompt must admit exactly one user turn')
       assert.equal(recorded.state.runs.filter((run) => run.id === promptRuns[0].runId).length, 1)
-      completed = true
-      return output
+      provider.verifyMarker(expectedResponse)
+      return screen()
     } finally {
-      if (!completed) session.kill()
+      terminal.close()
     }
   }
 
@@ -172,22 +126,22 @@ export async function runPackedFirstRun(binary, repository) {
         '--runner',
         'opencode',
         '--model',
-        LIVE_GLM_MODEL,
+        SCRIPTED_ROUTE,
         '--database-key-file',
         keyPath,
       ],
-      'BRAID_LIVE_GLM_OK',
+      'BRAID_PACKED_OK',
       true,
-      'Join these pieces without spaces and reply only with the result: BRAID_ + LIVE_ + GLM_OK',
+      'Join these pieces: BRAID_ + PACKED_OK',
     )
     const configPath = join(workspace, '.braid', 'config.json')
     const saved = JSON.parse(await readFile(configPath, 'utf8'))
     const savedProfile = saved.profile
     if (savedProfile?.harness !== 'opencode')
       throw new Error(`packed setup saved the wrong runner\n${firstOutput}`)
-    if (savedProfile?.model?.default !== LIVE_GLM_PORTABLE_MODEL)
+    if (savedProfile?.model?.default !== SCRIPTED_ROUTE.slice('opencode/'.length))
       throw new Error(`packed setup did not persist the discovered model\n${JSON.stringify(saved)}`)
-    if (saved.connections?.[0]?.endpoint !== LIVE_BRIDGE_ENDPOINT)
+    if (saved.connections?.[0]?.endpoint !== endpoint)
       throw new Error(
         `packed setup did not persist the selected bridge endpoint\n${JSON.stringify(saved)}`,
       )
@@ -201,11 +155,11 @@ export async function runPackedFirstRun(binary, repository) {
     await writeFile(configPath, `${JSON.stringify(saved)}\n`, { mode: 0o600 })
     await runTui(
       ['--workspace', workspace, '--no-color'],
-      'BRAID_LIVE_GLM_RESTART_OK',
+      'BRAID_PACKED_RESTART_OK',
       false,
-      'Join these pieces without spaces and reply only with the result: BRAID_ + LIVE_ + GLM_ + RESTART_OK',
+      'Join these pieces: BRAID_ + PACKED_RESTART_OK',
     )
-    return { model: LIVE_GLM_MODEL, workspace }
+    return { model: SCRIPTED_ROUTE, workspace }
   } finally {
     await Promise.all([
       rm(workspace, { force: true, recursive: true }),

@@ -26,15 +26,9 @@ export function syntheticUsageInstruction() {
   return `Report usage ${SYNTHETIC_USAGE.input} ${SYNTHETIC_USAGE.output}`
 }
 
-// The release's Sandbox agent model: GLM-5.3 weights served per token by Fireworks. The release
-// account is internal, and the Router refuses internal owners the shared Z.ai plan
-// (tangle-router lib/app-model-policy.ts), so the Sandbox proofs name this host explicitly.
-//
-// It is the flash variant because the Router keeps a daily budget per Fireworks model, and the
-// one for `glm-5p3` is shared with every other internal user: a release whose proof starts after
-// that budget is spent is refused until 00:00 UTC (release run 49280753465 on 2026-12-14). The
-// proofs check tool use, steering and cleanup across turns, not answer quality.
-export const RELEASE_SANDBOX_MODEL_ID = 'fireworks/glm-5p3-flash'
+// Release seats must receive only deterministic tool calls from the Router.
+export const RELEASE_SANDBOX_MODEL_ID = SYNTHETIC_ROUTER_MODEL_ID
+export const RELEASE_SANDBOX_MODEL = `tangle-router/${RELEASE_SANDBOX_MODEL_ID}`
 
 function pinProvider(provider) {
   return { routing: { only: [provider], allowFallbacks: false, requireModel: true } }
@@ -48,33 +42,6 @@ export function releaseProofRouting(runner, model) {
   return pinProvider(routerModelId(model).startsWith('fireworks/') ? 'fireworks' : 'zai')
 }
 
-/** Resolve only the native release fixture's declared GLM plan. The stored name is public. */
-export function sandboxProofSeat(environment, runner, model) {
-  const source = environment.BRAID_TANGLE_SANDBOX_MODEL_CREDENTIALS
-  if (source === undefined) return undefined
-  if (!['opencode', 'pi'].includes(runner) || model !== DEFAULT_TANGLE_ROUTER_MODEL_ID)
-    throw new Error('The release subscription requires its exact native OpenCode or Pi GLM model')
-  let reference
-  try {
-    reference = JSON.parse(source)
-  } catch {
-    throw new Error(
-      'BRAID_TANGLE_SANDBOX_MODEL_CREDENTIALS must contain a public stored-reference descriptor',
-    )
-  }
-  if (
-    !reference ||
-    Object.keys(reference).length !== 2 ||
-    typeof reference.apiKeyEnv !== 'string' ||
-    !/^[A-Z][A-Z0-9_]*$/u.test(reference.apiKeyEnv) ||
-    reference.baseUrl !== 'https://api.z.ai/api/coding/paas/v4'
-  )
-    throw new Error(
-      'The release subscription requires a stored Sandbox secret name and the Z.ai Coding Plan endpoint',
-    )
-  return reference
-}
-
 // The Router prices a qualified :free variant under its own exact id on OpenRouter.
 // A provider shortcut, chained variant or dynamic picker cannot identify that price.
 // The synthetic model has no provider to pin: the Router answers it before routing.
@@ -85,4 +52,24 @@ export function directProofRouting(model) {
   if (model.toLowerCase().includes(':free') || /^(?:openrouter\/)?(?:free|auto)$/iu.test(model))
     throw new Error('Direct Router proof needs an exact catalog model for the free lane')
   return pinProvider('zai')
+}
+
+// The Sandbox key determines the child Router key's scope. Check that scope before a runner
+// can start. Null means unrestricted, and a mixed list would allow fallback to a real provider.
+export async function verifyScriptedKey(kind, key) {
+  if (!['router', 'sandbox'].includes(kind) || typeof key !== 'string' || !key.trim())
+    throw new Error('A scoped release key is required')
+  const url =
+    kind === 'sandbox'
+      ? 'https://id.tangle.tools/v1/keys/sandbox-router-models'
+      : 'https://router.tangle.tools/v1/key'
+  const response = await fetch(url, {
+    headers: { authorization: `Bearer ${key}` },
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  })
+  const data = response.ok ? (await response.json())?.data : undefined
+  const allowed = kind === 'sandbox' ? data?.allowedModels : data?.allowed_models
+  if (!Array.isArray(allowed) || allowed.length !== 1 || allowed[0] !== SYNTHETIC_ROUTER_MODEL_ID)
+    throw new Error(`${kind} proof requires a key restricted to the scripted model`)
 }

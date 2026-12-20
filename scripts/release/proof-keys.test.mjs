@@ -166,7 +166,11 @@ if (args[0] === 'api' && args[1] === '-X') {
 } else if (args[0] === 'api') {
   call('gh', { api: 'GET ' + args[1].replace(repo, '') })
   if (args[1] === repo + '/commits/main') console.log(state.main)
-  else if (args[1].startsWith(repo + '/compare/')) console.log('identical')
+  else if (args[1].startsWith(repo + '/contents/scripts/')) {
+    const file = args[1].slice((repo + '/contents/').length).split('?')[0]
+    if (!args[1].endsWith('?ref=' + state.main)) process.exit(1)
+    console.log(fs.readFileSync(file).toString('base64'))
+  } else if (args[1].startsWith(repo + '/compare/')) console.log('identical')
   else if (args[1] === repo) console.log('true')
   else if (args[1].startsWith(repo + '/contents/package.json')) console.log('9.9.9')
   else process.exit(1)
@@ -346,12 +350,12 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
     }
     assert.equal(router.rpm_limit, 60)
     assert.deepEqual(router.allowed_models, ['tangle/canary-echo'])
-    assert.deepEqual(sandbox.allowed_models, ['fireworks/glm-5p3', 'fireworks/glm-5p3-flash'])
+    assert.deepEqual(sandbox.allowed_models, ['tangle/canary-echo'])
 
     // The protected workflow and the account observation both ran on this run's pair.
     const github = await w.github()
     assert.deepEqual(github.secret, {
-      name: 'BRAID_LIVE_TANGLE_ENV_JSON',
+      name: 'BRAID_SCRIPTED_TANGLE_ENV_JSON',
       environment: 'release-live',
       fields: ['BRAID_TANGLE_API_KEY', 'TANGLE_API_KEY'],
       router: router.id,
@@ -475,6 +479,11 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
   }, async (t) => {
     const w = await world()
     t.after(w.remove)
+    const inCI = { ...w, env: { ...w.env, CI: '' } }
+    const ci = await start(inCI, [...w.args, '--mint-account', ACCOUNT]).exited
+    assert.notEqual(ci.code, 0)
+    assert.match(ci.output, /CI cannot use connected clients/u)
+    assert.deepEqual(await w.calls(), [], 'CI must stop before any account or GitHub access')
     const unnamed = await start(w, w.args).exited
     assert.equal(unnamed.code, 2, unnamed.output)
     assert.match(unnamed.output, /--mint-account/u)

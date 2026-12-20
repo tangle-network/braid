@@ -12,6 +12,9 @@ import { RpcSession } from './rpc-session.mjs'
 import { configureWithPublicTui } from './setup-tui.mjs'
 import { nativeInstallEnvironment } from '../native-install-environment.mjs'
 import { dispatchTurn, providerIdentity } from './turn-proof.mjs'
+import { refuseConnectedAutomation } from '../release/connected-usage.mjs'
+
+refuseConnectedAutomation()
 
 const exec = promisify(execFile)
 const repository = new URL('../../', import.meta.url).pathname.replace(/\/$/u, '')

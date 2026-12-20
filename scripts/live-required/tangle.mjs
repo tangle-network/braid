@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises'
+import { Server } from 'node:http'
 import { dirname } from 'node:path'
 import { createProtectedWork, ProofWindow, protectedSpan } from '../proof-tools.mjs'
 import { connectionConfiguration } from './configuration.mjs'
@@ -27,6 +28,7 @@ import {
   directProofRouting,
   isSyntheticRouterModel,
   syntheticUsageInstruction,
+  verifyScriptedKey,
 } from './model-defaults.mjs'
 import { assertMultirunProof } from './multirun-contract.mjs'
 import {
@@ -298,7 +300,7 @@ function tokenMarker(name) {
   return `LIVE_BRAID_${name}_OK`
 }
 
-export async function runInference({ repository, environment, binary, invocationId }) {
+export async function runInference({ repository, environment, binary, invocationId, localPeer }) {
   const startedAt = new Date().toISOString()
   const values = connectionConfiguration(environment, {
     prefix: 'BRAID_TANGLE',
@@ -310,6 +312,28 @@ export async function runInference({ repository, environment, binary, invocation
     fallbackModelProvider: 'tangle-router',
     fallbackRunner: 'cli-base',
   })
+  // A loopback URL can point at a user's signed-in Bridge. Only an HTTP server
+  // held open by this very process can stand in for the release endpoint.
+  if (localPeer !== undefined) {
+    const bound = localPeer instanceof Server && localPeer.listening && localPeer.address()
+    if (
+      bound?.address !== '127.0.0.1' ||
+      values.endpoint !== `http://127.0.0.1:${bound.port}/v1` ||
+      values.credentialValue !== 'release-test-key' ||
+      values.credentialRef !== undefined
+    )
+      throw new Error('A scripted local peer must own its loopback port and use a fixture key')
+  } else {
+    if (
+      values.endpoint !== 'https://router.tangle.tools/v1' ||
+      !isSyntheticRouterModel(values.model) ||
+      values.modelProvider !== 'tangle-router' ||
+      values.runner !== 'cli-base' ||
+      values.credentialRef !== undefined
+    )
+      throw new Error('Direct release proofs require the scripted Router endpoint')
+    await verifyScriptedKey('router', values.credentialValue)
+  }
   const profile = profileFor(values)
   profile.model.metadata = { stream: true }
   const config = await prepareProductionWorkspace({

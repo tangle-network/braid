@@ -1,3 +1,4 @@
+import { RELEASE_LIVE_CONFIG, releaseCredentials, releaseEnvironment } from './live-config.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -11,14 +12,9 @@ const APP_RUN = '36294457062'
 const APP_SHA256 = '476307aaf09ecca00eb9b8a7e21ccff5b1129bb807b0f3fb0c155d46d7ba096d'
 const VERSION = '0.3.2'
 const PUBLIC_URL = 'https://registry.npmjs.org/@tangle-network/braid/-/braid-0.3.2.tgz'
+
 const CHECKS = ['live-tangle', 'LIVE-06', 'LIVE-07', 'LIVE-08', 'LIVE-09', 'LIVE-10']
-const CONFIGURATION = Object.freeze({
-  BRAID_TANGLE_ENDPOINT: 'https://router.tangle.tools/v1',
-  BRAID_TANGLE_MODEL: 'glm-5.3',
-  BRAID_TANGLE_SANDBOX_ENDPOINT: 'https://sandbox.tangle.tools',
-  BRAID_TANGLE_SANDBOX_MODEL: 'tangle-router/glm-5.3',
-  BRAID_TANGLE_SANDBOX_RUNNER: 'opencode',
-})
+const CONFIGURATION = RELEASE_LIVE_CONFIG
 const WIRING = new Set([
   'scripts/protected-work.ts',
   'scripts/live-required.mjs',
@@ -572,43 +568,15 @@ async function main() {
     )
     return
   }
-  let protectedEnvironment
-  try {
-    protectedEnvironment = JSON.parse(process.env.BRAID_LIVE_TANGLE_ENV_JSON ?? 'null')
-  } catch {
-    throw new Error('Protected live environment is not valid JSON')
-  }
-  assert(
-    protectedEnvironment &&
-      typeof protectedEnvironment === 'object' &&
-      !Array.isArray(protectedEnvironment),
-    'Protected live environment must be an object',
-  )
-  for (const [name, value] of Object.entries(protectedEnvironment)) {
-    assert(
-      /^[A-Z][A-Z0-9_]*$/u.test(name) && typeof value === 'string',
-      'Invalid protected environment field',
-    )
-    assert(
-      !/^(?:BASH_ENV|ENV|LD_PRELOAD|NODE_OPTIONS|NODE_PATH|GITHUB_.*|BRAID_RELEASE_.*|BRAID_LIVE_(?:BINARY|PACKAGE_ROOT|TARBALL_SHA256))$/u.test(
-        name,
-      ),
-      'Protected environment cannot override execution identity',
-    )
-  }
+  const credentials = releaseCredentials(process.env.BRAID_SCRIPTED_TANGLE_ENV_JSON)
+  assertFrozenConfiguration({ ...CONFIGURATION, ...credentials })
   const environment = {
-    ...Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([name]) => !/^(?:BRAID_(?:LIVE_)?TANGLE|TANGLE_)/u.test(name),
-      ),
-    ),
-    ...protectedEnvironment,
+    ...releaseEnvironment(process.env, credentials),
     BRAID_RELEASE_CHECKOUT: app,
     BRAID_PROTECTED_OVERLAP: receipt.flag,
     BRAID_PROTECTED_ROLLOUT: receipt.rollout,
     BRAID_PROTECTED_COUNTERS: '1',
   }
-  assertFrozenConfiguration(protectedEnvironment)
   receipt.effectiveConfiguration = CONFIGURATION
   receipt.requiredDefaults = {
     stressRuns: 3,
@@ -619,7 +587,6 @@ async function main() {
     workspaceGitRef: 'main',
     workspaceCommitPinned: false,
   }
-  delete environment.BRAID_LIVE_TANGLE_ENV_JSON
   const { collectReleaseEvidence } = await moduleAt(app, 'scripts/release/collector.mjs')
   const { executeCatalogCheck } = await moduleAt(harness, 'scripts/release/command-runner.mjs')
   const bindings = JSON.parse(await regular(join(app, 'release/requirement-bindings.json')))

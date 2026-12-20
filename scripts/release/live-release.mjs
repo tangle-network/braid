@@ -22,8 +22,7 @@
 // lock main (a no-bypass ruleset, released at the publish dispatch and on any exit) and Release
 // publish=true at its head. Main stays open until then; a head that moved only outside the package
 // publishes on the commit's evidence, and any other move stops the release for a rerun there.
-// --merge-only stops after the merge and prints the --commit call, so a lane can qualify and merge a
-// release PR while the release itself stays with whoever owns it.
+// --merge-only runs only the package gate. It needs no release account or credentials.
 // --dry-run prints the plan and the read-only preflight (credential files, account state, lock) only.
 //
 // Two subcommands run on the Beelink and are started by the driver, not by hand:
@@ -39,7 +38,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { RELEASE_CREDENTIALS, RELEASE_LIVE_CONFIG, releaseCredentialsJson } from './live-config.mjs'
+import { verifyScriptedKey } from '../live-required/model-defaults.mjs'
+import { refuseConnectedCI } from './connected-usage.mjs'
+import {
+  RELEASE_CREDENTIALS,
+  RELEASE_LIVE_CONFIG,
+  releaseCredentialsJson,
+  releaseEnvironment,
+} from './live-config.mjs'
 import { MainLock } from './main-lock.mjs'
 import { ProofKeys } from './proof-keys.mjs'
 
@@ -56,29 +62,16 @@ const CODE_GATE = [
   'pnpm test',
   'pnpm run test:property',
 ].join('; ')
-// A gate starts its own process environment. Forward only explicitly chosen public
-// selectors. The two release keys always come from their existing files on the host.
-async function operatorModelArguments(environment) {
-  const { directProofRouting, sandboxProofSeat } = await import(
-    '../live-required/model-defaults.mjs'
-  )
-  const args = []
-  for (const name of ['BRAID_TANGLE_MODEL', 'BRAID_TANGLE_SANDBOX_MODEL']) {
-    if (environment[name] === undefined) continue
-    const model = environment[name].trim()
-    if (!/^[a-z0-9][a-z0-9._/-]{0,191}(?::free)?$/u.test(model) || redact(model) !== model)
-      throw new Error(`${name} must be a public, exact model id`)
-    if (name === 'BRAID_TANGLE_MODEL') directProofRouting(model)
-    args.push(`${name}=${model}`)
+// Release routes come only from the checked-in configuration.
+function refuseProviderOverride(environment) {
+  for (const [name, value] of Object.entries(RELEASE_LIVE_CONFIG)) {
+    if (environment[name] !== undefined && environment[name] !== value)
+      throw new Error(`${name} cannot override a scripted release`)
   }
-  const seat = sandboxProofSeat(
-    environment,
-    'opencode',
-    environment.BRAID_TANGLE_SANDBOX_MODEL?.trim(),
-  )
-  if (seat) args.push(`BRAID_TANGLE_SANDBOX_MODEL_CREDENTIALS=${JSON.stringify(seat)}`)
-  return args
+  if (environment.BRAID_TANGLE_SANDBOX_MODEL_CREDENTIALS !== undefined)
+    throw new Error('Release proofs do not accept stored model credentials')
 }
+
 const KEY_FILES = { router: 'router.key', sandbox: 'sandbox.key' }
 const MINUTE = 60_000
 const SETTLED_AGE_MINUTES = 10
@@ -511,13 +504,12 @@ async function liveRun(n, keyDir) {
   const logFile = path.join(os.tmpdir(), `braid-live-release-${n}.log`)
   fs.rmSync(receipts, { force: true })
   const key = (name) => fs.readFileSync(path.join(dir, name), 'utf8').trim()
-  const env = {
-    ...RELEASE_LIVE_CONFIG,
-    ...process.env,
+  refuseProviderOverride(process.env)
+  const env = releaseEnvironment(process.env, {
+    [RELEASE_CREDENTIALS.router]: key(KEY_FILES.router),
+    [RELEASE_CREDENTIALS.sandbox]: key(KEY_FILES.sandbox),
     BRAID_LIVE_TANGLE_RECEIPTS: receipts,
-  }
-  env[RELEASE_CREDENTIALS.router] = key(KEY_FILES.router)
-  env[RELEASE_CREDENTIALS.sandbox] = key(KEY_FILES.sandbox)
+  })
   const start = Date.now()
   const code = await new Promise((resolve) => {
     const out = fs.openSync(logFile, 'w')
@@ -769,6 +761,12 @@ class Driver {
 
   // Replace the host's key files and the protected secret before any proof or workflow starts.
   async installKeys({ keys, secret }) {
+    // The minter already read both policies back from the account. Handed-in keys
+    // must meet the same route restriction before either one leaves the operator.
+    if (this.o.keysFrom) {
+      await verifyScriptedKey('router', keys.router)
+      await verifyScriptedKey('sandbox', keys.sandbox)
+    }
     for (const [role, file] of Object.entries(KEY_FILES)) {
       const target = `${this.o.keyDir}/${file}`
       const r = await run(
@@ -790,7 +788,7 @@ class Driver {
     }
     const r = await run(
       this.o.gh,
-      ['secret', 'set', 'BRAID_LIVE_TANGLE_ENV_JSON', '--env', 'release-live', '-R', REPO],
+      ['secret', 'set', 'BRAID_SCRIPTED_TANGLE_ENV_JSON', '--env', 'release-live', '-R', REPO],
       { input: secret },
     )
     if (r.code !== 0)
@@ -889,11 +887,34 @@ class Driver {
       sha = pr.headRefOid
     }
     sha ??= await this.gh(['api', `repos/${REPO}/commits/main`, '--jq', '.sha'])
-    this.modelArguments = pr ? await operatorModelArguments(process.env) : []
+    refuseProviderOverride(process.env)
+    // Check both the policy and the model IDs it imports before any account access.
+    for (const file of ['release/live-config.mjs', 'live-required/model-defaults.mjs']) {
+      const proof = await this.gh([
+        'api',
+        `repos/${REPO}/contents/scripts/${file}?ref=${sha}`,
+        '--jq',
+        '.content',
+      ])
+      if (
+        Buffer.from(proof, 'base64').toString('utf8') !==
+        fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+      )
+        fail('The candidate uses different release routes or key scopes')
+    }
+
     this.dir = path.join(os.homedir(), '.local/state/braid-live-release', sha)
     fs.mkdirSync(this.dir, { recursive: true })
     const target = pr ? `PR #${o.pr} head ${sha}` : `main commit ${sha}`
     this.log(`live release for ${target}; host ${o.host} (ssh ${o.ssh}); state ${this.dir}`)
+    if (o.mergeOnly) {
+      if (o.dryRun) this.finish('dry run: package gate and merge only, no account access', 0)
+      const commit = await this.verifyAndMerge(o.pr, sha)
+      this.finish(
+        `merged; not released. Release call: node scripts/release/live-release.mjs --commit ${commit} --gh ${o.gh} --host ${o.host}`,
+        0,
+      )
+    }
     const stateRoot = path.dirname(this.dir)
     if (o.mint) {
       try {
@@ -994,16 +1015,10 @@ class Driver {
               `head unchanged and no unread human review: ready, wait 5 min, re-check, ${o.gh} pr merge ${o.pr} --squash --match-head-commit ${sha}`,
             ]
           : []),
-        ...(o.mergeOnly
-          ? [
-              'stop after the merge and print node scripts/release/live-release.mjs --commit <merge commit>',
-            ]
-          : [
-              `release.yml commit=${pr ? '<merge commit>' : sha} publish=false (candidate); main stays open`,
-              'wait for a settled account',
-              'release-live-evidence.yml commit, candidate_run_id (retried once after a settled account)',
-              'lock main (a no-bypass ruleset), read its head and dispatch release.yml publish=true live_evidence_run_id there (with live_evidence_commit when main moved past the commit outside the package), unlocking main once it is dispatched; read the npm latest dist-tag',
-            ]),
+        `release.yml commit=${pr ? '<merge commit>' : sha} publish=false (candidate); main stays open`,
+        'wait for a settled account',
+        'release-live-evidence.yml commit, candidate_run_id (retried once after a settled account)',
+        'lock main (a no-bypass ruleset), read its head and dispatch release.yml publish=true live_evidence_run_id there (with live_evidence_commit when main moved past the commit outside the package), unlocking main once it is dispatched; read the npm latest dist-tag',
       ]
       for (const [i, step] of steps.entries()) console.log(`  ${i + 1}. ${step}`)
       this.finish(
@@ -1030,11 +1045,6 @@ class Driver {
         `PR #${o.pr} head ${sha} lacks scripts/release/live-release.mjs; merge main into it first`,
       )
     if (pr) commit = await this.verifyAndMerge(o.pr, sha)
-    if (o.mergeOnly)
-      this.finish(
-        `merged; not released. Release call: node scripts/release/live-release.mjs --commit ${commit} --gh ${o.gh} --host ${o.host}`,
-        0,
-      )
     await this.release(commit)
   }
 
@@ -1058,6 +1068,11 @@ class Driver {
       `Code gate at \`${sha}\`: format:check, lint, typecheck, boundaries, an import of every \`scripts/live-required/*.mjs\`, \`pnpm test\` and \`pnpm run test:property\`. Exit 0.\n\n\`\`\`\n${[...summary, receipt.slice(0, 700)].join('\n')}\n\`\`\`\n`,
     )
 
+    if (!this.o.mergeOnly) await this.advisoryRuns(number, sha)
+    return this.merge(number, sha)
+  }
+
+  async advisoryRuns(number, sha) {
     const runs = []
     for (let n = 1; n <= this.o.runs; n++) {
       const before = await this.waitSettled()
@@ -1066,8 +1081,6 @@ class Driver {
       const r = await this.gate(
         sha,
         [
-          'env',
-          ...this.modelArguments,
           'node',
           'scripts/release/live-release.mjs',
           'live-run',
@@ -1116,7 +1129,9 @@ class Driver {
     )
     if (passes < this.o.runs)
       this.log(`advisory LIVE-07 ${passes}/${this.o.runs} at ${sha}; merging`)
+  }
 
+  async merge(number, sha) {
     const head = await this.gh([
       'pr',
       'view',
@@ -1316,5 +1331,10 @@ if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === scriptPat
         : `still unrevoked: ${left.join(', ')}`,
     )
     process.exit(left.length === 0 ? 0 : 1)
-  } else await new Driver(parseArgs(process.argv.slice(2))).main()
+  } else {
+    // Only an operator can start a release. CI may collect the scoped evidence,
+    // but must never issue keys or trigger a workflow on the operator's behalf.
+    refuseConnectedCI()
+    await new Driver(parseArgs(process.argv.slice(2))).main()
+  }
 }

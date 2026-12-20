@@ -1,6 +1,9 @@
 import { semanticEvalMeasurements } from '../../dist/eval/release-markers.js'
 import { runSemanticEvaluation } from '../../dist/eval/runner.js'
 import { prepareEvalCandidate } from './candidate.mjs'
+import { refuseConnectedAutomation } from '../release/connected-usage.mjs'
+
+refuseConnectedAutomation()
 
 const repository = new URL('../../', import.meta.url).pathname
 const candidate = await prepareEvalCandidate(repository)

@@ -1,3 +1,4 @@
+import { refuseConnectedAutomation } from '../release/connected-usage.mjs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -106,6 +107,7 @@ export async function main({ requireCompleteReleaseProof = false } = {}) {
         exitCodes.unavailable,
       )
     }
+    refuseConnectedAutomation()
     const rawEndpoint =
       process.env.BRAID_CLI_BRIDGE_URL ??
       process.env.CLI_BRIDGE_URL ??

@@ -36,6 +36,9 @@ import {
   liveDemoProfileForRoute,
 } from './live-demo/workspace.mjs'
 import { installPackedBraid } from './packed-binary.mjs'
+import { refuseConnectedCI } from './release/connected-usage.mjs'
+
+refuseConnectedCI()
 
 const run = promisify(execFile)
 const repository = new URL('../', import.meta.url).pathname.replace(/\/$/u, '')

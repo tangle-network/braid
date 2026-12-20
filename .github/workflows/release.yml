@@ -61,6 +61,8 @@ jobs:
           test "$(printf '%s' "$REQUESTED_COMMIT" | wc -c)" = 40
           git fetch origin main
           git merge-base --is-ancestor "$REQUESTED_COMMIT" origin/main
+          # Never run a historical first-turn or Sandbox driver with a live provider.
+          git diff --quiet "$REQUESTED_COMMIT" "$DISPATCH_COMMIT" -- package.json pnpm-lock.yaml pnpm-workspace.yaml scripts test
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9

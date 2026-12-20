@@ -1,3 +1,4 @@
+import { scriptedShell } from './scripted-prompt.mjs'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -40,7 +41,6 @@ import {
   positiveEnvironment,
   proofCoordinates,
   proofInteractionTimeline,
-  RELEASE_TEST_PURPOSE,
   resourceDelta,
   rpcRoundTrip,
   runObservations,
@@ -308,43 +308,32 @@ export function continuityDigestMatches(value, expectedDigest) {
 
 function proofPrompts(coordinates, holdMs) {
   const path = workspaceMarkerPath(coordinates)
-  const challengePath = continuityChallengePath(coordinates)
   const responsePath = continuityResponsePath(coordinates)
   const scriptPath = continuityScriptPath(coordinates)
   const holdSeconds = Math.max(5, Math.ceil(holdMs / 1000))
   const commands = {
     first: [
-      `mkdir -p ${shellQuote(dirname(path))} && printf '%s\\n' ${shellQuote(coordinates.marker)} > ${shellQuote(path)} && cat ${shellQuote(path)}`,
-      'git -C . rev-parse --is-inside-work-tree || git -C . init; git -C . rev-parse --is-inside-work-tree',
-      `sleep ${holdSeconds}`,
+      [
+        `mkdir -p ${shellQuote(dirname(path))}`,
+        `printf '%s\\n' ${shellQuote(coordinates.marker)} > ${shellQuote(path)}`,
+        '(git -C . rev-parse --is-inside-work-tree || git -C . init)',
+        'git -C . rev-parse --is-inside-work-tree',
+        `sleep ${holdSeconds}`,
+        `cat ${shellQuote(path)}`,
+        'echo done',
+      ].join(' && '),
     ],
-    followUp: [`bash ${shellQuote(scriptPath)}`],
-    cancel: [`cat ${shellQuote(path)}`, `sleep ${Math.max(60, holdSeconds * 2)}`],
+    followUp: [
+      `bash ${shellQuote(scriptPath)} && echo digest && cat ${shellQuote(responsePath)} && echo done`,
+    ],
+    cancel: [`cat ${shellQuote(path)} && sleep ${Math.max(60, holdSeconds * 2)}`],
   }
   return {
     commands,
     readPaths: { first: [path], followUp: [responsePath], cancel: [path] },
-    first: [
-      RELEASE_TEST_PURPOSE,
-      'Use the current Tangle Sandbox working directory for every command in this turn.',
-      'Run these exact shell commands as three separate tool calls, in order. Do not combine or alter them:',
-      ...commands.first.map((command, index) => `${index + 1}.\n\`\`\`sh\n${command}\n\`\`\``),
-      `Reply with exactly ${coordinates.marker}.`,
-    ].join('\n\n'),
-    followUp: [
-      RELEASE_TEST_PURPOSE,
-      'Use the existing Tangle Sandbox workspace.',
-      `The digest script is already in the workspace. Perform exactly these two actions, in order, with no other command or file change: run this one shell command once: ${commands.followUp[0]}; then use the read tool to read ${responsePath} once.`,
-      `Do not read, write, truncate, rename, or delete ${challengePath} or ${scriptPath}; do not run the shell command again.`,
-      'Reply with only the lowercase 64-character digest from the response file.',
-    ].join(' '),
-    cancel: [
-      RELEASE_TEST_PURPOSE,
-      'Keep working in the same Tangle Sandbox workspace.',
-      'Run these exact shell commands as separate tool calls, in order. Do not combine or alter them:',
-      ...commands.cancel.map((command, index) => `${index + 1}.\n\`\`\`sh\n${command}\n\`\`\``),
-      `Reply with exactly ${coordinates.cancelMarker} only if cancellation does not arrive.`,
-    ].join('\n\n'),
+    first: scriptedShell(commands.first[0]),
+    followUp: scriptedShell(commands.followUp[0]),
+    cancel: scriptedShell(commands.cancel[0]),
   }
 }
 

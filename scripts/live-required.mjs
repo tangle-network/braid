@@ -1,3 +1,4 @@
+import { refuseConnectedAutomation } from './release/connected-usage.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
@@ -137,6 +138,7 @@ async function run() {
       repository: resolve(process.env.BRAID_RELEASE_CHECKOUT ?? repository),
       environment: process.env,
     })
+  if (scope === 'live-analysis' || scope === 'live-supervisor') refuseConnectedAutomation()
   if (scope === 'live-analysis') return runTraceAnalysis({ repository, environment: process.env })
   if (scope === 'live-supervisor')
     return runSupervisorCheck({ repository, environment: process.env })

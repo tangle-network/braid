@@ -1,6 +1,7 @@
 // Live proof: one retained Tangle Sandbox run in the Braid terminal, granted stored secrets and an
 // optional model seat by its connection. It records the run, the tool trace fidelity, the advertised
 // interaction kinds, and a canary scan, then deletes the exact sandbox it created.
+import { refuseConnectedAutomation } from '../release/connected-usage.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -587,6 +588,7 @@ export async function runSeatsProof(environment = process.env) {
 
 if (process.argv[1] === scriptPath) {
   const evaluate = process.argv.indexOf('--evaluate-record')
+  if (evaluate === -1) refuseConnectedAutomation()
   const result =
     evaluate === -1
       ? await runSeatsProof()

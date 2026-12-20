@@ -443,9 +443,9 @@ The protected live-evidence workflow passes `LIVE-06` through `LIVE-10` against 
 
 Both candidate checks and both registry checks must pass.
 
-Each of those four jobs then runs `scripts/release/first-turn.mjs`: the package installed as a new user installs it (a fresh HOME, npm prefix and cache, npm 11's default install-script policy), OpenCode as that user's one coding program, the Bridge that ships inside Braid started by Braid's own launcher, and one keyless prompt through `braid rpc` whose run must complete and echo its marker.
+Each of those four jobs then runs `scripts/release/first-turn.mjs`: the package installed as a new user installs it (a fresh HOME, npm prefix and cache, npm 11's default install-script policy), OpenCode as that user's one coding program, the Bridge that ships inside Braid started by Braid's own launcher, and one prompt through `braid rpc` to OpenCode with only a scripted loopback provider enabled. Both the screen and the server must confirm the fresh marker.
 A package whose `braid --version` works and whose first turn does not stops the release at the candidate, before anything is published.
-The keyless model is a free public service, so the turn gets a second attempt, and each attempt runs in a project and configuration of its own. A turn still running after 240 s is cancelled through `braid rpc`; when the cancel gets no answer, the check ends `braid rpc` and the attempt's failure record says so. A retry therefore passes or fails on its own, never on the run an earlier attempt left active (`test/release-first-turn-stalled-runner.test.ts`).
+Every attempt runs in a fresh project with an isolated configuration and the same scripted provider. A turn still running after 240 s is cancelled through `braid rpc`; when the cancel gets no answer, the check ends `braid rpc` and the attempt's failure record says so. A retry therefore passes or fails on its own, never on the run an earlier attempt left active (`test/release-first-turn-stalled-runner.test.ts`).
 The same install then runs one turn that has to fail, on a model id nobody serves, and reads `braid-state.json` beside the configuration: the failed run's `reason` must name the refused model beside its `error` code.
 A package that reports a failed run without its cause stops the release the same way.
 
@@ -471,7 +471,7 @@ node scripts/release/live-release.mjs --commit <full-sha> --host beelink1 --gh g
 node scripts/release/live-release.mjs --pr <n> --dry-run --gh gh-drew
 ```
 
-Supply the [protected model selectors](08-verification.md#protected-tangle-proof-configuration) in the operator environment for pre-merge canaries and in the protected workflow environment for post-merge evidence. The operator forwards the public model IDs and stored reference. The host reads its own release keys. Preflight observes the account from a pinned main checkout with its locked Sandbox SDK.
+Only an operator can start a release. The [protected configuration](08-verification.md#protected-tangle-proof-configuration) fixes both service routes to the built-in scripted stream. Overrides and stored model credentials are refused. A `--merge-only` invocation runs the package gate and merge without a release account, advisory Sandbox check or workflow dispatch. Preflight observes the account from a pinned main checkout with its locked Sandbox SDK.
 
 With `--pr`, the command runs these steps in order and stops at the first failure of a blocking step:
 
@@ -502,13 +502,13 @@ A run that names no keys mints its own.
 It needs the release-proof account, passed as `--mint-account <user id>` or `BRAID_RELEASE_PROOF_ACCOUNT`; it never mints on the operator's own account, and stops before anything else when the account is missing.
 With `tangle-ops` on the operator machine it creates one Router key and one Sandbox key for this run, with the spending caps, request rate and model lists in `scripts/release/live-config.mjs` and an expiry one hour past the run's deadline (`--hours`).
 It reads the limits back from the account and refuses a key that does not carry them.
-It installs both in a folder of this run's own on the Beelink (`~/.braid-live-run/<run>`) through `ssh` standard input and sets the `release-live` secret to exactly the two keys.
+It installs both in a folder of this run's own on the Beelink (`~/.braid-live-run/<run>`) through `ssh` standard input and sets `BRAID_SCRIPTED_TANGLE_ENV_JSON` in the protected `release-live` environment to exactly the two keys. The previous secret is never read.
 When the run ends, whether it published, failed, threw or was stopped by a signal, it unlocks main, revokes both keys, reads each revocation back from the key's own record, and removes the key files; a key it cannot confirm revoked makes the run exit nonzero and is named with its expiry.
 A driver that is killed outright cannot do this. Its ledger in `~/.local/state/braid-live-release/proof-keys/` names the run's key ids (never a value); the next minting run revokes them before it mints, and `node scripts/release/live-release.mjs revoke-stale` does the same by hand.
 A stopped driver does not stop a workflow run it dispatched: a Release Live Evidence run still in flight fails on its revoked keys.
 
 The two other key sources are for a machine without `tangle-ops`.
-With `--keys-from <dir>`, the operator passes a pair minted by hand: `router.key` and `sandbox.key`, written there with `--key-file`. The command installs them in `--key-dir` (default `~/.braid-live`) and as the secret, and revokes nothing.
+With `--keys-from <dir>`, the operator passes a pair minted by hand: `router.key` and `sandbox.key`, written there with `--key-file`. The command verifies that both services restrict the pair to the scripted stream before installing them in `--key-dir` (default `~/.braid-live`) and as the secret, and revokes nothing.
 With `--key-dir <dir>` alone, it uses the pair already on the Beelink in that folder.
 Preflight refuses a key file that is not mode `600`.
 A dry run mints and installs nothing; it reads the account's key list to show that this machine can mint.

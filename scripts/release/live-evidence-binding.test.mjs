@@ -10,7 +10,11 @@ import {
   proofReceipt,
   tangleReceiptsArtifact,
 } from '../live-required/contracts.mjs'
-import { prepareReleaseSandboxWorkspace, resolveBinary } from '../live-required/headless.mjs'
+import {
+  prepareProductionWorkspace,
+  prepareReleaseSandboxWorkspace,
+  resolveBinary,
+} from '../live-required/headless.mjs'
 import {
   RELEASE_SANDBOX_MODEL_ID,
   SYNTHETIC_ROUTER_MODEL_ID,
@@ -111,8 +115,14 @@ test('LIVE-06 runs its exact selected Router route and rejects unpriced or subst
     BRAID_TANGLE_API_KEY: 'release-test-key',
     BRAID_TANGLE_INFERENCE_MODEL: 'glm-5.3',
   }
+  const invocationId = 'live-required-router-path'
+  await assert.rejects(
+    runInference({ repository, binary, environment, invocationId }),
+    /require the scripted Router endpoint/u,
+  )
+  assert.equal(requests.length, 0, 'an environment-only endpoint must never receive a request')
   const run = () =>
-    runInference({ repository, binary, environment, invocationId: 'live-required-router-path' })
+    runInference({ repository, binary, environment, invocationId, localPeer: server })
   const legacy = await run()
   assert.equal(legacy.evidence.observations.router.provider, 'zai')
   assert.deepEqual(posts[0].providerOptions.gateway, { only: ['zai'], allowFallbacks: false })
@@ -242,6 +252,7 @@ test('LIVE-06 on the synthetic Router model reports its scripted usage and pins 
     binary,
     environment,
     invocationId: 'live-required-synthetic-route',
+    localPeer: server,
   })
   const { router, completion } = result.evidence.observations
   assert.deepEqual(router, {
@@ -278,14 +289,14 @@ test('LIVE-06 on the synthetic Router model reports its scripted usage and pins 
   }
 })
 
-test('the release Sandbox connection pins the Fireworks GLM host and the collector takes only the two keys', async () => {
+test('the release Sandbox connection uses the built-in scripted model and the collector takes only the two keys', async () => {
   const model = RELEASE_LIVE_CONFIG.BRAID_TANGLE_SANDBOX_MODEL
   assert.equal(model, `tangle-router/${RELEASE_SANDBOX_MODEL_ID}`)
-  const config = await prepareReleaseSandboxWorkspace({
+  const config = await prepareProductionWorkspace({
     repository,
     environment: {},
     kind: 'tangle-sandbox',
-    endpoint: 'https://sandbox.example',
+    endpoint: 'https://sandbox.tangle.tools',
     runner: RELEASE_LIVE_CONFIG.BRAID_TANGLE_SANDBOX_RUNNER,
     model,
     modelProvider: 'tangle-router',
@@ -302,11 +313,7 @@ test('the release Sandbox connection pins the Fireworks GLM host and the collect
     const connection = startup.connections.find(
       (candidate) => candidate.id === startup.connectionId,
     )
-    assert.deepEqual(connection.providerOptions.routing, {
-      only: ['fireworks'],
-      allowFallbacks: false,
-      requireModel: true,
-    })
+    assert.equal(connection.providerOptions.routing, undefined)
     assert.equal(startup.profile.model.default, model)
   } finally {
     await config.cleanup()
@@ -325,7 +332,10 @@ test('the release Sandbox connection pins the Fireworks GLM host and the collect
           '--checks',
           'LIVE-06',
         ],
-        { cwd: repository, env: { PATH: process.env.PATH, BRAID_LIVE_TANGLE_ENV_JSON: secret } },
+        {
+          cwd: repository,
+          env: { PATH: process.env.PATH, BRAID_SCRIPTED_TANGLE_ENV_JSON: secret },
+        },
       )
       let output = ''
       child.stdout.on('data', (chunk) => (output += chunk))
@@ -347,46 +357,30 @@ test('the release Sandbox connection pins the Fireworks GLM host and the collect
   )
   assert.notEqual(accepted.code, 0, 'an absent candidate still fails collection')
   assert.doesNotMatch(accepted.output, /release credential/u)
-})
 
-test('protected Sandbox profiles retain each native harness and put only the stored plan reference on its connection', async () => {
-  const descriptor = { apiKeyEnv: 'RELEASE_PLAN', baseUrl: 'https://api.z.ai/api/coding/paas/v4' }
-  for (const [runner, provider] of [
-    ['opencode', 'zai-coding-plan'],
-    ['pi', 'zai'],
-  ]) {
-    const config = await prepareReleaseSandboxWorkspace({
+  // Reject profile and model overrides before looking up any release key.
+  for (const runner of ['opencode', 'pi']) {
+    const options = {
       repository,
-      environment: { BRAID_TANGLE_SANDBOX_MODEL_CREDENTIALS: JSON.stringify(descriptor) },
+      environment: {},
       kind: 'tangle-sandbox',
-      endpoint: 'https://sandbox.example',
+      endpoint: 'https://sandbox.tangle.tools',
       runner,
-      model: 'glm-5.3',
+      model: RELEASE_LIVE_CONFIG.BRAID_TANGLE_SANDBOX_MODEL,
       modelProvider: 'tangle-router',
-      providerOptions: {
-        lifecycle: 'retained',
-      },
-    })
-    try {
-      const { loadProductionStartup } = await import('../../dist/bin/production-startup.js')
-      const startup = await loadProductionStartup({
-        workspace: config.workspace,
-        configPath: config.configPath,
-        databaseKeyFile: config.databaseKeyFile,
-        dataDirectory: config.dataDirectory,
-      })
-      const connection = startup.connections.find(
-        (candidate) => candidate.id === startup.connectionId,
-      )
-      assert.deepEqual(connection.providerOptions.modelCredentials, descriptor)
-      assert.equal(connection.providerOptions.routing, undefined)
-      assert.equal(startup.profile.harness, runner)
-      assert.equal(startup.profile.model.default, 'glm-5.3')
-      assert.equal(startup.profile.model.provider, provider)
-      assert.equal(startup.profile.model.metadata.credentialSource, 'subscription')
-    } finally {
-      await config.cleanup()
+      providerOptions: { lifecycle: 'retained' },
     }
+    for (const override of [
+      { model: 'glm-5.3' },
+      { modelProvider: 'zai' },
+      { environment: { BRAID_TANGLE_SANDBOX_MODEL_CREDENTIALS: '{}' } },
+      { providerOptions: { modelCredentials: { apiKeyEnv: 'RELEASE_PLAN' } } },
+      { profile: { harness: runner } },
+    ])
+      await assert.rejects(
+        prepareReleaseSandboxWorkspace({ ...options, ...override }),
+        /without overrides/u,
+      )
   }
 })
 
