@@ -89,6 +89,8 @@ export async function scriptedOpenCode() {
       // The native catalog and the runner each resolve configuration. Keep
       // both in the fresh home and give neither process an external proxy.
       const deny = 'http://127.0.0.1:9'
+      // The packaged Bridge installs @opencode-ai/plugin from npm on a fresh home.
+      const allowed = '127.0.0.1,localhost,registry.npmjs.org'
       Object.assign(environment, {
         OPENCODE_CONFIG_CONTENT: config,
         OPENCODE_DISABLE_AUTOUPDATE: '1',
@@ -98,8 +100,8 @@ export async function scriptedOpenCode() {
         HTTPS_PROXY: deny,
         http_proxy: deny,
         https_proxy: deny,
-        NO_PROXY: '127.0.0.1,localhost',
-        no_proxy: '127.0.0.1,localhost',
+        NO_PROXY: allowed,
+        no_proxy: allowed,
       })
       return environment
     },

@@ -111,8 +111,13 @@ test('LIVE-06 runs its exact selected Router route and rejects unpriced or subst
     BRAID_TANGLE_API_KEY: 'release-test-key',
     BRAID_TANGLE_INFERENCE_MODEL: 'glm-5.3',
   }
-  const run = () =>
-    runInference({ repository, binary, environment, invocationId: 'live-required-router-path' })
+  const invocationId = 'live-required-router-path'
+  await assert.rejects(
+    runInference({ repository, binary, environment, invocationId }),
+    /require the scripted Router endpoint/u,
+  )
+  assert.equal(requests.length, 0, 'an environment-only endpoint must never receive a request')
+  const run = () => runInference({ repository, binary, environment, invocationId, localPeer: server })
   const legacy = await run()
   assert.equal(legacy.evidence.observations.router.provider, 'zai')
   assert.deepEqual(posts[0].providerOptions.gateway, { only: ['zai'], allowFallbacks: false })
@@ -242,6 +247,7 @@ test('LIVE-06 on the synthetic Router model reports its scripted usage and pins 
     binary,
     environment,
     invocationId: 'live-required-synthetic-route',
+    localPeer: server,
   })
   const { router, completion } = result.evidence.observations
   assert.deepEqual(router, {
