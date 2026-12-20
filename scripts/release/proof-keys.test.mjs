@@ -167,11 +167,10 @@ if (args[0] === 'api' && args[1] === '-X') {
   call('gh', { api: 'GET ' + args[1].replace(repo, '') })
   if (args[1] === repo + '/commits/main') console.log(state.main)
   else if (args[1].startsWith(repo + '/contents/scripts/')) {
-    const file = args[1].slice(repo.length + 1).split('?')[0]
+    const file = args[1].slice((repo + '/contents/').length).split('?')[0]
     if (!args[1].endsWith('?ref=' + state.main)) process.exit(1)
     console.log(fs.readFileSync(file).toString('base64'))
-  }
-  else if (args[1].startsWith(repo + '/compare/')) console.log('identical')
+  } else if (args[1].startsWith(repo + '/compare/')) console.log('identical')
   else if (args[1] === repo) console.log('true')
   else if (args[1].startsWith(repo + '/contents/package.json')) console.log('9.9.9')
   else process.exit(1)
@@ -480,11 +479,8 @@ describe('a release driver that is given no keys', { concurrency: true }, () => 
   }, async (t) => {
     const w = await world()
     t.after(w.remove)
-    const ci = await start({ ...w, env: { ...w.env, CI: '' } }, [
-      ...w.args,
-      '--mint-account',
-      ACCOUNT,
-    ]).exited
+    const inCI = { ...w, env: { ...w.env, CI: '' } }
+    const ci = await start(inCI, [...w.args, '--mint-account', ACCOUNT]).exited
     assert.notEqual(ci.code, 0)
     assert.match(ci.output, /CI cannot use connected clients/u)
     assert.deepEqual(await w.calls(), [], 'CI must stop before any account or GitHub access')
