@@ -1,7 +1,7 @@
 // First run as a stranger gets it: the packed Braid tarball installed with one npm command into a
 // fresh directory, a fresh HOME, an empty project, no `cli-bridge` on PATH, and `braid` with no
-// arguments in a real terminal. The CLI Bridge arrives as Braid's own dependency; nothing on this
-// path is a stand-in.
+// arguments in a real terminal. The CLI Bridge arrives as Braid's own dependency.
+// A loopback provider owns every OpenCode validation in this journey.
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startTerminal } from './terminal.mjs'
+import { SCRIPTED_ROUTE, scriptedOpenCode } from '../release/scripted-opencode.mjs'
 import { nativeInstallEnvironment } from '../native-install-environment.mjs'
 import { npmInvocation, pnpmInvocation } from '../release/platform.mjs'
 import { stagePackageSource } from '../release/stage-package-source.mjs'
@@ -160,6 +161,8 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'braid-first-run-'))
   let terminal
+  const provider = await scriptedOpenCode()
+  let reader
   try {
     const binary = await installPacked(root)
     const home = join(root, 'home')
@@ -168,7 +171,9 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     await mkdir(workspace)
     const port = await freePort()
     const seatsCommand = await seatsCommandWitness(await mkdtemp(join(root, 'witness-')))
-    const environment = { ...strangerEnvironment(home, port), ...seatsCommand.environment }
+    const environment = await provider.configure({
+      ...strangerEnvironment(home, port), ...seatsCommand.environment,
+    })
     const started = performance.now()
     terminal = startTerminal(binary, workspace, environment, t.signal)
     const setupScreens = [
@@ -238,9 +243,8 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     )
     terminal.close()
 
-    // A stranger whose one coding CLI is OpenCode with no account: the Bridge marks a keyless model
-    // as OpenCode's default, and setup opens on review with that route chosen, so Enter is the one
-    // confirm. OpenCode's own provider is named `opencode`, the same as its runner.
+    // A fresh user whose one coding CLI is OpenCode. The Bridge must name the configured
+    // local stream as the default. Setup validates it even before a user confirms.
     const runnerPrefix = join(root, 'runner')
     const opencode = npmInvocation([
       'install',
@@ -255,29 +259,29 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       env: nativeInstallEnvironment(),
       maxBuffer: 64 * 1024 * 1024,
     })
-    const keylessHome = join(root, 'home-keyless')
-    const keylessWorkspace = join(root, 'project-keyless')
-    await mkdir(keylessHome)
-    await mkdir(keylessWorkspace)
-    const keylessPort = await freePort()
-    const keylessSeatsCommand = await seatsCommandWitness(await mkdtemp(join(root, 'witness-')))
-    const keylessStarted = performance.now()
+    const scriptedHome = join(root, 'home-scripted')
+    const scriptedWorkspace = join(root, 'project-scripted')
+    await mkdir(scriptedHome)
+    await mkdir(scriptedWorkspace)
+    const scriptedPort = await freePort()
+    const scriptedSeatsCommand = await seatsCommandWitness(await mkdtemp(join(root, 'witness-')))
+    const scriptedStarted = performance.now()
     terminal = startTerminal(
       binary,
-      keylessWorkspace,
-      {
-        ...strangerEnvironment(keylessHome, keylessPort, [join(runnerPrefix, 'bin')]),
-        ...keylessSeatsCommand.environment,
-      },
+      scriptedWorkspace,
+      await provider.configure({
+        ...strangerEnvironment(scriptedHome, scriptedPort, [join(runnerPrefix, 'bin')]),
+        ...scriptedSeatsCommand.environment,
+      }),
       t.signal,
     )
-    const keylessSetup = /review and start|choose an AgentProfile|Connect a coding agent/u
+    const scriptedSetup = /review and start|choose an AgentProfile|Connect a coding agent/u
     await terminal.waitFor(
-      () => !terminal.screen().includes('ctrl+c quit') && keylessSetup.test(terminal.screen()),
-      'setup with keyless OpenCode',
+      () => !terminal.screen().includes('ctrl+c quit') && scriptedSetup.test(terminal.screen()),
+      'setup with scripted OpenCode',
     )
     const review = terminal.screen()
-    const keylessSeconds = (performance.now() - keylessStarted) / 1_000
+    const scriptedSeconds = (performance.now() - scriptedStarted) / 1_000
     assert.match(review, /review and start/u, `setup did not preselect a ready route\n${review}`)
     // The review names each agent that cannot run yet, from the seats the Bridge answered.
     assert.match(
@@ -286,24 +290,25 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
       `the review names no agent that cannot run\n${review}`,
     )
     assert.equal(
-      await keylessSeatsCommand.runs(),
+      await scriptedSeatsCommand.runs(),
       0,
       'Braid ran `cli-bridge --seats` beside the Bridge it started',
     )
-    const catalog = await (await fetch(`http://127.0.0.1:${keylessPort}/v1/models`)).json()
-    const keylessDefault = catalog.data.find(
+    const catalog = await (await fetch(`http://127.0.0.1:${scriptedPort}/v1/models`)).json()
+    const scriptedDefault = catalog.data.find(
       (row) => row.backend === 'opencode' && row.default === true,
     )
-    assert.ok(keylessDefault, `the Bridge marked no OpenCode default\n${JSON.stringify(catalog)}`)
-    const chosen = keylessDefault.id.slice('opencode/'.length)
+    assert.ok(scriptedDefault, `the Bridge marked no OpenCode default\n${JSON.stringify(catalog)}`)
+    assert.equal(scriptedDefault.id, SCRIPTED_ROUTE)
+    const chosen = scriptedDefault.id.slice('opencode/'.length)
     assert.ok(
       review.replace(/\s+/gu, ' ').includes(chosen),
-      `setup did not choose the Bridge's keyless default ${chosen}\n${review}`,
+      `setup did not choose the Bridge's scripted default ${chosen}\n${review}`,
     )
-    process.stdout.write(`FIRST_RUN_KEYLESS ${JSON.stringify({ keylessSeconds, chosen })}\n`)
+    process.stdout.write(`FIRST_RUN_SCRIPTED ${JSON.stringify({ scriptedSeconds, chosen })}\n`)
 
     // The same stranger picks the paid route, Tangle Sandbox. Setup moves to the bundled profile,
-    // which runs through Tangle Router and bills their account. Carrying the keyless route into the
+    // which runs through Tangle Router and bills their account. Carrying the scripted route into the
     // sandbox ran it on the sandbox's shared free quota: "Free usage exceeded" on 2026-12-15.
     const flat = () => terminal.screen().replace(/\s+/gu, ' ')
     await terminal.keys('\u001b[B', '\r')
@@ -333,9 +338,9 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     )
     assert.ok(
       !cloudReview.includes(chosen.split('/').at(-1)),
-      `the keyless route went to the sandbox\n${cloudReview}`,
+      `the scripted route went to the sandbox\n${cloudReview}`,
     )
-    // Back on this machine, the keyless route returns: the profile follows the connection until
+    // Back on this machine, the scripted route returns: the profile follows the connection until
     // the user picks one.
     await terminal.keys('\u001b[B', '\u001b[B', '\r')
     await terminal.waitFor(
@@ -375,18 +380,19 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     const readerWorkspace = join(root, 'project-reader')
     await mkdir(readerHome)
     await mkdir(readerWorkspace)
+    reader = await scriptedOpenCode()
     terminal = startTerminal(
       binary,
       readerWorkspace,
-      strangerEnvironment(readerHome, await freePort(), [join(runnerPrefix, 'bin')]),
+      await reader.configure(strangerEnvironment(readerHome, await freePort(), [join(runnerPrefix, 'bin')])),
       t.signal,
     )
     await terminal.waitFor(
       () => flat().includes('review and start') && flat().includes(chosen),
-      'the review of the keyless route for a stranger who only reads it',
+      'the review of the scripted route for a stranger who only reads it',
     )
     // The review is on screen and nobody has confirmed. Braid validates the preselected agent now,
-    // with a real model turn through the Bridge it started, so reading the screen hides that turn.
+    // through the Bridge it started and the dedicated loopback model stream.
     // The Bridge records one `chat <runner>` span for each turn it served, answered or refused.
     const spans = join(readerHome, '.local', 'share', 'braid', 'cli-bridge', 'data', 'traces')
     const servedTurns = async () =>
@@ -413,13 +419,13 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     )
     const validatedSeconds = (performance.now() - reviewShown) / 1_000
     assert.equal(beforeConfirm.length, 1, 'one validation turn before the confirm')
+    reader.verifyValidation()
     assert.match(terminal.screen(), /review and start/u, 'the review stays until the confirm')
     const config = join(readerWorkspace, '.braid', 'config.json')
     await assert.rejects(readFile(config), { code: 'ENOENT' }, 'saved before the confirm')
 
-    // The one confirm uses that finished validation and runs no second turn. What follows is the
-    // validation's own outcome. A pass saves the selection and opens the composer. A refusal (the
-    // keyless model's shared quota can be spent) shows its reason and saves nothing.
+    // Confirm uses that finished validation and runs no second turn. The
+    // scripted answer must actually succeed, save the choice and open the composer.
     const confirmed = performance.now()
     terminal.write('\r')
     await terminal.waitFor(
@@ -431,16 +437,10 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     const turnsAtOutcome = await servedTurns()
     assert.equal(turnsAtOutcome.length, 1, `the confirm ran its own validation turn\n${outcome}`)
     const passed = /selection applied/u.test(outcome)
-    if (passed) {
-      assert.match(outcome, /verified: Bounded model validation succeeded/u, outcome)
-      const saved = await readFile(config, 'utf8')
-      assert.ok(saved.includes(chosen.split('/').at(-1)), `not the validated agent\n${saved}`)
-    } else {
-      await assert.rejects(readFile(config), { code: 'ENOENT' }, 'saved without a passing turn')
-      // The next confirm follows whatever the person fixed, so it runs a new turn.
-      terminal.write('\r')
-      await waitForTurns(2, 'a new validation turn for the confirm after a refusal')
-    }
+    assert.ok(passed, outcome)
+    assert.match(outcome, /verified: Bounded model validation succeeded/u, outcome)
+    const saved = await readFile(config, 'utf8')
+    assert.ok(saved.includes(chosen.split('/').at(-1)), `not the validated agent\n${saved}`)
     process.stdout.write(
       `FIRST_RUN_CONFIRM ${JSON.stringify({ passed, validatedSeconds, confirmSeconds })}\n`,
     )
@@ -472,10 +472,10 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     await mkdir(olderWorkspace)
     const olderPort = await freePort()
     const olderSeatsCommand = await seatsCommandWitness(await mkdtemp(join(root, 'witness-')))
-    const olderEnvironment = {
+    const olderEnvironment = await provider.configure({
       ...strangerEnvironment(olderHome, olderPort, [join(runnerPrefix, 'bin')]),
       ...olderSeatsCommand.environment,
-    }
+    })
     const olderBin = join(olderPrefix, 'node_modules', '@tangle-network', 'cli-bridge', 'bin')
     const olderBridge = spawn(process.execPath, [join(olderBin, 'cli-bridge.mjs')], {
       cwd: olderHome,
@@ -518,6 +518,7 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
         // Already gone.
       }
     }
+    await Promise.all([provider.close(), reader?.close()])
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })

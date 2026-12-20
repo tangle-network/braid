@@ -266,6 +266,7 @@ export async function firstTurn({
   keyPath,
   endpoint,
   profile,
+  verifyMarker,
   attempts = TURN_ATTEMPTS,
   limits = TURN_LIMITS,
 }) {
@@ -289,6 +290,7 @@ export async function firstTurn({
         done.answer.includes(done.marker),
         `the answer lacks the marker: ${done.answer.slice(0, 300)}`,
       )
+      verifyMarker?.(done.marker)
       result = { runId: done.runId, status: done.status, markerEchoed: true, turnMs: done.turnMs }
     } catch (error) {
       record.runId ??= error?.runId

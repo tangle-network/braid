@@ -9,8 +9,8 @@
 // user does, with a fresh HOME, npm prefix and cache and npm's own default install-script policy
 // (npm 11 runs no dependency's install script unless the user allows it), installs OpenCode as
 // that user's one coding program, starts the Bridge that ships inside Braid with Braid's own
-// launcher, and sends one prompt on the keyless OpenCode default through `braid rpc`. It passes
-// only when that run completed and its answer holds the marker. No credential is involved.
+// launcher, and sends one prompt to a loopback OpenCode provider through `braid rpc`. The
+// streamed answer and the provider's own receipt must agree on the fresh marker.
 //
 // The same install then runs one turn that has to fail: the same runner on a model id nobody
 // serves. A program that supervises Braid reads `braid-state.json` beside the configuration, so
@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { firstTurn, TURN_ATTEMPTS, turn, writeProject } from './first-turn-attempts.mjs'
+import { SCRIPTED_ROUTE, scriptedOpenCode } from './scripted-opencode.mjs'
 
 // The same OpenCode the fresh-workspace first-run check installs (scripts/first-run).
 const OPENCODE = 'opencode-ai@1.19.6'
@@ -163,6 +164,7 @@ const environment = {
 
 let record
 let bridgeLog
+let provider
 try {
   const npmVersion = (await run(npm, ['--version'], { env: environment, cwd: home })).trim()
   assert.ok(
@@ -199,6 +201,9 @@ try {
     run(npm, [...runner, OPENCODE], { env: environment, cwd: home, timeoutMs: 10 * 60_000 }),
   )
 
+  provider = await scriptedOpenCode()
+  await provider.configure(environment)
+
   // Braid's own launcher, the one setup uses, starts the Bridge that came as its dependency.
   const endpoint = `http://127.0.0.1:${await freePort()}`
   const dataDirectory = join(environment.XDG_DATA_HOME, 'braid')
@@ -209,19 +214,20 @@ try {
   )
   const started = await launcher.startLocalCliBridge(endpoint, { dataDirectory, environment })
   assert.equal(started.status, 'started', `the Bridge did not start: ${JSON.stringify(started)}`)
-  let keyless
+  let scripted
   let catalog
   const catalogDeadline = Date.now() + 90_000
-  while (keyless === undefined && Date.now() < catalogDeadline) {
+  while (scripted === undefined && Date.now() < catalogDeadline) {
     catalog = await (await fetch(`${endpoint}/v1/models`)).json()
-    keyless = catalog.data?.find((row) => row.backend === 'opencode' && row.default === true)
-    if (keyless === undefined) await new Promise((done) => setTimeout(done, 1_000))
+    scripted = catalog.data?.find((row) => row.backend === 'opencode' && row.default === true)
+    if (scripted === undefined) await new Promise((done) => setTimeout(done, 1_000))
   }
   assert.ok(
-    keyless,
-    `the Bridge marked no keyless OpenCode default: ${JSON.stringify(catalog).slice(0, 600)}`,
+    scripted,
+    `the Bridge marked no scripted OpenCode default: ${JSON.stringify(catalog).slice(0, 600)}`,
   )
-  const route = keyless.id.slice('opencode/'.length)
+  assert.equal(scripted.id, SCRIPTED_ROUTE, 'refusing an unrecognized first-turn provider')
+  const route = scripted.id.slice('opencode/'.length)
   const slash = route.indexOf('/')
   const model =
     slash === -1
@@ -233,12 +239,13 @@ try {
   const { result, failures } = await firstTurn({
     root,
     braid: [binary],
+    verifyMarker: provider.verifyMarker,
     environment,
     keyPath,
     endpoint,
     profile: {
       name: 'Braid first turn',
-      description: 'One keyless OpenCode turn through the Bridge Braid ships',
+      description: 'One scripted OpenCode turn through the Bridge Braid ships',
       version: '1.0.0',
       harness: 'opencode',
       model,
@@ -304,7 +311,7 @@ try {
     npm: npmVersion,
     skippedInstallScripts,
     runner: OPENCODE,
-    route: keyless.id,
+    route: scripted.id,
     attempts: failures.length + 1,
     failedAttempts: failures,
     ...result,
@@ -317,6 +324,7 @@ try {
 } finally {
   // Braid never stops the Bridge it starts; this check does.
   stopProcessesUnder(root)
+  await provider?.close()
   await rm(root, { recursive: true, force: true, maxRetries: 5 })
 }
 
