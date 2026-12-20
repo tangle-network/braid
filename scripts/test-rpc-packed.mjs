@@ -12,9 +12,11 @@ try {
   if (deterministicOnly) {
     process.stdout.write('Running the deterministic RPC scenarios without the interactive TUI\n')
   } else {
-    execFileSync(process.execPath, [
-      'scripts/release/first-turn.mjs', '--tarball', packed.tarball, '--packed-rpc',
-    ], { cwd: repository, stdio: 'inherit' })
+    execFileSync(
+      process.execPath,
+      ['scripts/release/first-turn.mjs', '--tarball', packed.tarball, '--packed-rpc'],
+      { cwd: repository, stdio: 'inherit' },
+    )
   }
   await runDeterministicRpcProof(packed.binary, repository)
 } finally {

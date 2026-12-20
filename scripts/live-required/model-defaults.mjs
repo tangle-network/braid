@@ -59,9 +59,10 @@ export function directProofRouting(model) {
 export async function verifyScriptedKey(kind, key) {
   if (!['router', 'sandbox'].includes(kind) || typeof key !== 'string' || !key.trim())
     throw new Error('A scoped release key is required')
-  const url = kind === 'sandbox'
-    ? 'https://id.tangle.tools/v1/keys/sandbox-router-models'
-    : 'https://router.tangle.tools/v1/key'
+  const url =
+    kind === 'sandbox'
+      ? 'https://id.tangle.tools/v1/keys/sandbox-router-models'
+      : 'https://router.tangle.tools/v1/key'
   const response = await fetch(url, {
     headers: { authorization: `Bearer ${key}` },
     redirect: 'error',

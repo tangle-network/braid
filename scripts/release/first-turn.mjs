@@ -304,7 +304,9 @@ try {
   if (process.argv.includes('--packed-rpc')) {
     const { runPackedFirstRun } = await import('../packed-rpc/first-run-tui.mjs')
     await runPackedFirstRun({ binary, home, environment, endpoint, provider })
-    process.stdout.write('Packed setup, immediate send, restart, and persisted scripted turn passed\n')
+    process.stdout.write(
+      'Packed setup, immediate send, restart, and persisted scripted turn passed\n',
+    )
   }
   record = {
     proof: 'braid-first-turn',

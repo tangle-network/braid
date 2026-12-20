@@ -317,12 +317,12 @@ export async function runInference({ repository, environment, binary, invocation
   if (localPeer !== undefined) {
     const bound = localPeer instanceof Server && localPeer.listening && localPeer.address()
     if (
-      !bound ||
-      bound.address !== '127.0.0.1' ||
+      bound?.address !== '127.0.0.1' ||
       values.endpoint !== `http://127.0.0.1:${bound.port}/v1` ||
       values.credentialValue !== 'release-test-key' ||
       values.credentialRef !== undefined
-    ) throw new Error('A scripted local peer must own its loopback port and use a fixture key')
+    )
+      throw new Error('A scripted local peer must own its loopback port and use a fixture key')
   } else {
     if (
       values.endpoint !== 'https://router.tangle.tools/v1' ||
@@ -330,7 +330,8 @@ export async function runInference({ repository, environment, binary, invocation
       values.modelProvider !== 'tangle-router' ||
       values.runner !== 'cli-base' ||
       values.credentialRef !== undefined
-    ) throw new Error('Direct release proofs require the scripted Router endpoint')
+    )
+      throw new Error('Direct release proofs require the scripted Router endpoint')
     await verifyScriptedKey('router', values.credentialValue)
   }
   const profile = profileFor(values)

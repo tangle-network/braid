@@ -39,7 +39,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { RELEASE_CREDENTIALS, RELEASE_LIVE_CONFIG, releaseCredentialsJson, releaseEnvironment } from './live-config.mjs'
+import {
+  RELEASE_CREDENTIALS,
+  RELEASE_LIVE_CONFIG,
+  releaseCredentialsJson,
+  releaseEnvironment,
+} from './live-config.mjs'
 import { MainLock } from './main-lock.mjs'
 import { ProofKeys } from './proof-keys.mjs'
 
@@ -879,9 +884,15 @@ class Driver {
     refuseProviderOverride(process.env)
     // A historical target runs its own code. Refuse a pre-migration driver before handling keys.
     const proof = await this.gh([
-      'api', `repos/${REPO}/contents/scripts/release/live-config.mjs?ref=${sha}`, '--jq', '.content',
+      'api',
+      `repos/${REPO}/contents/scripts/release/live-config.mjs?ref=${sha}`,
+      '--jq',
+      '.content',
     ])
-    if (Buffer.from(proof, 'base64').toString('utf8') !== fs.readFileSync(new URL('./live-config.mjs', import.meta.url), 'utf8'))
+    if (
+      Buffer.from(proof, 'base64').toString('utf8') !==
+      fs.readFileSync(new URL('./live-config.mjs', import.meta.url), 'utf8')
+    )
       fail('The candidate uses different release routes or key scopes')
 
     this.dir = path.join(os.homedir(), '.local/state/braid-live-release', sha)

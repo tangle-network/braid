@@ -54,9 +54,14 @@ export async function scriptedOpenCode() {
       }
       // Titles and auxiliary tasks can use the same local model. They do not
       // count as the primary validation or as a marker reply.
-      const text = JSON.stringify(input.messages.filter((message) => message.role === 'user').at(-1) ?? '')
-      const marker = /Reply with exactly (FIRST_TURN_[A-F0-9]{8}_OK)/u.exec(text)?.[1] ??
-        /Join these pieces: BRAID_ \+ (PACKED_(?:RESTART_)?OK)/u.exec(text)?.[1]?.replace(/^/u, 'BRAID_')
+      const text = JSON.stringify(
+        input.messages.filter((message) => message.role === 'user').at(-1) ?? '',
+      )
+      const marker =
+        /Reply with exactly (FIRST_TURN_[A-F0-9]{8}_OK)/u.exec(text)?.[1] ??
+        /Join these pieces: BRAID_ \+ (PACKED_(?:RESTART_)?OK)/u
+          .exec(text)?.[1]
+          ?.replace(/^/u, 'BRAID_')
       if (marker) markers.add(marker)
       if (text.includes('Braid model validation. Reply with exactly OK.')) validations++
       stream(response, marker ?? 'OK')

@@ -172,7 +172,8 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     const port = await freePort()
     const seatsCommand = await seatsCommandWitness(await mkdtemp(join(root, 'witness-')))
     const environment = await provider.configure({
-      ...strangerEnvironment(home, port), ...seatsCommand.environment,
+      ...strangerEnvironment(home, port),
+      ...seatsCommand.environment,
     })
     const started = performance.now()
     terminal = startTerminal(binary, workspace, environment, t.signal)
@@ -384,7 +385,9 @@ test('a fresh install starts the CLI Bridge it ships with and reaches setup', {
     terminal = startTerminal(
       binary,
       readerWorkspace,
-      await reader.configure(strangerEnvironment(readerHome, await freePort(), [join(runnerPrefix, 'bin')])),
+      await reader.configure(
+        strangerEnvironment(readerHome, await freePort(), [join(runnerPrefix, 'bin')]),
+      ),
       t.signal,
     )
     await terminal.waitFor(

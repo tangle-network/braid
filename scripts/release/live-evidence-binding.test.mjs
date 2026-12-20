@@ -10,7 +10,11 @@ import {
   proofReceipt,
   tangleReceiptsArtifact,
 } from '../live-required/contracts.mjs'
-import { prepareProductionWorkspace, prepareReleaseSandboxWorkspace, resolveBinary } from '../live-required/headless.mjs'
+import {
+  prepareProductionWorkspace,
+  prepareReleaseSandboxWorkspace,
+  resolveBinary,
+} from '../live-required/headless.mjs'
 import {
   RELEASE_SANDBOX_MODEL_ID,
   SYNTHETIC_ROUTER_MODEL_ID,
@@ -117,7 +121,8 @@ test('LIVE-06 runs its exact selected Router route and rejects unpriced or subst
     /require the scripted Router endpoint/u,
   )
   assert.equal(requests.length, 0, 'an environment-only endpoint must never receive a request')
-  const run = () => runInference({ repository, binary, environment, invocationId, localPeer: server })
+  const run = () =>
+    runInference({ repository, binary, environment, invocationId, localPeer: server })
   const legacy = await run()
   assert.equal(legacy.evidence.observations.router.provider, 'zai')
   assert.deepEqual(posts[0].providerOptions.gateway, { only: ['zai'], allowFallbacks: false })
@@ -368,7 +373,11 @@ test('the release Sandbox connection uses the built-in scripted model and the co
       { environment: { BRAID_TANGLE_SANDBOX_MODEL_CREDENTIALS: '{}' } },
       { providerOptions: { modelCredentials: { apiKeyEnv: 'RELEASE_PLAN' } } },
       { profile: { harness: runner } },
-    ]) await assert.rejects(prepareReleaseSandboxWorkspace({ ...options, ...override }), /without overrides/u)
+    ])
+      await assert.rejects(
+        prepareReleaseSandboxWorkspace({ ...options, ...override }),
+        /without overrides/u,
+      )
   }
 })
 

@@ -175,12 +175,14 @@ async function runAttempt({ index, proofId, client, binary, values, environment 
       binary,
       config,
       marker: `Tool bash returned: ${marker}`,
-      prompt: scriptedShell([
-        `printf '%s\\n' '${marker}' > './${connectionName}.txt'`,
-        '(git -C . rev-parse --is-inside-work-tree || git -C . init) >/dev/null 2>&1',
-        'test "$(git -C . rev-parse --is-inside-work-tree)" = true',
-        `cat './${connectionName}.txt'`,
-      ].join(' && ')),
+      prompt: scriptedShell(
+        [
+          `printf '%s\\n' '${marker}' > './${connectionName}.txt'`,
+          '(git -C . rev-parse --is-inside-work-tree || git -C . init) >/dev/null 2>&1',
+          'test "$(git -C . rev-parse --is-inside-work-tree)" = true',
+          `cat './${connectionName}.txt'`,
+        ].join(' && '),
+      ),
     })
     const state = turn.terminal.state
     const run = state.runs.find((candidate) => candidate.id === turn.run.id)

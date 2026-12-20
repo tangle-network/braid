@@ -116,14 +116,16 @@ function markerPathFor(marker) {
 
 export function promptFor(marker, holdSeconds) {
   const path = markerPathFor(marker)
-  return scriptedShell([
-    `mkdir -p ${shellQuote(dirname(path))}`,
-    `printf '%s\\n' ${shellQuote(marker)} > ${shellQuote(path)}`,
-    'git -C . rev-parse --is-inside-work-tree',
-    `sleep ${holdSeconds}`,
-    `cat ${shellQuote(path)}`,
-    'echo done',
-  ].join(' && '))
+  return scriptedShell(
+    [
+      `mkdir -p ${shellQuote(dirname(path))}`,
+      `printf '%s\\n' ${shellQuote(marker)} > ${shellQuote(path)}`,
+      'git -C . rev-parse --is-inside-work-tree',
+      `sleep ${holdSeconds}`,
+      `cat ${shellQuote(path)}`,
+      'echo done',
+    ].join(' && '),
+  )
 }
 
 /** Distinct from branch A's hold, so a process check cannot match the other run. */

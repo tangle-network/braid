@@ -14,7 +14,11 @@ import {
 } from '../live-bridge/protocol.mjs'
 import { resolveModelProvider } from './configuration.mjs'
 import { endpointEvidence, protectedUnavailable, safeMessage } from './contracts.mjs'
-import { isSyntheticRouterModel, SYNTHETIC_ROUTER_MODEL_ID, verifyScriptedKey } from './model-defaults.mjs'
+import {
+  isSyntheticRouterModel,
+  SYNTHETIC_ROUTER_MODEL_ID,
+  verifyScriptedKey,
+} from './model-defaults.mjs'
 import { lastRunStatusDetail } from './tangle-sandbox-braid-stress-support.mjs'
 
 const AUTH_ENVIRONMENT_NAMES = Object.freeze([
@@ -295,13 +299,15 @@ export async function prepareReleaseSandboxWorkspace(options) {
     options.environment?.BRAID_TANGLE_SANDBOX_MODEL_CREDENTIALS !== undefined ||
     options.credentialRef !== undefined ||
     Object.keys(providerOptions).some((key) => !['lifecycle', 'idleTtlSeconds'].includes(key))
-  ) throw new Error('Sandbox release proofs require the scripted Router model without overrides')
+  )
+    throw new Error('Sandbox release proofs require the scripted Router model without overrides')
   if (options.endpoint !== 'https://sandbox.tangle.tools')
     throw new Error('Unexpected Sandbox release origin')
   await verifyScriptedKey('sandbox', credentialValue)
   return prepareProductionWorkspace({
     ...options,
-    model: runner === 'pi' ? SYNTHETIC_ROUTER_MODEL_ID : `tangle-router/${SYNTHETIC_ROUTER_MODEL_ID}`,
+    model:
+      runner === 'pi' ? SYNTHETIC_ROUTER_MODEL_ID : `tangle-router/${SYNTHETIC_ROUTER_MODEL_ID}`,
   })
 }
 
