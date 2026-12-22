@@ -81,6 +81,7 @@ readline.createInterface({ input: process.stdin }).on('line', (raw) => {
   if (message.type !== 'user') return
   const text = String(message.message.content[0].text)
   fs.appendFileSync(log, 'turn ' + JSON.stringify(text) + '\n')
+  fs.appendFileSync(log, 'in ' + session + ' ' + JSON.stringify(process.argv.slice(2)) + '\n')
   emit({ type: 'command_lifecycle', command_uuid: message.uuid, state: 'queued' })
   emit({ type: 'command_lifecycle', command_uuid: message.uuid, state: 'started' })
   emit({ type: 'user', uuid: uuid(), session_id: session, parent_tool_use_id: null,
@@ -382,6 +383,12 @@ async function conversation(options: { readonly hideObservedBoundaryContinuation
         .map((line) => JSON.parse(line.slice('turn '.length)) as string),
     messagesSince: (index: number) => relay.requests.slice(index).filter(isMessage),
     moveRunner,
+    /** The native session and arguments of the process that received each message. */
+    runnerSessions: () =>
+      runnerLines()
+        .split('\n')
+        .filter((line) => line.startsWith('in '))
+        .map((line) => line.slice('in '.length)),
     async moveRunnerPastCommittedTurn(providerSessionId: string | undefined) {
       assert.ok(providerSessionId)
       let nativeSession = ''
@@ -571,7 +578,8 @@ test('after the Bridge loses the session in a restart, the next message runs in 
   }
 })
 
-const OWN_TURN = 'Claude Code ran a turn on its own outside Braid after its last reply, so this message did not run.'
+const OWN_TURN =
+  'Claude Code ran a turn on its own outside Braid after its last reply, so this message did not run.'
 
 /** A conversation with one completed turn, against a Bridge that admits the observed boundary. */
 async function answeredConversation() {
@@ -612,8 +620,11 @@ test('after the runner takes a turn outside Braid, Braid sends the message once 
         runId: active.id,
       }).completion
     })
-    const before = chat.relay.requests.length
-    const sent = await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
+    const sent = await dispatchSend(
+      chat.app,
+      'operation-recall',
+      'what word did I ask you to keep?',
+    )
     assert.equal(sent.kind, 'accepted', chat.evidence())
     await until(
       () =>
@@ -631,6 +642,7 @@ test('after the runner takes a turn outside Braid, Braid sends the message once 
       'and spell it backwards',
     ]
     assert.deepEqual(chat.runnerTurns(), turns, chat.evidence())
+    assert.equal(new Set(chat.runnerSessions()).size, 1, chat.runnerSessions().join('\n'))
     const [, refused, again, queued] = chat.app.state().runs
     assert.ok(refused !== undefined && again !== undefined && queued !== undefined)
     assertRefused(
@@ -657,12 +669,8 @@ test('after the runner takes a turn outside Braid, Braid sends the message once 
     assert.equal(queued.operationId, 'operation-queued', chat.evidence())
     assert.equal(queued.status, 'completed', chat.evidence())
     assert.equal(queued.providerSessionId, answered.providerSessionId, chat.evidence())
-    assert.ok(
-      !chat.relay.requests
-        .slice(before)
-        .some((request) => request.method === 'POST' && request.path === '/v1/sessions'),
-      `no new provider session; ${chat.evidence()}`,
-    )
+    assert.equal(again.harnessSessionId, answered.harnessSessionId, chat.evidence())
+    assert.equal(queued.harnessSessionId, answered.harnessSessionId, chat.evidence())
 
     // Neither a repeat of the operation nor a restart sends anything again.
     const settled = chat.relay.requests.length
