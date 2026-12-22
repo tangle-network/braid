@@ -518,8 +518,11 @@ export async function drainQueue(context: ExecutionRunPort & SendAccess): Promis
     // After a refused continuation the branch continues only from the observed boundary.
     const selected = selectedConfiguration(context, message)
     const receipt =
-      resolveObservedBoundaryContinuation({ state: context.currentState(), ...message, ...selected })
-        === undefined
+      resolveObservedBoundaryContinuation({
+        state: context.currentState(),
+        ...message,
+        ...selected,
+      }) === undefined
         ? context.send(message)
         : await continueNative(context, { ...selected, ...message })
     if (receipt.admissionReady !== undefined) await receipt.admissionReady
