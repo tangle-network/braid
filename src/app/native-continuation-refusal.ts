@@ -39,12 +39,16 @@ export function refusedContinuationReason(
   refusal: NativeContinuationRefusedError,
   record: NativeContinuationRefusalRecord,
   receipt: RunAdmissionReceipt | undefined,
+  braidSendsAgain = false,
 ): string {
   const runner = receipt?.requested.runner ?? receipt?.requested.profile.harness
   const agent = runner === undefined ? 'The runner' : harnessDisplayName(runner)
   if (record.next === 'send-again')
     return 'The provider already holds a different request under this message, so it refused it. Nothing ran. Send the message again.'
-  return `${whatHappened(refusal, agent)} ${whatNext(record, agent)}`
+  const next = braidSendsAgain
+    ? `Braid is sending it again to continue from where ${agent} is now.`
+    : whatNext(record, agent)
+  return `${whatHappened(refusal, agent)} ${next}`
 }
 
 function whatHappened(refusal: NativeContinuationRefusedError, agent: string): string {

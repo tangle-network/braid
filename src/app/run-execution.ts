@@ -1,3 +1,5 @@
+import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/profile-runtime.js'
+import { canonicalDigest } from '../domain/canonical.js'
 import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
 import { type BraidRuntimeEvent, isRuntimeEventEnvelope } from '../domain/runtime-events.js'
 import { activeRunForBranch } from '../domain/state.js'
@@ -7,11 +9,13 @@ import {
   type NativeContinuationRefusedError,
 } from '../ports/execution.js'
 import type { ExecutionRunPort, SendAccess } from './application-ports.js'
+import { effectiveRunConfiguration } from './effective-run-configuration.js'
 import {
   nativeContinuationRefusalRecord,
   refusedContinuationReason,
 } from './native-continuation-refusal.js'
 import { type RuntimeFailure, runtimeFailure } from './provider-values.js'
+import { continueNative } from './run-admission-continuation.js'
 import { continuesFromObservedBoundary, sessionEnvironmentInput } from './run-continuation.js'
 import { eventIdFor, providerMeta } from './run-event-mapper.js'
 import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
@@ -38,6 +42,8 @@ export async function executeRun(
   // Set when a provider status frame made the run terminal before the stream's final event.
   let awaitingFinal = false
   let eventSequence = 0
+  // Set when Braid sends a refused message once more itself, ahead of the queue.
+  let sendAgain = false
   const idle = new IdleArm()
   // When the provider last showed the run alive: its admission, then each event it sent.
   let providerActiveAt: number | undefined
@@ -167,7 +173,7 @@ export async function executeRun(
     // The run is already terminal, so reconnection refuses it; read its final result once here.
     if (awaitingFinal && !abort.signal.aborted) await recoverPendingFinal(context, admission.runId)
     if (isNativeContinuationRefusal(error) && !abort.signal.aborted) {
-      await finishRefusedContinuation(context, admission, error)
+      sendAgain = await finishRefusedContinuation(context, input, admission, error)
       return
     }
     await finishAfterError(context, input, admission, abort, failure)
@@ -180,7 +186,8 @@ export async function executeRun(
       context.isTerminal(finalRun.status) && finalRun.status !== 'unknown'
         ? recordRunnerCommands(context, finalRun).catch(() => undefined)
         : undefined
-    if (
+    if (sendAgain) await continueAfterOwnTurn(context, input)
+    else if (
       context.isTerminal(finalRun.status) &&
       (finalRun.status !== 'unknown' ||
         (finalRun.capabilities.controls.cancel && context.execution.cancelRun === undefined)) &&
@@ -359,26 +366,73 @@ async function finishAfterError(
   }
 }
 
+/** Marks the one send Braid makes itself, so its refusal is never sent again. */
+const OWN_TURN_SEND = 'operation-own-turn-'
+
 /**
  * The provider refused the continuation and keeps that answer for the operation, so reconnecting
  * would send the same refused operation again. The run ends failed with the plain reason.
+ * Returns whether Braid sends the message once more as a new operation: only when the runner
+ * moved its own session on, so the session and its memory continue, and the person still has the
+ * same agent selected.
  */
 async function finishRefusedContinuation(
   context: ExecutionRunPort,
+  input: RunExecutionSnapshot,
   admission: import('../domain/receipts.js').RunAdmissionReceipt,
   refusal: NativeContinuationRefusedError,
-): Promise<void> {
-  if (context.isTerminal(context.findRun(admission.runId).status)) return
+): Promise<boolean> {
+  const { runId } = admission
+  if (context.isTerminal(context.findRun(runId).status)) return false
   const record = nativeContinuationRefusalRecord(refusal)
+  const selected = selectedConfiguration(context, input)
+  const sendAgain =
+    record.next === 'continue-from-actual' &&
+    !input.operationId.startsWith(OWN_TURN_SEND) &&
+    context.ledger.controlForRun(runId, 'cancel') === undefined &&
+    !context.ledger.isExplicitlyCancelled(runId) &&
+    selected.connectionId === input.connectionId &&
+    canonicalAgentProfileDigestHex(selected.profile) === admission.profileDigest
   await commitRequiredRecovery(context, {
     kind: 'run.finished',
-    runId: admission.runId,
+    runId,
     status: 'failed',
     finalText: '',
     usage: UNKNOWN_TURN_USAGE,
     error: refusal.code,
-    reason: refusedContinuationReason(refusal, record, admission),
+    reason: refusedContinuationReason(refusal, record, admission, sendAgain),
     nativeContinuationRefusal: record,
+  })
+  return sendAgain
+}
+
+/**
+ * Sends the refused message from the boundary the provider observed. Only the live execution of
+ * the refused run calls this, so restart and replay never do.
+ */
+async function continueAfterOwnTurn(
+  context: ExecutionRunPort,
+  input: RunExecutionSnapshot,
+): Promise<void> {
+  const receipt = await continueNative(context, {
+    ...selectedConfiguration(context, input),
+    operationId: `${OWN_TURN_SEND}${canonicalDigest(input.operationId).slice(0, 40)}`,
+    text: input.text,
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
+    ...(input.mode === undefined ? {} : { mode: input.mode }),
+    conversationId: input.conversationId,
+    branchId: input.branchId,
+  })
+  if (receipt.admissionReady !== undefined) await receipt.admissionReady
+}
+
+/** The profile and connection a send on the run's branch would use now. */
+function selectedConfiguration(context: ExecutionRunPort, input: RunExecutionSnapshot) {
+  const { conversationId, branchId, mode } = input
+  return effectiveRunConfiguration(context.currentState(), context.profile(), {
+    conversationId,
+    branchId,
+    ...(mode === undefined ? {} : { mode }),
   })
 }
 

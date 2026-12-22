@@ -12,6 +12,10 @@ export async function continueNative(
     readonly text: string
     readonly attachments?: SendInput['attachments']
     readonly runId?: string
+    readonly mode?: string
+    /** The branch to continue; without it, the named run's branch or the current one. */
+    readonly conversationId?: string
+    readonly branchId?: string
     readonly connectionId?: string
     readonly profile?: Readonly<AgentProfile>
   },
@@ -27,8 +31,8 @@ export async function continueNative(
       ? undefined
       : nativeContinuationSource({
           state,
-          conversationId: target?.conversationId ?? state.conversationId,
-          branchId: target?.branchId ?? state.branchId,
+          conversationId: input.conversationId ?? target?.conversationId ?? state.conversationId,
+          branchId: input.branchId ?? target?.branchId ?? state.branchId,
           profile,
           ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
         })
@@ -63,6 +67,7 @@ export async function continueNative(
     operationId: input.operationId,
     text: input.text,
     ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
+    ...(input.mode === undefined ? {} : { mode: input.mode }),
     conversationId: source.conversationId,
     branchId: source.branchId,
     sessionId,
