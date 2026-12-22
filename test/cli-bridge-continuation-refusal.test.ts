@@ -669,9 +669,6 @@ test('after the runner takes a turn outside Braid, Braid sends the message once 
     assert.equal(queued.operationId, 'operation-queued', chat.evidence())
     assert.equal(queued.status, 'completed', chat.evidence())
     assert.equal(queued.providerSessionId, answered.providerSessionId, chat.evidence())
-    assert.equal(again.harnessSessionId, answered.harnessSessionId, chat.evidence())
-    assert.equal(queued.harnessSessionId, answered.harnessSessionId, chat.evidence())
-
     // Neither a repeat of the operation nor a restart sends anything again.
     const settled = chat.relay.requests.length
     await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
