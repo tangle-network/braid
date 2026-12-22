@@ -26,6 +26,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { TuiMainScreen } from '@earendil-works/pi-tui'
 import { defineAgentProfile } from '@tangle-network/agent-interface'
 import { resolveCliBridgeCommand } from '../src/adapters/connections/local-cli-bridge-process.js'
 import { CLI_BRIDGE_OBSERVED_BOUNDARY_CONTINUATION } from '../src/adapters/runtime/cli-bridge-retained-run.js'
@@ -39,6 +40,9 @@ import { createConnectionId, createOperationId } from '../src/domain/ids.js'
 import { runOutcomeDetail } from '../src/domain/provider-values.js'
 import { FixedClock } from '../src/ports/clock.js'
 import { SequenceIds } from '../src/ports/ids.js'
+import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
+import { createBraidTheme } from '../src/views/tui/theme.js'
+import { FlowRecording } from './support/flow-recording.js'
 
 const AT = '2026-12-15T00:00:00.000Z'
 
@@ -618,7 +622,24 @@ test('after the runner takes a turn outside Braid, Braid sends the message once 
   timeout: 180_000,
 }, async () => {
   const { chat, answered } = await answeredConversation()
+  // The person types in the terminal; a capture root keeps the screen and the recording.
+  const flow = new FlowRecording(
+    'continue-after-own-turn',
+    process.env.BRAID_OWN_TURN_CAPTURE_ROOT,
+    100,
+    32,
+  )
+  let operations = 0
+  const view = new BraidTerminalApp({
+    controller: createApplicationUiController(chat.app),
+    tui: new TuiMainScreen(flow.terminal),
+    theme: createBraidTheme(false),
+    workspace: '/workspace',
+    nextOperationId: () => `operation-typed-${++operations}`,
+  })
+  const viewing = view.start()
   try {
+    await flow.terminal.waitForRender()
     await chat.moveRunnerPastCommittedTurn(answered.providerSessionId)
     // A second message is queued while the first is on its way to the Bridge.
     chat.relay.beforeNextMessage(async () => {
@@ -630,12 +651,8 @@ test('after the runner takes a turn outside Braid, Braid sends the message once 
         runId: active.id,
       }).completion
     })
-    const sent = await dispatchSend(
-      chat.app,
-      'operation-recall',
-      'what word did I ask you to keep?',
-    )
-    assert.equal(sent.kind, 'accepted', chat.evidence())
+    flow.terminal.sendInput('what word did I ask you to keep?')
+    flow.terminal.sendInput('\r')
     await until(
       () =>
         chat.app.state().runs.length === 4 &&
@@ -644,6 +661,8 @@ test('after the runner takes a turn outside Braid, Braid sends the message once 
       `the queued message; ${chat.evidence()}`,
     )
     await chat.app.waitForIdle()
+    await flow.frame('sent-again')
+    await flow.finish('After the runner took its own turn, Braid sends the message once more')
 
     // The runner got each message exactly once, in the order the person wrote them.
     const turns = [
@@ -681,12 +700,16 @@ test('after the runner takes a turn outside Braid, Braid sends the message once 
     assert.equal(queued.providerSessionId, answered.providerSessionId, chat.evidence())
     // Neither a repeat of the operation nor a restart sends anything again.
     const settled = chat.relay.requests.length
-    await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
+    await dispatchSend(chat.app, refused.operationId, 'what word did I ask you to keep?')
+    view.stop()
+    await viewing
     await chat.restartBraid()
     assert.equal(chat.messagesSince(settled).length, 0, chat.evidence())
     assert.equal(chat.app.state().runs.length, 4, chat.evidence())
     assert.deepEqual(chat.runnerTurns(), turns, chat.evidence())
   } finally {
+    view.stop()
+    await viewing
     await chat.close()
   }
 })
