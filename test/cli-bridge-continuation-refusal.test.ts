@@ -121,6 +121,8 @@ interface Relay {
   readonly requests: { readonly method: string; readonly path: string }[]
   /** Runs `action` before the next message is forwarded to the Bridge. */
   beforeNextMessage(action: () => Promise<void>): void
+  /** While unreachable, the relay drops every request, as a Bridge that stopped answering. */
+  setReachable(reachable: boolean): void
   close(): Promise<void>
 }
 
@@ -144,9 +146,14 @@ async function startRelay(
   const upstream = new URL(target)
   const requests: { method: string; path: string }[] = []
   let held: (() => Promise<void>) | undefined
+  let reachable = true
   const server: Server = createServer(async (incoming, outgoing) => {
     const request = { method: incoming.method ?? 'GET', path: incoming.url ?? '/' }
     requests.push(request)
+    if (!reachable) {
+      outgoing.destroy()
+      return
+    }
     if (held !== undefined && isMessage(request)) {
       const action = held
       held = undefined
@@ -191,6 +198,9 @@ async function startRelay(
   return {
     endpoint: `http://127.0.0.1:${port}`,
     requests,
+    setReachable(value) {
+      reachable = value
+    },
     beforeNextMessage(action) {
       held = action
     },
@@ -726,6 +736,63 @@ test('when the message Braid sends again is refused too, it stops and the person
     assert.deepEqual(
       chat.runnerTurns(),
       ['remember the word heron', 'what word did I ask you to keep?'],
+      chat.evidence(),
+    )
+  } finally {
+    await chat.close()
+  }
+})
+
+test('when Braid cannot send the message again, the refused run says so and the queued message still runs', {
+  timeout: 180_000,
+}, async () => {
+  const { chat, answered } = await answeredConversation()
+  try {
+    await chat.moveRunnerPastCommittedTurn(answered.providerSessionId)
+    chat.relay.beforeNextMessage(async () => {
+      const active = chat.app.state().runs.at(-1)
+      assert.ok(active !== undefined)
+      await chat.app.queueInput({
+        operationId: 'operation-queued',
+        text: 'and spell it backwards',
+        runId: active.id,
+      }).completion
+    })
+    // The Bridge stops answering once the refusal is recorded, and answers again once Braid
+    // has said that it could not send.
+    const unsubscribe = chat.app.subscribe(() => {
+      const last = chat.app.events().at(-1)?.event
+      if (last?.kind === 'run.finished' && last.nativeContinuationRefusal !== undefined)
+        chat.relay.setReachable(false)
+      if (last?.kind === 'run.warning' && last.code === 'NOT_SENT_AGAIN')
+        chat.relay.setReachable(true)
+    })
+    await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
+    await until(
+      () => chat.runnerTurns().length === 2 && chat.app.state().runs.at(-1)?.status === 'completed',
+      `the queued message; ${chat.evidence()}`,
+    )
+    unsubscribe()
+    await chat.app.waitForIdle()
+
+    const [, refused, queued] = chat.app.state().runs
+    assert.equal(chat.app.state().runs.length, 3, chat.evidence())
+    assert.ok(refused !== undefined && queued !== undefined)
+    const said = chat.app
+      .state()
+      .messages.filter((message) => message.runId === refused.id)
+      .flatMap((message) => message.parts)
+      .filter((part) => part.kind === 'warning')
+    assert.equal(said.length, 1, chat.evidence())
+    assert.match(said[0]?.text ?? '', /could not send this message again, so it has not run/u)
+    // The queued message continued the same session from where the runner stood.
+    assert.equal(queued.operationId, 'operation-queued', chat.evidence())
+    assert.equal(queued.providerSessionId, answered.providerSessionId, chat.evidence())
+    assert.equal(new Set(chat.runnerSessions()).size, 1, chat.runnerSessions().join('\n'))
+    assert.deepEqual(chat.app.state().queuedInputs, [], chat.evidence())
+    assert.deepEqual(
+      chat.runnerTurns(),
+      ['remember the word heron', 'and spell it backwards'],
       chat.evidence(),
     )
   } finally {

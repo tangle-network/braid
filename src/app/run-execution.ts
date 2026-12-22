@@ -16,7 +16,11 @@ import {
 } from './native-continuation-refusal.js'
 import { type RuntimeFailure, runtimeFailure } from './provider-values.js'
 import { continueNative } from './run-admission-continuation.js'
-import { continuesFromObservedBoundary, sessionEnvironmentInput } from './run-continuation.js'
+import {
+  continuesFromObservedBoundary,
+  resolveObservedBoundaryContinuation,
+  sessionEnvironmentInput,
+} from './run-continuation.js'
 import { eventIdFor, providerMeta } from './run-event-mapper.js'
 import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
 import { continuesTerminal, recoverPendingFinal } from './run-final-recovery.js'
@@ -186,8 +190,9 @@ export async function executeRun(
       context.isTerminal(finalRun.status) && finalRun.status !== 'unknown'
         ? recordRunnerCommands(context, finalRun).catch(() => undefined)
         : undefined
-    if (sendAgain) await continueAfterOwnTurn(context, input)
-    else if (
+    if (sendAgain && (await continueAfterOwnTurn(context, input, admission.runId))) {
+      // The run of the message sent again drains the queue when it ends.
+    } else if (
       context.isTerminal(finalRun.status) &&
       (finalRun.status !== 'unknown' ||
         (finalRun.capabilities.controls.cancel && context.execution.cancelRun === undefined)) &&
@@ -408,26 +413,49 @@ async function finishRefusedContinuation(
 
 /**
  * Sends the refused message from the boundary the provider observed. Only the live execution of
- * the refused run calls this, so restart and replay never do.
+ * the refused run calls this, so restart and replay never do. When the send fails, the refused
+ * run says so, because its line already announced it.
  */
 async function continueAfterOwnTurn(
   context: ExecutionRunPort,
   input: RunExecutionSnapshot,
-): Promise<void> {
-  const receipt = await continueNative(context, {
-    ...selectedConfiguration(context, input),
-    operationId: `${OWN_TURN_SEND}${canonicalDigest(input.operationId).slice(0, 40)}`,
-    text: input.text,
-    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
-    ...(input.mode === undefined ? {} : { mode: input.mode }),
-    conversationId: input.conversationId,
-    branchId: input.branchId,
-  })
-  if (receipt.admissionReady !== undefined) await receipt.admissionReady
+  refusedRunId: string,
+): Promise<boolean> {
+  const operationId = `${OWN_TURN_SEND}${canonicalDigest(input.operationId).slice(0, 40)}`
+  try {
+    const receipt = await continueNative(context, {
+      ...selectedConfiguration(context, input),
+      operationId,
+      text: input.text,
+      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
+      ...(input.mode === undefined ? {} : { mode: input.mode }),
+      conversationId: input.conversationId,
+      branchId: input.branchId,
+    })
+    if (receipt.admissionReady !== undefined) await receipt.admissionReady
+    return true
+  } catch (error) {
+    if (context.currentState().runs.some((run) => run.operationId === operationId)) return true
+    const committed = context.commitAndWait({
+      kind: 'run.warning',
+      runId: refusedRunId,
+      code: 'NOT_SENT_AGAIN',
+      message: `Braid could not send this message again, so it has not run. Send it again yourself. ${runtimeFailure(error, 'RUNTIME_EXECUTION_ERROR').text}`,
+      provider: {
+        eventId: `${refusedRunId}:not-sent-again`,
+        providerSequence: context.findRun(refusedRunId).lastProviderSequence,
+      },
+    })
+    if (committed !== undefined) await committed
+    return false
+  }
 }
 
 /** The profile and connection a send on the run's branch would use now. */
-function selectedConfiguration(context: ExecutionRunPort, input: RunExecutionSnapshot) {
+function selectedConfiguration(
+  context: ExecutionRunPort,
+  input: Pick<RunExecutionSnapshot, 'conversationId' | 'branchId' | 'mode'>,
+) {
   const { conversationId, branchId, mode } = input
   return effectiveRunConfiguration(context.currentState(), context.profile(), {
     conversationId,
@@ -480,13 +508,20 @@ export async function drainQueue(context: ExecutionRunPort & SendAccess): Promis
     return
   if (!context.ledger.claimQueueDrain(next.operationId)) return
   try {
-    const receipt = context.send({
+    const message = {
       operationId: next.operationId,
       text: next.text,
       ...(next.attachments === undefined ? {} : { attachments: next.attachments }),
       conversationId: next.conversationId ?? completed.conversationId,
       branchId: next.branchId ?? completed.branchId,
-    })
+    }
+    // After a refused continuation the branch continues only from the observed boundary.
+    const selected = selectedConfiguration(context, message)
+    const receipt =
+      resolveObservedBoundaryContinuation({ state: context.currentState(), ...message, ...selected })
+        === undefined
+        ? context.send(message)
+        : await continueNative(context, { ...selected, ...message })
     if (receipt.admissionReady !== undefined) await receipt.admissionReady
     const removed = context.commitAndWait({
       kind: 'run.queue.removed',
