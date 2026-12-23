@@ -356,6 +356,21 @@ test('/steer text uses the typed steer path exactly once without queueing or sen
   }
 })
 
+test('/steer delivers quotes, backslashes and an apostrophe as they were typed', async () => {
+  const typed = String.raw`don't edit "a  b" and run printf '%s\n' {"command":"ls"}`
+  const harness = await startSteeringTerminal()
+  try {
+    harness.terminal.sendInput(`/steer ${typed}`)
+    harness.terminal.sendInput('\r')
+    await waitUntil(() => harness.calls.steer === 1)
+    assert.deepEqual(harness.calls.steerTexts, [typed])
+  } finally {
+    harness.view.stop()
+    await harness.done
+    await harness.app.close()
+  }
+})
+
 test('Alt+S changes an active composer from queue to steer', async () => {
   const harness = await startSteeringTerminal(true)
   try {
