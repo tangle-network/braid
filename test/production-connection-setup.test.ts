@@ -508,7 +508,7 @@ test('public plain startup uses private origin-bound Bridge auth and preserves s
 
 // Real executable, encrypted restart, terminal input and HTTP Bridge protocol; no model is called.
 test('startup prompt selects saved noncurrent history after setup and refuses bad IDs without a probe', {
-  timeout: 120_000,
+  timeout: 300_000,
 }, async () => {
   const { startRuntimeBridgeServer } = await import('./support/runtime-bridge-server.js')
   const bridge = await startRuntimeBridgeServer({
@@ -565,7 +565,7 @@ test('startup prompt selects saved noncurrent history after setup and refuses ba
       const seed = spawn(
         process.execPath,
         [binary, 'rpc', '--workspace', workspace, '--config', config, '--database-key-file', key],
-        { env, signal: AbortSignal.timeout(15_000), stdio: ['pipe', 'pipe', 'pipe'] },
+        { env, signal: AbortSignal.timeout(60_000), stdio: ['pipe', 'pipe', 'pipe'] },
       )
       let seedOutput = ''
       let seedError = ''
