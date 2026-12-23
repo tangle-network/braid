@@ -117,7 +117,7 @@
   "dependencies": {
     "@earendil-works/pi-codemode": "1.5.0",
     "@napi-rs/keyring": "2.1.0",
-    "@tangle-network/cli-bridge": "https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz",
+    "@tangle-network/cli-bridge": "https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.12/tangle-network-cli-bridge-0.4.12.tgz",
     "@tangle-network/harness-sessions": "1.0.30",
     "better-sqlite3-multiple-ciphers": "13.0.3",
     "koffi": "3.3.2",

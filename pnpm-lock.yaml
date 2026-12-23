@@ -29,8 +29,8 @@ importers:
         specifier: 2.1.0
         version: 2.1.0
       '@tangle-network/cli-bridge':
-        specifier: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz
-        version: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(tsx@4.23.16)
+        specifier: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.12/tangle-network-cli-bridge-0.4.12.tgz
+        version: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.12/tangle-network-cli-bridge-0.4.12.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@tangle-network/agent-core@1.0.7(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))(tsx@4.23.16)
       '@tangle-network/harness-sessions':
         specifier: 1.0.30
         version: 1.0.30(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
@@ -103,6 +103,15 @@ importers:
         version: 7.0.2
 
 packages:
+
+  '@agentclientprotocol/sdk@2.15.0':
+    resolution: {integrity: sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==}
+    peerDependencies:
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: 4.6.7
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
 
   '@asteasolutions/zod-to-openapi@9.1.0':
     resolution: {integrity: sha512-pLMeRgRYS7/vZIgAAkOe2P6+XGTifR1MT9pqDoxZ11EmcJJ+DPmdPqLN8ZZF4U8R9KHCCQCS9c2wtuE8wSrfkw==}
@@ -934,6 +943,9 @@ packages:
   '@tangle-network/agent-interface@5.10.53':
     resolution: {integrity: sha512-2kVYj7H2oM9fvfwk6/wX6TVN6hP+Q4CIx92uh/tnZyQNqJlk3DJp39ZpU++I89qHw5CorLLRt6lIQcnAuIa3fg==}
 
+  '@tangle-network/agent-interface@5.10.56':
+    resolution: {integrity: sha512-PaJk1TohpyJ66hmQWu5KchyBTA5xFfUquosJTiATWLjrz5NMnoh3/mj+XJdC2MMkLXPJW9SRQFVd8dHOgZMB4g==}
+
   '@tangle-network/agent-knowledge@23.0.19':
     resolution: {integrity: sha512-knBX/eXuw5JBU/Sj6UpPDbyVK6drFP4GJjW9Xtc3hHSPu8naglTszbgZ34ooS+LkODzMtYNO/sNGAwW4pvQw5A==}
     engines: {node: '>=22.12.0'}
@@ -997,9 +1009,12 @@ packages:
   '@tangle-network/cli-agent-registry@0.15.30':
     resolution: {integrity: sha512-nlQHpwLSWlCP7E3YIv6GrepYlmaIP3hfLCCEfKbUS94hxUIUarhQw8+C5DnoSgtZw11+rSgdVO7vl2fEvXS0dw==}
 
-  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz':
-    resolution: {integrity: sha512-uquYhKpZnaLBWSQFWMPa4/HQ0Ku4lJGe8N16mkJRs8oUsOaqxZq6rS89q7bRgVtkt8kTKEcHaK8RR2XcqdLXIA==, tarball: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz}
-    version: 0.4.11
+  '@tangle-network/cli-agent-registry@0.15.652':
+    resolution: {integrity: sha512-xMbm3bh8gLb7t6oWzhmkRb/NWkcXfYUG2AAkGarSXE0Xzoxoo/w6b7SEaUnW9p1TthFqBGIJRzQyIR/9iCx7qQ==}
+
+  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.12/tangle-network-cli-bridge-0.4.12.tgz':
+    resolution: {integrity: sha512-wrTcRHWVAGmL4oJOtZ/M/rOp2ljkRp3pQ9f4pR5XFX+OM3CuU4VUveXQxVjhADERqkUL12B9PC4NzDMaTwM21A==, tarball: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.12/tangle-network-cli-bridge-0.4.12.tgz}
+    version: 0.4.12
     engines: {node: '>=22.13.0'}
     hasBin: true
     peerDependencies:
@@ -1010,6 +1025,11 @@ packages:
 
   '@tangle-network/harness-sessions@1.0.30':
     resolution: {integrity: sha512-wg50V62NMVch/bMdIVd//1qjxKK2cPol8NHcoGcOCzxNFniAW5qMAHKuOe+AdQcyl6tzx8vD4oA9EQXFju5Kiw==}
+    engines: {node: '>=22.13.0'}
+    hasBin: true
+
+  '@tangle-network/harness-sessions@1.0.35':
+    resolution: {integrity: sha512-TNulObpWzVNgO24XdQrKOACn570wHmAQoW41a9lQbRunCEAfNWkFKQ7CpvWEsIkTHoO1EFYdpQ69gNEboda5mw==}
     engines: {node: '>=22.13.0'}
     hasBin: true
 
@@ -1034,6 +1054,23 @@ packages:
       openai:
         optional: true
       viem:
+        optional: true
+
+  '@tangle-network/sdk-cli-runner@0.3.102':
+    resolution: {integrity: sha512-p/bcQKfVyO1Y4ADgcCb6HbaVvnPs0E+cOCyKrvtRNgkQWfBz7xiXVusDxwgTk15bx6kg1z5eqnkQk7pj0QA3wA==}
+    peerDependencies:
+      '@agentclientprotocol/sdk': 2.15.0
+      '@tangle-network/agent-core': 1.0.7
+      '@tangle-network/agent-interface': ^5.10.53
+      '@tangle-network/cli-agent-registry': ^0.15.652
+    peerDependenciesMeta:
+      '@agentclientprotocol/sdk':
+        optional: true
+      '@tangle-network/agent-core':
+        optional: true
+      '@tangle-network/agent-interface':
+        optional: true
+      '@tangle-network/cli-agent-registry':
         optional: true
 
   '@tangle-network/tcloud-attestation@0.1.1':
@@ -1592,6 +1629,9 @@ packages:
     peerDependencies:
       ws: 8.23.0
 
+  jose@6.2.15:
+    resolution: {integrity: sha512-qdF6ewcZARtef63fJ9AKKZPgxw+t7USH6HLXYcD4CrdmSvDp79rpJSPFEKc90QBeGS63u1KQtN2MZQHC0yDIzA==}
+
   jose@6.3.1:
     resolution: {integrity: sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==}
 
@@ -1990,6 +2030,10 @@ packages:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
+
+  '@agentclientprotocol/sdk@2.15.0(zod@4.6.7)':
+    dependencies:
+      zod: 4.6.7
 
   '@asteasolutions/zod-to-openapi@9.1.0(zod@4.6.7)':
     dependencies:
@@ -2911,6 +2955,12 @@ snapshots:
       spdx-expression-parse: 5.0.0
       zod: 4.6.7
 
+  '@tangle-network/agent-interface@5.10.56':
+    dependencies:
+      '@noble/hashes': 2.4.0
+      spdx-expression-parse: 5.0.0
+      zod: 4.6.7
+
   '@tangle-network/agent-knowledge@23.0.19(@tangle-network/agent-eval@3.0.6(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))(@tangle-network/agent-interface@5.10.53)':
     dependencies:
       '@tangle-network/agent-eval': 3.0.6(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
@@ -2923,9 +2973,9 @@ snapshots:
     dependencies:
       '@tangle-network/agent-interface': 5.10.53
 
-  '@tangle-network/agent-profile-materialize@1.1.480(@tangle-network/agent-interface@5.10.53)':
+  '@tangle-network/agent-profile-materialize@1.1.480(@tangle-network/agent-interface@5.10.56)':
     dependencies:
-      '@tangle-network/agent-interface': 5.10.53
+      '@tangle-network/agent-interface': 5.10.56
 
   '@tangle-network/agent-provider-cli-bridge@2.0.43(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
     dependencies:
@@ -2977,14 +3027,23 @@ snapshots:
       '@tangle-network/agent-interface': 5.10.53
       zod: 4.6.7
 
-  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(tsx@4.23.16)':
+  '@tangle-network/cli-agent-registry@0.15.652':
     dependencies:
+      '@tangle-network/agent-interface': 5.10.56
+      jose: 6.2.15
+      zod: 4.6.7
+
+  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.12/tangle-network-cli-bridge-0.4.12.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@tangle-network/agent-core@1.0.7(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))(tsx@4.23.16)':
+    dependencies:
+      '@agentclientprotocol/sdk': 2.15.0(zod@4.6.7)
       '@hono/node-server': 2.1.8(hono@4.13.18)
-      '@tangle-network/agent-interface': 5.10.53
-      '@tangle-network/agent-profile-materialize': 1.1.480(@tangle-network/agent-interface@5.10.53)
+      '@tangle-network/agent-interface': 5.10.56
+      '@tangle-network/agent-profile-materialize': 1.1.480(@tangle-network/agent-interface@5.10.56)
       '@tangle-network/agent-trace-contract': 2.2.2
-      '@tangle-network/harness-sessions': 1.0.30(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+      '@tangle-network/cli-agent-registry': 0.15.652
+      '@tangle-network/harness-sessions': 1.0.35(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/hub-sdk': 1.0.60
+      '@tangle-network/sdk-cli-runner': 0.3.102(@agentclientprotocol/sdk@2.15.0(zod@4.6.7))(@tangle-network/agent-core@1.0.7(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))(@tangle-network/agent-interface@5.10.56)(@tangle-network/cli-agent-registry@0.15.652)
       hono: 4.13.18
       zod: 4.6.7
     optionalDependencies:
@@ -2992,9 +3051,18 @@ snapshots:
     transitivePeerDependencies:
       - '@cfworker/json-schema'
       - '@modelcontextprotocol/sdk'
+      - '@modelcontextprotocol/server'
+      - '@tangle-network/agent-core'
       - supports-color
 
   '@tangle-network/harness-sessions@1.0.30(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
+    dependencies:
+      '@tangle-network/agent-core': 1.0.7(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+      '@tangle-network/agent-trace-contract': 2.2.2
+    transitivePeerDependencies:
+      - '@modelcontextprotocol/sdk'
+
+  '@tangle-network/harness-sessions@1.0.35(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
     dependencies:
       '@tangle-network/agent-core': 1.0.7(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
       '@tangle-network/agent-trace-contract': 2.2.2
@@ -3026,6 +3094,13 @@ snapshots:
       - bare-abort-controller
       - bare-buffer
       - react-native-b4a
+
+  '@tangle-network/sdk-cli-runner@0.3.102(@agentclientprotocol/sdk@2.15.0(zod@4.6.7))(@tangle-network/agent-core@1.0.7(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)))(@tangle-network/agent-interface@5.10.56)(@tangle-network/cli-agent-registry@0.15.652)':
+    optionalDependencies:
+      '@agentclientprotocol/sdk': 2.15.0(zod@4.6.7)
+      '@tangle-network/agent-core': 1.0.7(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
+      '@tangle-network/agent-interface': 5.10.56
+      '@tangle-network/cli-agent-registry': 0.15.652
 
   '@tangle-network/tcloud-attestation@0.1.1': {}
 
@@ -3574,6 +3649,8 @@ snapshots:
     dependencies:
       ws: 8.23.0
     optional: true
+
+  jose@6.2.15: {}
 
   jose@6.3.1: {}
 
