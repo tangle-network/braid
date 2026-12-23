@@ -1,4 +1,5 @@
 import { canonicalDigest } from '../domain/canonical.js'
+import { parseOperationId } from '../domain/ids.js'
 import { isSafePublicMetadata } from '../domain/public-metadata.js'
 import type { Clock } from '../ports/clock.js'
 import type {
@@ -62,6 +63,7 @@ export class EffectCoordinatorError extends Error {
   readonly code:
     | 'EFFECT_KIND_REQUIRED'
     | 'OPERATION_ID_REQUIRED'
+    | 'INVALID_OPERATION_ID'
     | 'EFFECT_METADATA_UNSAFE'
     | 'EFFECT_INTENT_NOT_DURABLE'
 
@@ -250,6 +252,18 @@ export class SerializedEffectCoordinator {
   #validateIntent<TRequest>(intent: EffectIntent<TRequest>): string {
     if (!intent.operationId) {
       throw new EffectCoordinatorError('OPERATION_ID_REQUIRED', 'Effect operationId is required')
+    }
+    // Validate the identifier before storage so a refused id is reported as an
+    // identifier problem, never as a durability failure. The reason never
+    // repeats the refused id.
+    try {
+      parseOperationId(intent.operationId)
+    } catch (error) {
+      throw new EffectCoordinatorError(
+        'INVALID_OPERATION_ID',
+        `Effect operationId is not valid: ${error instanceof Error ? error.message : 'unreadable'}`,
+        { cause: error },
+      )
     }
     if (!intent.effectKind) {
       throw new EffectCoordinatorError('EFFECT_KIND_REQUIRED', 'Effect effectKind is required')
