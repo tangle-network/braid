@@ -29,8 +29,8 @@ importers:
         specifier: 2.1.0
         version: 2.1.0
       '@tangle-network/cli-bridge':
-        specifier: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz
-        version: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(tsx@4.23.16)
+        specifier: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.13/tangle-network-cli-bridge-0.4.13.tgz
+        version: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.13/tangle-network-cli-bridge-0.4.13.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(tsx@4.23.16)
       '@tangle-network/harness-sessions':
         specifier: 1.0.30
         version: 1.0.30(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
@@ -997,9 +997,9 @@ packages:
   '@tangle-network/cli-agent-registry@0.15.30':
     resolution: {integrity: sha512-nlQHpwLSWlCP7E3YIv6GrepYlmaIP3hfLCCEfKbUS94hxUIUarhQw8+C5DnoSgtZw11+rSgdVO7vl2fEvXS0dw==}
 
-  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz':
-    resolution: {integrity: sha512-uquYhKpZnaLBWSQFWMPa4/HQ0Ku4lJGe8N16mkJRs8oUsOaqxZq6rS89q7bRgVtkt8kTKEcHaK8RR2XcqdLXIA==, tarball: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz}
-    version: 0.4.11
+  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.13/tangle-network-cli-bridge-0.4.13.tgz':
+    resolution: {integrity: sha512-A12zf5CLI+f7a36TrXS8hTXJ/Ii7VVitMgSJKlOyNoSF3Fk1vErY82DAI9tpL6Li7wkWsYM2ki8E0AlJM3w2EA==, tarball: https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.13/tangle-network-cli-bridge-0.4.13.tgz}
+    version: 0.4.13
     engines: {node: '>=22.13.0'}
     hasBin: true
     peerDependencies:
@@ -2977,7 +2977,7 @@ snapshots:
       '@tangle-network/agent-interface': 5.10.53
       zod: 4.6.7
 
-  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.11/tangle-network-cli-bridge-0.4.11.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(tsx@4.23.16)':
+  '@tangle-network/cli-bridge@https://github.com/drewstone/cli-bridge/releases/download/braid-0.4.13/tangle-network-cli-bridge-0.4.13.tgz(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(tsx@4.23.16)':
     dependencies:
       '@hono/node-server': 2.1.8(hono@4.13.18)
       '@tangle-network/agent-interface': 5.10.53

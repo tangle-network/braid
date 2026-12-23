@@ -1,5 +1,5 @@
 import { canonicalDigest } from './canonical.js'
-import { reserveText } from './content-budget.js'
+import { reserveCause, reserveText } from './content-budget.js'
 import type { BraidEvent } from './events.js'
 import { createOperationId } from './ids.js'
 import { DomainInvariantError } from './invariants-base.js'
@@ -221,7 +221,7 @@ export function reduceInteractionEvent(
           // cause until a final names its own.
           const cause =
             status === 'failed' && event.detail !== undefined && run.terminalReason === undefined
-              ? reserveText(run, event.detail)
+              ? reserveCause(run, event.detail)
               : undefined
           const failed = cause === undefined ? run : { ...cause.run, terminalReason: cause.value }
           return addActivity(
@@ -450,11 +450,11 @@ function reduceFinishedEvent(
   const run = findRun(state, event.runId)
   const finalReservation = reserveText(run, event.finalText)
   const errorReservation =
-    event.error === undefined ? undefined : reserveText(finalReservation.run, event.error)
+    event.error === undefined ? undefined : reserveCause(finalReservation.run, event.error)
   const reasonReservation =
     event.reason === undefined
       ? undefined
-      : reserveText(errorReservation?.run ?? finalReservation.run, event.reason)
+      : reserveCause(errorReservation?.run ?? finalReservation.run, event.reason)
   const reservedRun = reasonReservation?.run ?? errorReservation?.run ?? finalReservation.run
   assertTerminalTransition(run.status, event.status === 'unknown' ? 'unknown' : event.status)
   const hasMissingHistory = state.missingHistory.some((range) => range.runId === event.runId)
