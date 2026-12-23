@@ -23,6 +23,19 @@ export function reserveText(run: BraidRun, value: string): ContentReservation {
   }
 }
 
+/** Longest failure cause kept past the content bound; providers' causes are cut to 400 characters. */
+const MAX_CAUSE_BYTES = 4 * 1024
+
+/**
+ * Keep why a run ended even when the run already spent its content bound. A long run is the one
+ * most likely to have spent it, and cutting its cause to nothing reads as "no cause was recorded".
+ */
+export function reserveCause(run: BraidRun, value: string): ContentReservation {
+  const cause = utf8Prefix(value, MAX_CAUSE_BYTES)
+  const reservation = reserveText(run, value)
+  return reservation.value.length >= cause.length ? reservation : { run, value: cause }
+}
+
 export function reserveValue(
   run: BraidRun,
   value: unknown,
