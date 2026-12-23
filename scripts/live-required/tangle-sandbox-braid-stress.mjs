@@ -51,9 +51,9 @@ import {
   stateRoundTrip,
   terminalStatus,
   waitForControlIdentity,
+  waitForKillPoint,
   waitForRequestState,
   waitForTerminal,
-  waitForWorkspaceToolEvents,
   withoutEnvironment,
   workspaceToolEvents,
 } from './tangle-sandbox-braid-stress-support.mjs'
@@ -1664,13 +1664,9 @@ export async function runBraidSandboxStress({
     assertNonTerminalRun(firstRunBeforeVisible, 'first Braid run')
     assert.equal(localRunCount(firstStateBeforeVisible.state, firstRunId), 1)
     await phase('firstProcess.waitVisible', () =>
-      waitForWorkspaceToolEvents(
-        firstSession,
-        firstRunId,
-        timeoutMs,
-        'first process',
-        permissionPolicy('first'),
-      ),
+      waitForKillPoint(firstSession, firstRunId, timeoutMs, {
+        permissions: permissionPolicy('first'),
+      }),
     )
     const firstState = await stateRoundTrip(firstSession)
     const firstRun = firstState.state.runs?.find((run) => run.id === firstRunId)

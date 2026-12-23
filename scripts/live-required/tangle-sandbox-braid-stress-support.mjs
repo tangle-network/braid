@@ -517,6 +517,11 @@ export async function waitForWorkspaceToolEvents(session, runId, timeoutMs, phas
   }
 }
 
+/** Wait for the moment the durability proof may kill the first Braid process. */
+export async function waitForKillPoint(session, runId, timeoutMs, { permissions }) {
+  return waitForWorkspaceToolEvents(session, runId, timeoutMs, 'first process', permissions)
+}
+
 export function workspaceToolEvents(observation) {
   return observation.events.filter(
     (event) =>
