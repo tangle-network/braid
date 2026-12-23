@@ -24,7 +24,7 @@ import {
   withProviderProgress,
 } from './reducer-support.js'
 import { finalizeRunUsage } from './run-usage.js'
-import type { BraidInteraction, BraidState } from './state.js'
+import type { BraidInteraction, BraidRun, BraidState } from './state.js'
 
 type InteractionEvent = Extract<
   BraidEvent,
@@ -199,10 +199,11 @@ export function reduceInteractionEvent(
           event.outcome === 'unknown'
             ? (event.detail ?? 'Interaction response is unknown')
             : state.lastError,
-        runs: updateRun(state, event.runId, (run) => ({
-          ...run,
-          ...withPendingInteractionIndex(run, replaceInteraction(run, event.interactionId, next)),
-        })),
+        runs: updateRun(state, event.runId, (run) =>
+          resumeRunAfterInteraction(
+            withPendingInteractionIndex(run, replaceInteraction(run, event.interactionId, next)),
+          ),
+        ),
       }
     }
     case 'run.status.changed': {
@@ -274,6 +275,19 @@ export function reduceInteractionEvent(
       return exhaustive
     }
   }
+}
+
+/**
+ * Answering the last pending interaction releases the run back to streaming. The waiting status
+ * is derived here instead of stored on the interaction, so journals written before this rule
+ * replay to the same state. A run that already ended keeps its terminal status, because a late
+ * or repeated answer must not wake it, and a legacy truncated run whose pending index is unknown
+ * is left waiting rather than guessed at.
+ */
+function resumeRunAfterInteraction(run: BraidRun): BraidRun {
+  const pending = run.pendingInteractionIds
+  if (run.status !== 'waiting' || pending === undefined || pending.length > 0) return run
+  return { ...run, status: 'streaming' }
 }
 
 function withoutResponseOperation(
