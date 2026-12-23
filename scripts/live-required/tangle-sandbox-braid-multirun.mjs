@@ -39,6 +39,8 @@ import {
   configurationEnvironment,
   positiveEnvironment,
   shellQuote,
+  sleepProbeCommand,
+  sleepProcessRows,
   withoutEnvironment,
 } from './tangle-sandbox-braid-stress-support.mjs'
 import {
@@ -132,7 +134,7 @@ export function promptFor(marker, holdSeconds) {
 export const BRANCH_B_SLEEP_SECONDS = 187
 
 export function sleepProcessProbe(seconds = BRANCH_B_SLEEP_SECONDS) {
-  return `ps -eo pid=,etimes=,args= | grep '[s]leep ${seconds}$'`
+  return sleepProbeCommand(seconds)
 }
 
 /** Branch B runs a distinctive sleep. The sandbox process list is the signal, not a file the model must write. */
@@ -655,20 +657,6 @@ async function cancelBranchBDuringSleep(
 
 const NATURAL_EXIT_MARGIN_MS = 2_000
 
-function sleepProcessRows(result, seconds) {
-  const stdout = typeof result?.stdout === 'string' ? result.stdout : ''
-  const pattern = new RegExp(`^(\\d+)\\s+(\\d+)\\s+sleep ${seconds}$`, 'u')
-  return stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.includes('grep'))
-    .flatMap((line) => {
-      const match = line.match(pattern)
-      return match === null ? [] : [{ pid: Number(match[1]), elapsed: Number(match[2]) }]
-    })
-}
-
-/** ps prints "pid etimes command". The grep pattern keeps the probe itself out of the list. */
 export function sleepProcessRunning(result, seconds = BRANCH_B_SLEEP_SECONDS) {
   return sleepProcessRows(result, seconds).length > 0
 }

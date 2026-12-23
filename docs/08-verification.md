@@ -637,6 +637,9 @@ When the provider does not report the required exact-control contract, the canar
 
 The proof kills the first Braid process after a committed provider cursor.
 
+It kills that process while the scripted command is still running, and checks the Sandbox process list again after the kill.
+The command's result and the reply can then reach only the fresh process, which must show both.
+
 A fresh Braid process must reconnect to the same cloud execution without duplicate visible provider events.
 
 A follow-up turn must solve a hidden workspace continuity challenge in the same cloud session.
