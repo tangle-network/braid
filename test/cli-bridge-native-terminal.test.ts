@@ -414,12 +414,13 @@ for (const runner of RUNNERS.filter((entry) => selected?.includes(entry.harness)
 
       // /interactive: the runner's own terminal takes the screen, with the prompt as its opening.
       let from = own.mark()
-      await own.submit('/interactive Say hello')
+      // Quotes and an apostrophe are part of the prompt, not shell syntax.
+      await own.submit(`/interactive Say "hello", don't stop`)
       await own.until(`/interactive never showed the ${runner.harness} terminal`, () => {
         const shown = own.since(from)
         return (
           shown.includes(`${runner.harness} terminal ${COLUMNS}x${ROWS}`) &&
-          shown.includes('asked: Say hello')
+          shown.includes(`asked: Say "hello", don't stop`)
         )
       })
       own.write('first\r')

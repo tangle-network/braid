@@ -1,4 +1,5 @@
 import type { SelectItem } from '@earendil-works/pi-tui'
+import { parseAnalysisSourceReference } from '../../app/analysis-source.js'
 import {
   SHARED_COMMAND_NAMES,
   SHARED_COMMAND_TABLE,
@@ -435,6 +436,29 @@ export type ParsedCommand =
     }
   | { readonly kind: 'invalid'; readonly raw: string; readonly message: string }
 
+/**
+ * How many leading words of a command are options; the rest is a message for the agent or the
+ * record. Undefined for a command whose arguments are all options.
+ */
+function optionWordsBeforeText(name: CommandName, firstWord: string): 0 | 1 | undefined {
+  if (name === 'steer' || name === 'queue' || name === 'interactive') return 0
+  if (name === 'feedback') return 1
+  if (name === 'ask') return parseAnalysisSourceReference(firstWord) === undefined ? 0 : 1
+  return undefined
+}
+
+/** A message reaches the agent as typed: its quotes, backslashes and line breaks are content. */
+function textCommand(input: string): ParsedCommand | undefined {
+  const [, typedName = '', rest = ''] = /^\/(\S+)\s*([\s\S]*)$/u.exec(input) ?? []
+  const name = commandDefinition(typedName)?.name
+  if (name === undefined) return undefined
+  const [option = ''] = /^\S*/u.exec(rest) ?? []
+  const optionWords = optionWordsBeforeText(name, option)
+  if (optionWords === undefined) return undefined
+  const args = optionWords === 0 ? [rest.trim()] : [option, rest.slice(option.length).trim()]
+  return { kind: 'command', name, args: args.filter((arg) => arg !== ''), raw: input }
+}
+
 function tokenize(input: string): { readonly tokens: readonly string[]; readonly error?: string } {
   const tokens: string[] = []
   let token = ''
@@ -494,6 +518,8 @@ function suggestionsFor(name: string): readonly CommandName[] {
 export function parseCommandInput(input: string): ParsedCommand {
   if (!input.startsWith('/')) return { kind: 'prompt', text: input }
   if (input.startsWith('//')) return { kind: 'prompt', text: input.slice(1) }
+  const text = textCommand(input)
+  if (text !== undefined) return text
   const tokenized = tokenize(input.slice(1))
   if (tokenized.error) return { kind: 'invalid', raw: input, message: tokenized.error }
   const [name, ...args] = tokenized.tokens

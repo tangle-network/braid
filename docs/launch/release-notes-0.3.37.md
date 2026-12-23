@@ -8,6 +8,8 @@ When Claude Code takes a turn of its own, for example after a background job end
 
 This needs a CLI Bridge that can continue from where the agent now is. With one that cannot, Braid does not send the message by itself.
 
+Text after `/steer`, `/interactive`, `/ask` and `/feedback` now reaches the agent as you typed it. Quotes and backslashes used to be removed, and an apostrophe, as in `/steer don't edit the tests`, was refused with "Unclosed quote in command".
+
 ## Install or update
 
 ```sh
