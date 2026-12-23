@@ -51,6 +51,7 @@ const SOAK_PHASES = new Set([
   'firstProcess.observeControl',
   'firstProcess.waitVisible',
   'firstProcess.sigkill',
+  'firstProcess.verifyCommandOutlivedKill',
   'freshProcess.initialize',
   'freshProcess.reconnect',
   'freshProcess.observeControl',

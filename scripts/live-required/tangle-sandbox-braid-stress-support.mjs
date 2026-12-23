@@ -498,22 +498,60 @@ async function answerProofPermissions(session, runId, policy, deadline) {
   }
 }
 
-export async function waitForWorkspaceToolEvents(session, runId, timeoutMs, phase, permissions) {
+/** ps prints "pid etimes command". The grep pattern keeps the probe itself out of the list. */
+export function sleepProbeCommand(seconds) {
+  return `ps -eo pid=,etimes=,args= | grep '[s]leep ${seconds}$'`
+}
+
+export function sleepProcessRows(result, seconds) {
+  const stdout = typeof result?.stdout === 'string' ? result.stdout : ''
+  const pattern = new RegExp(`^(\\d+)\\s+(\\d+)\\s+sleep ${seconds}$`, 'u')
+  return stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.includes('grep'))
+    .flatMap((line) => {
+      const match = line.match(pattern)
+      return match === null ? [] : [{ pid: Number(match[1]), elapsed: Number(match[2]) }]
+    })
+}
+
+/**
+ * Wait until the scripted command is running and Braid holds a visible event to resume after.
+ *
+ * The scripted turn is one tool call, and OpenCode reports a tool only once it settles, with the
+ * reply and the end of the turn right behind it. A kill that waits for the tool event races that
+ * tail: when the first process has already read it, the fresh one has nothing left to replay
+ * (Release Live Evidence run 51227951481). The Sandbox process list shows the command itself.
+ */
+export async function waitForKillPoint(
+  session,
+  runId,
+  timeoutMs,
+  { holdSeconds, exec, permissions },
+) {
   const deadline = performance.now() + timeoutMs
   for (;;) {
     countProtectedWork('polls')
     await answerProofPermissions(session, runId, permissions, deadline)
-    const visible = assertUniqueVisibleEvents(session.responses, runId, phase)
-    const tools = workspaceToolEvents(visible)
-    if (tools.length > 0) return visible
-    throwIfRunTerminated(session.responses, runId, 'emitting a provider-bound workspace tool event')
+    const visible = assertUniqueVisibleEvents(session.responses, runId, 'first process')
+    if (workspaceToolEvents(visible).length > 0) {
+      throw new Error('The scripted command settled before the first Braid process could be killed')
+    }
+    throwIfRunTerminated(session.responses, runId, 'its scripted command was seen running')
+    if (
+      visible.count > 0 &&
+      sleepProcessRows(await exec(sleepProbeCommand(holdSeconds)), holdSeconds).length > 0
+    ) {
+      return visible
+    }
     if (performance.now() >= deadline) {
       throw new MissingIntegrationError(
-        `Braid RPC did not expose a provider-bound workspace tool event for run ${runId}`,
-        { runId, required: ['run.tool.call', 'run.tool.result', 'run.part.updated:tool'] },
+        `The scripted command of run ${runId} was not seen running with a visible provider event`,
+        { runId, required: ['stable visible provider event', `running sleep ${holdSeconds}`] },
       )
     }
-    await sleep(Math.min(100, Math.max(10, deadline - performance.now())))
+    await sleep(Math.min(250, Math.max(10, deadline - performance.now())))
   }
 }
 

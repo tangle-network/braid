@@ -48,12 +48,14 @@ import {
   sandboxWorkspaceRelativePath,
   sessionWorkspaceFilePath,
   shellQuote,
+  sleepProbeCommand,
+  sleepProcessRows,
   stateRoundTrip,
   terminalStatus,
   waitForControlIdentity,
+  waitForKillPoint,
   waitForRequestState,
   waitForTerminal,
-  waitForWorkspaceToolEvents,
   withoutEnvironment,
   workspaceToolEvents,
 } from './tangle-sandbox-braid-stress-support.mjs'
@@ -62,7 +64,8 @@ import { workspaceRequestFor } from './workspace-request.mjs'
 const scriptPath = fileURLToPath(import.meta.url)
 const repository = resolve(dirname(scriptPath), '../..')
 const DEFAULT_TIMEOUT_MS = 180_000
-const DEFAULT_HOLD_MS = 30_000
+// 31 seconds, so the process probe for `sleep 31` cannot match another sleep in the box.
+const DEFAULT_HOLD_MS = 31_000
 const DEFAULT_IDLE_TTL_SECONDS = 1_800
 const CLEANUP_RETRY_ATTEMPTS = 5
 const CLEANUP_RETRY_DELAY_MS = 1_000
@@ -330,6 +333,7 @@ function proofPrompts(coordinates, holdMs) {
   }
   return {
     commands,
+    holdSeconds,
     readPaths: { first: [path], followUp: [responsePath], cancel: [path] },
     first: scriptedShell(commands.first[0]),
     followUp: scriptedShell(commands.followUp[0]),
@@ -1650,6 +1654,10 @@ export async function runBraidSandboxStress({
       )
       return path
     })
+    const execInFirstSession = async (command) => {
+      const box = await retainedBox(client, firstObservation.controlRef, 'Scripted command probe')
+      return box.exec(command, { sessionId: firstObservation.controlRef.sessionId })
+    }
     try {
       tagObservation = await observeRetainedResource(client, firstObservation.controlRef)
     } catch (error) {
@@ -1664,13 +1672,11 @@ export async function runBraidSandboxStress({
     assertNonTerminalRun(firstRunBeforeVisible, 'first Braid run')
     assert.equal(localRunCount(firstStateBeforeVisible.state, firstRunId), 1)
     await phase('firstProcess.waitVisible', () =>
-      waitForWorkspaceToolEvents(
-        firstSession,
-        firstRunId,
-        timeoutMs,
-        'first process',
-        permissionPolicy('first'),
-      ),
+      waitForKillPoint(firstSession, firstRunId, timeoutMs, {
+        holdSeconds: prompts.holdSeconds,
+        exec: execInFirstSession,
+        permissions: permissionPolicy('first'),
+      }),
     )
     const firstState = await stateRoundTrip(firstSession)
     const firstRun = firstState.state.runs?.find((run) => run.id === firstRunId)
@@ -1703,10 +1709,17 @@ export async function runBraidSandboxStress({
     firstResponses = [...firstSession.responses]
     firstVisible = assertUniqueVisibleEvents(firstResponses, firstRunId, 'first process')
     assertNonVacuousVisibleEvents(firstVisible, 'pre-kill replay')
-    toolEvidence(firstVisible, 'First process')
 
     const killed = await phase('firstProcess.sigkill', () => killFirstBraid(firstSession))
     firstSession = undefined
+    // With the command alive after the kill, its result and the reply can only reach the fresh process.
+    await phase('firstProcess.verifyCommandOutlivedKill', async () => {
+      const probe = await execInFirstSession(sleepProbeCommand(prompts.holdSeconds))
+      assert.ok(
+        sleepProcessRows(probe, prompts.holdSeconds).length > 0,
+        'the scripted command was not running after the first Braid process was killed',
+      )
+    })
 
     const fresh = await phase('freshProcess.initialize', () => initializedSession(binary, config))
     freshSession = fresh.session
@@ -1766,6 +1779,7 @@ export async function runBraidSandboxStress({
       freshObservation.cursor
     freshVisible = assertUniqueVisibleEvents(freshSession.responses, firstRunId, 'fresh process')
     assertNonVacuousVisibleEvents(freshVisible, 'fresh-process replay')
+    toolEvidence(freshVisible, 'Fresh process')
     resumeIntersection = assertExclusiveResume(firstVisible.keys, freshVisible.keys)
     resumeProgress = assertProviderResumeProgress(
       firstResponses,
