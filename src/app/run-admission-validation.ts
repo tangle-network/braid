@@ -83,7 +83,7 @@ export function validateNativeProof(
   )
     throw new AppError(
       'NATIVE_CONTINUATION_UNVERIFIED',
-      'The native continuation proof is not bound to the completed run at this branch tip',
+      'The native continuation proof is not bound to the ended run at this branch tip',
     )
 }
 
@@ -98,6 +98,8 @@ export function validateExecutionContext(
     state,
     conversationId,
     branchId,
+    profile: input.profile,
+    ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
     portableContext: admission?.materializationReceipt?.portableContext,
     // An accepted context transfer carried the branch history into this session.
     continuesSession:

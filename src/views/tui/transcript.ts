@@ -7,6 +7,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from '@earendil-works/pi-tui'
+import { UNKNOWN_OUTCOME_STEP } from '../../domain/provider-values.js'
 import type {
   BraidViewModel,
   ChildTaskView,
@@ -273,6 +274,7 @@ export class TranscriptView extends Container {
       container.addChild(
         new Text(this.#theme.warning(outcomeLine('outcome unverified', message.outcome)), 1, 0),
       )
+      container.addChild(new Text(this.#theme.warning(UNKNOWN_OUTCOME_STEP), 1, 0))
     } else if (message.status === 'cancelled' || message.status === 'aborted') {
       container.addChild(new Text(this.#theme.warning('cancelled'), 1, 0))
     } else if (message.status === 'redacted') {

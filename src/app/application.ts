@@ -421,7 +421,7 @@ export class BraidApplication {
         () => {
           for (const run of this.#lifecycle.isClosed() ? [] : this.#state.runs)
             if (replayable.includes(run.id) && isLiveRunStatus(run.status))
-              ActiveReconnects.reattachAfterRestart(run.id, (input) => this.reconnectRun(input))
+              ActiveReconnects.reattach(run.id, (input) => this.reconnectRun(input))
         },
         () => undefined,
       )
@@ -907,7 +907,14 @@ export class BraidApplication {
   }
 
   async reconcileRun(input: ReconcileInput): Promise<BraidState> {
-    return reconcileRun(this.#portViews.replay, input)
+    const statusNow = () => this.#state.runs.find((run) => run.id === input.runId)?.status
+    const followed = statusNow() !== 'unknown' && statusNow() !== 'detached'
+    const state = await reconcileRun(this.#portViews.replay, input)
+    // Nothing follows a lost or detached run, so one found still working is followed again to its end.
+    const found = statusNow()
+    if (!followed && found !== undefined && isLiveRunStatus(found))
+      ActiveReconnects.reattach(input.runId, (attempt) => this.reconnectRun(attempt))
+    return state
   }
 
   async continueNative(input: {

@@ -134,6 +134,10 @@ export function safeProviderDiagnostic(value: unknown, fallback: string): string
 /** What a failed run's outcome says when its provider gave a code or an outcome and no cause. */
 export const NO_RECORDED_PROVIDER_CAUSE = 'no cause was recorded'
 
+/** What a person can do about a run whose outcome is unknown; Braid itself never sends it again. */
+export const UNKNOWN_OUTCOME_STEP =
+  "Braid can't tell whether this turn finished, and does not send it again. Check what it changed before you repeat it. /reconcile asks the connection how it ended; /new starts a new conversation."
+
 /** The same recorded cause feeds transcript, full state and headless details. */
 export function runOutcomeDetail(
   run: Pick<BraidRun, 'status' | 'activity' | 'error' | 'terminalReason'>,

@@ -121,6 +121,8 @@ export function snapshotSendRefusal(
     state,
     conversationId,
     branchId,
+    profile: snapshot.profile,
+    ...(snapshot.connectionId === undefined ? {} : { connectionId: snapshot.connectionId }),
     portableContext: reportedPortableContext(state, snapshot.connectionId, {
       ...(snapshot.profile.harness === undefined ? {} : { runner: snapshot.profile.harness }),
       ...(snapshot.profile.model?.default === undefined
