@@ -21,7 +21,7 @@ export class ActiveReconnects {
     if (existing !== undefined) {
       if (
         existing.operationId !== input.operationId &&
-        existing.operationId !== restartReattachOperation(input.runId)
+        existing.operationId !== automaticReattachOperation(input.runId)
       )
         throw new AppError(
           'RECONNECT_IN_PROGRESS',
@@ -59,19 +59,19 @@ export class ActiveReconnects {
     return completion
   }
 
-  /** Re-attaches a run left live by restart, as /reconnect would, without waiting for it. */
-  static reattachAfterRestart(
+  /** Re-attaches a live run nothing follows, as /reconnect would, without waiting for it. */
+  static reattach(
     runId: string,
     reconnect: (input: ReconnectInput) => Promise<BraidState>,
   ): void {
     try {
-      void reconnect({ runId, operationId: restartReattachOperation(runId) }).catch(() => undefined)
+      void reconnect({ runId, operationId: automaticReattachOperation(runId) }).catch(() => undefined)
     } catch {
       // Another reconnect or process already owns this run's re-attach.
     }
   }
 }
 
-function restartReattachOperation(runId: string): string {
+function automaticReattachOperation(runId: string): string {
   return `restart-reattach:${runId}`
 }

@@ -988,15 +988,20 @@ test('after Braid loses a run, the person is told what to do and /reconcile open
     )
     assert.match(chat.app.sendRefusal() ?? '', /\/reconcile/u, chat.evidence())
 
-    // The runner went on meanwhile. Once the Bridge answers again, asking it settles the run.
-    chat.releaseRunner()
+    // The runner is still working when the Bridge answers again. Asked once, Braid follows the run to its end.
     chat.relay.setReachable(true)
-    await until(async () => {
-      if (chat.app.state().runs.at(-1)?.status === 'completed') return true
-      terminal.type('/reconcile')
-      await new Promise((resolve) => setTimeout(resolve, 1_000))
-      return chat.app.state().runs.at(-1)?.status === 'completed'
-    }, 'the reconciled run').catch(async (error: unknown) => {
+    terminal.type('/reconcile')
+    await until(
+      () => ['running', 'streaming'].includes(chat.app.state().runs.at(-1)?.status ?? ''),
+      'Braid finding the run still working',
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}; ${chat.evidence()}`)
+    })
+    chat.releaseRunner()
+    await until(
+      () => chat.app.state().runs.at(-1)?.status === 'completed',
+      'the reconciled run',
+    ).catch(async (error: unknown) => {
       const answer = await fetch(`${chat.relay.endpoint}/v1/runs/${lost.id}`)
         .then((response) => response.text())
         .catch(String)
