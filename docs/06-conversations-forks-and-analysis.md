@@ -12,7 +12,11 @@ A turn is one user input plus the runtime activity it causes.
 
 A run is one admitted execution attempt for a turn.
 
-After a fully observed failed run, a connection whose provider capability document reports ordinary session continuation can accept a new turn on the same branch and provider session when the profile and connection still match. The failed run stays failed. Unknown or incomplete runs do not qualify; exact native continuation still requires a completed predecessor and a provider boundary proof.
+After a fully observed failed run, a connection whose provider capability document reports ordinary session continuation can accept a new turn on the same branch and provider session when the profile and connection still match. The failed run stays failed, and Braid never sends its message again. Unknown or incomplete runs do not qualify.
+
+A connection that continues only from a proven native boundary asks the provider where the failed run left its session. When the proof names that exact run, the next message continues the session with its memory. When the provider answers without one, the next message starts a fresh native session on the same branch, and its run says that the session starts without the earlier turns. When the provider cannot be reached, nothing is sent and the person can try again.
+
+A run whose outcome is unknown keeps its branch closed until `/reconcile` learns how it ended. Its line says that Braid cannot tell whether the turn finished, that nothing is sent again, and that `/reconcile` or `/new` is next.
 
 An analysis is a separate child node that reads frozen run evidence and never becomes conversation context implicitly.
 
@@ -493,7 +497,7 @@ The projection retains at most 512 children and 8,192 source event identities pe
 | ID | Required proof |
 | --- | --- |
 | CF-01 | Graph property tests generate 1,000 operation sequences and retain acyclicity, valid boundaries, immutable terminal runs, and valid environment bindings. |
-| CF-02 | Native continuation submits only the new turn after a matching provider boundary proof, while an unavailable or mismatched boundary becomes a fresh-session handoff with one canonical portable context. After a provider refusal, the next message continues from the boundary the provider observed when the runner moved on in the same session and the provider advertises that admission, and otherwise starts a fresh native session on the branch; the refusal and its next step are journaled on the refused run and shown as one line. |
+| CF-02 | Native continuation submits only the new turn after a matching provider boundary proof, while an unavailable or mismatched boundary becomes a fresh-session handoff with one canonical portable context. The predecessor may be a completed or a fully observed failed run. After a failed run without a boundary proof, the next message starts a fresh native session on the branch and says so. After a provider refusal, the next message continues from the boundary the provider observed when the runner moved on in the same session and the provider advertises that admission, and otherwise starts a fresh native session on the branch; the refusal and its next step are journaled on the refused run and shown as one line. |
 | CF-03 | Context planning preserves all selected normalized message parts, reports every transformation or omission by stable part identifier, dispatches nothing when rejected, and produces a receipt matching the accepted plan digest when executed. |
 | CF-04 | An oversized context is never truncated silently and each shortening option produces a distinct visible context digest. |
 | CF-05 | Branch, clone, full fork, cross-runner handoff, retry, checkpoint, and environment fork each produce the specified identifiers and graph edges. |

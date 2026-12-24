@@ -11,6 +11,7 @@ import {
 import type { ExecutionRunPort, SendAccess } from './application-ports.js'
 import { effectiveRunConfiguration } from './effective-run-configuration.js'
 import {
+  freshSessionAfterFailureNotice,
   nativeContinuationRefusalRecord,
   refusedContinuationReason,
 } from './native-continuation-refusal.js'
@@ -18,7 +19,8 @@ import { type RuntimeFailure, runtimeFailure } from './provider-values.js'
 import { continueNative } from './run-admission-continuation.js'
 import {
   continuesFromObservedBoundary,
-  resolveObservedBoundaryContinuation,
+  freshSessionAfterFailure,
+  nativeContinuationSource,
   sessionEnvironmentInput,
 } from './run-continuation.js'
 import { eventIdFor, providerMeta } from './run-event-mapper.js'
@@ -109,6 +111,14 @@ export async function executeRun(
       },
     }
     if (context.ledger.isDetached(admission.runId)) return
+    if (startsFreshAfterFailure(context, input, admission.runId))
+      await context.commitAndWait({
+        kind: 'run.warning',
+        runId: admission.runId,
+        code: 'FRESH_SESSION_AFTER_FAILURE',
+        message: freshSessionAfterFailureNotice(admission),
+        provider: { eventId: `${admission.runId}:fresh-session`, providerSequence: 0 },
+      })
     const outcome = await pumpWithIdleBound(
       coalesceReadyEvents(context.execution.streamTurn(runtimeInput)),
       streamIdleMs(context.execution),
@@ -371,6 +381,24 @@ async function finishAfterError(
   }
 }
 
+/** This run opened a new native session because the run before it on the branch failed. */
+function startsFreshAfterFailure(
+  context: ExecutionRunPort,
+  input: RunExecutionSnapshot,
+  runId: string,
+): boolean {
+  if (input.sessionId !== undefined || input.nativeSessionId !== undefined) return false
+  const state = context.currentState()
+  return freshSessionAfterFailure({
+    ...input,
+    state: {
+      ...state,
+      runs: state.runs.filter((run) => run.id !== runId),
+      messages: state.messages.filter((message) => message.runId !== runId),
+    },
+  })
+}
+
 /** Marks the one send Braid makes itself, so its refusal is never sent again. */
 const OWN_TURN_SEND = 'operation-own-turn-'
 
@@ -515,14 +543,16 @@ export async function drainQueue(context: ExecutionRunPort & SendAccess): Promis
       conversationId: next.conversationId ?? completed.conversationId,
       branchId: next.branchId ?? completed.branchId,
     }
-    // After a refused continuation the branch continues only from the observed boundary.
+    // After a refused continuation the branch continues only from the observed boundary, and after
+    // a failed run only from the boundary the provider proves for it.
     const selected = selectedConfiguration(context, message)
+    const source = nativeContinuationSource({
+      state: context.currentState(),
+      ...message,
+      ...selected,
+    })
     const receipt =
-      resolveObservedBoundaryContinuation({
-        state: context.currentState(),
-        ...message,
-        ...selected,
-      }) === undefined
+      source === undefined || (source.proof === undefined && source.run.status === 'completed')
         ? context.send(message)
         : await continueNative(context, { ...selected, ...message })
     if (receipt.admissionReady !== undefined) await receipt.admissionReady

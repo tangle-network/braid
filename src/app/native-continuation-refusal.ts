@@ -41,14 +41,24 @@ export function refusedContinuationReason(
   receipt: RunAdmissionReceipt | undefined,
   braidSendsAgain = false,
 ): string {
-  const runner = receipt?.requested.runner ?? receipt?.requested.profile.harness
-  const agent = runner === undefined ? 'The runner' : harnessDisplayName(runner)
+  const agent = agentName(receipt)
   if (record.next === 'send-again')
     return 'The provider already holds a different request under this message, so it refused it. Nothing ran. Send the message again.'
   const next = braidSendsAgain
     ? `Braid is sending it again to continue from where ${agent} is now.`
     : whatNext(record, agent)
   return `${whatHappened(refusal, agent)} ${next}`
+}
+
+/** The one line of a message that starts a fresh native session because the turn before it failed. */
+export function freshSessionAfterFailureNotice(receipt: RunAdmissionReceipt): string {
+  const agent = agentName(receipt)
+  return `The last turn failed and the provider could not confirm where ${agent}'s session stands, so this message runs in a new ${agent} session, which starts without this conversation's earlier turns.`
+}
+
+function agentName(receipt: RunAdmissionReceipt | undefined): string {
+  const runner = receipt?.requested.runner ?? receipt?.requested.profile.harness
+  return runner === undefined ? 'The runner' : harnessDisplayName(runner)
 }
 
 function whatHappened(refusal: NativeContinuationRefusedError, agent: string): string {

@@ -14,6 +14,10 @@
  * session and its memory continue, so Braid sends the message once more as a new operation, ahead
  * of the queue. Otherwise the next message starts a fresh native session on the same branch, and
  * only the person sends it.
+ *
+ * A turn the runner itself fails, as at a usage limit, leaves the branch open: the next message
+ * continues the session when the Bridge proves its boundary for that run, and otherwise starts a
+ * fresh one. A turn whose outcome Braid lost says what to do, and `/reconcile` opens the branch.
  */
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -45,6 +49,8 @@ import { createBraidTheme } from '../src/views/tui/theme.js'
 import { FlowRecording } from './support/flow-recording.js'
 
 const AT = '2026-12-15T00:00:00.000Z'
+
+const LIMIT = "You've hit your usage limit. Try again at 7:56 PM."
 
 /** Claude Code's stream-json protocol, reduced to what the Bridge reads. */
 function claudeStandIn(log: string): string {
@@ -90,6 +96,21 @@ readline.createInterface({ input: process.stdin }).on('line', (raw) => {
   emit({ type: 'command_lifecycle', command_uuid: message.uuid, state: 'started' })
   emit({ type: 'user', uuid: uuid(), session_id: session, parent_tool_use_id: null,
     message: { role: 'user', content: [{ type: 'text', text }] } })
+  if (text.startsWith('limited:')) {
+    emit({ type: 'result', subtype: 'success', session_id: session, uuid: uuid(), is_error: true,
+      result: ${JSON.stringify(LIMIT)}, usage: { input_tokens: 0, output_tokens: 0 }, total_cost_usd: 0 })
+    emit({ type: 'command_lifecycle', command_uuid: message.uuid, state: 'completed' })
+    return
+  }
+  if (text.startsWith('slow:')) {
+    const waiting = setInterval(() => {
+      if (!fs.existsSync(log + '.release')) return
+      clearInterval(waiting)
+      answer('The slow work is done.')
+      emit({ type: 'command_lifecycle', command_uuid: message.uuid, state: 'completed' })
+    }, 50)
+    return
+  }
   const assistantId = answer('Noted: heron.')
   if (firstAnswer) fs.writeFileSync(log + '.first.' + session, 'claude:' + session + ':' + assistantId)
   firstAnswer = false
@@ -127,6 +148,8 @@ interface Relay {
   beforeNextMessage(action: () => Promise<void>): void
   /** While unreachable, the relay drops every request, as a Bridge that stopped answering. */
   setReachable(reachable: boolean): void
+  /** Drops every open connection too, so a run being watched is lost to Braid. */
+  drop(): void
   close(): Promise<void>
 }
 
@@ -205,6 +228,10 @@ async function startRelay(
     setReachable(value) {
       reachable = value
     },
+    drop() {
+      reachable = false
+      server.closeAllConnections()
+    },
     beforeNextMessage(action) {
       held = action
     },
@@ -221,8 +248,12 @@ async function startBridge(
   claudeBin: string,
   port?: number,
 ): Promise<{ endpoint: string; port: number; child: ChildProcess; log: () => string }> {
-  const command = resolveCliBridgeCommand({ PATH: '' })
-  assert.equal(command?.source, 'package', 'the CLI Bridge package Braid depends on is installed')
+  // Another Bridge build answers the same tests when this names its entry script.
+  const other = process.env.BRAID_TEST_BRIDGE_ENTRY
+  const command = other
+    ? { file: process.execPath, args: [other] }
+    : resolveCliBridgeCommand({ PATH: '' })
+  assert.ok(command !== undefined, 'the CLI Bridge package Braid depends on is installed')
   const listen = port ?? (await freePort())
   const logPath = join(root, 'bridge.log')
   if (!existsSync(logPath)) await writeFile(logPath, '')
@@ -397,6 +428,8 @@ async function conversation(options: { readonly hideObservedBoundaryContinuation
         .map((line) => JSON.parse(line.slice('turn '.length)) as string),
     messagesSince: (index: number) => relay.requests.slice(index).filter(isMessage),
     moveRunner,
+    /** Lets the runner finish the message it holds. */
+    releaseRunner: () => writeFileSync(runnerLog + '.release', ''),
     /** The native session and arguments of the process that received each message. */
     runnerSessions: () =>
       runnerLines()
@@ -819,6 +852,171 @@ test('when Braid cannot send the message again, the refused run says so and the 
       chat.evidence(),
     )
   } finally {
+    await chat.close()
+  }
+})
+
+/** The person's own terminal over a conversation; a capture root keeps its screens. */
+function terminalFor(chat: Awaited<ReturnType<typeof conversation>>, name: string) {
+  const flow = new FlowRecording(name, process.env.BRAID_OWN_TURN_CAPTURE_ROOT, 100, 40)
+  let operations = 0
+  const view = new BraidTerminalApp({
+    controller: createApplicationUiController(chat.app),
+    tui: new TuiMainScreen(flow.terminal),
+    theme: createBraidTheme(false),
+    workspace: '/workspace',
+    nextOperationId: () => `operation-${name}-${++operations}`,
+  })
+  const viewing = view.start()
+  return {
+    flow,
+    type(text: string) {
+      flow.terminal.sendInput(text)
+      flow.terminal.sendInput('\r')
+    },
+    /** The screen as one line of words, so a wrapped sentence still reads as one. */
+    async screen() {
+      await flow.terminal.waitForRender()
+      return flow.terminal.getViewport().join(' ').replaceAll(/\s+/gu, ' ')
+    },
+    async close() {
+      view.stop()
+      await viewing
+    },
+  }
+}
+
+test('after a turn failed at a usage limit, the next message runs and the failed one is not sent again', {
+  timeout: 180_000,
+}, async (t) => {
+  const { chat, answered } = await answeredConversation()
+  const terminal = terminalFor(chat, 'after-usage-limit')
+  try {
+    terminal.type('limited: spell it backwards')
+    await until(() => chat.app.state().runs.at(-1)?.status === 'failed', chat.evidence())
+    await chat.app.waitForIdle()
+    const failed = chat.app.state().runs.at(-1)
+    assert.ok(failed !== undefined && failed.id !== answered.id, chat.evidence())
+    assert.match(runOutcomeDetail(failed) ?? '', /hit your usage limit/u, chat.evidence())
+    assert.equal(failed.nativeContinuationRefusal, undefined, chat.evidence())
+
+    // The branch stays open: the person can type the next message.
+    const send = createApplicationUiController(chat.app).view().capabilities['run.send']
+    assert.equal(send?.available, true, `${JSON.stringify(send)} ${chat.evidence()}`)
+    await terminal.flow.frame('failed')
+
+    // Whether the Bridge recorded where this failed run left the session decides what comes next.
+    const session = (await fetch(
+      `${chat.relay.endpoint}/v1/sessions/${encodeURIComponent(failed.providerSessionId ?? '')}`,
+    ).then((response) => response.json())) as {
+      readonly context_boundary?: { readonly runId?: string } | null
+    }
+    const proven = session.context_boundary?.runId === failed.controlRef?.runId
+    t.diagnostic(`the Bridge ${proven ? 'proves' : 'does not prove'} the failed run's boundary`)
+
+    terminal.type('what word did I ask you to keep?')
+    await until(
+      () =>
+        chat.app.state().runs.length === 3 && chat.app.state().runs.at(-1)?.status === 'completed',
+      `the message after the failed turn; ${JSON.stringify(send)}`,
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}; ${chat.evidence()}`)
+    })
+    await chat.app.waitForIdle()
+    const next = chat.app.state().runs.at(-1)
+    assert.ok(next !== undefined)
+    assert.equal(next.branchId, failed.branchId, chat.evidence())
+    assert.equal(
+      chat.app.state().runs.find((run) => run.id === failed.id)?.status,
+      'failed',
+      chat.evidence(),
+    )
+    assert.deepEqual(
+      chat.runnerTurns(),
+      [
+        'remember the word heron',
+        'limited: spell it backwards',
+        'what word did I ask you to keep?',
+      ],
+      chat.evidence(),
+    )
+    const screen = await terminal.screen()
+    await terminal.flow.frame('next-message')
+    await terminal.flow.finish('After a usage limit the next message runs')
+    const fresh = /this message runs in a new Claude Code session, which starts without this conversation's earlier turns/u
+    if (proven) {
+      assert.equal(next.providerSessionId, failed.providerSessionId, chat.evidence())
+      assert.equal(new Set(chat.runnerSessions()).size, 1, chat.runnerSessions().join('\n'))
+      assert.doesNotMatch(screen, fresh)
+    } else {
+      assert.notEqual(next.providerSessionId, failed.providerSessionId, chat.evidence())
+      assert.equal(new Set(chat.runnerSessions()).size, 2, chat.runnerSessions().join('\n'))
+      assert.match(screen, fresh)
+    }
+  } finally {
+    await terminal.close()
+    await chat.close()
+  }
+})
+
+test('after Braid loses a run, the person is told what to do and /reconcile opens the branch again', {
+  timeout: 180_000,
+}, async () => {
+  const { chat, answered } = await answeredConversation()
+  const terminal = terminalFor(chat, 'lost-run')
+  try {
+    terminal.type('slow: spell it backwards')
+    await until(() => chat.runnerTurns().length === 2, 'the runner receiving the slow message')
+    chat.relay.drop()
+    await until(
+      () => chat.app.state().runs.at(-1)?.status === 'unknown',
+      'Braid giving up on the lost run',
+      90_000,
+    )
+    await chat.app.waitForIdle()
+    const lost = chat.app.state().runs.at(-1)
+    assert.ok(lost !== undefined && lost.id !== answered.id, chat.evidence())
+    // The line says what happened, whether the work is safe, and what to do next.
+    const screen = await terminal.screen()
+    await terminal.flow.frame('outcome-unknown')
+    assert.match(screen, /outcome unverified: /u)
+    assert.match(screen, /can't tell whether this turn finished, and does not send it again/u)
+    assert.match(screen, /\/reconcile asks the connection how it ended; \/new starts a new conversation/u)
+    assert.match(chat.app.sendRefusal() ?? '', /\/reconcile/u, chat.evidence())
+
+    // The runner went on meanwhile. Once the Bridge answers again, asking it settles the run.
+    chat.releaseRunner()
+    chat.relay.setReachable(true)
+    await until(
+      async () => {
+        if (chat.app.state().runs.at(-1)?.status === 'completed') return true
+        terminal.type('/reconcile')
+        await new Promise((resolve) => setTimeout(resolve, 1_000))
+        return chat.app.state().runs.at(-1)?.status === 'completed'
+      },
+      'the reconciled run',
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}; ${chat.evidence()}`)
+    })
+    assert.equal(chat.app.sendRefusal(), undefined, chat.evidence())
+    await terminal.flow.frame('reconciled')
+
+    terminal.type('what word did I ask you to keep?')
+    await until(
+      () =>
+        chat.app.state().runs.length === 3 && chat.app.state().runs.at(-1)?.status === 'completed',
+      'the message after the reconciled run',
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}; ${chat.evidence()}`)
+    })
+    assert.deepEqual(
+      chat.runnerTurns(),
+      ['remember the word heron', 'slow: spell it backwards', 'what word did I ask you to keep?'],
+      chat.evidence(),
+    )
+    await terminal.flow.finish('A lost run says what to do, and /reconcile settles it')
+  } finally {
+    await terminal.close()
     await chat.close()
   }
 })
