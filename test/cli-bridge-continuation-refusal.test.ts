@@ -943,7 +943,8 @@ test('after a turn failed at a usage limit, the next message runs and the failed
     const screen = await terminal.screen()
     await terminal.flow.frame('next-message')
     await terminal.flow.finish('After a usage limit the next message runs')
-    const fresh = /this message runs in a new Claude Code session, which starts without this conversation's earlier turns/u
+    const fresh =
+      /this message runs in a new Claude Code session, which starts without this conversation's earlier turns/u
     if (proven) {
       assert.equal(next.providerSessionId, failed.providerSessionId, chat.evidence())
       assert.equal(new Set(chat.runnerSessions()).size, 1, chat.runnerSessions().join('\n'))
@@ -981,21 +982,21 @@ test('after Braid loses a run, the person is told what to do and /reconcile open
     await terminal.flow.frame('outcome-unknown')
     assert.match(screen, /outcome unverified: /u)
     assert.match(screen, /can't tell whether this turn finished, and does not send it again/u)
-    assert.match(screen, /\/reconcile asks the connection how it ended; \/new starts a new conversation/u)
+    assert.match(
+      screen,
+      /\/reconcile asks the connection how it ended; \/new starts a new conversation/u,
+    )
     assert.match(chat.app.sendRefusal() ?? '', /\/reconcile/u, chat.evidence())
 
     // The runner went on meanwhile. Once the Bridge answers again, asking it settles the run.
     chat.releaseRunner()
     chat.relay.setReachable(true)
-    await until(
-      async () => {
-        if (chat.app.state().runs.at(-1)?.status === 'completed') return true
-        terminal.type('/reconcile')
-        await new Promise((resolve) => setTimeout(resolve, 1_000))
-        return chat.app.state().runs.at(-1)?.status === 'completed'
-      },
-      'the reconciled run',
-    ).catch((error: unknown) => {
+    await until(async () => {
+      if (chat.app.state().runs.at(-1)?.status === 'completed') return true
+      terminal.type('/reconcile')
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+      return chat.app.state().runs.at(-1)?.status === 'completed'
+    }, 'the reconciled run').catch((error: unknown) => {
       throw new Error(`${String(error)}; ${chat.evidence()}`)
     })
     assert.equal(chat.app.sendRefusal(), undefined, chat.evidence())
