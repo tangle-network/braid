@@ -989,11 +989,15 @@ test('after Braid loses a run, the person is told what to do and /reconcile open
     assert.match(chat.app.sendRefusal() ?? '', /\/reconcile/u, chat.evidence())
 
     // The runner is still working when the Bridge answers again. Asked once, Braid follows the run to its end.
+    const asked = chat.relay.requests.length
     chat.relay.setReachable(true)
     terminal.type('/reconcile')
     await until(
-      () => ['running', 'streaming'].includes(chat.app.state().runs.at(-1)?.status ?? ''),
-      'Braid finding the run still working',
+      () =>
+        chat.relay.requests
+          .slice(asked)
+          .some((request) => request.path.startsWith(`/v1/runs/${lost.id}/events`)),
+      'Braid following the run again',
     ).catch((error: unknown) => {
       throw new Error(`${String(error)}; ${chat.evidence()}`)
     })
