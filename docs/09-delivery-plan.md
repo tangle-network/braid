@@ -497,6 +497,7 @@ With `--pr`, the command runs these steps in order and stops at the first failur
    Its registry check reads the identical tarball as already published, skips publishing, and finishes provenance, smoke, endorsement, finalize and the tag; the command's final line prints that rerun when npm already serves the version.
 
 `--commit` runs step 5 only.
+With `--candidate-run <id>` it reuses a release candidate of that commit that already passed, instead of building it again.
 
 A run that names no keys mints its own.
 It needs the release-proof account, passed as `--mint-account <user id>` or `BRAID_RELEASE_PROOF_ACCOUNT`; it never mints on the operator's own account, and stops before anything else when the account is missing.

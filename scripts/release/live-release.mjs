@@ -2,7 +2,7 @@
 // One-command Braid live release, run from the operator machine:
 //
 //   node scripts/release/live-release.mjs --pr <n> [--runs 1] [--merge-only] [--host beelink1] [--gh gh-drew] [--dry-run]
-//   node scripts/release/live-release.mjs --commit <main-sha> [--host beelink1] [--gh gh-drew] [--dry-run]
+//   node scripts/release/live-release.mjs --commit <main-sha> [--candidate-run <id>] [--host beelink1] [--gh gh-drew] [--dry-run]
 //   node scripts/release/live-release.mjs revoke-stale [--tangle-ops tangle-ops]
 //
 // A run that names no keys mints its own: one Router key and one Sandbox key on the release-proof
@@ -277,6 +277,7 @@ function parseArgs(argv) {
     const value = () => argv[++i] ?? fail(`${flag} needs a value`)
     if (flag === '--pr') o.pr = Number(value())
     else if (flag === '--commit') o.commit = value()
+    else if (flag === '--candidate-run') o.candidateRun = value()
     else if (flag === '--runs') o.runs = Number(value())
     else if (flag === '--host') o.host = value()
     else if (flag === '--ssh') o.ssh = value()
@@ -294,6 +295,8 @@ function parseArgs(argv) {
   }
   if (o.pr !== undefined && o.commit !== undefined) fail('pass --pr or --commit, not both')
   if (o.mergeOnly && o.pr === undefined) fail('--merge-only needs --pr')
+  if (o.candidateRun !== undefined && (o.commit === undefined || !/^\d+$/.test(o.candidateRun)))
+    fail('--candidate-run needs a run ID, with --commit')
   if (o.commit !== undefined && !/^[0-9a-f]{40}$/.test(o.commit)) fail('--commit needs a full SHA')
   o.ssh ??= `${o.host}-wsl`
   // Keys handed over or already placed are used as they are; any other run mints its own.
@@ -562,7 +565,20 @@ class Driver {
   }
 
   async gh(args) {
-    const r = await run(this.o.gh, args)
+    let r = await run(this.o.gh, args)
+    // A call GitHub's shared hourly allowance refuses never ran, and the allowance returns within the hour. On 24 Dec 2026
+    // one refused read ended a release whose live evidence had just started, and revoked the keys that run was using.
+    for (
+      let waited = 0;
+      r.code !== 0 && waited < 75 && /refusing a read|API rate limit exceeded/.test(r.out);
+      waited += 5
+    ) {
+      this.log(
+        `GitHub's shared allowance refused ${args.slice(0, 2).join(' ')}; asking again in 5 min`,
+      )
+      await sleep(5 * MINUTE)
+      r = await run(this.o.gh, args)
+    }
     if (r.code !== 0)
       throw new Error(
         `${this.o.gh} ${args.slice(0, 3).join(' ')} failed: ${r.out.trim().slice(0, 300)}`,
@@ -1238,7 +1254,10 @@ class Driver {
 
   async release(commit) {
     await this.requireOnMain(commit, 'the candidate')
-    const candidate = await this.dispatch('release.yml', { commit, publish: 'false' })
+    // release-live-evidence.yml checks that the named run built this commit, so a passed candidate serves a second attempt.
+    const candidate = this.o.candidateRun
+      ? { id: this.o.candidateRun, conclusion: await this.waitRun(this.o.candidateRun) }
+      : await this.dispatch('release.yml', { commit, publish: 'false' })
     if (candidate.conclusion !== 'success')
       this.finish(
         `candidate ${candidate.id} for ${commit} ended ${candidate.conclusion}; not published`,
