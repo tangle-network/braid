@@ -21,7 +21,7 @@ overrides:
   tar@>=7.5.22 <8.0.0: 8.0.4
   # The bundle compiles these at the version a fresh unbundled install resolves: 0.3.33 compiled
   # agent-core 1.0.3 and 1.0.5 and harness-sessions 1.0.17 and 1.0.22 where npm resolved 1.0.7 and
-  # 1.0.26. scripts/release/bundle-versions.test.mjs fails when the bundle and the lockfile differ.
+  # 1.0.26.
   '@tangle-network/agent-core@>=1.0.0 <1.0.7': 1.0.7
   '@tangle-network/agent-knowledge@>=23.0.0 <23.0.19': 23.0.19
   '@tangle-network/harness-sessions@>=1.0.0 <1.0.30': 1.0.30

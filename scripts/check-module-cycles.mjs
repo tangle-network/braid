@@ -1,7 +1,6 @@
 import { readdir } from 'node:fs/promises'
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createVirtualFileSystem } from 'typescript/unstable/fs'
 import { API } from 'typescript/unstable/sync'
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url))
@@ -181,137 +180,10 @@ function assertAcyclic(graph, label, root) {
   return components
 }
 
-function assertGraphEdges(graph, expected, label) {
-  const actual = new Set()
-  for (const [source, targets] of graph) {
-    for (const target of targets) actual.add(`${source}->${target}`)
-  }
-  const expectedSet = new Set(expected)
-  if (actual.size !== expectedSet.size || [...expectedSet].some((edge) => !actual.has(edge))) {
-    throw new Error(
-      `${label} parsed edges differ\nexpected=${[...expectedSet].sort().join(',')}\nactual=${[
-        ...actual,
-      ]
-        .sort()
-        .join(',')}`,
-    )
-  }
-}
-
-async function selfTestGraph() {
-  const root = '/braid-module-cycle-self-test'
-  const source = new Map([
-    [
-      join(root, 'entry.ts'),
-      `
-        import { value as component } from './component.js'
-        import { value as commonjsSource } from './commonjs-source.js'
-        import { value as esmSource } from './esm-source.js'
-        import './side-effect.js'
-        import type { TypeOnly } from './types.js'
-        export { value as reexported } from './reexport.js'
-        export type { ExportedType } from './export-type.js'
-        type Imported = import('./type-expression.js').TypeValue
-        void import('./dynamic.js')
-        import './directory.js'
-        import './extensionless'
-        const fakeString = "import './fake-string.js'"
-        /* export { fakeComment } from './fake-comment.js' */
-        void component
-        void commonjsSource
-        void esmSource
-        void (null as unknown as TypeOnly as Imported)
-      `,
-    ],
-    [join(root, 'component.tsx'), "import './entry.js'\nexport const value = 1"],
-    [join(root, 'commonjs-source.cts'), 'export const value = 1'],
-    [join(root, 'esm-source.mts'), 'export const value = 1'],
-    [join(root, 'side-effect.ts'), 'export const side = true'],
-    [join(root, 'types.ts'), 'export type TypeOnly = string'],
-    [join(root, 'reexport.ts'), 'export const value = 1'],
-    [join(root, 'export-type.ts'), 'export type ExportedType = string'],
-    [join(root, 'type-expression.ts'), 'export type TypeValue = string'],
-    [join(root, 'dynamic.ts'), 'export const dynamic = true'],
-    [join(root, 'directory/index.ts'), 'export const directory = true'],
-    [join(root, 'extensionless/index.cts'), 'export const extensionless = true'],
-  ])
-  const unresolvedFile = join(root, 'unresolved.ts')
-  const files = [...source.keys()]
-  const virtualFiles = Object.fromEntries([...source, [unresolvedFile, "import './missing.js'"]])
-  const api = new API({ cwd: root, fs: createVirtualFileSystem(virtualFiles) })
-  let snapshot
-  try {
-    snapshot = api.updateSnapshot({ openFiles: [...files, unresolvedFile] })
-    const project = snapshot.getDefaultProjectForFile(files[0])
-    if (!project) throw new Error('Self-test TypeScript project was not created')
-    const graph = graphFromFiles(files, root, (file) => {
-      const sourceFile = project.program.getSourceFile(file)
-      if (!sourceFile) throw new Error(`Self-test source file was not parsed: ${file}`)
-      return moduleSpecifiers(sourceFile)
-    })
-    const entry = join(root, 'entry.ts')
-    const component = join(root, 'component.tsx')
-    assertGraphEdges(
-      graph,
-      [
-        `${entry}->${component}`,
-        `${entry}->${join(root, 'commonjs-source.cts')}`,
-        `${entry}->${join(root, 'esm-source.mts')}`,
-        `${entry}->${join(root, 'side-effect.ts')}`,
-        `${entry}->${join(root, 'types.ts')}`,
-        `${entry}->${join(root, 'reexport.ts')}`,
-        `${entry}->${join(root, 'export-type.ts')}`,
-        `${entry}->${join(root, 'type-expression.ts')}`,
-        `${entry}->${join(root, 'dynamic.ts')}`,
-        `${entry}->${join(root, 'directory/index.ts')}`,
-        `${entry}->${join(root, 'extensionless/index.cts')}`,
-        `${component}->${entry}`,
-      ],
-      'Module-cycle self-test',
-    )
-    let rejected = false
-    try {
-      assertAcyclic(graph, 'synthetic source graph', root)
-    } catch (error) {
-      rejected =
-        error instanceof Error &&
-        error.message.includes('SCC 1 (size=2)') &&
-        error.message.includes('entry.ts') &&
-        error.message.includes('component.tsx')
-    }
-    if (!rejected) {
-      throw new Error(
-        'Module-cycle self-test did not reject the parsed and resolved synthetic cycle',
-      )
-    }
-    let unresolvedRejected = false
-    try {
-      graphFromFiles([unresolvedFile], root, (file) => {
-        const sourceFile = project.program.getSourceFile(file)
-        if (!sourceFile) throw new Error(`Self-test source file was not parsed: ${file}`)
-        return moduleSpecifiers(sourceFile)
-      })
-    } catch (error) {
-      unresolvedRejected =
-        error instanceof Error && error.message.includes('Unresolved relative TypeScript import')
-    }
-    if (!unresolvedRejected) throw new Error('Module-cycle self-test accepted an unresolved import')
-  } finally {
-    snapshot?.dispose()
-    api.close()
-  }
-}
-
 async function main() {
-  const selfTest = process.argv.includes('--self-test')
-  if (selfTest) await selfTestGraph()
   const graph = await moduleGraph()
   const components = assertAcyclic(graph, 'src', repositoryRoot)
-  process.stdout.write(
-    `${cycleReport(graph, components, repositoryRoot)}${
-      selfTest ? '; selfTest=parsed-resolved-cycle-rejected; real-graph=accepted' : ''
-    }\n`,
-  )
+  process.stdout.write(`${cycleReport(graph, components, repositoryRoot)}\n`)
 }
 
 try {

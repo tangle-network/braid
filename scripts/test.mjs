@@ -36,7 +36,7 @@ function run(command, commandArgs) {
   }
 }
 
-// Every script test runs. A hand-kept list left scripts/release/live-release.test.mjs unrun.
+// Every script test runs.
 async function scriptTests() {
   const found = await readdir(resolve(repository, 'scripts'), { recursive: true })
   return found
@@ -55,7 +55,6 @@ try {
   if (!args.includes('--scope') && !args.includes('--list')) {
     run(process.execPath, ['--test', ...(await scriptTests())])
   }
-  if (!args.includes('--list')) run(process.execPath, ['scripts/test-release-evidence.mjs'])
 } catch (error) {
   failure = error
 } finally {

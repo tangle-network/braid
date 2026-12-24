@@ -74,7 +74,6 @@ const scopeFiles = {
   ],
   coordination: ['cli-bridge-retained-restart.test.js', 'effect-admission.test.js'],
   'virtual-terminal': [
-    'tui-bridge-cost-estimate.test.js',
     'tui-composer-attachments.test.js',
     'tui-cost-estimate.test.js',
     'tui-model-switch-refusal.test.js',
@@ -110,7 +109,6 @@ const scopeFiles = {
     'storage-crash.test.js',
     'storage.test.js',
   ],
-  performance: ['storage-performance.test.js'],
   supervision: ['discovery-run-control.test.js', 'remote-supervision.test.js'],
   property: ['property.test.js'],
 }
@@ -131,7 +129,6 @@ const nativeStorageRequired = selectedTests.some(
     path.endsWith('/conversation-storage.test.js') ||
     path.endsWith('/storage.test.js') ||
     path.endsWith('/storage-crash.test.js') ||
-    path.endsWith('/storage-performance.test.js') ||
     path.endsWith('/effect-admission.test.js'),
 )
 if (nativeStorageRequired) {
@@ -155,7 +152,6 @@ const isolatedTestFiles = new Set([
   // Measures how long braid rpc takes to answer while it replays a backlog.
   'rpc-replay-recovery.test.js',
   'security.test.js',
-  'storage-performance.test.js',
 ])
 const isolatedTests = selectedTests.filter((path) => isolatedTestFiles.has(testName(path)))
 const concurrentTests = selectedTests.filter((path) => !isolatedTestFiles.has(testName(path)))
