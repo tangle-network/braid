@@ -996,8 +996,11 @@ test('after Braid loses a run, the person is told what to do and /reconcile open
       terminal.type('/reconcile')
       await new Promise((resolve) => setTimeout(resolve, 1_000))
       return chat.app.state().runs.at(-1)?.status === 'completed'
-    }, 'the reconciled run').catch((error: unknown) => {
-      throw new Error(`${String(error)}; ${chat.evidence()}`)
+    }, 'the reconciled run').catch(async (error: unknown) => {
+      const answer = await fetch(`${chat.relay.endpoint}/v1/runs/${lost.id}`)
+        .then((response) => response.text())
+        .catch(String)
+      throw new Error(`${String(error)}; the Bridge answers ${answer}; ${chat.evidence()}`)
     })
     assert.equal(chat.app.sendRefusal(), undefined, chat.evidence())
     await terminal.flow.frame('reconciled')
