@@ -247,7 +247,9 @@ The editor supports multiline input, selection, undo and redo, kill ring behavio
 
 When a run is active, ordinary `Enter` queues the input for the next turn by default.
 
-A queued input shows why it waits when the model is not at work: Braid is reconnecting to the turn, the runner has sent nothing for some minutes, or a named tool has run in the background since a given time.
+A queued input shows why it waits when the model is not at work: Braid is reconnecting to the turn, the runner has sent nothing for some minutes, a named tool has run in the background since a given time, or the end of the run could not be confirmed.
+
+After an hour without a word from a runner that runs no tool, waits for no background job and asks nothing, a waiting input ends the turn. The turn then says that Braid stopped the runner and when, and the input goes on in the same session.
 
 When only a background job holds the run open, the queued input goes into that run by itself and appears in the transcript where it was delivered.
 

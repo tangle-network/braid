@@ -567,9 +567,10 @@ function queueViews(state: BraidState): readonly QueuedInputView[] {
 
 /** Why a message waits for longer than the turn a person can see working; undefined while it does. */
 function queuedReason(run: BraidState['runs'][number]): string | undefined {
-  if (run.status === 'reconnecting') {
+  // A message also waits behind a lost run: until its end is known, its runner may still work.
+  if (run.status === 'reconnecting' || run.status === 'unknown') {
     const latest = run.activity.findLast(
-      (item) => item.type === 'lifecycle' && item.label === 'reconnecting',
+      (item) => item.type === 'lifecycle' && item.label === run.status,
     )
     // Without a reason of its own the activity carries only the cursor to replay from.
     return latest?.detail === undefined || latest.detail === run.lastCursor
