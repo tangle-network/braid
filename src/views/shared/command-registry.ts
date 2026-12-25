@@ -218,7 +218,7 @@ const DEFINITIONS: readonly CommandDefinition[] = [
     'reject',
     [],
     'Decline the focused interaction',
-    '/reject [feedback]',
+    '/reject [number]',
     'interaction.respond',
     'explicit',
   ],
@@ -459,34 +459,49 @@ function textCommand(input: string): ParsedCommand | undefined {
   return { kind: 'command', name, args: args.filter((arg) => arg !== ''), raw: input }
 }
 
+/**
+ * A quote groups words only where a word or an option's value begins, so an apostrophe inside a
+ * word is a letter. A JSON object there is one argument, kept as typed up to its closing brace.
+ */
 function tokenize(input: string): { readonly tokens: readonly string[]; readonly error?: string } {
   const tokens: string[] = []
   let token = ''
-  let quote: 'single' | 'double' | undefined
-  let escaped = false
-  for (const character of input) {
-    if (escaped) {
-      token += character
-      escaped = false
+  let quote: string | undefined
+  for (let index = 0; index < input.length; index += 1) {
+    const character = input[index] ?? ''
+    const begins = quote === undefined && (token === '' || /^--[\w-]+=$/u.test(token))
+    const json = begins && character === '{' ? jsonObjectAt(input, index) : undefined
+    if (json !== undefined) {
+      token += json
+      index += json.length - 1
     } else if (character === '\\') {
-      escaped = true
-    } else if (quote === 'single' && character === "'") {
+      index += 1
+      token += input[index] ?? '\\'
+    } else if (character === quote) {
       quote = undefined
-    } else if (quote === 'double' && character === '"') {
-      quote = undefined
-    } else if (!quote && (character === "'" || character === '"')) {
-      quote = character === "'" ? 'single' : 'double'
-    } else if (!quote && /\s/u.test(character)) {
+    } else if (begins && (character === "'" || character === '"')) {
+      quote = character
+    } else if (quote === undefined && /\s/u.test(character)) {
       if (token) tokens.push(token)
       token = ''
     } else {
       token += character
     }
   }
-  if (escaped) token += '\\'
   if (quote) return { tokens, error: 'Unclosed quote in command' }
   if (token) tokens.push(token)
   return { tokens }
+}
+
+/** The text from an opening brace to the brace that closes it, or undefined when none does. */
+function jsonObjectAt(input: string, start: number): string | undefined {
+  let depth = 0
+  // A brace inside a JSON string is text.
+  for (const { 0: part, index } of input.slice(start).matchAll(/"(?:\\[\s\S]|[^"\\])*"|[{}]/gu)) {
+    if (part === '{') depth += 1
+    else if (part === '}' && --depth === 0) return input.slice(start, start + index + 1)
+  }
+  return undefined
 }
 
 function editDistance(left: string, right: string): number {
