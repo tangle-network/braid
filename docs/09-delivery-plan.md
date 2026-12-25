@@ -498,6 +498,7 @@ With `--pr`, the command runs these steps in order and stops at the first failur
 
 `--commit` runs step 5 only.
 With `--candidate-run <id>` it reuses a release candidate of that commit that already passed, instead of building it again.
+With `--evidence-run <id>` it publishes on a Release Live Evidence run of that commit that already passed, for a release that stopped between the live test and the publish. It creates no keys and runs nothing live; `release.yml` still checks that run itself.
 
 A run that names no keys mints its own.
 It needs the release-proof account, passed as `--mint-account <user id>` or `BRAID_RELEASE_PROOF_ACCOUNT`; it never mints on the operator's own account, and stops before anything else when the account is missing.

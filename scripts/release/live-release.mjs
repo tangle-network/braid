@@ -2,7 +2,7 @@
 // One-command Braid live release, run from the operator machine:
 //
 //   node scripts/release/live-release.mjs --pr <n> [--runs 1] [--merge-only] [--host beelink1] [--gh gh-drew] [--dry-run]
-//   node scripts/release/live-release.mjs --commit <main-sha> [--candidate-run <id>] [--host beelink1] [--gh gh-drew] [--dry-run]
+//   node scripts/release/live-release.mjs --commit <main-sha> [--candidate-run <id> | --evidence-run <id>] [--host beelink1] [--gh gh-drew] [--dry-run]
 //   node scripts/release/live-release.mjs revoke-stale [--tangle-ops tangle-ops]
 //
 // A run that names no keys mints its own: one Router key and one Sandbox key on the release-proof
@@ -22,6 +22,7 @@
 // lock main (a no-bypass ruleset, released at the publish dispatch and on any exit) and Release
 // publish=true at its head. Main stays open until then; a head that moved only outside the package
 // publishes on the commit's evidence, and any other move stops the release for a rerun there.
+// --evidence-run <id> publishes on live evidence that already passed for --commit: no keys, no live run.
 // --merge-only runs only the package gate. It needs no release account or credentials.
 // --dry-run prints the plan and the read-only preflight (credential files, account state, lock) only.
 //
@@ -278,6 +279,7 @@ function parseArgs(argv) {
     if (flag === '--pr') o.pr = Number(value())
     else if (flag === '--commit') o.commit = value()
     else if (flag === '--candidate-run') o.candidateRun = value()
+    else if (flag === '--evidence-run') o.evidenceRun = value()
     else if (flag === '--runs') o.runs = Number(value())
     else if (flag === '--host') o.host = value()
     else if (flag === '--ssh') o.ssh = value()
@@ -297,10 +299,13 @@ function parseArgs(argv) {
   if (o.mergeOnly && o.pr === undefined) fail('--merge-only needs --pr')
   if (o.candidateRun !== undefined && (o.commit === undefined || !/^\d+$/.test(o.candidateRun)))
     fail('--candidate-run needs a run ID, with --commit')
+  if (o.evidenceRun !== undefined && (o.commit === undefined || !/^\d+$/.test(o.evidenceRun)))
+    fail('--evidence-run needs a run ID, with --commit')
   if (o.commit !== undefined && !/^[0-9a-f]{40}$/.test(o.commit)) fail('--commit needs a full SHA')
   o.ssh ??= `${o.host}-wsl`
-  // Keys handed over or already placed are used as they are; any other run mints its own.
-  o.mint = o.keysFrom === undefined && !o.keyDirGiven
+  // Keys handed over or already placed are used as they are; any other run mints its own. A publish on passed
+  // live evidence runs nothing live and needs none.
+  o.mint = o.keysFrom === undefined && !o.keyDirGiven && o.evidenceRun === undefined
   return o
 }
 
@@ -1053,7 +1058,9 @@ class Driver {
       }
       await this.installKeys({ keys, secret: releaseCredentialsJson(keys) })
     } else if (o.keysFrom) await this.installKeys(this.readMintedKeys())
-    if (!(await this.preflight())) this.finish(`preflight failed: ${this.preflightFailure}`)
+    // The preflight reads the live account and its keys, which a publish on passed evidence never uses.
+    if (o.evidenceRun === undefined && !(await this.preflight()))
+      this.finish(`preflight failed: ${this.preflightFailure}`)
 
     let commit = sha
     if (pr && !(await this.hasLiveRun(sha)))
@@ -1252,8 +1259,15 @@ class Driver {
       this.finish(`main does not contain ${commit} before ${step}; not published`)
   }
 
-  async release(commit) {
-    await this.requireOnMain(commit, 'the candidate')
+  /** The passed Release Live Evidence run for this commit: the one named by --evidence-run, or a new one. */
+  async liveEvidence(commit) {
+    if (this.o.evidenceRun !== undefined) {
+      // release.yml checks that this run is the live-evidence workflow's, for this commit, on main, and that it passed.
+      const conclusion = await this.waitRun(this.o.evidenceRun)
+      if (conclusion !== 'success')
+        this.finish(`live evidence ${this.o.evidenceRun} ended ${conclusion}; not published`)
+      return { id: this.o.evidenceRun, conclusion }
+    }
     // release-live-evidence.yml checks that the named run built this commit, so a passed candidate serves a second attempt.
     const candidate = this.o.candidateRun
       ? { id: this.o.candidateRun, conclusion: await this.waitRun(this.o.candidateRun) }
@@ -1277,6 +1291,12 @@ class Driver {
     }
     if (evidence.conclusion !== 'success')
       this.finish(`live evidence ${evidence.id} ended ${evidence.conclusion} twice; not published`)
+    return evidence
+  }
+
+  async release(commit) {
+    await this.requireOnMain(commit, 'the release')
+    const evidence = await this.liveEvidence(commit)
     // Main stays open through the candidate and the live evidence. It is held still only from
     // reading its head to the publish dispatch; the lock is released on every exit
     // (main-lock.mjs) and right after that dispatch.
@@ -1284,7 +1304,9 @@ class Driver {
     try {
       lock.take(commit)
     } catch (error) {
-      this.finish(`could not lock main before the publish: ${error.message}; not published`)
+      this.finish(
+        `could not lock main before the publish: ${error.message}; not published. The live evidence stands: publish on it with --commit ${commit} --evidence-run ${evidence.id}`,
+      )
     }
     const target = await this.publishTarget(commit)
     const publish = await this.dispatch(
