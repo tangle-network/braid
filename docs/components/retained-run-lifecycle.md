@@ -83,6 +83,9 @@ A stream disconnect does not imply run failure. A terminal close with code 1001 
 
 A run that its provider reports live stays open while its runner sends nothing: after 5 minutes, or 60 minutes while a tool call it started is running, the run says so, and a message to its branch waits in the queue with that reason ([runtime contracts](../04-runtime-contracts.md#identifier-and-replay-rules)).
 
+A waiting message ends such a run after 60 minutes of silence when no tool call runs, no background job holds it and no question is open.
+Braid cancels it with one stable operation identifier, and only a confirmed stop ends the run and lets the message go on in its session.
+
 A run that only a background job holds open takes the branch's waiting messages into its own session, one at a time and in order.
 
 Credentials and raw provider payloads never enter the journal, frame captures, or diagnostics.

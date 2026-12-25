@@ -141,7 +141,11 @@ export interface RuntimeBridgeServerOptions {
    */
   readonly resultReadDelayMs?: number
   readonly cancellation?: {
-    readonly mode?: 'acknowledged' | 'rejected'
+    /**
+     * `unproven`: as cli-bridge does when it cannot prove the cancelled runner gone, the run ends
+     * `unknown` and so does the acknowledgement.
+     */
+    readonly mode?: 'acknowledged' | 'rejected' | 'unproven'
     readonly delayMs?: number
     readonly effect?: 'cancel_requested' | 'cancelled'
   }
@@ -640,7 +644,7 @@ export async function startRuntimeBridgeServer(
     readonly readers: Set<ServerResponse>
     /** Present when the run streams canonical envelopes, which end without a marker. */
     readonly canonical?: { take?: (message: string) => void }
-    status: 'running' | 'done' | 'cancelled' | 'error'
+    status: 'running' | 'done' | 'cancelled' | 'error' | 'unknown'
     terminal: boolean
   }
   const runs = new Map<string, RetainedFixtureRun>()
@@ -1067,8 +1071,14 @@ export async function startRuntimeBridgeServer(
       if (configuredDelay > 0) await new Promise((resolve) => setTimeout(resolve, configuredDelay))
       const run = runs.get(runId)
       const requestDigest = run?.digest ?? sha256('missing-run')
-      if (options.cancellation?.mode === 'rejected') {
-        response.writeHead(409, { 'content-type': 'application/json' })
+      const unproven = options.cancellation?.mode === 'unproven'
+      if (unproven && run !== undefined) {
+        run.status = 'unknown'
+        run.terminal = true
+        finishReaders(run)
+      }
+      if (unproven || options.cancellation?.mode === 'rejected') {
+        response.writeHead(unproven ? 200 : 409, { 'content-type': 'application/json' })
         if (
           exactCancellation !== null &&
           typeof exactCancellation === 'object' &&
