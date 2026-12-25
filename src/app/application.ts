@@ -70,6 +70,7 @@ import { createIntelligenceActions, type IntelligenceActions } from './intellige
 import { MemoryJournal } from './journal.js'
 import { JournalFollower } from './journal-follower.js'
 import { legacyCancel } from './legacy-cancel.js'
+import { deliverToHeldRun } from './queued-delivery.js'
 import {
   admitRun,
   continueNative,
@@ -86,6 +87,7 @@ import {
   snapshotRunRetry,
   snapshotSendRefusal,
 } from './run-execution-snapshot.js'
+import { drainQueue } from './run-execution.js'
 import { recoverPendingFinalResults } from './run-final-recovery.js'
 import { createRunLedger } from './run-ledger.js'
 import { reconcileRun, reconnectRun } from './run-replay.js'
@@ -294,8 +296,11 @@ export class BraidApplication {
         }),
       fingerprint,
       send: (input) => this.send(input),
-      afterRuntimeEvent: (envelope, result) =>
-        this.#interactions.acceptRuntimeEvent(envelope, result),
+      afterRuntimeEvent: (envelope, result) => {
+        this.#interactions.acceptRuntimeEvent(envelope, result)
+        if (result.accepted && envelope.event.type === 'tool-heartbeat')
+          this.#deliverQueued(envelope.runId)
+      },
     })
     this.#portViews = runtime.ports
     this.#transition = runtime.transition
@@ -761,10 +766,23 @@ export class BraidApplication {
     readonly attachments?: NonNullable<SendInput['attachments']>
     readonly runId?: string
   }): QueueReceipt {
-    return queueRunInput(this.#portViews.queue, {
+    const receipt = queueRunInput(this.#portViews.queue, {
       ...input,
       operationId: operationId(input.operationId, 'queue'),
     })
+    void Promise.resolve(receipt.completion).then(
+      () => this.#deliverQueued(receipt.runId),
+      () => undefined,
+    )
+    return receipt
+  }
+
+  /** A message that cannot be handed over now stays queued, and the next heartbeat asks again. */
+  #deliverQueued(runId: string): void {
+    if (this.#lifecycle.isClosed()) return
+    void deliverToHeldRun(this.#portViews.executionRun, this.#portViews.control, runId).catch(
+      () => undefined,
+    )
   }
 
   async steer(input: {
@@ -902,7 +920,11 @@ export class BraidApplication {
     return this.#activeReconnects.run(input, (attempt) => {
       if (this.#journal.runOwnership?.claim(input.runId) === false)
         throw new AppError('RUN_OWNED', 'Another live Braid process owns this run')
-      return reconnectRun(this.#portViews.replay, attempt)
+      return reconnectRun(this.#portViews.replay, attempt).then((state) => {
+        // The turn's own end empties the queue; a run followed again after a restart ends here.
+        void drainQueue(this.#portViews.executionRun).catch(() => undefined)
+        return state
+      })
     })
   }
 

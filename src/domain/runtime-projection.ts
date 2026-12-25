@@ -101,6 +101,13 @@ export interface QueuedInput {
   readonly position: number
 }
 
+/** What still holds a run open once its model's turn has ended. */
+export interface BackgroundWait {
+  /** The tool whose call left the work behind, as the provider names it. */
+  readonly toolName: string
+  readonly since: string
+}
+
 export interface RuntimeRunFields {
   /** Observed harness children belong to this run, not to Runtime's worker namespace. */
   readonly nativeChildren?: {
@@ -108,6 +115,8 @@ export interface RuntimeRunFields {
     readonly appliedEventIds: readonly string[]
     readonly truncated: boolean
   }
+  /** Present while only work the runner left in the background holds this run open. */
+  readonly backgroundWait?: BackgroundWait
   /** Slash commands the runner advertised for this run's provider session when the run ended. */
   readonly runnerCommands?: readonly RunnerCommand[]
   readonly receipt: RunAdmissionReceipt

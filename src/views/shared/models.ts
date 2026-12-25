@@ -64,6 +64,8 @@ export interface TranscriptPartView {
   readonly mimeType?: string
   readonly metadata?: Readonly<Record<string, unknown>>
   readonly truncated?: boolean
+  /** A message the person sent into the run while it was open, at the point it was taken. */
+  readonly sentByUser?: true
 }
 
 /** One child task a provider reported for a turn's run. Read only: the runner owns it. */
@@ -286,6 +288,17 @@ export interface AttentionView {
   readonly working: number
   readonly detached: number
   readonly runs: readonly (ConversationAttentionView & { readonly conversationId: string })[]
+}
+
+/** One message that waits behind a run. */
+export interface QueuedInputView {
+  readonly operationId: string
+  readonly runId: string
+  readonly text: string
+  readonly position: number
+  readonly status: 'queued' | 'blocked' | 'unknown'
+  /** Why it still waits, when the run is not simply at work. */
+  readonly reason?: string
 }
 
 export interface WorkStripItemView {
@@ -737,13 +750,7 @@ export interface BraidViewModel {
   readonly help?: HelpView
   readonly capabilities: CapabilityMap
   readonly draft: string
-  readonly queue?: readonly {
-    readonly operationId: string
-    readonly runId: string
-    readonly text: string
-    readonly position: number
-    readonly status: 'queued' | 'blocked' | 'unknown'
-  }[]
+  readonly queue?: readonly QueuedInputView[]
   /**
    * Slash commands the runner advertises for this conversation's provider session, by name
    * without the slash. Sending `/name` runs one; an empty list means the runner reported none.
@@ -863,13 +870,7 @@ export interface HeadlessState {
     /** Bounded public request details remain available after event replay advances. */
     readonly request?: Readonly<Record<string, unknown>>
   })[]
-  readonly queue: readonly {
-    readonly operationId: string
-    readonly runId: string
-    readonly text: string
-    readonly position: number
-    readonly status: 'queued' | 'blocked' | 'unknown'
-  }[]
+  readonly queue: readonly QueuedInputView[]
   /** Slash commands the runner advertises for this conversation's provider session. */
   readonly runnerCommands: readonly RunnerCommandView[]
   readonly activeRunId: string | null
@@ -896,13 +897,7 @@ export interface HeadlessSummary {
   readonly messageCount: number
   readonly runCount: number
   readonly interactionCount: number
-  readonly queue: readonly {
-    readonly operationId: string
-    readonly runId: string
-    readonly text: string
-    readonly position: number
-    readonly status: 'queued' | 'blocked' | 'unknown'
-  }[]
+  readonly queue: readonly QueuedInputView[]
   readonly queueCount: number
   readonly activeRunId: string | null
   readonly focusedRunId?: string | null

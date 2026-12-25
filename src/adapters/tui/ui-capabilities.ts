@@ -234,7 +234,9 @@ export function capabilityMap(
     focusedRun !== undefined && isRecoverableRun(focusedRun) ? focusedRun : undefined
   const activeRun = focusedActive && focusedRecoverable === undefined ? focusedRun : undefined
   const recoverableRun = focusedRecoverable ?? [...state.runs].reverse().find(isRecoverableRun)
-  capabilities['run.queue'] = activeRun?.capabilities.controls.queue
+  // A message for a run Braid is reconnecting to waits behind it; nothing else may take it.
+  const queueingRun = focusedRun?.status === 'reconnecting' ? focusedRun : activeRun
+  capabilities['run.queue'] = queueingRun?.capabilities.controls.queue
     ? { available: true, source: 'provider' }
     : {
         available: false,

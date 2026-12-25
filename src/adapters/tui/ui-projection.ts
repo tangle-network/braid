@@ -27,6 +27,7 @@ import type {
   InteractionOutcome,
   InteractionView,
   MessageView,
+  QueuedInputView,
   RunnerCommandView,
   RunView,
   TranscriptPartView,
@@ -553,25 +554,40 @@ export function runnerCommandViews(state: BraidState): readonly RunnerCommandVie
   }))
 }
 
-function queueViews(state: BraidState): readonly {
-  readonly operationId: string
-  readonly runId: string
-  readonly text: string
-  readonly position: number
-  readonly status: 'queued' | 'blocked' | 'unknown'
-}[] {
-  return state.queuedInputs.map((entry) => ({
-    operationId: entry.operationId,
-    runId: entry.runId,
-    text: sanitizeTerminalText(turnTranscriptText(entry.text, entry.attachments)),
-    position: entry.position,
-    status:
-      state.runs.find((run) => run.id === entry.runId)?.status === 'unknown'
-        ? ('unknown' as const)
-        : state.missingHistory.some((range) => range.runId === entry.runId)
-          ? ('blocked' as const)
-          : ('queued' as const),
-  }))
+function queueViews(state: BraidState): readonly QueuedInputView[] {
+  return state.queuedInputs.map((entry) => {
+    const run = state.runs.find((candidate) => candidate.id === entry.runId)
+    const reason = run === undefined ? undefined : queuedReason(run)
+    return {
+      operationId: entry.operationId,
+      runId: entry.runId,
+      text: sanitizeTerminalText(turnTranscriptText(entry.text, entry.attachments)),
+      position: entry.position,
+      status:
+        run?.status === 'unknown'
+          ? ('unknown' as const)
+          : state.missingHistory.some((range) => range.runId === entry.runId)
+            ? ('blocked' as const)
+            : ('queued' as const),
+      ...(reason === undefined ? {} : { reason: sanitizeTerminalText(reason) }),
+    }
+  })
+}
+
+/** Why a message waits for longer than the turn a person can see working; undefined while it does. */
+function queuedReason(run: BraidState['runs'][number]): string | undefined {
+  if (run.status === 'reconnecting') {
+    const latest = run.activity.findLast(
+      (item) => item.type === 'lifecycle' && item.label === 'reconnecting',
+    )
+    // Without a reason of its own the activity carries only the cursor to replay from.
+    return latest?.detail === undefined || latest.detail === run.lastCursor
+      ? 'Braid is reconnecting to the turn'
+      : latest.detail
+  }
+  if (run.backgroundWait === undefined || !isActiveRunStatus(run.status)) return undefined
+  const { toolName, since } = run.backgroundWait
+  return `the runner has not taken it yet; ${toolName} has run in the background since ${since.slice(11, 16)} UTC`
 }
 
 export function activityFor(state: BraidState): ActivityItemView[] {
