@@ -247,6 +247,10 @@ The editor supports multiline input, selection, undo and redo, kill ring behavio
 
 When a run is active, ordinary `Enter` queues the input for the next turn by default.
 
+A queued input shows why it waits when the model is not at work: Braid is reconnecting to the turn, the runner has sent nothing for some minutes, or a named tool has run in the background since a given time.
+
+When only a background job holds the run open, the queued input goes into that run by itself and appears in the transcript where it was delivered.
+
 `/steer <text>` delivers text to the active run only when the runtime reports live steering support.
 
 `/queue <text>` always adds a next-turn input and displays its position.
