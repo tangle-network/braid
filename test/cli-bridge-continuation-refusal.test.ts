@@ -92,6 +92,8 @@ readline.createInterface({ input: process.stdin }).on('line', (raw) => {
     awaitingRead = undefined
   }
   if (asked && message.type === 'control_response' && message.response?.request_id === asked.id) {
+    // Claude Code repeats an answer it has read; the Bridge waits for that.
+    emit({ type: 'control_response', response: { request_id: asked.id } })
     answer(message.response.response?.behavior === 'allow' ? 'The tests passed.' : 'I may not run it.')
     emit({ type: 'command_lifecycle', command_uuid: asked.command, state: 'completed' })
     asked = undefined
