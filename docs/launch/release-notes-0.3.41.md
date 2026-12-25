@@ -5,6 +5,7 @@ An agent that crashes while it works starts again by itself and finishes the tur
 - It is started again at most three times in one turn. After that Braid says that the conversation is kept and that your next message carries on.
 - The agent is told what happened, so it checks what its last step did before it repeats it.
 - It starts again only after everything it had started has ended, so no work runs twice. If that can't be proven, Braid says so.
+- When one of its commands runs out of memory, only that command is stopped. The agent stays alive and goes on.
 - On a machine without cgroups, such as some containers, a server that a one-off command left running now stops when that command ends.
 
 An agent that hangs no longer blocks you. After an hour of complete silence with a message waiting, Braid ends the run itself, says so, and answers your message in the same conversation. It leaves alone an agent that is running a command, has a background job, or is waiting for your answer.
@@ -23,7 +24,11 @@ The screen says less and means more:
 - An approval you already gave in advance no longer prints a warning before every tool call. The run's activity still lists each one.
 - An action that isn't available says why and what to do instead.
 
-Braid now installs CLI Bridge 0.4.17: 0.4.15 plus cli-bridge #617 to #620 and the restart.
+Known limit: when a Claude Code subagent is woken by its own background command and then works for more than 10 seconds, the turn that waits for it can end while it still works.
+
+Only Claude Code and Codex are started again inside a turn. When OpenCode dies, the turn fails with the reason, and you start a new session.
+
+Braid now installs [CLI Bridge 0.4.18](https://github.com/drewstone/cli-bridge/releases/tag/braid-0.4.18).
 
 ## Install or update
 
