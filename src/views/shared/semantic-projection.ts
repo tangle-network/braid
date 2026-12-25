@@ -5,6 +5,7 @@ import {
 } from '@tangle-network/agent-interface'
 import type { BraidEvent, BraidEventEnvelope, ProviderEventMeta } from '../../domain/events.js'
 import type { RunAdmissionReceipt, RunCapabilities } from '../../domain/receipts.js'
+import { isSentMessagePart } from '../../domain/sent-message.js'
 import type { BraidMessagePart } from '../../domain/state.js'
 import type { TranscriptPartView } from './models.js'
 import { boundVisibleText, redactStructuredValue, sanitizeTerminalText } from './sanitize.js'
@@ -587,6 +588,7 @@ export function semanticPart(part: BraidMessagePart, visibleText?: string): Tran
     ...(part.metadata === undefined
       ? {}
       : { metadata: safe(part.metadata) as Readonly<Record<string, unknown>> }),
+    ...(isSentMessagePart(part) ? { sentByUser: true as const } : {}),
   }
 }
 

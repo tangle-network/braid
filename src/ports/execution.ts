@@ -193,8 +193,8 @@ export interface ExecutionPort {
   /** Wait for the exact result after the provider reports its run ended; defaults to 75 seconds. */
   readonly resultIdleMs?: number
   /**
-   * Silence after which Braid ends a run its provider still reports live, as failed with the
-   * runner's silence as the cause; defaults to 5 minutes.
+   * Silence after which Braid says that the runner has gone quiet, on a run its provider still
+   * reports live; the run stays open. Defaults to 5 minutes.
    */
   readonly silenceLimitMs?: number
   /** That silence while a tool call the runner started has not returned; defaults to 60 minutes. */

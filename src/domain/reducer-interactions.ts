@@ -442,6 +442,16 @@ function interactionInvariant(message: string): DomainInvariantError {
   return new DomainInvariantError(message)
 }
 
+/**
+ * Whether a run's whole text only repeats what its separate text parts already show, each at the
+ * point where the runner said it. Put in place of the first part, it would show every answer twice.
+ */
+function repeatsParts(text: string, parts: readonly { readonly text?: string }[]): boolean {
+  if (parts.length < 2) return false
+  const compact = (value: string) => value.replace(/\s+/gu, '')
+  return compact(parts.map((part) => part.text ?? '').join('')).includes(compact(text))
+}
+
 function reduceFinishedEvent(
   state: BraidState,
   event: Extract<BraidEvent, { kind: 'run.finished' }>,
@@ -465,19 +475,20 @@ function reduceFinishedEvent(
     lastError: errorReservation?.value ?? (event.status === 'failed' ? state.lastError : null),
     messages: updateMessage(state, event.runId, (message) => {
       const source = sourceFromProvider(event.provider)
-      const existingTextPart = message.parts.find((part) => part.kind === 'text')
+      const textParts = message.parts.filter((part) => part.kind === 'text')
       const finalText =
         event.finalTextMode === 'append'
           ? `${message.text}${finalReservation.value}`
           : finalReservation.value
-      const withFinalPart = finalText
-        ? upsertPart(message, {
-            id: existingTextPart?.id ?? `${event.runId}:text`,
-            kind: 'text',
-            text: finalText,
-            ...(source === undefined ? {} : { source }),
-          })
-        : message
+      const withFinalPart =
+        finalText && !repeatsParts(finalText, textParts)
+          ? upsertPart(message, {
+              id: textParts[0]?.id ?? `${event.runId}:text`,
+              kind: 'text',
+              text: finalText,
+              ...(source === undefined ? {} : { source }),
+            })
+          : message
       return {
         ...withFinalPart,
         text: finalText || withFinalPart.text,

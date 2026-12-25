@@ -81,7 +81,9 @@ A client crash does not imply provider cancellation.
 
 A stream disconnect does not imply run failure. A terminal close with code 1001 while the provider process is still running reattaches once and does not end the run.
 
-A provider that reports a run live while its runner sends nothing for 5 minutes after the model's turn, or for 60 minutes while a tool call it started is running, ends the run `failed` with `RUNNER_SILENT` and that cause, and the provider's run and session are left in place ([runtime contracts](../04-runtime-contracts.md#identifier-and-replay-rules)).
+A run that its provider reports live stays open while its runner sends nothing: after 5 minutes, or 60 minutes while a tool call it started is running, the run says so, and a message to its branch waits in the queue with that reason ([runtime contracts](../04-runtime-contracts.md#identifier-and-replay-rules)).
+
+A run that only a background job holds open takes the branch's waiting messages into its own session, one at a time and in order.
 
 Credentials and raw provider payloads never enter the journal, frame captures, or diagnostics.
 
