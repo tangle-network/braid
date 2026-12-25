@@ -12,6 +12,11 @@
  * long as its provider reports it live, the next message waits behind it with the reason in view,
  * and it goes on in the same session once the runner has answered.
  *
+ * A runner that really hangs would hold that message for ever. After an hour without a word, with
+ * no tool running, no background job and no open question, the waiting message ends the run: the
+ * provider confirms that nothing of it runs, and only then does the message go on, in the same
+ * session. A background job is kept from it in cli-bridge-background-job.test.ts.
+ *
  * A runner inside a tool call is silent until the tool returns: a 10-minute build or test suite
  * with buffered output sends nothing. The second case starts a tool call through the same Bridge
  * and goes quiet: only the longer tool limit makes that silence worth a word, and it names the tool.
@@ -26,6 +31,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import test from 'node:test'
+import { TuiMainScreen } from '@earendil-works/pi-tui'
 import { defineAgentProfile } from '@tangle-network/agent-interface'
 import { MemoryCredentialStore } from '../src/adapters/credentials/memory.js'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
@@ -44,6 +50,9 @@ import type { ConnectionRecord } from '../src/domain/entities.js'
 import { createConnectionId, createOperationId } from '../src/domain/ids.js'
 import type { ExecutionPort, RunCapabilities } from '../src/ports/execution.js'
 import { RandomIds } from '../src/ports/ids.js'
+import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
+import { createBraidTheme } from '../src/views/tui/theme.js'
+import { FlowRecording } from './support/flow-recording.js'
 import { interactionResponseRunCapabilities } from './support/run-capabilities.js'
 import {
   type RuntimeBridgeRequest,
@@ -59,6 +68,8 @@ const IDLE_MS = 250
 const SILENCE_LIMIT_MS = 3_000
 /** The 60-minute limit for a run inside a tool call, shortened. */
 const TOOL_SILENCE_LIMIT_MS = 8_000
+/** The 60-minute limit after which a waiting message ends a silent run, shortened. */
+const HUNG_LIMIT_MS = 5_000
 
 function production(endpoint: string): ProductionCompositionConfig {
   const connection: ConnectionRecord = {
@@ -101,9 +112,10 @@ async function selectBridge(app: BraidApplication, connection: ConnectionRecord)
 }
 
 /** The production execution port with short watchdog bounds, so the test runs in seconds. */
-function withWatchdogBounds(execution: ExecutionPort): ExecutionPort {
+function withWatchdogBounds(execution: ExecutionPort, hungLimitMs?: number): ExecutionPort {
   return new Proxy(execution, {
     get(target, property) {
+      if (property === 'hungLimitMs') return hungLimitMs
       if (property === 'streamIdleMs') return IDLE_MS
       if (property === 'statusTimeoutMs') return 2_000
       if (property === 'silenceLimitMs') return SILENCE_LIMIT_MS
@@ -137,8 +149,9 @@ const NEVER = new Promise<never>(() => undefined)
 
 /** One OpenCode conversation over the stand-in Bridge, whose turns end only when told to. */
 async function withOpenCode(
-  bridgeOptions: Pick<RuntimeBridgeServerOptions, 'responseText' | 'tools'>,
+  bridgeOptions: Pick<RuntimeBridgeServerOptions, 'responseText' | 'tools' | 'cancellation'>,
   run: (app: BraidApplication, bridge: RuntimeBridgeServer) => Promise<void>,
+  hungLimitMs?: number,
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'braid-silent-runner-'))
   const bridge = await startRuntimeBridgeServer({
@@ -153,7 +166,7 @@ async function withOpenCode(
     workspaceRoot: root,
     credentialStore: new MemoryCredentialStore(),
     production: configuration,
-    execution: withWatchdogBounds(composition.execution),
+    execution: withWatchdogBounds(composition.execution, hungLimitMs),
     ids: new RandomIds(),
   })
   try {
@@ -338,7 +351,206 @@ test('a runner silent inside its tool call is called silent only at the tool lim
   )
 })
 
-test('a run waiting on a person is never called silent, however long the answer takes', {
+/** A first turn that is admitted and never says a word, and later turns that answer. */
+function hangsOnce(): NonNullable<RuntimeBridgeServerOptions['responseText']> {
+  let hungRunId: unknown
+  return (body) => {
+    hungRunId ??= body.run_id
+    return body.run_id === hungRunId ? '' : 'CONTINUED'
+  }
+}
+
+/** Where each of these stands in Braid's journal, so one can be shown to come before the other. */
+function journalIndex(
+  app: BraidApplication,
+  kind: 'run.finished' | 'run.requested',
+  runId: string | undefined,
+): number {
+  return app
+    .events()
+    .findIndex(({ event }) => event.kind === kind && 'runId' in event && event.runId === runId)
+}
+
+test('a message that waits behind a runner silent for the hung limit ends the run, and goes on in the same session', {
+  timeout: 120_000,
+}, async () => {
+  await withOpenCode(
+    { responseText: hangsOnce() },
+    async (app, bridge) => {
+      const recording = new FlowRecording(
+        'hung-runner',
+        process.env.BRAID_HUNG_RUNNER_CAPTURE_ROOT,
+        100,
+        30,
+      )
+      const { terminal } = recording
+      let operation = 0
+      const view = new BraidTerminalApp({
+        controller: createApplicationUiController(app),
+        tui: new TuiMainScreen(terminal),
+        theme: createBraidTheme(false),
+        workspace: '/workspace',
+        nextOperationId: () => `operation-hung-runner-${++operation}`,
+      })
+      const done = view.start()
+      const type = async (text: string) => {
+        terminal.sendInput(text)
+        await waitFor('the typed text', () => view.editor.getText() === text)
+        terminal.sendInput('\r')
+      }
+      const hung = () => app.state().runs[0]
+      try {
+        const started = performance.now()
+        await type('Keep working on the refactor.')
+        await waitFor('the first turn at the Bridge', () => bridge.requests.length === 1)
+        await calledSilentOrEnded(app, hung()?.id ?? '')
+        await type('Carry on from where you stopped.')
+        await waitFor('the waiting message', () => app.state().queuedInputs.length === 1)
+        await recording.frame('waits-behind-the-silent-runner')
+        assert.equal(bridge.cancellations.length, 0)
+
+        await waitFor('the end of the hung run', () => hung()?.terminalAt !== undefined)
+        const elapsedMs = Math.round(performance.now() - started)
+        assert.ok(elapsedMs >= HUNG_LIMIT_MS, `it ended after ${elapsedMs} ms`)
+        assert.deepEqual(
+          bridge.cancellations.map(({ runId }) => runId),
+          [hung()?.id],
+        )
+        assert.equal(hung()?.status, 'failed')
+        assert.equal(hung()?.error, 'RUNNER_SILENT')
+        assert.match(
+          hung()?.terminalReason ?? '',
+          /^the runner sent nothing for 5 seconds or more while a message waited, so Braid stopped it at \d\d:\d\d UTC$/u,
+        )
+
+        // The message goes only then, once, and the runner has the session it had.
+        await waitFor('the next turn at the Bridge', () => bridge.requests.length === 2)
+        bridge.complete()
+        await waitFor('the end of the next turn', () => app.state().runs[1]?.status === 'completed')
+        const next = app.state().runs[1]
+        const ended = journalIndex(app, 'run.finished', hung()?.id)
+        assert.ok(ended >= 0 && ended < journalIndex(app, 'run.requested', next?.id))
+        assert.equal(typeof sessionOf(bridge.requests[0]), 'string')
+        assert.equal(sessionOf(bridge.requests[1]), sessionOf(bridge.requests[0]))
+        assert.equal(next?.providerSessionId, hung()?.providerSessionId)
+        assert.match(bridge.requests[1]?.rawBody ?? '', /Carry on from where you stopped\./u)
+        assert.equal(app.state().messages.at(-1)?.text, 'CONTINUED')
+        assert.equal(app.state().queuedInputs.length, 0)
+        assert.equal(app.state().runs.length, 2)
+        assert.equal(bridge.closedSessions.length, 0)
+        assert.equal(app.storageFailure(), undefined)
+        await recording.frame('stopped-and-gone-on')
+        await recording.finish('A message behind a runner that hangs')
+      } finally {
+        view.stop()
+        await done
+      }
+    },
+    HUNG_LIMIT_MS,
+  )
+})
+
+const NOT_CONFIRMED =
+  /^the runner sent nothing for 5 seconds or more while a message waited; Braid asked its provider to stop it at \d\d:\d\d UTC, and the provider has not confirmed that it stopped/u
+
+for (const { answer, mode, status } of [
+  { answer: 'refuses to stop it', mode: 'rejected', status: 'reconnecting' },
+  { answer: 'cannot prove it gone', mode: 'unproven', status: 'unknown' },
+] as const)
+  test(`behind a silent runner whose provider ${answer}, the message stays queued and says so`, {
+    timeout: 120_000,
+  }, async () => {
+    await withOpenCode(
+      { responseText: hangsOnce(), cancellation: { mode } },
+      async (app, bridge) => {
+        const controller = createApplicationUiController(app)
+        const send = app.send({
+          operationId: 'operation-unconfirmed-send',
+          text: 'Keep working on the refactor.',
+        })
+        await send.admissionReady
+        app.queueInput({
+          operationId: 'operation-unconfirmed-next',
+          text: 'Carry on from where you stopped.',
+          runId: send.runId,
+        })
+        const run = () => app.state().runs.find((candidate) => candidate.id === send.runId)
+        const queued = () => controller.view().queue?.[0]
+        await waitFor(
+          'the reason on the waiting message',
+          () => NOT_CONFIRMED.test(queued()?.reason ?? '') && run()?.status === status,
+        )
+        // Many looks later nothing has started beside it, and nobody was asked to stop it again.
+        await sleep(HUNG_LIMIT_MS + 1_000)
+        assert.equal(run()?.status, status, run()?.terminalReason)
+        assert.match(queued()?.reason ?? '', NOT_CONFIRMED)
+        assert.equal(bridge.requests.length, 1)
+        assert.equal(bridge.cancellations.length, 1)
+        assert.equal(app.state().runs.length, 1)
+        assert.equal(app.state().queuedInputs.length, 1)
+        assert.equal(
+          reconnectReasons(app, send.runId).filter((reason) => NOT_CONFIRMED.test(reason)).length,
+          1,
+        )
+        if (mode !== 'rejected') return
+
+        // The runner was at work after all. Its answer counts, and the message goes on after it.
+        bridge.complete(send.runId)
+        await waitFor('the next turn at the Bridge', () => bridge.requests.length === 2)
+        assert.equal(run()?.status, 'completed', run()?.terminalReason)
+        assert.equal(sessionOf(bridge.requests[1]), sessionOf(bridge.requests[0]))
+      },
+      HUNG_LIMIT_MS,
+    )
+  })
+
+test('a message that waits behind a running tool call never ends the run', {
+  timeout: 120_000,
+}, async () => {
+  await withOpenCode(
+    {
+      responseText: 'BUILD_DONE',
+      tools: [
+        {
+          id: 'call-build',
+          name: 'bash',
+          input: { command: 'pnpm test' },
+          outcome: { status: 'completed', output: 'ok' },
+        },
+      ],
+    },
+    async (app, bridge) => {
+      const send = app.send({ operationId: 'operation-hung-tool-send', text: 'Run the tests.' })
+      await send.admissionReady
+      const building = () => app.state().runs.find((run) => run.id === send.runId)
+      await waitFor('the bash tool call at Braid', () =>
+        app
+          .state()
+          .messages.some((message) =>
+            message.parts.some((part) => part.kind === 'tool-call' && part.status === 'running'),
+          ),
+      )
+      app.queueInput({
+        operationId: 'operation-hung-tool-next',
+        text: 'Then fix what fails.',
+        runId: send.runId,
+      })
+      await sleep(HUNG_LIMIT_MS + 2_000)
+      assert.equal(building()?.terminalAt, undefined, `it ended: ${building()?.terminalReason}`)
+      assert.equal(bridge.cancellations.length, 0)
+      assert.equal(bridge.requests.length, 1)
+      assert.equal(app.state().queuedInputs.length, 1)
+
+      bridge.complete(send.runId)
+      await waitFor('the next turn at the Bridge', () => bridge.requests.length === 2)
+      assert.equal(building()?.status, 'completed', `it ended: ${building()?.terminalReason}`)
+      assert.equal(bridge.cancellations.length, 0)
+    },
+    HUNG_LIMIT_MS,
+  )
+})
+
+test('a run waiting on a person is never called silent or ended, however long the answer takes', {
   timeout: 60_000,
 }, async () => {
   const capabilities: RunCapabilities = {
@@ -364,10 +576,16 @@ test('a run waiting on a person is never called silent, however long the answer 
     binding,
   })
   let statusReads = 0
+  let cancellations = 0
   const execution: ExecutionPort = {
     streamIdleMs: IDLE_MS,
     statusTimeoutMs: 2_000,
     silenceLimitMs: 1_000,
+    hungLimitMs: 1_000,
+    cancelRun: async ({ operationId }) => {
+      cancellations += 1
+      return { operationId, outcome: 'accepted' }
+    },
     capabilities: () => capabilities,
     admit: () => ({
       capabilities,
@@ -409,7 +627,12 @@ test('a run waiting on a person is never called silent, however long the answer 
     const pending = () =>
       app.state().runs[0]?.interactions.some((interaction) => interaction.status === 'pending')
     await waitFor('the permission question', () => pending() === true)
-    // Four silence limits pass while the person has not answered.
+    app.queueInput({
+      operationId: 'operation-waiting-next',
+      text: 'And write down what you removed.',
+      runId: sent.runId,
+    })
+    // Four silence limits pass while the person has not answered, and a message waits.
     const waitingSince = performance.now()
     await waitFor(
       'provider status reads across four silence limits',
@@ -418,6 +641,8 @@ test('a run waiting on a person is never called silent, however long the answer 
     const run = app.state().runs[0]
     assert.equal(run?.status, 'reconnecting', JSON.stringify(run?.terminalReason))
     assert.equal(pending(), true)
+    assert.equal(cancellations, 0)
+    assert.equal(app.state().queuedInputs.length, 1)
     assert.ok(statusReads >= 2, `Braid asked the provider ${statusReads} times`)
     assert.deepEqual(
       reconnectReasons(app, sent.runId).filter((reason) => reason.includes('has sent nothing')),

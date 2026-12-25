@@ -18,9 +18,11 @@ import {
 } from './provider-snapshot.js'
 import { isProviderUnreachable, runtimeFailure } from './provider-values.js'
 import { commitWhile, whileRunStatus } from './run-guarded-commit.js'
+import { stopHungRun } from './run-hung-stop.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
 import {
   endsProviderRun,
+  hungLimitMs,
   IdleArm,
   type PumpOutcome,
   pumpWithIdleBound,
@@ -87,6 +89,16 @@ export async function reconnectRun(
   const abort = earlier === undefined || earlier.signal.aborted ? new AbortController() : earlier
   context.ledger.setAbort(run.id, abort)
   context.ledger.clearDetached(run.id)
+  // What the run says after Braid asked its provider to stop it and got no confirmation.
+  let unconfirmedStop: string | undefined
+  const reconcile = () => {
+    const priorFailureDetail = unconfirmedStop ?? input.priorFailureDetail
+    return reconcileRun(context, {
+      runId: run.id,
+      operationId: input.operationId,
+      ...(priorFailureDetail === undefined ? {} : { priorFailureDetail }),
+    })
+  }
   try {
     // Each pass replays from the committed cursor. A pass that goes silent asks the provider
     // again, so a quiet long tool call keeps replaying while a lost provider ends as unknown.
@@ -102,6 +114,9 @@ export async function reconnectRun(
     // for the messages that wait behind it. A run inside a tool call it started waits the longer
     // tool limit, since a build or a test suite sends nothing until it ends. A run that waits on a
     // person's answer is silent by design, so that wait never counts.
+    // A silence past the hung limit with a message waiting ends the run, once its provider
+    // confirms the stop (stopHungRun). A stop asked for and not confirmed is settled here before
+    // each replay, also when the provider has ended the run, so a late word still counts as it.
     let probeFirst = input.stallDetail !== undefined
     let terminalProbes = 0
     let providerEnded = false
@@ -119,7 +134,11 @@ export async function reconnectRun(
         if (retry && !stopped() && (await reachability.wait(abort.signal))) continue
         if (verdict.kind === 'unanswered' && !stopped() && patience.again()) continue
         if (verdict.kind !== 'live' && verdict.kind !== 'terminal') {
-          await commitUnknownIfLive(context, run.id, `provider stream lost; ${verdict.detail}`)
+          await commitUnknownIfLive(
+            context,
+            run.id,
+            `${unconfirmedStop ?? 'provider stream lost'}; ${verdict.detail}`,
+          )
           break
         }
         patience.reset()
@@ -130,23 +149,25 @@ export async function reconnectRun(
           // A terminal provider whose replay also stalls yields its result from the status read.
           terminalProbes += 1
           if (terminalProbes > 1) {
-            await reconcileRun(context, {
-              runId: run.id,
-              operationId: input.operationId,
-              ...(input.priorFailureDetail === undefined
-                ? {}
-                : { priorFailureDetail: input.priorFailureDetail }),
-            })
+            await reconcile()
             break
           }
         }
       }
-      if (!providerEnded && !stopped()) {
+      if (!stopped()) {
         const tool = runningTool(context, run.id)
         const limitMs = silenceLimitFor(context.execution, tool)
-        if (liveStatus === 'waiting' || awaitsPerson(context, run.id)) silence.reset()
-        else if (silence.due(limitMs))
+        if (providerEnded || liveStatus === 'waiting' || awaitsPerson(context, run.id))
+          silence.reset()
+        else if (silence.due(limitMs) && unconfirmedStop === undefined)
           await reportSilence(context, run.id, silentRunnerReason(limitMs, liveStatus, tool))
+        const hung = tool === undefined && silence.lasted(hungLimitMs(context.execution))
+        const stop = await stopHungRun(context, run.id, hung)
+        if (stop === 'stopped') break
+        if (stop !== undefined && stop.unconfirmed !== unconfirmedStop) {
+          unconfirmedStop = stop.unconfirmed
+          await reportSilence(context, run.id, unconfirmedStop)
+        }
       }
       let outcome: PumpOutcome
       try {
@@ -154,6 +175,7 @@ export async function reconnectRun(
         outcome = await replayFromCursor(context, run.id, abort, providerEnded, () => {
           reachability.reset()
           silence.reset()
+          unconfirmedStop = undefined
           attached()
         })
       } catch (error) {
@@ -177,13 +199,7 @@ export async function reconnectRun(
         continue
       }
       if (outcome === 'ended' && !context.isTerminal(context.findRun(run.id).status))
-        await reconcileRun(context, {
-          runId: run.id,
-          operationId: input.operationId,
-          ...(input.priorFailureDetail === undefined
-            ? {}
-            : { priorFailureDetail: input.priorFailureDetail }),
-        })
+        await reconcile()
       break
     }
   } catch (error) {
@@ -206,7 +222,7 @@ export async function reconnectRun(
         kind: 'run.unknown',
         runId: run.id,
         detail: recoveryFailureDetail(
-          input.priorFailureDetail,
+          unconfirmedStop ?? input.priorFailureDetail,
           runtimeFailure(error, 'RUNTIME_RECONCILIATION_ERROR').text,
         ),
       })
@@ -376,9 +392,13 @@ class ProviderSilence {
     this.#since = since
   }
 
+  lasted(limitMs: number): boolean {
+    return performance.now() - this.#since >= limitMs
+  }
+
   /** True once in each silence, when it has lasted `limitMs`. */
   due(limitMs: number): boolean {
-    if (this.#reported || performance.now() - this.#since < limitMs) return false
+    if (this.#reported || !this.lasted(limitMs)) return false
     this.#reported = true
     return true
   }

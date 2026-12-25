@@ -106,6 +106,10 @@ export interface ControlDispatchAccess {
   ) => Promise<ControlAcknowledgement>
 }
 
+export interface EffectReader {
+  readonly currentEffect: (operationId: string) => EffectRecord | undefined
+}
+
 export interface ControlDispatchOptions {
   /** Receives one provider result that settled after the foreground deadline. */
   readonly onLateSettlement?: (acknowledgement: ControlAcknowledgement) => void | Promise<void>
@@ -137,16 +141,17 @@ export type ExecutionRunPort = StateReader &
   RuntimeIngestionAccess &
   ReconnectAccess &
   SendAccess &
-  RuntimeStreamSanitizerAccess
+  RuntimeStreamSanitizerAccess &
+  ControlDispatchAccess &
+  EffectReader
 
 export type ControlPort = StateReader &
   JournalWriter &
   ExecutionAccess &
   LedgerAccess &
   RuntimeStreamSanitizerAccess &
-  ControlDispatchAccess & {
-    readonly currentEffect: (operationId: string) => EffectRecord | undefined
-  }
+  ControlDispatchAccess &
+  EffectReader
 
 export type QueuePort = StateReader & JournalWriter
 
@@ -163,7 +168,10 @@ export type ReplayPort = StateReader &
   JournalWriter &
   ExecutionAccess &
   LedgerAccess &
-  RuntimeIngestionAccess
+  RuntimeIngestionAccess &
+  RuntimeStreamSanitizerAccess &
+  ControlDispatchAccess &
+  EffectReader
 
 export interface StateChangeAccess {
   /** Resolves after the next committed state transition has replaced the current state. */

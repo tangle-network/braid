@@ -23,7 +23,7 @@ export const DEFAULT_RESULT_IDLE_MS = 75_000
 
 /**
  * Silence after which Braid says that the runner has gone quiet, on a run whose provider still
- * reports it live. It never ends the run: from here a hung runner looks the same as one that is
+ * reports it live. It does not end the run: from here a hung runner looks the same as one that is
  * busy and says nothing (Claude Code 2.1.358 prints no event while it writes one long answer), and
  * a run called failed while its process lives sends the next message into a second session beside
  * it. The run stays open, its messages wait, and each shows this reason. The silence is measured
@@ -37,6 +37,14 @@ export const DEFAULT_SILENCE_LIMIT_MS = 300_000
  * buffered output sends nothing until it ends, so its quiet is worth a word only much later.
  */
 export const DEFAULT_TOOL_SILENCE_LIMIT_MS = 3_600_000
+
+/**
+ * That silence after which a waiting message ends the run, when no tool call runs, no background
+ * work holds the run and no question is open (run-hung-stop.ts). An hour is far past any single
+ * answer, so a runner that is only busy keeps its run; one that hangs costs the conversation an
+ * hour at most, not the time until a person looks.
+ */
+export const DEFAULT_HUNG_LIMIT_MS = 3_600_000
 
 export const STALLED = Symbol('stalled')
 
@@ -60,6 +68,10 @@ export function toolSilenceLimitMs(execution: ExecutionPort): number {
   return execution.toolSilenceLimitMs ?? DEFAULT_TOOL_SILENCE_LIMIT_MS
 }
 
+export function hungLimitMs(execution: ExecutionPort): number {
+  return execution.hungLimitMs ?? DEFAULT_HUNG_LIMIT_MS
+}
+
 /** The silence that needs no word: the tool limit while a tool call the runner started runs. */
 export function silenceLimitFor(execution: ExecutionPort, runningTool?: string): number {
   return runningTool === undefined ? silenceLimitMs(execution) : toolSilenceLimitMs(execution)
@@ -76,6 +88,19 @@ export function silentRunnerReason(
   return providerStatus === undefined
     ? silence
     : `${silence}; its provider still reports the run as ${providerStatus}`
+}
+
+/** What a person reads on a run Braid stopped, or asked its provider to stop at `askedAt`. */
+export function hungRunnerReason(
+  limitMs: number,
+  askedAt: string | undefined,
+  confirmed: boolean,
+): string {
+  const at = askedAt === undefined ? '' : ` at ${askedAt.slice(11, 16)} UTC`
+  const silence = `the runner sent nothing for ${durationText(limitMs)} or more while a message waited`
+  return confirmed
+    ? `${silence}, so Braid stopped it${at}`
+    : `${silence}; Braid asked its provider to stop it${at}, and the provider has not confirmed that it stopped`
 }
 
 function durationText(ms: number): string {

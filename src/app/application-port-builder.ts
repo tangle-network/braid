@@ -6,6 +6,7 @@ import type {
   AdmissionPort,
   AsyncAdmissionPort,
   ControlPort,
+  EffectReader,
   ExecutionRunPort,
   IngestionPort,
   JournalWriter,
@@ -81,6 +82,8 @@ export function buildPortViews(input: PortBuilderInput): PortViews {
     execution: input.execution,
   }
   const queue: QueuePort = { ...input.state, ...input.journal }
+  const currentEffect: EffectReader['currentEffect'] = (operationId) =>
+    input.effects.current(operationId)
   const control: ControlPort = {
     ...input.state,
     ...input.journal,
@@ -88,7 +91,7 @@ export function buildPortViews(input: PortBuilderInput): PortViews {
     ledger: input.ledger,
     streamSanitizer,
     executeControl: input.executeControl,
-    currentEffect: (operationId) => input.effects.current(operationId),
+    currentEffect,
   }
   const ingestionContext: IngestionPort = {
     ...input.state,
@@ -117,7 +120,10 @@ export function buildPortViews(input: PortBuilderInput): PortViews {
     ...input.journal,
     execution: input.execution,
     ledger: input.ledger,
+    streamSanitizer,
     ingestRuntimeEvent: ingestion.ingestRuntimeEvent,
+    executeControl: input.executeControl,
+    currentEffect,
   }
   const status: StatusPort = {
     ...input.state,
@@ -134,6 +140,8 @@ export function buildPortViews(input: PortBuilderInput): PortViews {
     ledger: input.ledger,
     streamSanitizer,
     ingestRuntimeEvent: ingestion.ingestRuntimeEvent,
+    executeControl: input.executeControl,
+    currentEffect,
     reconnectRun: (request) => reconnectRun(replay, request),
     send: input.send,
   }

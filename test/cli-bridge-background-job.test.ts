@@ -22,11 +22,15 @@ import { MemoryCredentialStore } from '../src/adapters/credentials/memory.js'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import type { BraidApplication } from '../src/app/application.js'
 import { createDurableBraidApplication } from '../src/app/composition.js'
-import type { ProductionCompositionConfig } from '../src/app/production-composition.js'
+import {
+  createProductionComposition,
+  type ProductionCompositionConfig,
+} from '../src/app/production-composition.js'
 import { canonicalDigest } from '../src/domain/canonical.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
 import { createConnectionId, createOperationId } from '../src/domain/ids.js'
 import { isLiveRunStatus } from '../src/domain/state.js'
+import type { ExecutionPort } from '../src/ports/execution.js'
 import { RandomIds } from '../src/ports/ids.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
@@ -142,9 +146,22 @@ interface Conversation {
   readonly bridge: RuntimeBridgeServer
 }
 
+/** The production execution port on which a silence of `limitMs` with a message waiting is a hang. */
+function withHungLimit(execution: ExecutionPort, limitMs: number): ExecutionPort {
+  return new Proxy(execution, {
+    get(target, property) {
+      if (property === 'hungLimitMs') return limitMs
+      if (property === 'streamIdleMs') return 250
+      const value = Reflect.get(target, property, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
 async function withConversation(
   bridgeOptions: Pick<RuntimeBridgeServerOptions, 'nativeRunner' | 'refuseSteers'>,
   run: (conversation: Conversation) => Promise<void>,
+  hungLimitMs?: number,
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'braid-background-job-'))
   const bridge = await startRuntimeBridgeServer({
@@ -176,6 +193,14 @@ async function withConversation(
     workspaceRoot: root,
     credentialStore: new MemoryCredentialStore(),
     production,
+    ...(hungLimitMs === undefined
+      ? {}
+      : {
+          execution: withHungLimit(
+            createProductionComposition({ ...production, workspaceRoot: root }).execution,
+            hungLimitMs,
+          ),
+        }),
     ids: new RandomIds(),
   })
   try {
@@ -460,5 +485,49 @@ test('a message the runner refuses while its job runs stays queued, says why, an
       assert.equal(bridge.sessions.length, 1, evidence())
       assert.equal(bridge.requests[1]?.sessionId, bridge.requests[0]?.sessionId)
     },
+  )
+})
+
+test('a message that waits behind a background job never ends the run, not even when the job goes quiet', {
+  timeout: 60_000,
+}, async () => {
+  const hungLimitMs = 1_500
+  const runner = new RunnerWithJob()
+  await withConversation(
+    { nativeRunner: runner.play, refuseSteers: true },
+    async (conversation) => {
+      const { app, bridge } = conversation
+      const evidence = evidenceOf(conversation)
+      const runId = await startJob(conversation)
+      app.queueInput({ operationId: 'operation-behind-the-job', text: 'Stop now.', runId })
+      const stillWaits = () => {
+        const [run] = app.state().runs
+        assert.ok(run !== undefined && isLiveRunStatus(run.status), evidence())
+        assert.equal(bridge.cancellations.length, 0, evidence())
+        assert.equal(bridge.requests.length, 1, evidence())
+        assert.equal(app.state().queuedInputs.length, 1, evidence())
+      }
+      // The job reports itself for two limits, and then says nothing for two more.
+      for (let beat = 0; beat < 6; beat += 1) {
+        await sleep(hungLimitMs / 3)
+        runner.wait()
+      }
+      stillWaits()
+      await sleep(hungLimitMs * 2)
+      stillWaits()
+
+      runner.say('The suite passed.')
+      runner.turn.settle()
+      await waitUntil(
+        'the answer in the next turn',
+        () => app.state().runs[1]?.status === 'completed' && app.state().queuedInputs.length === 0,
+        evidence,
+      )
+      assert.equal(app.state().runs[0]?.status, 'completed', evidence())
+      assert.equal(bridge.sessions.length, 1, evidence())
+      assert.equal(bridge.requests[1]?.sessionId, bridge.requests[0]?.sessionId)
+      assert.equal(bridge.cancellations.length, 0, evidence())
+    },
+    hungLimitMs,
   )
 })

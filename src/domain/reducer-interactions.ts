@@ -443,13 +443,20 @@ function interactionInvariant(message: string): DomainInvariantError {
 }
 
 /**
- * Whether a run's whole text only repeats what its separate text parts already show, each at the
- * point where the runner said it. Put in place of the first part, it would show every answer twice.
+ * Whether a run's final text only repeats what its separate text parts already show, each at the
+ * point where the runner said it: every part, or the last ones. Shown again it would repeat every
+ * answer. Only whole parts count: a last answer "12" is not in "512".
  */
 function repeatsParts(text: string, parts: readonly { readonly text?: string }[]): boolean {
   if (parts.length < 2) return false
   const compact = (value: string) => value.replace(/\s+/gu, '')
-  return compact(parts.map((part) => part.text ?? '').join('')).includes(compact(text))
+  const said = compact(text)
+  let shown = ''
+  for (const part of parts.toReversed()) {
+    shown = `${compact(part.text ?? '')}${shown}`
+    if (shown.length >= said.length) return shown === said
+  }
+  return false
 }
 
 function reduceFinishedEvent(
@@ -483,7 +490,12 @@ function reduceFinishedEvent(
       const withFinalPart =
         finalText && !repeatsParts(finalText, textParts)
           ? upsertPart(message, {
-              id: textParts[0]?.id ?? `${event.runId}:text`,
+              // Beside several texts it is one more, said last; in place of the first it would
+              // take away what the person has already read.
+              id:
+                textParts.length > 1
+                  ? `${event.runId}:final-text`
+                  : (textParts[0]?.id ?? `${event.runId}:text`),
               kind: 'text',
               text: finalText,
               ...(source === undefined ? {} : { source }),
