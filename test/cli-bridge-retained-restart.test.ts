@@ -661,6 +661,34 @@ test('a braid killed mid-turn re-attaches its live CLI Bridge run on restart wit
   }
 })
 
+test('a message queued on a run braid followed again after a restart goes to the same session when that run ends', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-killed-queue-'))
+  const bridge = await startRuntimeBridgeServer({ holdStreams: true })
+  const configuration = production(bridge.endpoint)
+  let restarted: DurableBraidApplication | undefined
+  try {
+    const runId = await killClientMidTurn(root, configuration)
+    const replaysBefore = bridge.replays.length
+    restarted = await restartWithoutReconnect(root, configuration)
+    const app = restarted.app
+    await waitFor(() => bridge.replays.length > replaysBefore)
+    app.queueInput({ operationId: 'operation-queued-after-restart', text: 'And then this.', runId })
+    bridge.complete(runId)
+    await waitFor(() => bridge.requests.length === 2)
+    assert.match(bridge.requests[1]?.rawBody ?? '', /And then this\./u)
+    assert.equal(bridge.requests[1]?.sessionId, bridge.requests[0]?.sessionId)
+    assert.equal(bridge.sessions.length, 1)
+    bridge.complete()
+    await waitFor(() => app.state().runs[1]?.status === 'completed')
+    assert.equal(app.state().queuedInputs.length, 0)
+  } finally {
+    bridge.complete()
+    await restarted?.app.close().catch(() => undefined)
+    await bridge.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 for (const failure of [
   { name: 'answers the replay with 410', replayFailureStatus: 410 },
   { name: 'reports another run identity', statusRunId: 'foreign-provider-run' },
@@ -734,18 +762,19 @@ test('a stalled live stream returns to running on each replayed event and to rec
     const send = app.send({ operationId: 'operation-stall-resume-send', text: 'Think quietly.' })
     await send.admissionReady
 
-    // The stream goes silent past the idle bound: the run is reconnecting and input is closed.
+    // The stream goes silent past the idle bound: the run is reconnecting, and a message can still
+    // wait behind it.
     await waitFor(() => app.state().runs[0]?.status === 'reconnecting')
-    assert.equal(controller.view().capabilities['run.queue']?.available, false)
+    assert.equal(controller.view().capabilities['run.queue']?.available, true)
 
     // The provider keeps working: its next event arrives through the replay.
     bridge.progress(' AFTER_STALL')
     await waitFor(() => app.state().runs[0]?.status === 'running')
     assert.equal(controller.view().capabilities['run.queue']?.available, true)
 
-    // A second silence in the same turn closes input again, and the next event reopens it.
+    // A second silence in the same turn is no different, and the next event ends it.
     await waitFor(() => app.state().runs[0]?.status === 'reconnecting')
-    assert.equal(controller.view().capabilities['run.queue']?.available, false)
+    assert.equal(controller.view().capabilities['run.queue']?.available, true)
     bridge.progress(' AGAIN')
     await waitFor(() => app.state().runs[0]?.status === 'running')
     assert.equal(controller.view().capabilities['run.queue']?.available, true)

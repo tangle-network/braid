@@ -24,6 +24,7 @@ import {
   type PortableContextPlan,
 } from '../domain/receipts.js'
 import { redactSensitiveText } from '../domain/redaction.js'
+import { isSentMessagePart } from '../domain/sent-message.js'
 import type { BraidState } from '../domain/state.js'
 import type { ConversationHost, PlanContextInput } from './conversation-types.js'
 import { messagesThroughBoundary, messagesVisibleOnBranch } from './conversation-visibility.js'
@@ -49,6 +50,8 @@ const canonicalSha256 = (value: string): Sha256Digest =>
 
 function portablePart(part: MessageRecord['parts'][number]): PortableContextPart | undefined {
   const id = part.id
+  if (isSentMessagePart(part))
+    return { id, type: 'text', text: `The user sent: ${redactSensitiveText(part.text ?? '')}` }
   switch (part.kind) {
     case 'reasoning':
       return undefined

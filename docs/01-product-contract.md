@@ -154,9 +154,12 @@ The interface always distinguishes running, detached, reconnecting, cancelling, 
 
 An unknown provider run remains unknown until the provider proves a terminal outcome.
 
-A run whose provider keeps reporting it live while its runner sends nothing ends `failed`, with a cause that says the runner stopped answering and names the provider's last reported status: after 5 minutes of silence once the model's turn has ended, or after 60 minutes while a tool call the runner started has not returned, as a build or a test suite with buffered output stays silent until it ends.
+A run reads `failed` only when nothing of it runs any more: a run whose provider keeps reporting it live stays open however long its runner sends nothing, because a runner that writes a long answer can be as quiet as one that hangs.
+After 5 minutes of silence, or 60 minutes while a tool call the runner started has not returned, the run says so and names the provider's last reported status.
 A question waiting on the person never counts as silence.
-Its branch then takes the next message, and Braid keeps the provider session, so that message continues the session wherever the connection continues a failed run's session.
+
+One branch has one provider session at work: a message sent while a run is live waits in the queue and shows why, and never opens a second session beside it.
+When the model's turn has ended and only a background job of the runner holds the run open, Braid delivers the waiting message into that same run, and the job lives on.
 
 Every branch and analysis exposes its source, profile digest, runner, model, connection, run identifier, and relevant environment identifiers.
 

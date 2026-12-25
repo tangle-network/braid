@@ -22,27 +22,21 @@ export const DEFAULT_STATUS_TIMEOUT_MS = 15_000
 export const DEFAULT_RESULT_IDLE_MS = 75_000
 
 /**
- * Silence after which Braid ends a run whose provider still reports it live. Each idle bound asks
- * the provider and replays from the cursor; a provider that answers "live" while its runner sends
- * nothing would otherwise keep the run reconnecting, and its conversation closed to new messages,
- * for ever (a fresh Sandbox first turn sat reconnecting past 240 s on 2026-12-16; OpenCode hung
- * 150 s after refusing a free-quota turn). It is measured on the idle bound's clock, from the last
- * provider event Braid received. It applies after the model's turn; a run inside a tool call it
- * started waits `DEFAULT_TOOL_SILENCE_LIMIT_MS` instead.
+ * Silence after which Braid says that the runner has gone quiet, on a run whose provider still
+ * reports it live. It never ends the run: from here a hung runner looks the same as one that is
+ * busy and says nothing (Claude Code 2.1.358 prints no event while it writes one long answer), and
+ * a run called failed while its process lives sends the next message into a second session beside
+ * it. The run stays open, its messages wait, and each shows this reason. The silence is measured
+ * on the idle bound's clock, from the last provider event Braid received; a run inside a tool call
+ * it started waits `DEFAULT_TOOL_SILENCE_LIMIT_MS` instead.
  */
 export const DEFAULT_SILENCE_LIMIT_MS = 300_000
 
 /**
- * Silence allowed while a tool call the runner started has not returned. A build or a test suite
- * with buffered output sends nothing until it ends, and no provider event reports its progress or
- * its own deadline while it runs, so a run inside a tool waits this long on the same clock
- * instead of the silence limit. Silence after the model's turn, with no tool running, keeps the
- * silence limit.
+ * That silence while a tool call the runner started has not returned. A build or a test suite with
+ * buffered output sends nothing until it ends, so its quiet is worth a word only much later.
  */
 export const DEFAULT_TOOL_SILENCE_LIMIT_MS = 3_600_000
-
-/** The `error` of a run Braid ended because its runner stopped answering. */
-export const RUNNER_SILENT = 'RUNNER_SILENT'
 
 export const STALLED = Symbol('stalled')
 
@@ -66,22 +60,22 @@ export function toolSilenceLimitMs(execution: ExecutionPort): number {
   return execution.toolSilenceLimitMs ?? DEFAULT_TOOL_SILENCE_LIMIT_MS
 }
 
-/** The silence a run may keep: the tool limit while a tool call the runner started is running. */
+/** The silence that needs no word: the tool limit while a tool call the runner started runs. */
 export function silenceLimitFor(execution: ExecutionPort, runningTool?: string): number {
   return runningTool === undefined ? silenceLimitMs(execution) : toolSilenceLimitMs(execution)
 }
 
-/** What a person reads on a run that ended because its runner stopped answering. */
+/** What a person reads on a run whose runner has gone quiet while its provider keeps it live. */
 export function silentRunnerReason(
   limitMs: number,
-  lastProviderStatus?: string,
+  providerStatus?: string,
   runningTool?: string,
 ): string {
-  const during = runningTool === undefined ? '' : ` while its ${runningTool} tool call ran`
-  const silence = `the runner stopped answering for ${durationText(limitMs)}${during}`
-  return lastProviderStatus === undefined
+  const during = runningTool === undefined ? '' : ` while its ${runningTool} tool call runs`
+  const silence = `the runner has sent nothing for ${durationText(limitMs)}${during}`
+  return providerStatus === undefined
     ? silence
-    : `${silence}; its provider last reported the run as ${lastProviderStatus}`
+    : `${silence}; its provider still reports the run as ${providerStatus}`
 }
 
 function durationText(ms: number): string {

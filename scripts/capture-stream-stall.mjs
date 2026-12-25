@@ -135,7 +135,7 @@ const finalEvent = (text) => ({
 async function scenario(columns, rows, outcome) {
   const statusGate = held()
   const replayGate = held()
-  // `silent`: the provider keeps reporting the run live while its runner never speaks again.
+  // `silent`: the provider keeps reporting the run live while its runner says nothing past the limit.
   // `silent-tool`: the same, from inside a tool call the runner started.
   const tool = outcome === 'silent-tool'
   const silent = outcome === 'silent' || tool
@@ -144,7 +144,7 @@ async function scenario(columns, rows, outcome) {
   const execution = {
     streamIdleMs: 300,
     statusTimeoutMs: 2_000,
-    // The 5-minute and 60-minute silence limits, shortened where the runner never answers again.
+    // The 5-minute and 60-minute silence limits, shortened where the runner stays quiet past them.
     ...(silent ? { silenceLimitMs: 1_500, toolSilenceLimitMs: 3_000 } : {}),
     capabilities: () => CAPABILITIES,
     admit: () => ({ capabilities: CAPABILITIES, providerSessionId: 'session-capture' }),
@@ -180,7 +180,6 @@ async function scenario(columns, rows, outcome) {
     },
     reconnect: (input) => ({
       async *[Symbol.asyncIterator]() {
-        if (silent) await NEVER
         await replayGate.promise
         yield envelope(input.runId, 3, { type: 'text_delta', text: 'Tests passed. ' })
         yield envelope(
@@ -215,6 +214,20 @@ async function scenario(columns, rows, outcome) {
     await terminal.waitForRender()
     frames[name] = { status: status(), screen: terminal.getViewport().join('\n') }
   }
+  const calledSilent = () =>
+    app.state().runs[0]?.activity.some((item) => item.detail?.includes('has sent nothing')) === true
+  // Keyboard: a message typed meanwhile waits and says why, and goes once the runner has answered.
+  const sendWhileSilent = async (name) => {
+    for (const character of 'carry on') terminal.sendInput(character)
+    await terminal.waitForRender()
+    terminal.sendInput('\r')
+    await waitFor(() => app.state().queuedInputs.length === 1, 'the queued message')
+    await snap(name)
+    if (status() !== 'reconnecting') throw new Error(`the silent run ended: ${status()}`)
+    replayGate.release()
+    await waitFor(() => app.state().runs[1]?.status === 'completed', 'the next turn completed')
+    await snap(`${prefix}next-message`)
+  }
   try {
     await terminal.waitForRender()
     // Keyboard: type the request and submit it with Enter.
@@ -230,22 +243,16 @@ async function scenario(columns, rows, outcome) {
     await snap(`${prefix}reconnecting`)
     statusGate.release()
     if (tool) {
-      // Past the silence limit the run inside its tool call is still live, until the tool limit.
+      // Past the silence limit nothing is said about a run inside its tool call, until the tool limit.
       await new Promise((resolve) => setTimeout(resolve, 1_700))
+      if (calledSilent())
+        throw new Error('the run inside its tool call was called silent at the silence limit')
       await snap('tool-running')
-      if (frames['tool-running'].status !== 'reconnecting')
-        throw new Error(`the run inside its tool call ended at the silence limit: ${status()}`)
-      await waitFor(() => status() === 'failed', 'failed after the tool limit')
-      await snap('tool-failed')
+      await waitFor(calledSilent, 'called silent at the tool limit')
+      await sendWhileSilent('tool-silent')
     } else if (silent) {
-      await waitFor(() => status() === 'failed', 'failed after the silence limit')
-      await snap('failed')
-      // Keyboard: the branch takes the next message at once.
-      for (const character of 'carry on') terminal.sendInput(character)
-      await terminal.waitForRender()
-      terminal.sendInput('\r')
-      await waitFor(() => app.state().runs[1]?.status === 'completed', 'the next turn completed')
-      await snap('next-message')
+      await waitFor(calledSilent, 'called silent at the silence limit')
+      await sendWhileSilent('silent')
     } else if (outcome === 'unknown') {
       await waitFor(() => status() === 'unknown', 'unknown')
       await snap('unknown')
