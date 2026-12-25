@@ -1,0 +1,34 @@
+ › MESSAGE-FIRST, please.
+
+ the word is HERON
+ › MESSAGE-HANG, please.
+
+ failed: the runner sent nothing for 9 seconds or more while a message waited, so Braid stopped it
+ at 22:07 UTC
+ › MESSAGE-NEXT: go on.
+
+ [answer to MESSAGE-NEXT, I told you the word HERON]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+› new message
+
+
+───────────────────────── type / for commands · Alt+Enter newline · paste ──────────────────────────
+Hung runner proof · Claude Code · sonnet · local                ~$0.0002 est. · not billed on a seat
