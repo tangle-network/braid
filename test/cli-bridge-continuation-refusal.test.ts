@@ -84,11 +84,18 @@ const answer = (text) => {
 init()
 let firstAnswer = true
 let awaitingRead
+let asked
 readline.createInterface({ input: process.stdin }).on('line', (raw) => {
   const message = JSON.parse(raw)
   if (awaitingRead && message.type === 'control_response' && message.response?.request_id === awaitingRead) {
     fs.writeFileSync(log + '.read.' + awaitingRead, '')
     awaitingRead = undefined
+  }
+  if (asked && message.type === 'control_response' && message.response?.request_id === asked.id) {
+    answer(message.response.response?.behavior === 'allow' ? 'The tests passed.' : 'I may not run it.')
+    emit({ type: 'command_lifecycle', command_uuid: asked.command, state: 'completed' })
+    asked = undefined
+    return
   }
   if (message.type !== 'user') return
   const text = String(message.message.content[0].text)
@@ -109,6 +116,12 @@ readline.createInterface({ input: process.stdin }).on('line', (raw) => {
     const partial = JSON.stringify({ type: 'assistant', uuid: uuid(), session_id: session, parent_tool_use_id: null,
       message: { id: 'msg-' + counter, role: 'assistant', model: 'claude-sonnet', content: [{ type: 'text', text: 'Working on it.' }] } })
     process.stdout.write(partial + '\n', () => process.exit(1))
+    return
+  }
+  if (text.startsWith('ask:')) {
+    asked = { id: 'ask-' + ++counter, command: message.uuid }
+    emit({ type: 'control_request', request_id: asked.id,
+      request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'npm test' } } })
     return
   }
   if (text.startsWith('slow:')) {
@@ -256,6 +269,7 @@ async function startBridge(
   root: string,
   claudeBin: string,
   port?: number,
+  unattended = false,
 ): Promise<{ endpoint: string; port: number; child: ChildProcess; log: () => string }> {
   // Another Bridge build answers the same tests when this names its entry script.
   const other = process.env.BRAID_TEST_BRIDGE_ENTRY
@@ -280,6 +294,8 @@ async function startBridge(
       BRIDGE_DATA_DIR: join(root, 'bridge-data'),
       BRIDGE_TRACE: 'off',
       CLAUDE_BIN: claudeBin,
+      // As Fleet starts the Bridge of an agent nobody is watching.
+      ...(unattended ? { BRIDGE_INTERACTION_POLICY: 'unattended-allow' } : {}),
     },
   })
   closeSync(log)
@@ -393,13 +409,18 @@ const FRESH_SESSION =
   "conversation's earlier turns, or start over with /new."
 
 /** One conversation against its own Bridge process, relay and stand-in runner. */
-async function conversation(options: { readonly hideObservedBoundaryContinuation?: boolean } = {}) {
+async function conversation(
+  options: {
+    readonly hideObservedBoundaryContinuation?: boolean
+    readonly unattended?: boolean
+  } = {},
+) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'braid-continuation-refusal-')))
   const workspace = await realpath(await mkdtemp(join(root, 'workspace-')))
   const runnerLog = join(root, 'claude.log')
   const claudeBin = join(root, 'claude.cjs')
   await writeFile(claudeBin, `#!${process.execPath}\n${claudeStandIn(runnerLog)}`, { mode: 0o700 })
-  let bridge = await startBridge(root, claudeBin)
+  let bridge = await startBridge(root, claudeBin, undefined, options.unattended)
   const relay = await startRelay(bridge.endpoint, {
     ...(options.hideObservedBoundaryContinuation === undefined
       ? {}
@@ -953,6 +974,32 @@ for (const failure of [
       await chat.close()
     }
   })
+
+test('an approval the owner already gave stays off the screen and in the record', {
+  timeout: 180_000,
+}, async () => {
+  const chat = await conversation({ unattended: true })
+  const terminal = terminalFor(chat, 'answered-by-policy')
+  try {
+    terminal.type('ask: run the tests')
+    await until(() => chat.app.state().runs.at(-1)?.status === 'completed', 'the turn').catch(
+      (error: unknown) => {
+        throw new Error(`${String(error)}; ${chat.evidence()}`)
+      },
+    )
+    await chat.app.waitForIdle()
+    const screen = await terminal.screen()
+    await terminal.flow.frame('answered')
+    await terminal.flow.finish('An approval given beforehand does not interrupt the answer')
+    assert.match(screen, /The tests passed\./u)
+    assert.doesNotMatch(screen, /warning|interaction_policy/iu, screen)
+    const labels = chat.app.state().runs.at(-1)?.activity.map((item) => item.label) ?? []
+    assert.ok(labels.includes('INTERACTION_ANSWERED_BY_POLICY'), labels.join(', '))
+  } finally {
+    await terminal.close()
+    await chat.close()
+  }
+})
 
 test('after Braid loses a run, the person is told what to do and /reconcile opens the branch again', {
   timeout: 180_000,

@@ -308,9 +308,10 @@ export class TranscriptView extends Container {
 
   #plainPart(part: TranscriptPartView, text: string): Container {
     const container = new Container()
-    const label = part.kind === 'text' ? '' : `${part.kind} · `
-    if (label.length > 0 || part.status !== undefined)
-      container.addChild(new Text(this.#theme.muted(`${label}${part.status ?? 'unknown'}`), 1, 0))
+    const label = [part.kind === 'text' ? undefined : part.kind, part.status]
+      .filter((word) => word !== undefined)
+      .join(' · ')
+    if (label) container.addChild(new Text(this.#theme.muted(label), 1, 0))
     if (text) container.addChild(this.#markdown(text))
     if (part.error)
       container.addChild(new Text(this.#theme.danger(this.#shownText(part.error)), 1, 0))

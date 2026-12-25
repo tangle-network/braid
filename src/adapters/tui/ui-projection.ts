@@ -140,16 +140,25 @@ function viewStatusForRun(status: BraidState['runs'][number]['status']): ViewSta
   }
 }
 
+/**
+ * An unattended agent's approvals come from the policy its owner chose, one before nearly every tool
+ * call. The tool's own card says what became of it, so the transcript leaves these out; the run's
+ * activity keeps each one.
+ */
+const ANSWERED_BY_POLICY = 'INTERACTION_ANSWERED_BY_POLICY'
+
 function partFor(
   message: BraidState['messages'][number],
   visibleMessageText: string,
 ): TranscriptPartView[] {
-  const parts = message.parts.map((part) =>
-    semanticPart(
-      part,
-      part.kind === 'text' && part.text === message.text ? visibleMessageText : undefined,
-    ),
-  )
+  const parts = message.parts
+    .filter((part) => part.kind !== 'warning' || part.status !== ANSWERED_BY_POLICY)
+    .map((part) =>
+      semanticPart(
+        part,
+        part.kind === 'text' && part.text === message.text ? visibleMessageText : undefined,
+      ),
+    )
   if (parts.length > 0) return parts
   return visibleMessageText
     ? [
