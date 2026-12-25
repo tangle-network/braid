@@ -1,0 +1,34 @@
+ › START-SHORT job, please.
+
+ ok Bash touch job-started; sleep 10; touch job-ended; e…
+ warning · unknown
+ permission interaction was answered allow by interaction_policy unattended-allow
+ [job started]
+ working…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+› queue #1
+
+
+───────────────────────── type / for commands · Alt+Enter newline · paste ──────────────────────────
+Background job proof · Claude Code · sonnet · local                            working · Ctrl+C stop
