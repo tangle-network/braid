@@ -294,7 +294,7 @@ An unknown slash command is not sent to the agent and opens a correction list.
 | `/analyze <failure|cost|tools|improvement|all>` | Run one or all trace-analysis recipes against the selected source |
 | `/compare <left> <right>` | Create a paired comparison of two frozen run or branch sources |
 | `/approve [scope]` | Accept the focused pending interaction using an allowed scope |
-| `/reject [feedback]` | Decline the focused pending interaction with optional feedback when accepted by its schema |
+| `/reject [number]` | Decline the focused pending interaction, or the one with that number. An answer carries no text, so Braid says when typed text did not reach the agent |
 | `/automate <list|create|update|dry-run|disable|delete>` | Inspect and manage scoped interaction response rules |
 | `/queue <text>` | Add input to the active branch's admission queue |
 | `/steer <text>` | Deliver runtime steering to the active run when supported |

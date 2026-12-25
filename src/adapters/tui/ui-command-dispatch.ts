@@ -161,7 +161,7 @@ async function dispatchInteractionCommand(
       reason: `The pending interaction does not allow ${intent.command === 'approve' ? 'approval' : 'rejection'}`,
     }
   }
-  return dispatchCoreIntent(
+  const result = await dispatchCoreIntent(
     {
       type: 'respond-interaction',
       operationId: intent.operationId ?? '',
@@ -171,6 +171,12 @@ async function dispatchInteractionCommand(
     },
     context,
   )
+  // An answer carries no text. Say so instead of dropping what the person wrote.
+  const chosen = ['reject', 'deny', 'revise', interaction.interactionId, interaction.runId]
+  const wrote = intent.args.some((arg) => !chosen.includes(arg) && !/^\d+$/u.test(arg))
+  if (result.kind === 'accepted' && intent.command === 'reject' && wrote)
+    context.setNotice('Declined. The agent did not get your text: send it as a message.')
+  return result
 }
 
 function selectInteraction(
