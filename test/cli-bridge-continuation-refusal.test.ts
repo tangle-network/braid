@@ -73,8 +73,12 @@ const uuid = () => '6f1c2a7e-0000-4000-8000-' + String(++counter).padStart(12, '
 const emit = (value) => process.stdout.write(JSON.stringify(value) + '\n')
 const init = () =>
   emit({ type: 'system', subtype: 'init', session_id: session, uuid: uuid(), model: 'claude-sonnet', permissionMode: 'default' })
+// Claude Code streams its text and then sends the whole message; the Bridge shows the stream.
+const stream = (text) => JSON.stringify({ type: 'stream_event', uuid: uuid(), session_id: session, parent_tool_use_id: null,
+  event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } } }) + '\n'
 const answer = (text) => {
   const assistantId = uuid()
+  process.stdout.write(stream(text))
   emit({ type: 'assistant', uuid: assistantId, session_id: session, parent_tool_use_id: null,
     message: { id: 'msg-' + counter, role: 'assistant', model: 'claude-sonnet', content: [{ type: 'text', text }] } })
   emit({ type: 'result', subtype: 'success', session_id: session, result: text, is_error: false,
@@ -117,7 +121,7 @@ readline.createInterface({ input: process.stdin }).on('line', (raw) => {
     // The process dies during the turn: it said something, but never sent the turn's result.
     const partial = JSON.stringify({ type: 'assistant', uuid: uuid(), session_id: session, parent_tool_use_id: null,
       message: { id: 'msg-' + counter, role: 'assistant', model: 'claude-sonnet', content: [{ type: 'text', text: 'Working on it.' }] } })
-    process.stdout.write(partial + '\n', () => process.exit(1))
+    process.stdout.write(stream('Working on it.') + partial + '\n', () => process.exit(1))
     return
   }
   if (text.startsWith('ask:')) {
