@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { closeSync, existsSync, openSync, readFileSync } from 'node:fs'
+import { closeSync, openSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -202,7 +202,7 @@ flags=$(printf '%s\\n' "$@" | tr '\\n' ' ' | grep -oE -- '--(resume|session-id|f
 echo "$$ alive=[$alive ] $flags" >> "$PWD/starts.log"
 export HOME=${join(root, 'home')} ANTHROPIC_BASE_URL=http://127.0.0.1:${model.port} ANTHROPIC_API_KEY=dummy-local-only
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1
-exec ${claude} "$@"
+exec ${claude} "$@" < <(tee "$PWD/stdin.$$")
 `,
     { mode: 0o700 },
   )
@@ -337,10 +337,7 @@ async function withBridge(
         providerSessionId,
       })),
     )}\n${readFileSync(logPath, 'utf8').slice(-2000)}`
-  const starts = () =>
-    existsSync(join(workspace, 'starts.log'))
-      ? readFileSync(join(workspace, 'starts.log'), 'utf8').trim().split('\n').length
-      : 0
+  const starts = () => messagedProcesses(workspace).length
   try {
     await run({
       app,
@@ -356,7 +353,11 @@ async function withBridge(
         note(`>>> types ${text}`)
       },
       see: async (text) => {
-        await until(`"${text}" on the screen`, () => screen().includes(text), evidence)
+        await until(
+          `"${text}" on the screen`,
+          () => screen().replace(/\s+/gu, ' ').includes(text),
+          evidence,
+        )
         note(`sees ${text}; runs ${app.state().runs.map((item) => item.status)}; starts ${starts()}`)
       },
     })
@@ -369,8 +370,26 @@ async function withBridge(
   }
 }
 
-const startLines = (lane: Lane) =>
-  readFileSync(join(lane.workspace, 'starts.log'), 'utf8').trim().split('\n')
+/**
+ * The Claude Code processes that got a message, in the order they started, each with the earlier
+ * ones that still lived then. The Bridge also starts one to ask for the runner's slash commands;
+ * that one gets no message and is left out.
+ */
+function messagedProcesses(workspace: string): { pid: string; alive: string[]; flags: string }[] {
+  const read = (name: string) => {
+    try {
+      return readFileSync(join(workspace, name), 'utf8')
+    } catch {
+      return ''
+    }
+  }
+  const all = [...read('starts.log').matchAll(/^(\d+) alive=\[([ \d]*)\] (.*)$/gmu)].map(
+    ([, pid = '', alive = '', flags = '']) => ({ pid, alive: alive.split(' '), flags }),
+  )
+  const messaged = all.filter(({ pid }) => read(`stdin.${pid}`).includes('"type":"user"'))
+  const pids = messaged.map(({ pid }) => pid)
+  return messaged.map((item) => ({ ...item, alive: item.alive.filter((pid) => pids.includes(pid)) }))
+}
 
 async function firstTurn(lane: Lane): Promise<void> {
   await lane.type('MESSAGE-FIRST, please.')
@@ -390,9 +409,9 @@ test('H: Claude Code hangs, the waiting message ends the run and goes on in the 
     const started = Date.now()
     await lane.type('MESSAGE-HANG, please.')
     await until('the hung turn', () => lane.app.state().runs.length === 2, lane.screen)
-    await lane.see('has sent nothing')
     await lane.type('MESSAGE-NEXT: go on.')
     await until('the waiting message', () => lane.app.state().queuedInputs.length === 1, lane.screen)
+    await lane.see('has sent nothing')
     await lane.recording.frame('waits-behind-the-hung-runner')
     const hung = () => lane.app.state().runs[1]
     await until('the end of the hung run', () => hung()?.terminalAt !== undefined, lane.screen)
@@ -413,9 +432,10 @@ test('H: Claude Code hangs, the waiting message ends the run and goes on in the 
     assert.equal(runs[1]?.providerSessionId, runs[0]?.providerSessionId)
     assert.equal(runs[2]?.providerSessionId, runs[0]?.providerSessionId)
     // The second process reopens the session, and the first one was gone when it started.
-    const starts = startLines(lane)
-    assert.equal(starts.length, 2, starts.join('\n'))
-    assert.match(starts[1] ?? '', /alive=\[ \].*--resume/u)
+    const processes = messagedProcesses(lane.workspace)
+    assert.equal(processes.length, 2, JSON.stringify(processes))
+    assert.deepEqual(processes[1]?.alive, [], 'the second started while the first still lived')
+    assert.match(processes[1]?.flags ?? '', /--resume/u)
   })
 })
 
@@ -436,6 +456,6 @@ test('B: a silent build twice as long as the limit is not ended by the message t
     )
     assert.equal(lane.app.state().runs[1]?.status, 'completed')
     await lane.see('[answer to MESSAGE-NEXT, I told you the word HERON]')
-    assert.equal(lane.starts(), 1, 'a second Claude Code process was started')
+    assert.equal(lane.starts(), 1, 'a second Claude Code process got a message')
   })
 })
