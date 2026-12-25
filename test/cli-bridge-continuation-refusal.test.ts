@@ -105,9 +105,11 @@ readline.createInterface({ input: process.stdin }).on('line', (raw) => {
     return
   }
   if (text.startsWith('exit:')) {
-    // The process dies during the turn, after it said something.
-    answer('Working on it.')
-    process.exit(1)
+    // The process dies during the turn: it said something, but never sent the turn's result.
+    const partial = JSON.stringify({ type: 'assistant', uuid: uuid(), session_id: session, parent_tool_use_id: null,
+      message: { id: 'msg-' + counter, role: 'assistant', model: 'claude-sonnet', content: [{ type: 'text', text: 'Working on it.' }] } })
+    process.stdout.write(partial + '\n', () => process.exit(1))
+    return
   }
   if (text.startsWith('slow:')) {
     const waiting = setInterval(() => {
