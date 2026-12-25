@@ -16,8 +16,8 @@
  * only the person sends it.
  *
  * The runner's own session outlives its process. After a turn the runner failed, as at a usage
- * limit, after its process exited during a turn, and after a Bridge restart, the next message goes
- * on in the same session with its history. A turn whose outcome Braid lost says what to do, and
+ * limit, and after a Bridge restart, the next message goes on in the same session with its history.
+ * A runner whose process dies during a turn is started again by the Bridge and finishes that turn. A turn whose outcome Braid lost says what to do, and
  * `/reconcile` opens the branch.
  */
 import assert from 'node:assert/strict'
@@ -911,13 +911,6 @@ for (const failure of [
     says: /hit your usage limit/u,
     processes: 1,
   },
-  {
-    name: 'the runner exited during a turn',
-    capture: 'after-runner-exit',
-    message: 'exit: spell it backwards',
-    says: /exit|closed|ended/iu,
-    processes: 2,
-  },
 ])
   test(`after ${failure.name}, the next message goes on in the same session`, {
     timeout: 180_000,
@@ -974,6 +967,47 @@ for (const failure of [
       await chat.close()
     }
   })
+
+test('a runner that dies while it answers is started again and finishes the turn by itself', {
+  timeout: 180_000,
+}, async () => {
+  const { chat, answered } = await answeredConversation()
+  const terminal = terminalFor(chat, 'runner-died')
+  try {
+    terminal.type('exit: spell it backwards')
+    await until(
+      () =>
+        chat.app.state().runs.length === 2 && chat.app.state().runs.at(-1)?.status === 'completed',
+      'the turn whose runner died',
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}; ${chat.evidence()}`)
+    })
+    await chat.app.waitForIdle()
+    const finished = chat.app.state().runs.at(-1)
+    assert.equal(finished?.providerSessionId, answered.providerSessionId, chat.evidence())
+    const screen = await terminal.screen()
+    await terminal.flow.frame('finished')
+    await terminal.flow.finish('A runner that dies while it answers starts again and finishes')
+    // The person sent one message; they read what was said before, what happened, and the rest.
+    assert.match(screen, /Working on it\./u)
+    assert.match(screen, /stopped unexpectedly and was started again/u)
+    assert.match(screen, /Noted: heron\./u)
+    const turns = chat.runnerTurns()
+    assert.deepEqual(
+      turns.slice(0, 2),
+      ['remember the word heron', 'exit: spell it backwards'],
+      chat.evidence(),
+    )
+    assert.equal(turns.length, 3, chat.evidence())
+    assert.match(turns[2] ?? '', /^Your process stopped unexpectedly/u)
+    const heardBy = chat.runnerSessions()
+    assert.equal(new Set(heardBy.map((line) => line.split(' ')[0])).size, 1, heardBy.join('\n'))
+    assert.equal(new Set(heardBy).size, 2, heardBy.join('\n'))
+  } finally {
+    await terminal.close()
+    await chat.close()
+  }
+})
 
 test('an approval the owner already gave stays off the screen and in the record', {
   timeout: 180_000,
