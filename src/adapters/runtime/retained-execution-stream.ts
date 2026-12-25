@@ -98,6 +98,10 @@ export async function* streamRetainedExecution(input: {
     } finally {
       clearTimeout(timer)
     }
+    // The provider ended the run without knowing how, as CLI Bridge does when it cannot prove a
+    // cancelled runner gone. Called failed, the run would let the next message start beside a
+    // runner that may still work. Without a final event Braid takes the run's status, `unknown`.
+    if (!result.success && result.metadata?.status === 'unknown') return
     sequence += 1
     yield input.plan.projectFinal({ runId: input.runId, sequence, result })
   } finally {
