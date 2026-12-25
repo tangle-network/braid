@@ -993,7 +993,11 @@ test('an approval the owner already gave stays off the screen and in the record'
     await terminal.flow.finish('An approval given beforehand does not interrupt the answer')
     assert.match(screen, /The tests passed\./u)
     assert.doesNotMatch(screen, /warning|interaction_policy/iu, screen)
-    const labels = chat.app.state().runs.at(-1)?.activity.map((item) => item.label) ?? []
+    const labels =
+      chat.app
+        .state()
+        .runs.at(-1)
+        ?.activity.map((item) => item.label) ?? []
     assert.ok(labels.includes('INTERACTION_ANSWERED_BY_POLICY'), labels.join(', '))
   } finally {
     await terminal.close()
