@@ -1,3 +1,4 @@
+import { withBackgroundWait } from './background-wait.js'
 import type { BraidEvent, BraidEventEnvelope } from './events.js'
 import { reduceContentEvent } from './reducer-content.js'
 import { applyExecutionObservation } from './reducer-execution-observation.js'
@@ -86,7 +87,7 @@ export function reduceRuntimeEvent(state: BraidState, envelope: BraidEventEnvelo
       }
     }
   })()
-  const timed = withRunTiming(reduced, event.runId, envelope.occurredAt)
+  const timed = withBackgroundWait(withRunTiming(reduced, event.runId, envelope.occurredAt), event)
   if (!('provider' in event) || !event.provider) return timed
   const runId = event.runId
   const sequence = event.provider.providerSequence

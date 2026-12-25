@@ -204,7 +204,31 @@ export class TranscriptView extends Container {
   #queue(entry: NonNullable<BraidViewModel['queue']>[number]): Text {
     const status =
       entry.status === 'blocked' ? this.#theme.danger('blocked') : this.#theme.warning('queued')
-    return new Text(`${status} ${entry.position}. ${sanitizeTerminalText(entry.text)}`, 1, 0)
+    const reason =
+      entry.reason === undefined
+        ? ''
+        : `\n${this.#theme.muted(`↳ ${sanitizeTerminalText(entry.reason)}`)}`
+    return new Text(
+      `${status} ${entry.position}. ${sanitizeTerminalText(entry.text)}${reason}`,
+      1,
+      0,
+    )
+  }
+
+  /** What the person typed, as every message of theirs is drawn. */
+  #sentText(text: string): Text {
+    const marker = this.#theme.highContrast ? '' : this.#theme.accent('› ')
+    return new Text(`${marker}${sanitizeTerminalText(text)}`, 1, 0)
+  }
+
+  /** A message sent into an open run, set apart from the answer it interrupts and the next one. */
+  #sentMessage(text: string): Container {
+    const container = new Container()
+    container.addChild(new Spacer(1))
+    if (this.#theme.highContrast) container.addChild(new Text(this.#theme.accent('user:'), 1, 0))
+    container.addChild(this.#sentText(text))
+    container.addChild(new Spacer(1))
+    return container
   }
 
   #message(message: MessageView): Container {
@@ -231,13 +255,7 @@ export class TranscriptView extends Container {
       return container
     }
     if (message.role === 'user') {
-      container.addChild(
-        new Text(
-          `${this.#theme.highContrast ? '' : this.#theme.accent('› ')}${sanitizeTerminalText(message.text)}`,
-          1,
-          0,
-        ),
-      )
+      container.addChild(this.#sentText(message.text))
       return container
     }
 
@@ -302,6 +320,7 @@ export class TranscriptView extends Container {
     )
       return this.#markdown(text)
     if (COLLAPSIBLE_KINDS.has(part.kind)) return this.#card(part)
+    if (part.sentByUser) return this.#sentMessage(part.text)
     const safeText = part.kind === 'artifact' ? sanitizeDiff(text) : sanitizeMarkdown(text)
     return this.#plainPart(part, safeText)
   }

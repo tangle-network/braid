@@ -10,6 +10,7 @@ import {
   ContextTransferRequestSchema,
   canonicalAgentProfileDigest,
   canonicalCandidateDigest,
+  type StreamEvent,
 } from '@tangle-network/agent-interface'
 
 const PROFILE_MATERIALIZATION_SCHEMA = 'cli-bridge.profile-materialization.v2'
@@ -31,6 +32,18 @@ export interface RuntimeBridgeRequest {
   readonly sessionId?: string
   /** Present when the turn ran inside a native retained session instead of one chat request. */
   readonly session?: RuntimeBridgeSession
+}
+
+/** One turn of a native session, as the runner's process sees it. */
+export interface RuntimeBridgeNativeTurn {
+  readonly runId: string
+  readonly sessionId: string
+  /** Stores one event of the run and sends it to every reader. */
+  emit(event: StreamEvent): void
+  /** Ends the run: nothing of it works any more. */
+  settle(): void
+  /** Takes each message the Bridge accepts into the open run, in arrival order. */
+  onSteer(take: (message: string) => void): void
 }
 
 export interface RuntimeBridgeServerOptions {
@@ -65,6 +78,13 @@ export interface RuntimeBridgeServerOptions {
    * Bridge reports for a runner it keeps in one process across turns.
    */
   readonly nativeRetainedBackends?: readonly string[]
+  /**
+   * Plays the runner behind each native session turn. The turn then streams canonical event
+   * envelopes, as cli-bridge does for a runner it keeps in one process, instead of chat chunks.
+   */
+  readonly nativeRunner?: (turn: RuntimeBridgeNativeTurn) => void
+  /** Refuse every steer as cli-bridge refuses one the session cannot take now (409). */
+  readonly refuseSteers?: boolean
   /**
    * As cli-bridge does: a session a context transfer creates belongs to the API of one process
    * per turn, so the live session API refuses its id (409). Off, a transferred session may run
@@ -531,6 +551,18 @@ function contentFrame(id: number, text: string): RuntimeResponseFrame {
   }
 }
 
+/** One event as cli-bridge `src/routes/runs.ts` writes it for a native session's run. */
+function canonicalFrame(runId: string, id: number, event: StreamEvent): RuntimeResponseFrame {
+  const envelope = {
+    runId,
+    eventId: `${runId}:event:${id}`,
+    sequence: id,
+    receivedAt: new Date().toISOString(),
+    event,
+  }
+  return { id, wire: `event: ${event.type}\nid: ${id}\ndata: ${JSON.stringify(envelope)}\n\n` }
+}
+
 function runtimeResponseStream(frames: readonly RuntimeResponseFrame[]): string {
   return `${frames.map((frame) => frame.wire).join('')}data: [DONE]\n\n`
 }
@@ -606,6 +638,8 @@ export async function startRuntimeBridgeServer(
     readonly frames: RuntimeResponseFrame[]
     readonly pendingFrames: RuntimeResponseFrame[]
     readonly readers: Set<ServerResponse>
+    /** Present when the run streams canonical envelopes, which end without a marker. */
+    readonly canonical?: { take?: (message: string) => void }
     status: 'running' | 'done' | 'cancelled' | 'error'
     terminal: boolean
   }
@@ -708,20 +742,41 @@ export async function startRuntimeBridgeServer(
       }
     }
     if (run.terminal) {
-      response.end('data: [DONE]\n\n')
+      response.end(endOfStream(run))
       return
     }
     run.readers.add(response)
     response.once('close', () => run.readers.delete(response))
   }
 
+  const endOfStream = (run: RetainedFixtureRun): string =>
+    run.canonical === undefined ? 'data: [DONE]\n\n' : ''
+
   const finishReaders = (run: RetainedFixtureRun): void => {
-    for (const reader of run.readers) reader.end('data: [DONE]\n\n')
+    for (const reader of run.readers) reader.end(endOfStream(run))
     run.readers.clear()
   }
 
+  const emitCanonical = (run: RetainedFixtureRun, event: StreamEvent): void => {
+    if (run.terminal) return
+    const frame = canonicalFrame(run.id, run.frames.length + 1, event)
+    run.frames.push(frame)
+    for (const reader of run.readers) reader.write(frame.wire)
+  }
+
+  const nativeTurnOf = (run: RetainedFixtureRun): RuntimeBridgeNativeTurn => ({
+    runId: run.id,
+    sessionId: run.sessionId,
+    emit: (event) => emitCanonical(run, event),
+    settle: () => completeRun(run),
+    onSteer: (take) => {
+      if (run.canonical !== undefined) run.canonical.take = take
+    },
+  })
+
   const completeRun = (run: RetainedFixtureRun): void => {
     if (run.terminal) return
+    if (run.canonical !== undefined) emitCanonical(run, { type: 'status', status: 'completed' })
     const terminalFrames = run.pendingFrames.splice(0)
     run.frames.push(...terminalFrames)
     run.status = 'done'
@@ -1245,7 +1300,8 @@ export async function startRuntimeBridgeServer(
         run.executionId !== exact.executionId ||
         run.digest !== exact.requestDigest ||
         run.provider !== exact.provider ||
-        run.environmentId !== exact.environmentId
+        run.environmentId !== exact.environmentId ||
+        options.refuseSteers === true
       ) {
         writeJson(response, 409, acknowledgement('conflict'))
         return
@@ -1270,7 +1326,8 @@ export async function startRuntimeBridgeServer(
       steerOperations.set(operationId, { digest, status: 200 })
       steers.push({ sessionId, operationId, message, run: exact })
       // The running native session takes the input; its later output shows the use.
-      progressRun(run, message)
+      if (run.canonical?.take === undefined) progressRun(run, message)
+      else run.canonical.take(message)
       writeJson(response, 200, acknowledgement('accepted'))
       return
     }
@@ -1317,20 +1374,37 @@ export async function startRuntimeBridgeServer(
         options.usage,
         options.tools,
       )
-      const run =
+      const run: RetainedFixtureRun =
         existing ??
-        ({
-          id: runId,
-          digest,
-          body,
-          ...coordinates,
-          frames: options.holdStreams ? frames.slice(0, 1) : [...frames],
-          pendingFrames: options.holdStreams ? frames.slice(1) : [],
-          readers: new Set<ServerResponse>(),
-          status: options.holdStreams ? 'running' : 'done',
-          terminal: !options.holdStreams,
-        } satisfies RetainedFixtureRun)
+        (options.nativeRunner === undefined
+          ? {
+              id: runId,
+              digest,
+              body,
+              ...coordinates,
+              frames: options.holdStreams ? frames.slice(0, 1) : [...frames],
+              pendingFrames: options.holdStreams ? frames.slice(1) : [],
+              readers: new Set<ServerResponse>(),
+              status: options.holdStreams ? 'running' : 'done',
+              terminal: !options.holdStreams,
+            }
+          : {
+              id: runId,
+              digest,
+              body,
+              ...coordinates,
+              frames: [],
+              pendingFrames: [],
+              readers: new Set<ServerResponse>(),
+              canonical: {},
+              status: 'running',
+              terminal: false,
+            })
       runs.set(runId, run)
+      if (existing === undefined && options.nativeRunner !== undefined) {
+        emitCanonical(run, { type: 'status', status: 'started' })
+        options.nativeRunner(nativeTurnOf(run))
+      }
       response.writeHead(202, { 'content-type': 'application/json', ...coordinateHeaders(run) })
       response.end(
         JSON.stringify({

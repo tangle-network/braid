@@ -20,7 +20,10 @@ export function plainAccessibilityText(view: BraidViewModel): string {
 
   for (const message of view.messages) lines.push(...plainMessageLines(message))
   for (const queued of view.queue ?? []) {
-    lines.push(`queued message ${queued.position}: ${safeLine(queued.text)} (${queued.status})`)
+    const why = queued.reason === undefined ? '' : `: ${safeLine(queued.reason)}`
+    lines.push(
+      `queued message ${queued.position}: ${safeLine(queued.text)} (${queued.status}${why})`,
+    )
   }
   for (const interaction of view.interactions) {
     lines.push(
@@ -248,7 +251,8 @@ function plainMessageLines(message: MessageView): string[] {
   if (message.outcome !== undefined) lines.push(`${role} outcome: ${safeLine(message.outcome)}`)
   for (const part of message.parts) {
     if (part.kind === 'text' && part.text === message.text) continue
-    lines.push(...plainPartLines(role, part))
+    if (part.sentByUser) lines.push(`user message: ${safeLine(part.text)}`)
+    else lines.push(...plainPartLines(role, part))
   }
   return lines
 }
