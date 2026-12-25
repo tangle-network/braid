@@ -152,9 +152,6 @@ export class UnavailablePanel extends Container {
     super()
     this.addChild(new Text(theme.warning(sanitizeTerminalText(title)), 1, 0))
     this.addChild(new Text(sanitizeTerminalText(reason), 1, 0))
-    this.addChild(
-      new Text(theme.muted('This action is unavailable with the selected connection.'), 1, 0),
-    )
     this.addChild(new Text(theme.muted('←/esc close'), 1, 0))
   }
 }
