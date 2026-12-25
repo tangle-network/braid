@@ -1,9 +1,17 @@
 import { canonicalDigest } from '../domain/canonical.js'
 import type { BraidEvent } from '../domain/events.js'
 import { usageSnapshotForRun } from '../domain/run-usage.js'
+import type { BraidRun } from '../domain/state.js'
 import type { TurnAttachment } from '../domain/turn-input.js'
 import type { ControlAcknowledgement } from '../ports/execution.js'
-import type { ControlEffectRequest, ControlPort, QueuePort } from './application-ports.js'
+import type {
+  ControlEffectRequest,
+  ControlPort,
+  JournalWriter,
+  QueuePort,
+  RuntimeStreamSanitizerAccess,
+  StateReader,
+} from './application-ports.js'
 import type { ControlOperationRecord, ControlReceipt, QueueReceipt } from './application-types.js'
 import { AppError } from './errors.js'
 import { commitWhile, whileRunStatus } from './run-guarded-commit.js'
@@ -454,27 +462,45 @@ async function applyAcceptedCancellation(
       whileRunStatus(request.runId, (current) => current === run.status),
     )
   } else if (!context.isTerminal(run.status)) {
-    const pendingText = context.streamSanitizer.finish(request.runId, 'text')
-    await commitWhile(
+    await finishStoppedRun(
       context,
-      [
-        {
-          kind: 'run.finished',
-          runId: request.runId,
-          status,
-          finalText: pendingText,
-          ...(pendingText.length === 0 ? {} : { finalTextMode: 'append' as const }),
-          usage: stoppedRunUsage(originalRun, acknowledgement.usage),
-          reason: terminalReason,
-        },
-      ],
-      whileRunStatus(request.runId, (current) => !context.isTerminal(current)),
+      originalRun,
+      { status, reason: terminalReason },
+      acknowledgement.usage,
     )
-    context.streamSanitizer.reset(request.runId)
   }
   context.ledger.clearExplicitlyCancelled(request.runId)
   context.ledger.clearCancellationPending(request.runId)
   context.ledger.clearCancelStatus(request.runId)
+}
+
+/** Ends a run whose provider confirmed the stop, keeping the text its stream still held back. */
+export async function finishStoppedRun(
+  context: StateReader & JournalWriter & RuntimeStreamSanitizerAccess,
+  run: BraidRun,
+  end: {
+    readonly status: 'cancelled' | 'aborted' | 'failed'
+    readonly reason: string
+    readonly error?: string
+  },
+  reportedUsage: ControlAcknowledgement['usage'],
+): Promise<void> {
+  const pendingText = context.streamSanitizer.finish(run.id, 'text')
+  await commitWhile(
+    context,
+    [
+      {
+        kind: 'run.finished',
+        runId: run.id,
+        ...end,
+        finalText: pendingText,
+        ...(pendingText.length === 0 ? {} : { finalTextMode: 'append' as const }),
+        usage: stoppedRunUsage(run, reportedUsage),
+      },
+    ],
+    whileRunStatus(run.id, (current) => !context.isTerminal(current)),
+  )
+  context.streamSanitizer.reset(run.id)
 }
 
 /**
