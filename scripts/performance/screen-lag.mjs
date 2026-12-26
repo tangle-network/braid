@@ -442,7 +442,12 @@ async function measure(build) {
           emit: (event) => bridge.progress(event.delta, runId),
           settle: () => bridge.complete(runId),
         }
-      } else live = await started
+      } else {
+        void started.then((value) => {
+          live = value
+        })
+        await terminal.waitFor(() => live !== undefined, `turn ${turn} at the runner`)
+      }
       typing = true
       const sequences = []
       const marker = () => String(++next).padStart(6, '0')
