@@ -450,8 +450,10 @@ export async function runTerminal(binary, cwd, options) {
   session.write('/steer deterministic package proof')
   session.write('\r')
   await waitFor(
-    () => normalizedScreen().includes('steering'),
+    () => /This agent cannot take|The agent is not working/u.test(normalizedScreen()),
     'terminal unavailable steering capability',
+    undefined,
+    () => screen,
   )
   session.write('\u001b')
   await waitFor(
