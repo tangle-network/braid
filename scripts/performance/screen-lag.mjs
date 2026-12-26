@@ -123,7 +123,10 @@ function* agentTurn(coordinates, marker, total) {
     yield {
       shown,
       kind: 'tool',
-      event: { type: 'message.part.updated', part: { ...part, state: { status: 'pending', input } } },
+      event: {
+        type: 'message.part.updated',
+        part: { ...part, state: { status: 'pending', input } },
+      },
     }
     yield {
       kind: 'result',
@@ -373,7 +376,9 @@ async function measure(build) {
         const pair = visible.slice(broken - 1, broken + 1)
         const lines = screen
           .split('\n')
-          .filter((line) => pair.some((value) => line.includes(`m${String(value).padStart(6, '0')}`)))
+          .filter((line) =>
+            pair.some((value) => line.includes(`m${String(value).padStart(6, '0')}`)),
+          )
           .map((line) => line.trim())
         problems.push(`a frame showed ${pair.join(' before ')}: ${lines.join(' | ')}`.slice(0, 600))
       }
