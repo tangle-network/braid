@@ -561,6 +561,11 @@ function harnessNotices(turn: RuntimeBridgeNativeTurn): void {
       event: { type: 'cli-bridge.live.event', event },
     })
   }
+  turn.emit({
+    type: 'warning',
+    code: 'unsupported_interaction',
+    message: 'an MCP server asked for input cli-bridge cannot publish; it was declined',
+  })
   turn.settle()
 }
 
@@ -592,6 +597,7 @@ test('unfamiliar harness names and declined requests reach braid rpc without the
     for (const name of ['todo', 'background', 'compaction', 'fixture.method', 'n'.repeat(128)]) {
       assert.ok(shown.includes(name), `missing harness notice ${name}`)
     }
+    assert.ok(shown.includes("Codex asked for something this version can't answer: mcpServer/elicitation/request"))
     const messages: HeadlessState['messages'] = completed.state.messages
     const todo = messages
       .flatMap((message) => message.parts ?? [])
@@ -634,7 +640,7 @@ test('unfamiliar harness names appear on the terminal transcript', {
       terminal.sendInput('\r')
       await waitUntil(
         'the declined method in the transcript',
-        () => screen().includes('fixture.method'),
+        () => screen().includes('fixture.method') && screen().includes('mcpServer/elicitation/request'),
         screen,
       )
       assert.ok(!screen().includes(hiddenNoticeBody))

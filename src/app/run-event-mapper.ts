@@ -361,7 +361,16 @@ function harnessWarning(event: BraidRuntimeEvent): { code: string; message: stri
   let name: unknown
   let declined = false
   let harness = 'The harness'
-  if (event.type === 'unknown' && 'originalType' in event) {
+  if (
+    event.type === 'warning' &&
+    event.code === 'unsupported_interaction' &&
+    event.message === 'an MCP server asked for input cli-bridge cannot publish; it was declined'
+  ) {
+    // The release Bridge identifies this Codex request by its fixed diagnostic.
+    name = 'mcpServer/elicitation/request'
+    harness = 'Codex'
+    declined = true
+  } else if (event.type === 'unknown' && 'originalType' in event) {
     name = event.originalType
   } else if (event.type === 'raw' && 'event' in event) {
     const raw = eventRecord(event.event)
