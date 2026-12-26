@@ -26,7 +26,7 @@ export interface DetachedTerminalWatch {
  */
 export function watchDetachedTerminalRuns(options: {
   readonly current: () => WatchedApplication
-  /** Calls back when the application behind `current` may have been replaced. */
+  /** Calls back when `current` returns another application. */
   readonly onReplaced?: (listener: () => void) => () => void
 }): DetachedTerminalWatch {
   const reads = new Map<string, { readonly stop: AbortController; readonly done: Promise<void> }>()
