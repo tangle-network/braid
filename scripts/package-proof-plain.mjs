@@ -109,7 +109,7 @@ export async function runPlain(binary, cwd) {
     )
     await writeLine('/steer deterministic package proof')
     await waitForOutput(
-      () => /error: .*steering.*support/iu.test(stdout),
+      () => stdout.includes('error: This agent cannot take a message while it works.'),
       'plain unavailable steering result',
     )
     await waitForOutput(() => occurrences(stdout, RESPONSE) >= 2, 'plain retry completion')
