@@ -8,7 +8,6 @@ import {
   connectionCredentialReferenceProblem,
   isModelCredentialSource,
 } from './connection-credential-references.js'
-import { MAX_RUN_CONTENT_BYTES } from './content-budget.js'
 import type { AnalysisRecord } from './entities.js'
 import { isEventId, isMessageId, isMessagePartId } from './ids.js'
 import { persistedContextTransferEventRequest } from './portable-context-persistence.js'
@@ -19,6 +18,8 @@ export const MAX_PROFILE_BYTES = 16 * 1024 * 1024
 // defaults (256 entries, depth 8) are sized for event payloads, not profiles.
 export const MAX_PROFILE_ITEMS = 500_000
 export const MAX_PROFILE_DEPTH = 32
+/** The text one run keeps. */
+export const MAX_RUN_CONTENT_BYTES = 512 * 1024
 export const MAX_CONVERSATION_IMPORT_EVENT_BYTES = 4 * 1024 * 1024
 // Leave room for the journal envelope inside SQLite's 4 MiB transaction limit.
 export const MAX_ANALYSIS_EVENT_BYTES = 3 * 1024 * 1024

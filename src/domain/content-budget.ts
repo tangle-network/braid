@@ -1,7 +1,7 @@
 import { canonicalJson } from './canonical.js'
+import { MAX_RUN_CONTENT_BYTES } from './redaction.js'
 import type { BraidRun } from './state.js'
 
-export const MAX_RUN_CONTENT_BYTES = 512 * 1024
 const TRUNCATION_MARKER = '… [truncated]'
 
 export interface ContentReservation {
