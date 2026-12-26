@@ -80,8 +80,8 @@ export async function dispatchCommandIntent(
         code: 'UNKNOWN_RUN',
         message:
           intent.command === 'detach'
-            ? 'There is no active run to detach'
-            : `There is no detached run to ${intent.command}`,
+            ? 'The agent is not working on anything. Send it a message instead'
+            : 'No run here has lost its connection. Send a message to carry on',
         retryable: false,
       }
     }

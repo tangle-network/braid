@@ -199,7 +199,7 @@ export function capabilityMap(
           available: false,
           source: 'application',
           reason: active
-            ? 'A run is already active'
+            ? 'The agent is still working on your last message'
             : state.workspace === null
               ? 'Initialize a workspace before sending'
               : 'Configure a connection before sending',
@@ -225,10 +225,10 @@ export function capabilityMap(
           available: false,
           source: 'runtime',
           reason: focusedActive
-            ? 'The current runtime does not acknowledge provider cancellation'
+            ? 'This connection cannot confirm that it stopped the agent'
             : focusedRun?.status === 'detached'
-              ? 'The detached run does not advertise remote cancellation'
-              : 'There is no active run to cancel',
+              ? 'This connection cannot stop an agent that Braid has let go of'
+              : 'The agent is not working on anything, so there is nothing to stop',
         }
   const focusedRecoverable =
     focusedRun !== undefined && isRecoverableRun(focusedRun) ? focusedRun : undefined
@@ -242,8 +242,8 @@ export function capabilityMap(
         available: false,
         source: 'provider',
         reason: active
-          ? 'The current runtime does not report queued input support'
-          : 'There is no active run',
+          ? 'This agent cannot hold a message for later. Send it when the agent finishes'
+          : 'The agent is not working on anything. Send it a message instead',
       }
   capabilities['run.steer'] = activeRun?.capabilities.controls.steer
     ? { available: true, source: 'provider' }
@@ -251,8 +251,8 @@ export function capabilityMap(
         available: false,
         source: 'provider',
         reason: active
-          ? 'The current runtime does not report steering support'
-          : 'There is no active run',
+          ? 'This agent cannot take a message while it works. Stop it first, or wait until it finishes'
+          : 'The agent is not working on anything. Send it a message instead',
       }
   capabilities['run.detach'] = activeRun?.capabilities.streaming.detach
     ? { available: true, source: 'provider' }
@@ -260,8 +260,8 @@ export function capabilityMap(
         available: false,
         source: 'provider',
         reason: active
-          ? 'The current runtime does not report detach support'
-          : 'There is no active run',
+          ? 'This connection cannot leave the agent running without Braid'
+          : 'The agent is not working on anything. Send it a message instead',
       }
   capabilities['run.reconnect'] =
     recoverableRun?.capabilities.streaming.replay &&
@@ -272,10 +272,10 @@ export function capabilityMap(
           available: false,
           source: 'provider',
           reason: recoverableRun
-            ? 'The detached run cannot be recreated by this provider'
+            ? 'This connection cannot pick the run up again. Send a message to carry on in this conversation'
             : active
-              ? 'There is no recoverable run to reconnect while another run is active'
-              : 'There is no recoverable run to reconnect',
+              ? 'The agent is connected and working, so there is nothing to reconnect'
+              : 'No run has lost its connection. Send a message to carry on',
         }
   capabilities['run.reconcile'] = recoverableRun?.capabilities.controls.status
     ? { available: true, source: 'provider' }
@@ -283,10 +283,10 @@ export function capabilityMap(
         available: false,
         source: 'provider',
         reason: recoverableRun
-          ? 'The detached run does not expose provider status'
+          ? 'This connection cannot say how the run ended. Check what it changed before you repeat it'
           : active
-            ? 'There is no recoverable run to reconcile while another run is active'
-            : 'There is no recoverable run to reconcile',
+            ? 'The agent is still working, and Braid can see it. There is nothing to check'
+            : 'Braid knows how every run here ended. There is nothing to check',
       }
   if (fixture === 'interaction') {
     capabilities['interaction.respond'] = { available: true, source: 'provider' }

@@ -500,7 +500,8 @@ export function providerEventFor(
       return {
         kind: 'run.warning',
         runId,
-        code: safeProviderDiagnostic(event.code, 'RUNTIME_WARNING'),
+        // Braid keeps codes in capitals; the CLI Bridge writes its own in lower case.
+        code: safeProviderDiagnostic(event.code?.toUpperCase(), 'RUNTIME_WARNING'),
         message: providerCause(event.message) ?? 'RUNTIME_WARNING',
         provider,
       }
