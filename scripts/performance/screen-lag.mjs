@@ -495,6 +495,7 @@ async function measure(build) {
           eventsNotShown: waiting.length,
           oldestWaitingMs: Math.round(performance.now() - waiting[0].at),
           keysNotShown: keys.length,
+          screen: terminal.screen(),
         }
       }
       sent.push({ sequences })
