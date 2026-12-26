@@ -175,6 +175,7 @@ export async function runRpc(
     const result = await controller.dispatch({
       type: 'shutdown',
       operationId: 'op-rpc-eof-shutdown',
+      closeOwnedBridgeSessions: true,
       mode: 'cancel',
     })
     if (result.kind === 'accepted' && result.completion) await result.completion
@@ -383,6 +384,7 @@ export async function runRpc(
           }
           const result = await controller.dispatch({
             type: 'shutdown',
+            closeOwnedBridgeSessions: true,
             operationId: request.operationId,
             ...(request.params?.mode === undefined ? {} : { mode: request.params.mode }),
           })

@@ -18,7 +18,10 @@ export type BraidRpcReply = Exclude<BraidResponse, { readonly type: 'event' }>
 export interface BraidRpcFullState {
   readonly state: {
     readonly runs: ReadonlyArray<
-      Pick<HeadlessState['runs'][number], 'id' | 'status' | 'cursor' | 'cursorCommittedSequence'>
+      Pick<
+        HeadlessState['runs'][number],
+        'id' | 'status' | 'cursor' | 'cursorCommittedSequence' | 'providerSessionId'
+      >
     >
     readonly messages: ReadonlyArray<{ readonly role: string; readonly text: string }>
   }
@@ -45,7 +48,7 @@ export interface BraidRpcProcess {
     predicate: (value: State) => boolean,
   ): Promise<State>
   /** Ask for a waiting shutdown and require a clean exit that never printed the bearer. */
-  shutdown(): Promise<void>
+  shutdown(mode?: 'wait' | 'detach'): Promise<void>
   /** End the child if a failed test left it alive. */
   kill(): Promise<void>
   stderr(): string
@@ -195,10 +198,10 @@ export async function startBraidRpc(options: {
     full,
     until,
     stderr: () => stderr,
-    async shutdown() {
+    async shutdown(mode = 'wait') {
       const stopped = await request('shutdown', {
         operationId: `op-shutdown-${randomBytes(4).toString('hex')}`,
-        params: { mode: 'wait' },
+        params: { mode },
       })
       assert.equal(stopped.type, 'ack', JSON.stringify(stopped))
       child.stdin.end()

@@ -85,6 +85,7 @@ export async function dispatchCoreIntent(
         }
       }
       const receipt = context.app.shutdown({
+        ...(intent.closeOwnedBridgeSessions ? { closeOwnedBridgeSessions: true } : {}),
         operationId: intent.operationId,
         ...(intent.mode === undefined ? {} : { mode: intent.mode }),
       })

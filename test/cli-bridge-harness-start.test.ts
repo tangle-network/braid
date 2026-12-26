@@ -48,7 +48,12 @@ for (const [harness, binary] of [
     const bearer = 'scripted-bridge-test'
     const agent = join(home.root, 'echo-agent.cjs')
     await writeFile(agent, echoAgent, { mode: 0o700 })
-    const bridge = spawn(process.execPath, ['--input-type=module', '-e', `
+    const bridge = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
       import { loadConfig, startServer } from '@tangle-network/cli-bridge'
       const bridge = await startServer({
         config: { ...loadConfig(process.env), port: 0 },
@@ -56,20 +61,26 @@ for (const [harness, binary] of [
         quiet: true,
       })
       process.send(bridge.url)
-    `, home.workspace], {
-      env: {
-        PATH: process.env.PATH,
-        HOME: home.root,
-        BRIDGE_BACKENDS: harness,
-        BRIDGE_BEARER: bearer,
-        BRIDGE_DATA_DIR: join(home.root, 'bridge'),
-        BRIDGE_HOST: '127.0.0.1',
-        BRIDGE_JAIL_MODE: 'off',
-        BRIDGE_TRACE: 'off',
-        [binary]: agent,
+    `,
+        home.workspace,
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          HOME: home.root,
+          BRIDGE_BACKENDS: harness,
+          BRIDGE_BEARER: bearer,
+          BRIDGE_DATA_DIR: join(home.root, 'bridge'),
+          BRIDGE_HOST: '127.0.0.1',
+          BRIDGE_JAIL_MODE: 'off',
+          BRIDGE_TRACE: 'off',
+          BRIDGE_HOST_MAX_CONCURRENCY: '1',
+          BRIDGE_HOST_ACQUIRE_DEADLINE_MS: '300',
+          [binary]: agent,
+        },
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       },
-      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-    })
+    )
     const closed = once(bridge, 'close')
     let rpc: BraidRpcProcess | undefined
     try {
@@ -92,7 +103,47 @@ for (const [harness, binary] of [
       )
       assert.equal(state.runs[0]?.status, 'completed', JSON.stringify(state.runs))
       assert.ok(state.messages.some((message) => message.text.includes(`answer ${marker}`)))
-      await rpc.shutdown()
+      const sessionId = state.runs[0]?.providerSessionId
+      assert.ok(sessionId)
+      if (harness === 'qwen-code') {
+        const secondHome = await createBraidRpcHome('full-bridge')
+        let second: BraidRpcProcess | undefined
+        try {
+          second = await startBraidRpc({
+            home: secondHome,
+            harness,
+            model: 'default',
+            endpoint,
+            bearer,
+          })
+          const attempt = await second.request('send', {
+            operationId: 'op-full-bridge',
+            params: { text: 'Hello' },
+          })
+          const failure =
+            attempt.type === 'error'
+              ? attempt
+              : await second.until('full Bridge refusal', (value) =>
+                  value.state.runs.some((run) => run.status === 'failed'),
+                )
+          assert.match(JSON.stringify(failure), /close an idle session/i)
+        } finally {
+          await second?.kill()
+          await secondHome.remove()
+        }
+      }
+      const leavingForResume = harness === 'github-copilot'
+      await rpc.shutdown(leavingForResume ? 'detach' : 'wait')
+      if (leavingForResume) {
+        rpc = await startBraidRpc({ home, harness, model: 'default', endpoint, bearer })
+        await rpc.shutdown('wait')
+      }
+      const session = await fetch(`${endpoint}/v1/sessions/${encodeURIComponent(sessionId)}`, {
+        headers: { authorization: `Bearer ${bearer}` },
+      })
+      assert.equal(session.status, 200)
+      const view = (await session.json()) as { status?: string }
+      assert.equal(view.status, leavingForResume ? 'idle' : 'closed')
     } finally {
       await rpc?.kill()
       bridge.kill()

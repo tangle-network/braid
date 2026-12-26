@@ -57,6 +57,11 @@ function sanitizedProviderCause(value: unknown): string | undefined {
 }
 
 function boundProviderCause(line: string): string {
+  if (
+    /\bexecutor_saturated\b/iu.test(line) ||
+    /\bhost-executor: acquire timeout after \d+ms \(in_flight=\d+\/\d+, queued=\d+\)/u.test(line)
+  )
+    return 'executor_saturated: All Bridge execution slots are occupied. Close an idle session or wait for an active session to finish, then retry.'
   const characters = Array.from(line)
   if (characters.length <= MAX_PROVIDER_CAUSE_CHARACTERS) return line
   const kept = characters.slice(0, MAX_PROVIDER_CAUSE_CHARACTERS - 1).join('')

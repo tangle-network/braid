@@ -180,7 +180,10 @@ function budgetOrderedEvent(event: unknown): {
   const entries = Object.entries(event)
   const provider = (event as { readonly provider?: unknown }).provider
   const gained: Record<string, string> = {}
-  const fields = recordValue(event)?.kind === 'run.requested' ? [...OWN_BUDGET_FIELDS, 'text'] : OWN_BUDGET_FIELDS
+  const fields =
+    recordValue(event)?.kind === 'run.requested'
+      ? [...OWN_BUDGET_FIELDS, 'text']
+      : OWN_BUDGET_FIELDS
   for (const key of fields) {
     const value = (event as Readonly<Record<string, unknown>>)[key]
     if (typeof value === 'string') gained[key] = value
