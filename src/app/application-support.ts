@@ -6,6 +6,7 @@ import { assertAnalysisRecord } from '../domain/invariants-run.js'
 import type { RunAdmissionReceipt } from '../domain/receipts.js'
 import { redactBraidEvent } from '../domain/redaction.js'
 import { reduceEvent } from '../domain/reducer.js'
+import { isSettled } from '../domain/settled-records.js'
 import { usageSnapshotForRun } from '../domain/run-usage.js'
 import { type BraidState, isLiveRunStatus } from '../domain/state.js'
 import type { Clock } from '../ports/clock.js'
@@ -505,8 +506,8 @@ function redactedEventForCommit(event: BraidEvent): BraidEvent {
 }
 
 /**
- * Every subscriber gets the same copy. A copy costs time in proportion to the whole conversation,
- * and one object for all of them lets the views built from it be shared as well.
+ * Every subscriber gets the same state: the reducer froze it, so none can change it for another.
+ * A copy would cost time in proportion to the whole conversation for every event.
  */
 function publishToSubscribers(
   subscribers: ReadonlySet<AppSubscriber>,
@@ -514,7 +515,7 @@ function publishToSubscribers(
   envelope: BraidEventEnvelope,
 ): void {
   if (subscribers.size === 0) return
-  const publishedState = structuredClone(state)
+  const publishedState = isSettled(state) ? state : structuredClone(state)
   const publishedEnvelope = structuredClone(envelope)
   for (const subscriber of subscribers) {
     try {
