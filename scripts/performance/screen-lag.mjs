@@ -3,6 +3,7 @@
 //
 //   pnpm run measure:screen-lag -- [--rate 100] [--turns 6] [--events 6000] [--route native|chat]
 //     [--busy] [--rounds 1] [--build <name>=<braid.js>]... [--profile] [--limit-seconds 600]
+//     [--cast <directory>]
 //
 // It runs the built `braid` in a pseudo-terminal against the scripted CLI Bridge the tests use, so
 // the HTTP stream, the provider adapter, the encrypted journal, every listener and the terminal
@@ -13,7 +14,8 @@
 // `observerDelayMs` says how late this process itself ran.
 //
 // Two `--build` options and `--rounds` alternate builds on one machine. `--busy` runs one spinning
-// process per CPU. Defaults replay 36,000 events, 30 minutes of an agent that prints 20 a second.
+// process per CPU. `--cast` keeps each terminal as an asciicast file whose markers say what was sent.
+// Defaults replay 36,000 events, 30 minutes of an agent that prints 20 a second.
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
@@ -46,6 +48,7 @@ const { values: options } = parseArgs({
     'limit-seconds': { type: 'string', default: '600' },
     busy: { type: 'boolean', default: false },
     profile: { type: 'boolean', default: false },
+    cast: { type: 'string' },
   },
 })
 const count = (name) => {
@@ -149,10 +152,12 @@ function openTerminal(binary, project, args, nodeArgs = []) {
   let exit
   let screen = ''
   let frames = 0
+  let cast
   child.onExit((value) => {
     exit = value
   })
   child.onData((data) => {
+    cast?.push([(performance.now() - cast.from) / 1_000, 'o', data])
     emulator.write(data, () => {
       const at = performance.now()
       const buffer = emulator.buffer.active
@@ -178,6 +183,13 @@ function openTerminal(binary, project, args, nodeArgs = []) {
     write: (data) => child.write(data),
     screen: () => screen,
     frames: () => frames,
+    /** Starts a recording at now, with the screen as it is; returns its events. */
+    record() {
+      cast = Object.assign([[0, 'o', `\u001b[2J\u001b[H${screen.split('\n').join('\r\n')}`]], {
+        from: performance.now(),
+      })
+      return cast
+    },
     waitFor,
     onFrame(listener) {
       listeners.add(listener)
@@ -334,7 +346,62 @@ function checkRecord(record, sent) {
   return { problems, trimmed }
 }
 
-async function measure(build) {
+/** What each side holds when the screen stops following: the Bridge, the connection and the journal. */
+async function whereItStopped({ bridge, runId, sent }) {
+  const held = await fetch(`${bridge.endpoint}/v1/runs/${encodeURIComponent(runId)}/events`, {
+    signal: AbortSignal.timeout(3_000),
+  }).then(async (response) => {
+    let text = ''
+    try {
+      for await (const chunk of response.body) text += Buffer.from(chunk).toString('utf8')
+    } catch {
+      // The stream of a live run stays open; the deadline ends the read.
+    }
+    return text
+  })
+  const port = Number(new URL(bridge.endpoint).port).toString(16).toUpperCase().padStart(4, '0')
+  const connections = (await readFile('/proc/net/tcp', 'utf8').catch(() => ''))
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/u))
+    .filter((fields) => fields[1]?.endsWith(`:${port}`) || fields[2]?.endsWith(`:${port}`))
+    .map((fields) => ({
+      side: fields[1].endsWith(`:${port}`) ? 'bridge' : 'braid',
+      state: fields[3],
+      unsentAndUnreadHex: fields[4],
+    }))
+  return {
+    lastMarkerSent: sent.at(-1),
+    lastMarkerAtBridge: [...held.matchAll(MARKER)].at(-1)?.[0],
+    framesAtBridge: held.match(/^id: /gmu)?.length ?? 0,
+    turnRequests: bridge.requests.length,
+    replays: bridge.replays.map((replay) => replay.afterSequence),
+    connections,
+  }
+}
+
+/** The run as the journal holds it, read by a viewer that reconnects nothing. */
+function journaledRun(record) {
+  const run = record.state.runs.at(-1)
+  const answer = record.state.messages.findLast((message) => message.role === 'assistant')
+  const { status, error, terminalReason, eventCount, lastProviderSequence } = run ?? {}
+  return {
+    status,
+    error,
+    terminalReason,
+    eventCount,
+    lastProviderSequence,
+    contentBytes: run?.contentBytes,
+    contentTruncated: run?.contentTruncated,
+    messageStatus: answer?.status,
+    textLength: answer?.text.length,
+    lastMarker: [...(answer?.text ?? '').matchAll(MARKER)].at(-1)?.[0],
+    warnings: (answer?.parts ?? [])
+      .filter((part) => part.kind === 'warning' || part.kind === 'error')
+      .map((part) => part.text),
+  }
+}
+
+async function measure(build, round) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'braid-screen-lag-')))
   const profileDirectory = join(root, 'profile')
   let startTurn
@@ -462,6 +529,7 @@ async function measure(build) {
       const from = lag.text.length
       const keysFrom = keyDelays.length
       const startedAt = performance.now()
+      const cast = options.cast === undefined ? undefined : terminal.record()
       let emitted = 0
       let done = false
       while (!done) {
@@ -478,6 +546,7 @@ async function measure(build) {
           if (options.route === 'chat' && kind !== 'text') continue
           if (shown !== undefined) {
             waiting.push({ marker: Number(shown), kind, at: performance.now() })
+            cast?.push([(performance.now() - cast.from) / 1_000, 'm', `m${shown}`])
             if (kind === 'text') sequences.push(Number(shown))
           }
           live.emit(event)
@@ -489,6 +558,13 @@ async function measure(build) {
       const drainFrom = performance.now()
       while (waiting.length > 0 && performance.now() - measuredFrom < limitMs) await sleep(10)
       typing = false
+      if (cast !== undefined) {
+        const header = { version: 2, width: COLUMNS, height: ROWS, title: build.name }
+        await writeFile(
+          join(options.cast, `${build.name}-${round}-${turn}.cast`),
+          [header, ...cast].map((line) => `${JSON.stringify(line)}\n`).join(''),
+        )
+      }
       if (waiting.length > 0) {
         unfinished = {
           turn,
@@ -496,6 +572,7 @@ async function measure(build) {
           oldestWaitingMs: Math.round(performance.now() - waiting[0].at),
           keysNotShown: keys.length,
           screen: terminal.screen(),
+          ...(await whereItStopped({ bridge, runId: live.runId, sent: sequences })),
         }
       }
       sent.push({ sequences })
@@ -560,6 +637,20 @@ async function measure(build) {
       problems.push(...checked.problems)
       result.oldestPartsTrimmed = checked.trimmed
     }
+    if (unfinished !== undefined && !options.profile) {
+      terminal.kill()
+      const recordPath = join(root, 'stopped.json')
+      terminal = openTerminal(build.binary, project, ['--read-only', '--record-state', recordPath])
+      await terminal.waitFor((text) => text.trim().length > 0, 'the reopened screen')
+      await sleep(5_000)
+      unfinished.reopenedScreen = terminal.screen()
+      const quit = await terminal.quit().then(
+        () => undefined,
+        (error) => String(error).slice(0, 500),
+      )
+      unfinished.journal =
+        quit ?? journaledRun(JSON.parse(await readFile(recordPath, 'utf8')))
+    }
     result.problems = [...new Set(problems)].slice(0, 10)
     if (options.profile) {
       if (unfinished !== undefined) {
@@ -596,7 +687,7 @@ for (let index = 0; index < count('rounds'); index += 1) {
   // The order turns round each time, so a machine that slows down does not favour one build.
   for (const build of index % 2 === 0 ? builds : [...builds].reverse()) {
     try {
-      const result = await measure(build)
+      const result = await measure(build, index + 1)
       process.stdout.write(`SCREEN_LAG ${JSON.stringify({ round: index + 1, ...result })}\n`)
       failed ||= result.problems.length > 0
     } catch (error) {
