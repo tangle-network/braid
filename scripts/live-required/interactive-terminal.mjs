@@ -35,6 +35,9 @@ const WORKSPACE_TRUST = Object.freeze([
 ])
 
 /** Rewrites the Pi-form `!!` shell command of the frozen LIVE-08 sequence for the runner. */
+// Braid's panel for an unavailable `/interactive`: the command, the reason, then how to close it.
+export const REFUSED = /\/interactive[\s\S]{0,600}←\/esc close/u
+
 export function harnessCommand(command, runner) {
   return command.startsWith('!!') ? `${SHELL_PREFIX[runner]}${command.slice(2)}` : command
 }
