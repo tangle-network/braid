@@ -652,6 +652,8 @@ class Driver {
       this.lastObservation = this.settleLine(a) ?? a
       this.log(`observe ${a}`)
       const settled = this.settleLine(a)?.startsWith('SETTLED')
+      // An empty account has nothing that can still change. Each read waits about 8 min for a turn on the host.
+      if (settled && /\bactive=0 live=0 accountLive=0 foreign=0\b/.test(a)) return a
       // Another holder's boxes take minutes to go: read again in 5 min, not every 30 s.
       const foreign = /\bforeign=[1-9]/.test(a)
       await sleep(foreign || (settled && !/\blive=0\b/.test(a)) ? 5 * MINUTE : 30_000)

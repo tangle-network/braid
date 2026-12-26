@@ -11,11 +11,10 @@ import {
   runSummary,
 } from '../live-bridge/capability-session.mjs'
 import { sleep } from '../live-bridge/process.mjs'
-import { createPty, occurrences, waitForValue } from './interactive-terminal.mjs'
+import { createPty, occurrences, REFUSED, waitForValue } from './interactive-terminal.mjs'
 import { exactControlRef } from './tangle-sandbox-braid-stress-support.mjs'
 
 const DETACH = '\u001d'
-const REFUSED = /This action is unavailable with the selected connection/iu
 const COMPOSER = /type \/ for/iu
 // `createPty` reads a runner's idle screen only for these two; the matrix waits on markers instead, so the
 // other runners borrow Pi's reader and never call it.

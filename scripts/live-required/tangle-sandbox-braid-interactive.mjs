@@ -47,6 +47,7 @@ import {
   createPty,
   harnessCommand,
   occurrences,
+  REFUSED,
   waitForValue,
   writeRecording,
 } from './interactive-terminal.mjs'
@@ -331,7 +332,7 @@ async function waitForNativeAnswer(runtime, marker, rawCountBefore, timeoutMs) {
       'native interactive output',
       async () => {
         await runtime.answerWorkspaceTrust()
-        if (/This action is unavailable with the selected connection/iu.test(runtime.screen))
+        if (REFUSED.test(runtime.screen))
           throw new Error(
             `native interactive command was unavailable: ${terminalDiagnostic(runtime)}`,
           )
