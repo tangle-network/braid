@@ -7,7 +7,7 @@
 // No process, journal or terminal runs here; `screen-lag.mjs` measures those together. A frame has
 // three parts: `project` builds the view model from a state whose last message grew, `components`
 // fills the transcript from it, and `render` makes the lines. `unchanged` renders once more with
-// nothing new, as a key press does. Braid shows the newest 200 messages of a longer conversation.
+// nothing new and the rows set again, as a key press does. Braid shows the newest 200 messages of a longer conversation.
 import { Session } from 'node:inspector/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -17,6 +17,7 @@ const compiled = resolve(fileURLToPath(new URL('../../.test-dist-screen-lag/src/
 const load = (path) => import(pathToFileURL(resolve(compiled, path)))
 const { createBraidApplication } = await load('app/composition.js')
 const { buildBraidViewModel } = await load('adapters/tui/ui-view-model.js')
+const { settle } = await load('domain/settled-records.js')
 const { TranscriptView } = await load('views/tui/transcript.js')
 const { createBraidTheme } = await load('views/tui/theme.js')
 
@@ -117,7 +118,8 @@ await session.post('Profiler.enable')
 for (const size of sizes) {
   const transcript = new TranscriptView(createBraidTheme(true))
   transcript.setViewportRows(30)
-  let state = conversation(size)
+  // As the reducer leaves it: every record is settled.
+  let state = settle(conversation(size))
   const times = { project: [], components: [], render: [], unchanged: [] }
   const timed = (name, action) => {
     const from = performance.now()
@@ -126,11 +128,14 @@ for (const size of sizes) {
     return value
   }
   const frame = () => {
-    state = grown(state)
+    state = settle(grown(state))
     const view = timed('project', () => buildBraidViewModel(state))
     timed('components', () => transcript.setView(view))
     timed('render', () => transcript.render(120))
-    timed('unchanged', () => transcript.render(120))
+    timed('unchanged', () => {
+      transcript.setViewportRows(30)
+      return transcript.render(120)
+    })
     return view
   }
   for (let index = 0; index < 20; index += 1) frame()
