@@ -20,8 +20,10 @@ function lines(count: number): string[] {
 
 function answerText(state: BraidState): string {
   return (
-    state.messages.flatMap((message) => message.parts).find((part) => part.kind === 'text')?.text ??
-    ''
+    state.messages
+      .filter((message) => message.role === 'assistant')
+      .flatMap((message) => message.parts)
+      .find((part) => part.kind === 'text')?.text ?? ''
   )
 }
 

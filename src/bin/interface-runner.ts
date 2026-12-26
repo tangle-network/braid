@@ -268,7 +268,12 @@ async function runReportedInterface(
   // A terminal session left with Ctrl+] is still journaled while this process holds it.
   const detachedTerminals = watchDetachedTerminalRuns({
     current: () => active.current,
-    onReplaced: (listener) => controller.subscribe(() => listener()),
+    onReplaced: (listener) => {
+      active.onReplaced = listener
+      return () => {
+        active.onReplaced = undefined
+      }
+    },
   })
   const restoreConsole = holdConsoleWhileRendering()
   try {

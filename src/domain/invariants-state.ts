@@ -48,7 +48,18 @@ import {
   assertSupervisorRecord,
   assertWorkerRecord,
 } from './invariants-runtime.js'
+import { checkEachOnce, checkOnce } from './settled-records.js'
 import { isActiveRunStatus, type BraidState } from './state.js'
+
+function assertStateProfile(profile: BraidState['profile']): void {
+  try {
+    const snapshot = snapshotAgentProfile(profile)
+    assertCanonicalProfile(profile, canonicalAgentProfileDigest(snapshot), 'state.profile')
+  } catch (error) {
+    if (error instanceof DomainInvariantError) throw error
+    fail('state.profile is not a canonical AgentProfile')
+  }
+}
 
 export function assertBraidState(state: BraidState): void {
   if (state.schemaVersion < 2) fail('state.schemaVersion is unsupported')
@@ -61,13 +72,7 @@ export function assertBraidState(state: BraidState): void {
   if (state.branchId !== null) assertEntityId('branch', state.branchId, 'state.branchId')
   if (state.activeRunId !== null) assertEntityId('run', state.activeRunId, 'state.activeRunId')
   if (state.focusedRunId !== null) assertEntityId('run', state.focusedRunId, 'state.focusedRunId')
-  try {
-    const snapshot = snapshotAgentProfile(state.profile)
-    assertCanonicalProfile(state.profile, canonicalAgentProfileDigest(snapshot), 'state.profile')
-  } catch (error) {
-    if (error instanceof DomainInvariantError) throw error
-    fail('state.profile is not a canonical AgentProfile')
-  }
+  checkOnce(state.profile, assertStateProfile)
   assertUniqueIds(
     state.workspaces.map((record) => record.id),
     'state.workspaces',
@@ -214,30 +219,30 @@ export function assertBraidState(state: BraidState): void {
   if (state.activeRunId !== null && state.activeRunId !== state.focusedRunId) {
     fail('state.activeRunId must alias state.focusedRunId')
   }
-  for (const record of state.workspaces) assertWorkspaceRecord(record)
-  for (const record of state.profiles) assertProfileRecord(record)
-  for (const record of state.profileSnapshots) assertProfileSnapshotRecord(record)
-  for (const record of state.credentials) assertCredentialReference(record)
-  for (const record of state.connections) assertConnectionRecord(record)
-  for (const record of state.conversations) assertConversationRecord(record)
-  for (const record of state.branches) assertBranchRecord(record)
-  for (const record of state.turns) assertTurnRecord(record)
-  for (const record of state.messages) assertMessageRecord(record)
-  for (const record of state.messageParts) assertMessagePartRecord(record)
-  for (const record of state.runs) assertRunRecord(record)
-  for (const record of state.analyses) assertAnalysisRecord(record)
-  for (const record of state.analysisAttachments) assertAnalysisAttachment(record)
-  for (const record of state.environments) assertEnvironmentRecord(record)
-  for (const record of state.checkpoints) assertCheckpointRecord(record)
-  for (const record of state.supervisors) assertSupervisorRecord(record)
-  for (const record of state.workers) assertWorkerRecord(record)
-  for (const record of state.drafts) assertDraftRecord(record)
+  checkEachOnce(state.workspaces, assertWorkspaceRecord)
+  checkEachOnce(state.profiles, assertProfileRecord)
+  checkEachOnce(state.profileSnapshots, assertProfileSnapshotRecord)
+  checkEachOnce(state.credentials, assertCredentialReference)
+  checkEachOnce(state.connections, assertConnectionRecord)
+  checkEachOnce(state.conversations, assertConversationRecord)
+  checkEachOnce(state.branches, assertBranchRecord)
+  checkEachOnce(state.turns, assertTurnRecord)
+  checkEachOnce(state.messages, assertMessageRecord)
+  checkEachOnce(state.messageParts, assertMessagePartRecord)
+  checkEachOnce(state.runs, assertRunRecord)
+  checkEachOnce(state.analyses, assertAnalysisRecord)
+  checkEachOnce(state.analysisAttachments, assertAnalysisAttachment)
+  checkEachOnce(state.environments, assertEnvironmentRecord)
+  checkEachOnce(state.checkpoints, assertCheckpointRecord)
+  checkEachOnce(state.supervisors, assertSupervisorRecord)
+  checkEachOnce(state.workers, assertWorkerRecord)
+  checkEachOnce(state.drafts, assertDraftRecord)
   for (const record of state.queues) assertQueueRecord(record, state.queueEntries)
-  for (const record of state.queueEntries) assertQueueEntryRecord(record)
-  for (const record of state.rules) assertAutomationRuleRecord(record)
-  for (const record of state.bindings) assertBindingRecord(record)
-  for (const record of state.graphNodes) assertGraphNodeRecord(record)
-  for (const record of state.graphEdges) assertGraphEdgeRecord(record)
+  checkEachOnce(state.queueEntries, assertQueueEntryRecord)
+  checkEachOnce(state.rules, assertAutomationRuleRecord)
+  checkEachOnce(state.bindings, assertBindingRecord)
+  checkEachOnce(state.graphNodes, assertGraphNodeRecord)
+  checkEachOnce(state.graphEdges, assertGraphEdgeRecord)
   const graphNodeIds = new Set(state.graphNodes.map((node) => node.id))
   const graphAdjacency = new Map<string, string[]>()
   for (const edge of state.graphEdges) {
@@ -260,17 +265,17 @@ export function assertBraidState(state: BraidState): void {
     visited.add(nodeId)
   }
   for (const nodeId of graphNodeIds) visit(nodeId)
-  for (const record of state.operations) assertOperationRecord(record)
-  for (const record of state.effects) assertEffectRecord(record)
+  checkEachOnce(state.operations, assertOperationRecord)
+  checkEachOnce(state.effects, assertEffectRecord)
   assertUniqueIds(
     state.replayCursors.map((record) => record.runId),
     'state.replayCursors',
   )
-  for (const cursor of state.replayCursors) assertReplayCursorRecord(cursor)
-  for (const event of state.appliedEvents) assertAppliedEventRecord(event)
-  for (const event of state.unknownEvents) assertUnknownEventRecord(event)
-  for (const range of state.missingHistory) assertMissingHistory(range)
-  for (const decision of state.feedbackDecisions) assertFeedbackDecisionRecord(decision)
+  checkEachOnce(state.replayCursors, assertReplayCursorRecord)
+  checkEachOnce(state.appliedEvents, assertAppliedEventRecord)
+  checkEachOnce(state.unknownEvents, assertUnknownEventRecord)
+  checkEachOnce(state.missingHistory, assertMissingHistory)
+  checkEachOnce(state.feedbackDecisions, assertFeedbackDecisionRecord)
   assertStateRelations(state)
 }
 

@@ -17,6 +17,12 @@ export function laneStatePath(configPath: string): string {
   return join(dirname(configPath), LANE_STATE_FILE)
 }
 
+/**
+ * Streamed text changes nothing a supervisor or the terminal is told, so views built for it alone
+ * are this far apart. Any other event, a permission request or an end, is still reported at once.
+ */
+const STREAMED_REPORT_INTERVAL_MS = 1_000
+
 /** What the terminal is told: a record, or that Braid's record is gone. */
 export type ProgramStatusReport = ProgramStatusRecord | { readonly state: 'clear' }
 
@@ -99,9 +105,12 @@ export function reportAttention(options: {
     }
   }
 
-  const unsubscribe = options.controller.subscribe((view) => {
-    if (!disposed) update(view)
-  })
+  const unsubscribe = options.controller.subscribe(
+    (view) => {
+      if (!disposed) update(view)
+    },
+    { delivery: 'frame', frameIntervalMs: STREAMED_REPORT_INTERVAL_MS },
+  )
   update(options.controller.view())
   return {
     attachTerminal(next) {

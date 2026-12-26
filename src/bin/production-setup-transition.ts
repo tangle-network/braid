@@ -23,6 +23,8 @@ export interface ProductionApplicationHandle {
 
 export interface ProductionApplicationSlot {
   current: ProductionApplicationHandle
+  /** Called once `current` holds another application, before the previous one closes. */
+  onReplaced?: (() => void) | undefined
 }
 
 export interface ProductionSetupController {
@@ -169,6 +171,7 @@ export async function transitionProductionSelection(
   }
   const previous = options.active.current
   options.active.current = next
+  options.active.onReplaced?.()
   await previous.close().catch(() => undefined)
   await prepared.commit()
   return verification

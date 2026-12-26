@@ -6,6 +6,7 @@ import { assertAnalysisRecord } from '../domain/invariants-run.js'
 import type { RunAdmissionReceipt } from '../domain/receipts.js'
 import { redactBraidEvent } from '../domain/redaction.js'
 import { reduceEvent } from '../domain/reducer.js'
+import { isSettled } from '../domain/settled-records.js'
 import { usageSnapshotForRun } from '../domain/run-usage.js'
 import { type BraidState, isLiveRunStatus } from '../domain/state.js'
 import type { Clock } from '../ports/clock.js'
@@ -504,6 +505,27 @@ function redactedEventForCommit(event: BraidEvent): BraidEvent {
   return redacted
 }
 
+/**
+ * Every subscriber gets the same state: the reducer froze it, so none can change it for another.
+ * A copy would cost time in proportion to the whole conversation for every event.
+ */
+function publishToSubscribers(
+  subscribers: ReadonlySet<AppSubscriber>,
+  state: BraidState,
+  envelope: BraidEventEnvelope,
+): void {
+  if (subscribers.size === 0) return
+  const publishedState = isSettled(state) ? state : structuredClone(state)
+  const publishedEnvelope = structuredClone(envelope)
+  for (const subscriber of subscribers) {
+    try {
+      subscriber(publishedState, publishedEnvelope)
+    } catch {
+      // A renderer cannot change the durable transition.
+    }
+  }
+}
+
 export function commitApplicationEvent(input: CommitApplicationEventInput): BraidState {
   const key = providerEventKey(input.event)
   if (key && input.providerEventKeys.hasProviderEvent(key)) return input.state
@@ -529,13 +551,7 @@ export function commitApplicationEvent(input: CommitApplicationEventInput): Brai
   const nextState = reduceEvent(input.state, envelope)
   if (key) input.providerEventKeys.addProviderEvent(key)
   input.publishState(nextState)
-  for (const subscriber of input.subscribers) {
-    try {
-      subscriber(structuredClone(nextState), structuredClone(envelope))
-    } catch {
-      // A renderer cannot change the durable transition.
-    }
-  }
+  publishToSubscribers(input.subscribers, nextState, envelope)
   return nextState
 }
 
@@ -596,13 +612,7 @@ async function commitApplicationEventUnlocked(
   if (result?.appended === false) return input.state
   if (key) input.providerEventKeys.addProviderEvent(key)
   input.publishState(nextState)
-  for (const subscriber of input.subscribers) {
-    try {
-      subscriber(structuredClone(nextState), structuredClone(envelope))
-    } catch {
-      // A renderer cannot change the durable transition.
-    }
-  }
+  publishToSubscribers(input.subscribers, nextState, envelope)
   return nextState
 }
 

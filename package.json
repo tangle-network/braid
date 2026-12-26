@@ -77,6 +77,7 @@
     "test:crash": "pnpm run test -- --scope crash",
     "test:security": "pnpm run test -- --scope security && pnpm run boundaries && pnpm run dependencies:check && pnpm run attribution",
     "test:performance": "pnpm run build && node scripts/performance/run.mjs",
+    "measure:screen-lag": "pnpm run build && pnpm exec tsc -p tsconfig.test.json --outDir .test-dist-screen-lag && node scripts/performance/screen-lag.mjs",
     "test:live": "pnpm test:live:bridge && pnpm test:live:tangle && pnpm test:live:supervisor && pnpm test:live:analysis",
     "test:live:bridge": "node scripts/live-bridge.mjs",
     "test:live:bridge:release": "node scripts/live-bridge-release.mjs",
