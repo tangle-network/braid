@@ -34,7 +34,8 @@ import type { ExecutionPort } from '../src/ports/execution.js'
 import { RandomIds } from '../src/ports/ids.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
-import { createBraidRpcHome, startBraidRpc, type BraidRpcProcess } from './support/braid-rpc-process.js'
+import type { HeadlessState } from '../src/views/shared/models.js'
+import { createBraidRpcHome, startBraidRpc, type BraidRpcFullState, type BraidRpcProcess } from './support/braid-rpc-process.js'
 import { FlowRecording } from './support/flow-recording.js'
 import {
   type RuntimeBridgeNativeTurn,
@@ -538,6 +539,7 @@ const hiddenNoticeBody = 'PRIVATE_HARNESS_NOTICE_BODY'
 function harnessNotices(turn: RuntimeBridgeNativeTurn): void {
   for (const event of [
     { kind: 'todo', items: [hiddenNoticeBody] },
+    { kind: 'todo', items: [hiddenNoticeBody] },
     { kind: 'background', output: hiddenNoticeBody },
     { kind: 'compaction', summary: hiddenNoticeBody },
     { kind: 'unknown', name: 'fixture\u0007.method', disposition: 'declined', payload: hiddenNoticeBody },
@@ -566,11 +568,14 @@ test('unfamiliar harness names and declined requests reach braid rpc without the
     rpc = await startBraidRpc({ home, bearer, endpoint: bridge.endpoint, harness, model })
     const sent = await rpc.request('send', { operationId: 'op-harness-notice', params: { text: 'Hello.' } })
     assert.equal(sent.type, 'ack', JSON.stringify(sent))
-    const completed = await rpc.until('the completed turn', ({ state }) => state.runs[0]?.status === 'completed')
+    const completed = await rpc.until<BraidRpcFullState & {state: Pick<HeadlessState, 'messages'>}>('the completed turn', ({ state }) => state.runs[0]?.status === 'completed')
     const shown = JSON.stringify(completed)
     for (const name of ['todo', 'background', 'compaction', 'fixture.method', 'n'.repeat(128)]) {
       assert.ok(shown.includes(name), `missing harness notice ${name}`)
     }
+    const messages: HeadlessState['messages'] = completed.state.messages
+    const todo = messages.flatMap(message => message.parts ?? []).filter(part => part.kind === 'warning' && part.text?.endsWith(': todo'))
+    assert.equal(todo.length, 1, 'one visible warning for repeated todo updates')
     assert.ok(shown.includes('HARNESS_REQUEST_DECLINED'))
     assert.ok(!shown.includes('n'.repeat(129)))
     assert.ok(!shown.includes(hiddenNoticeBody))
