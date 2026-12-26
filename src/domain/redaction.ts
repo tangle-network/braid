@@ -18,6 +18,8 @@ export const MAX_PROFILE_BYTES = 16 * 1024 * 1024
 // defaults (256 entries, depth 8) are sized for event payloads, not profiles.
 export const MAX_PROFILE_ITEMS = 500_000
 export const MAX_PROFILE_DEPTH = 32
+/** The text one run keeps. */
+export const MAX_RUN_CONTENT_BYTES = 512 * 1024
 export const MAX_CONVERSATION_IMPORT_EVENT_BYTES = 4 * 1024 * 1024
 // Leave room for the journal envelope inside SQLite's 4 MiB transaction limit.
 export const MAX_ANALYSIS_EVENT_BYTES = 3 * 1024 * 1024
@@ -154,24 +156,37 @@ function valueAtPath(value: unknown, path: readonly string[]): unknown {
 
 // Stream text that can fill an event's whole byte budget. The redactor spends one budget in key
 // order and turns every string after the budget into '', so these fields go last.
-const BUDGET_LAST_FIELDS = new Set(['finalText', 'pendingText', 'text', 'delta'])
+const BUDGET_LAST_FIELDS = new Set(['pendingText', 'text'])
+
+// The text a run gains with this event. It has its own budget, the bound on a whole run's content.
+// A part update repeats the part's text so far before its delta: once that text neared the event's
+// budget, every later delta came out as '', so the journal and the screen stopped at 64 KB while
+// the provider went on. The repeated text stays in the event's budget: the reducer appends deltas.
+const OWN_BUDGET_FIELDS = ['delta', 'finalText'] as const
 
 /**
- * The event as the redactor should walk it: provider metadata (the event's journal identity)
- * redacted under its own budget, and long stream text after the short fields. A 66 KB
+ * The event as the redactor should walk it: provider metadata (the event's journal identity) and
+ * the text the run gains apart, and other long stream text after the short fields. A 66 KB
  * `run.finished.finalText` once emptied the `error`, `reason` and `provider.eventId` written
  * after it; storage refused the empty identity and ended fleet lanes with exit 75.
  */
 function budgetOrderedEvent(event: unknown): {
   readonly provider: unknown
+  readonly gained: Readonly<Record<string, string>>
   readonly ordered: unknown
 } {
   if (event === null || typeof event !== 'object' || Array.isArray(event))
-    return { provider: undefined, ordered: event }
+    return { provider: undefined, gained: {}, ordered: event }
   const entries = Object.entries(event)
   const provider = (event as { readonly provider?: unknown }).provider
-  const kept = entries.filter(([key]) => key !== 'provider')
+  const gained: Record<string, string> = {}
+  for (const key of OWN_BUDGET_FIELDS) {
+    const value = (event as Readonly<Record<string, unknown>>)[key]
+    if (typeof value === 'string') gained[key] = value
+  }
+  const kept = entries.filter(([key]) => key !== 'provider' && !Object.hasOwn(gained, key))
   return {
+    gained,
     provider:
       provider !== null && typeof provider === 'object' && !Array.isArray(provider)
         ? provider
@@ -189,8 +204,13 @@ function budgetOrderedEvent(event: unknown): {
   }
 }
 
-/** The redacted event in the input's key order, with its separately redacted provider metadata. */
-function restoreKeyOrder(event: unknown, redacted: unknown, provider: unknown): unknown {
+/** The redacted event in the input's key order, with the fields that were redacted apart. */
+function restoreKeyOrder(
+  event: unknown,
+  redacted: unknown,
+  provider: unknown,
+  gained: Readonly<Record<string, unknown>>,
+): unknown {
   if (
     event === null ||
     typeof event !== 'object' ||
@@ -204,6 +224,7 @@ function restoreKeyOrder(event: unknown, redacted: unknown, provider: unknown): 
   const output: Record<string, unknown> = {}
   for (const key of Object.keys(event)) {
     if (key === 'provider' && provider !== undefined) output[key] = provider
+    else if (Object.hasOwn(gained, key)) output[key] = gained[key]
     else if (Object.hasOwn(source, key)) output[key] = source[key]
   }
   // Keys the redactor added, such as its truncation marker.
@@ -222,7 +243,7 @@ export function redactBraidEvent<T>(event: T): T {
     !Array.isArray(event) &&
     (event as { readonly kind?: unknown }).kind === 'conversation.imported'
   const isAnalysisEvent = analysisEvent(event)
-  const { provider, ordered } = budgetOrderedEvent(event)
+  const { provider, gained, ordered } = budgetOrderedEvent(event)
   const redacted = restoreKeyOrder(
     event,
     redactStructuredValueWithNumericTelemetry(
@@ -237,6 +258,12 @@ export function redactBraidEvent<T>(event: T): T {
     provider === undefined
       ? undefined
       : redactStructuredValueWithNumericTelemetry(provider, 'provider', { maxItems: 20_000 }),
+    Object.fromEntries(
+      Object.entries(gained).map(([key, value]) => [
+        key,
+        redactStructuredValueWithNumericTelemetry(value, key, { maxBytes: MAX_RUN_CONTENT_BYTES }),
+      ]),
+    ),
   ) as T
   if (isAnalysisEvent) {
     if (!analysisEvent(redacted) || !sameSourceIds(event.analysis, redacted.analysis)) {

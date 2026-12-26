@@ -459,6 +459,16 @@ function repeatsParts(text: string, parts: readonly { readonly text?: string }[]
   return false
 }
 
+/** A final text cut to the run's bound must not replace the longer text that it repeats. */
+function uncutText(
+  said: string,
+  bounded: string,
+  parts: readonly { readonly text?: string }[],
+): string {
+  const shown = parts.length === 1 ? parts[0]?.text : undefined
+  return bounded.length < said.length && shown?.startsWith(bounded) ? shown : bounded
+}
+
 function reduceFinishedEvent(
   state: BraidState,
   event: Extract<BraidEvent, { kind: 'run.finished' }>,
@@ -486,7 +496,7 @@ function reduceFinishedEvent(
       const finalText =
         event.finalTextMode === 'append'
           ? `${message.text}${finalReservation.value}`
-          : finalReservation.value
+          : uncutText(event.finalText, finalReservation.value, textParts)
       const withFinalPart =
         finalText && !repeatsParts(finalText, textParts)
           ? upsertPart(message, {
