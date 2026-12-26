@@ -35,7 +35,12 @@ import { RandomIds } from '../src/ports/ids.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
 import type { HeadlessState } from '../src/views/shared/models.js'
-import { createBraidRpcHome, startBraidRpc, type BraidRpcFullState, type BraidRpcProcess } from './support/braid-rpc-process.js'
+import {
+  createBraidRpcHome,
+  startBraidRpc,
+  type BraidRpcFullState,
+  type BraidRpcProcess,
+} from './support/braid-rpc-process.js'
 import { FlowRecording } from './support/flow-recording.js'
 import {
   type RuntimeBridgeNativeTurn,
@@ -542,10 +547,19 @@ function harnessNotices(turn: RuntimeBridgeNativeTurn): void {
     { kind: 'todo', items: [hiddenNoticeBody] },
     { kind: 'background', output: hiddenNoticeBody },
     { kind: 'compaction', summary: hiddenNoticeBody },
-    { kind: 'unknown', name: 'fixture\u0007.method', disposition: 'declined', payload: hiddenNoticeBody },
+    {
+      kind: 'unknown',
+      name: 'fixture\u0007.method',
+      disposition: 'declined',
+      payload: hiddenNoticeBody,
+    },
     { kind: 'unknown', name: 'n'.repeat(160), disposition: 'notice' },
   ]) {
-    turn.emit({ type: 'raw', backend: 'claude-code', event: { type: 'cli-bridge.live.event', event } })
+    turn.emit({
+      type: 'raw',
+      backend: 'claude-code',
+      event: { type: 'cli-bridge.live.event', event },
+    })
   }
   turn.settle()
 }
@@ -566,15 +580,22 @@ test('unfamiliar harness names and declined requests reach braid rpc without the
   let rpc: BraidRpcProcess | undefined
   try {
     rpc = await startBraidRpc({ home, bearer, endpoint: bridge.endpoint, harness, model })
-    const sent = await rpc.request('send', { operationId: 'op-harness-notice', params: { text: 'Hello.' } })
+    const sent = await rpc.request('send', {
+      operationId: 'op-harness-notice',
+      params: { text: 'Hello.' },
+    })
     assert.equal(sent.type, 'ack', JSON.stringify(sent))
-    const completed = await rpc.until<BraidRpcFullState & {state: Pick<HeadlessState, 'messages'>}>('the completed turn', ({ state }) => state.runs[0]?.status === 'completed')
+    const completed = await rpc.until<
+      BraidRpcFullState & { state: Pick<HeadlessState, 'messages'> }
+    >('the completed turn', ({ state }) => state.runs[0]?.status === 'completed')
     const shown = JSON.stringify(completed)
     for (const name of ['todo', 'background', 'compaction', 'fixture.method', 'n'.repeat(128)]) {
       assert.ok(shown.includes(name), `missing harness notice ${name}`)
     }
     const messages: HeadlessState['messages'] = completed.state.messages
-    const todo = messages.flatMap(message => message.parts ?? []).filter(part => part.kind === 'warning' && part.text?.endsWith(': todo'))
+    const todo = messages
+      .flatMap((message) => message.parts ?? [])
+      .filter((part) => part.kind === 'warning' && part.text?.endsWith(': todo'))
     assert.equal(todo.length, 1, 'one visible warning for repeated todo updates')
     assert.ok(shown.includes('HARNESS_REQUEST_DECLINED'))
     assert.ok(!shown.includes('n'.repeat(129)))
@@ -587,9 +608,16 @@ test('unfamiliar harness names and declined requests reach braid rpc without the
   }
 })
 
-test('unfamiliar harness names appear on the terminal transcript', { timeout: 60_000 }, async () => {
+test('unfamiliar harness names appear on the terminal transcript', {
+  timeout: 60_000,
+}, async () => {
   await withConversation({ nativeRunner: harnessNotices }, async ({ app }) => {
-    const recording = new FlowRecording('harness-notice', process.env.BRAID_HARNESS_NOTICE_CAPTURE_ROOT, 100, 36)
+    const recording = new FlowRecording(
+      'harness-notice',
+      process.env.BRAID_HARNESS_NOTICE_CAPTURE_ROOT,
+      100,
+      36,
+    )
     const { terminal } = recording
     const view = new BraidTerminalApp({
       controller: createApplicationUiController(app),
@@ -604,7 +632,11 @@ test('unfamiliar harness names appear on the terminal transcript', { timeout: 60
       terminal.sendInput('Hello.')
       await waitUntil('the typed text', () => view.editor.getText() === 'Hello.', screen)
       terminal.sendInput('\r')
-      await waitUntil('the declined method in the transcript', () => screen().includes('fixture.method'), screen)
+      await waitUntil(
+        'the declined method in the transcript',
+        () => screen().includes('fixture.method'),
+        screen,
+      )
       assert.ok(!screen().includes(hiddenNoticeBody))
       await recording.frame('declined-request')
       await recording.finish('A declined harness request')
