@@ -36,6 +36,7 @@ export class ConnectionRoutingExecutionPort implements ExecutionPort {
   readonly #connections: ConnectionRegistry
   readonly #defaultConnectionId: string
   readonly #create: (record: ConnectionRecord) => ExecutionPort
+  readonly #checkProfile: ((input: ExecuteTurnInput, connectionDigest: string) => void) | undefined
   readonly #routes = new Map<string, Route>()
   readonly #runs = new Map<string, Route>()
   readonly #workspaceSources = new Map<string, Route | null>()
@@ -44,8 +45,10 @@ export class ConnectionRoutingExecutionPort implements ExecutionPort {
     readonly connections: ConnectionRegistry
     readonly defaultConnectionId: string
     readonly create: (record: ConnectionRecord) => ExecutionPort
+    readonly checkProfile?: (input: ExecuteTurnInput, connectionDigest: string) => void
     readonly context?: ExecutionPort['context']
   }) {
+    this.#checkProfile = options.checkProfile
     this.#connections = options.connections
     this.#defaultConnectionId = options.defaultConnectionId
     this.#create = options.create
@@ -212,6 +215,12 @@ export class ConnectionRoutingExecutionPort implements ExecutionPort {
   }
 
   #forTurn(input: ExecuteTurnInput): Route {
+    const route = this.#turnRoute(input)
+    this.#checkProfile?.(input, route.digest)
+    return route
+  }
+
+  #turnRoute(input: ExecuteTurnInput): Route {
     const known = this.#runs.get(input.runId)
     if (known !== undefined) {
       if (input.connectionId !== undefined && input.connectionId !== known.record.id)

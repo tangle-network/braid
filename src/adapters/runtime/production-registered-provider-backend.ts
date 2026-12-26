@@ -1,3 +1,4 @@
+import { connectionExecutionDigest } from '../../app/connections.js'
 import {
   AgentEnvironmentCapabilitiesSchema,
   canonicalAgentProfileDigest,
@@ -240,6 +241,9 @@ async function prepareRegisteredProvider(
     )
   }
   const validation = await validateProfile(profile, {
+    ...(options.profileTrust
+      ? { securityPolicy: options.profileTrust.policy(profile, connectionExecutionDigest(record)) }
+      : {}),
     ...(provider.validateProfile === undefined ? {} : { provider }),
     signal: input.signal,
   })

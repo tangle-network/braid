@@ -42,6 +42,7 @@ const PARAMETER_TYPES: Readonly<
   list_profiles: { query: 'string' },
   select_profile: { ref: 'string', expectedRevision: 'number' },
   validate_profile: { ref: 'string' },
+  trust_profile: { digest: 'string' },
   save_profile: {
     ref: 'string',
     profile: 'record',
@@ -191,6 +192,7 @@ const PARAMETER_TYPES: Readonly<
 const REQUIRED_PARAMETERS: Readonly<Partial<Record<HeadlessCommandName, readonly string[]>>> = {
   select_profile: ['ref'],
   validate_profile: ['ref'],
+  trust_profile: ['digest'],
   save_profile: ['ref', 'profile'],
   upsert_connection: ['record'],
   test_connection: ['connectionId'],

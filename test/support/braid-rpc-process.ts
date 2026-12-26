@@ -69,6 +69,8 @@ export async function startBraidRpc(options: {
   readonly model: string
   readonly endpoint: string
   readonly bearer: string
+  readonly profile?: Readonly<Record<string, unknown>>
+  readonly inlineProfile?: boolean
 }): Promise<BraidRpcProcess> {
   const { home, harness, model, endpoint, bearer } = options
   const run = join(home.root, 'run')
@@ -76,7 +78,7 @@ export async function startBraidRpc(options: {
   const config = join(run, 'braid.json')
   await writeFile(
     profilePath,
-    JSON.stringify({ name: 'rpc-proof', harness, model: { default: model } }),
+    JSON.stringify(options.profile ?? { name: 'rpc-proof', harness, model: { default: model } }),
     { mode: 0o600 },
   )
   const now = new Date().toISOString()
@@ -84,6 +86,7 @@ export async function startBraidRpc(options: {
   await writeFile(
     config,
     JSON.stringify({
+      ...(options.inlineProfile ? { profile: options.profile } : {}),
       connectionId: id,
       databaseKeyFile: join(run, 'db.key'),
       connections: [
@@ -121,8 +124,7 @@ export async function startBraidRpc(options: {
       home.workspace,
       '--config',
       config,
-      '--profile',
-      profilePath,
+      ...(options.inlineProfile ? [] : ['--profile', profilePath]),
       '--runner',
       harness,
     ],

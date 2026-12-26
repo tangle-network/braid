@@ -1,3 +1,6 @@
+import { UnavailableExecutionPort } from '../adapters/runtime/unavailable-execution.js'
+import { createUnavailableTraceAnalysisAnalyst } from '../adapters/analysis/trace-analysis-adapter.js'
+import { AppError } from '../app/errors.js'
 import { dirname, resolve } from 'node:path'
 import { ProductionAnalysisAnalyst } from '../adapters/analysis/production-analysis-analyst.js'
 import {
@@ -30,6 +33,7 @@ import {
 
 export interface ProductionApplicationOpenOptions {
   readonly workspace: string
+  readonly pendingReview?: string
   readonly statePath: string
   readonly startupOptions: ProductionStartupLoadOptions
   readonly production: ProductionCompositionConfig
@@ -163,12 +167,22 @@ export async function openProductionApplication(
   const prepared = withHeadlessCredentials(options, context)
   const connections = new ConnectionRegistry(prepared.production.connections)
   try {
-    const intelligence = await productionIntelligence(prepared.production)
+    const intelligence =
+      options.pendingReview === undefined
+        ? await productionIntelligence(prepared.production)
+        : { analyst: createUnavailableTraceAnalysisAnalyst() }
     const { app, storage, nativeInteractive } = await createDurableBraidApplication({
       path: options.statePath,
       storageRoot: dirname(resolve(options.statePath)),
       workspaceRoot: resolve(options.workspace),
-      production: { ...prepared.production, workspaceRoot: resolve(options.workspace) },
+      ...(options.pendingReview === undefined
+        ? { production: { ...prepared.production, workspaceRoot: resolve(options.workspace) } }
+        : {
+            profile: prepared.production.profile,
+            execution: new UnavailableExecutionPort(
+              new AppError('PROFILE_TRUST_REQUIRED', options.pendingReview),
+            ),
+          }),
       ...(prepared.credentialStore === undefined
         ? {}
         : { credentialStore: prepared.credentialStore }),
@@ -180,6 +194,7 @@ export async function openProductionApplication(
     try {
       app.initialize(options.workspace)
       await app.whenDurable()
+      options.startupOptions.profileTrust?.restore(app.state().operations)
     } catch (error) {
       await app.close().catch(() => undefined)
       await storage.close().catch(() => undefined)

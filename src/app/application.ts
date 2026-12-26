@@ -384,7 +384,10 @@ export class BraidApplication {
       state: () => this.#state,
       ledger: this.#ledger,
     })
-    if (this.readOnly) {
+    if (this.#execution.sendRefusal && !this.readOnly) {
+      // A pending profile can record the review. The configured app recovers live runs after approval.
+      interactionReconciliation.resolve()
+    } else if (this.readOnly) {
       // A viewer reconciles nothing: each run's owner does, and the viewer follows its events.
       interactionReconciliation.resolve()
       this.#follower = new JournalFollower(this.#transition, {
@@ -621,6 +624,8 @@ export class BraidApplication {
   }
 
   send(input: SendInput): SendReceipt {
+    if (this.#execution.sendRefusal)
+      throw new AppError('SEND_UNAVAILABLE', this.#execution.sendRefusal)
     this.#assertAdmissionOpen()
     assertWritable(this.#storageFailure)
     operationId(input.operationId, 'send')
@@ -735,6 +740,7 @@ export class BraidApplication {
    */
   sendRefusal(input: Pick<SendInput, 'conversationId' | 'branchId'> = {}): string | undefined {
     if (this.readOnly) return readOnlyRefusal().message
+    if (this.#execution.sendRefusal) return this.#execution.sendRefusal
     const state = this.#state
     if (state.workspace === null) return undefined
     try {

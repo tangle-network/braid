@@ -11,6 +11,7 @@ import {
   validateAgentProfileSecurity,
 } from '@tangle-network/agent-interface/profile-security'
 import { snapshotAgentProfile } from '@tangle-network/agent-interface/profile-snapshot'
+import { executableProfileReview } from './profile-executable-trust.js'
 import { redactSensitiveText } from '../domain/secret-sanitizer.js'
 import { installedPackageVersion } from '../installed-package-version.js'
 import type {
@@ -55,9 +56,14 @@ function schemaIssues(error: {
 
 function securityIssues(profile: AgentProfile, policy: AgentProfileSecurityPolicy): ProfileIssue[] {
   const result = validateAgentProfileSecurity(profile, policy)
-  return result.issues.map((item) =>
-    issue('security', item.level, item.code, item.message, item.path),
-  )
+  const review = executableProfileReview(profile, result.issues)
+  return result.issues.map((item) => {
+    const detail =
+      item.code === 'BLOCKED_HOOKS' || item.code === 'BLOCKED_LOCAL_MCP'
+        ? review?.detail
+        : undefined
+    return issue('security', item.level, item.code, detail ?? item.message, item.path)
+  })
 }
 
 const INLINE_SECRET_FIELD =
@@ -265,9 +271,12 @@ export async function validateProfile(
   const shape = validateProfileShape(value)
   if (!shape.ok || shape.profile === undefined) return shape
 
-  const securityPolicy = options.securityPolicy ?? DEFAULT_CLOUD_AGENT_PROFILE_SECURITY_POLICY
+  const policyFor = (candidate: Readonly<AgentProfile>) =>
+    options.securityPolicy ??
+    options.policyForProfile?.(candidate) ??
+    DEFAULT_CLOUD_AGENT_PROFILE_SECURITY_POLICY
   const issues = [
-    ...securityIssues(shape.profile, securityPolicy),
+    ...securityIssues(shape.profile, policyFor(shape.profile)),
     ...inlineSecretIssues(shape.profile),
   ]
   let profile = shape.profile
@@ -275,7 +284,7 @@ export async function validateProfile(
   let providerReport: ProfileProviderValidation | undefined
   const acceptedWarningCodes = new Set(options.acceptedProviderWarningCodes ?? [])
 
-  if (options.provider !== undefined) {
+  if (options.provider !== undefined && issues.every((item) => item.level !== 'error')) {
     const provider = options.provider
     const capabilityResult = await providerCapabilities(provider)
     issues.push(...capabilityResult.issues)
@@ -339,7 +348,10 @@ export async function validateProfile(
           )
         } else {
           profile = normalized.profile
-          issues.push(...securityIssues(profile, securityPolicy))
+          issues.push(
+            ...securityIssues(profile, policyFor(profile)),
+            ...inlineSecretIssues(profile),
+          )
         }
       }
     }
@@ -370,10 +382,13 @@ export function assertValidProfile(
   if (!shape.ok || shape.profile === undefined) {
     throw new ProfileValidationError(shape.issues)
   }
-  const issues = securityIssues(
-    shape.profile,
-    options.securityPolicy ?? DEFAULT_CLOUD_AGENT_PROFILE_SECURITY_POLICY,
-  )
+  const issues = [
+    ...securityIssues(
+      shape.profile,
+      options.securityPolicy ?? DEFAULT_CLOUD_AGENT_PROFILE_SECURITY_POLICY,
+    ),
+    ...inlineSecretIssues(shape.profile),
+  ]
   const errors = issues.filter((item) => item.level === 'error')
   if (errors.length > 0) throw new ProfileValidationError(errors)
   return shape.profile

@@ -53,6 +53,7 @@ export async function runBraid(options: CliOptions): Promise<number> {
     current: {
       app: opened.app,
       close: opened.close,
+      ...(opened.pendingProfile ? { pendingProfile: opened.pendingProfile } : {}),
       ...(opened.connections === undefined ? {} : { connections: opened.connections }),
       ...(opened.nativeInteractive === undefined
         ? {}

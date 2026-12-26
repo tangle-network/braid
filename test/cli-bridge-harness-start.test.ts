@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
+import { canonicalAgentProfileDigest, type AgentProfile } from '@tangle-network/agent-interface'
 import {
   type BraidRpcProcess,
   createBraidRpcHome,
@@ -19,16 +20,20 @@ if (process.argv.includes('--version')) {
   process.exit(0)
 }
 const sessionId = require('node:crypto').randomUUID()
+let mounted = []
 const send = (body) => console.log(JSON.stringify({ jsonrpc: '2.0', ...body }))
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params } = JSON.parse(line)
   if (id === undefined) return
   if (method === 'initialize') return send({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
-  if (method === 'session/new') return send({ id, result: { sessionId } })
+  if (method === 'session/new') {
+    mounted = params.mcpServers
+    return send({ id, result: { sessionId } })
+  }
   if (method === 'session/prompt') {
     const text = params.prompt.find((part) => part.type === 'text').text
     send({ method: 'session/update', params: { sessionId, update: {
-      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer ' + text }
+      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer ' + text + ' mounts ' + JSON.stringify(mounted) }
     } } })
     return send({ id, result: { stopReason: 'end_turn' } })
   }
@@ -91,7 +96,42 @@ for (const [harness, binary] of [
         }),
       ])
       assert.equal(typeof endpoint, 'string')
-      rpc = await startBraidRpc({ home, harness, model: 'default', endpoint, bearer })
+      const profile =
+        harness === 'deepseek-harness'
+          ? ({
+              name: 'Reviewed inventory',
+              harness,
+              model: { default: 'default' },
+              mcp: {
+                inventory: {
+                  transport: 'stdio',
+                  command: 'true',
+                  args: [{ kind: 'public', value: 'reviewed' }],
+                },
+              },
+            } satisfies AgentProfile)
+          : undefined
+      rpc = await startBraidRpc({
+        home,
+        harness,
+        model: 'default',
+        endpoint,
+        bearer,
+        ...(profile ? { profile } : {}),
+      })
+      if (profile) {
+        const blocked = await rpc.request('send', {
+          operationId: 'op-before-approval',
+          params: { text: 'Hello' },
+        })
+        assert.equal(blocked.type, 'error')
+        assert.match(JSON.stringify(blocked), /inventory/)
+        const accepted = await rpc.request('trust_profile', {
+          operationId: 'op-approve-inventory',
+          params: { digest: canonicalAgentProfileDigest(profile) },
+        })
+        assert.equal(accepted.type, 'ack', JSON.stringify(accepted))
+      }
       const marker = randomUUID()
       const sent = await rpc.request('send', {
         operationId: 'op-harness-start',
@@ -103,6 +143,18 @@ for (const [harness, binary] of [
       )
       assert.equal(state.runs[0]?.status, 'completed', JSON.stringify(state.runs))
       assert.ok(state.messages.some((message) => message.text.includes(`answer ${marker}`)))
+      if (profile) {
+        const response = state.messages.find((message) =>
+          message.text.includes(`answer ${marker} mounts `),
+        )
+        assert.ok(response)
+        const mounts: unknown = JSON.parse(response.text.split(' mounts ')[1] ?? 'null')
+        assert.ok(Array.isArray(mounts))
+        assert.deepEqual(
+          mounts.map(({ name, command, args }) => ({ name, command, args })),
+          [{ name: 'inventory', command: 'true', args: ['reviewed'] }],
+        )
+      }
       const sessionId = state.runs[0]?.providerSessionId
       assert.ok(sessionId)
       if (harness === 'qwen-code') {

@@ -126,7 +126,7 @@ const DEFINITIONS: readonly CommandDefinition[] = [
     'profile',
     [],
     'Select a profile or learn a draft from task feedback',
-    '/profile [ref | learn [new-file]]',
+    '/profile [ref | trust <digest> | learn [new-file]]',
     'profile.select',
     'explicit',
   ],

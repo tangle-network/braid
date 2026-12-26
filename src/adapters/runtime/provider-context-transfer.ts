@@ -16,6 +16,10 @@ export interface ProviderContextTransferResolution {
 }
 
 export interface ProviderContextTransferOptions {
+  readonly checkProfile?: (
+    profile: NonNullable<ContextTransferRequest['profile']>,
+    connectionId?: string,
+  ) => void
   readonly resolve: (
     destination: ContextTransferRequest['plan']['destination'],
     target?: { readonly connectionId: string; readonly connectionDigest?: string },
@@ -49,6 +53,7 @@ export function createProviderContextTransferPort(
       target?: { readonly connectionId: string; readonly connectionDigest?: string },
     ) => {
       const validated = ContextTransferRequestSchema.parse(request)
+      if (validated.profile) options.checkProfile?.(validated.profile, target?.connectionId)
       const resolved = await options.resolve(validated.plan.destination, target)
       if (!supportsContextTransfer(resolved, validated.plan.destination))
         return unavailableContextTransfer(validated)

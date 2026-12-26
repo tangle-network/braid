@@ -1,3 +1,6 @@
+import { ExecutableProfileTrust } from '../app/profile-executable-trust.js'
+import { productionConfigPath } from './production-key-path.js'
+import { productionWorkspaceConfigIdentity } from './state-path.js'
 import { envKeyProvider } from '@tangle-network/agent-runtime/kernel'
 import type { CliOptions } from './args.js'
 import { DEFAULT_CLI_BRIDGE_ENDPOINT } from './production-bridge-client.js'
@@ -34,6 +37,9 @@ export function createRuntimeStartupOptions(
           ).origin,
         }
   const base: ProductionStartupLoadOptions = {
+    profileTrust: new ExecutableProfileTrust(
+      productionWorkspaceConfigIdentity(workspace, productionConfigPath(workspace, options.config)),
+    ),
     workspace,
     ...(options.readOnly ? { readOnly: true as const } : {}),
     ...(options.config === undefined ? {} : { configPath: options.config }),

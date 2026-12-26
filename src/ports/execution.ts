@@ -181,6 +181,8 @@ export interface ExecutionCapabilities {
 }
 
 export interface ExecutionPort {
+  /** Local admission can require a user decision before a provider may start. */
+  readonly sendRefusal?: string | undefined
   /** Whether Braid must use the pending admission path for this adapter. */
   readonly admissionMode?: 'sync' | 'async'
   readonly capabilities?:

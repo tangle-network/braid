@@ -12,6 +12,7 @@ import { isCanonicalIsoDateTime } from './text.js'
 
 export const OPERATION_KINDS = new Set([
   'profile-save',
+  'profile-trust',
   'connection-change',
   'conversation-create',
   'conversation-open',

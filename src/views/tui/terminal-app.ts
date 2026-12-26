@@ -227,6 +227,8 @@ export class BraidTerminalApp {
     })
     this.#shell.editor.setAutocompleteProvider(autocomplete)
     options.tui.addChild(this.#shell)
+    // Startup notices restore the composer when the user closes them.
+    this.#tui.setFocus(this.#shell.editor)
     this.#unsubscribe = this.#controller.subscribe((view) => this.#render(view), {
       delivery: 'frame',
       ...(options.onFrameTiming === undefined ? {} : { onFrameTiming: options.onFrameTiming }),

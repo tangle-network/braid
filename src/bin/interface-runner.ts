@@ -1,3 +1,4 @@
+import { profileTrustDispatch } from './production-profile-review.js'
 import { randomUUID } from 'node:crypto'
 import { AlternateScreenTerminal } from '../adapters/tui/alternate-screen-terminal.js'
 import type { ProfileConnectionDispatchOptions } from '../adapters/tui/profile-connection-dispatch.js'
@@ -79,6 +80,14 @@ async function runReportedInterface(
               }),
         })
   const profileConnectionOptions: ProfileConnectionDispatchOptions = {
+    ...profileTrustDispatch({
+      startupOptions,
+      readOnly: options.readOnly,
+      active,
+      currentCatalog,
+      open: input.openConfiguredApplication,
+      replace: (app) => controller.replaceApplication(app, workspace),
+    }),
     ...(input.profileConnectionOptions ?? {}),
     ...(productionConnections === undefined
       ? {}
@@ -205,6 +214,9 @@ async function runReportedInterface(
     new TuiMainScreen(options.inline ? new ProcessTerminal() : new AlternateScreenTerminal())
   const colors = !options.noColor && process.env.NO_COLOR === undefined
   const startupMessages: Array<{ readonly title: string; readonly reason: string }> = []
+  const profileReview = active.current.pendingProfile && active.current.app.sendRefusal()
+  if (profileReview)
+    startupMessages.push({ title: 'Profile approval required', reason: profileReview })
   if ((setup === undefined && !options.reauthenticate) || options.prompt === undefined) {
     try {
       await dispatchInitialIntents()

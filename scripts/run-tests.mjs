@@ -92,6 +92,7 @@ const scopeFiles = {
     'storage.test.js',
   ],
   security: [
+    'profile-executable-trust.test.js',
     'analysis-model-call-roundtrip.test.js',
     'conversations.test.js',
     'profile-save-recovery.test.js',

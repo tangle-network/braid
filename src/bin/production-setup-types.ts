@@ -6,6 +6,7 @@ import type { CredentialPort } from '../ports/credentials.js'
 import type { ProductionCredentialContext } from './production-credential-context.js'
 
 export interface ProductionStartupLoadOptions {
+  readonly profileTrust?: import('../app/profile-executable-trust.js').ExecutableProfileTrust
   readonly workspace: string
   /** Attach to the shared journal as a viewer; `--read-only`. */
   readonly readOnly?: true
