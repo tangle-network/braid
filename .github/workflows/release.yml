@@ -80,11 +80,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run source checks once
-        run: pnpm check
-
+      # First: it takes two minutes, and the source checks fifteen.
       - name: Build and use one immutable candidate
         run: pnpm release:prepare
+
+      - name: Run source checks once
+        run: pnpm check
 
       - name: Retain private proof tools outside the npm archive
         run: cp -a .script-dist "$BRAID_RELEASE_ARTIFACT_ROOT/proof-tools"
