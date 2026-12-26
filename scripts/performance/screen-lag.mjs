@@ -31,6 +31,7 @@ const COLUMNS = 120
 const ROWS = 40
 const KEY_INTERVAL_MS = 250
 const KEYS_PER_DRAFT = 20
+const DISORDER_MS = 200
 const MARKER = /m(\d{6})/gu
 const WORDS = 'the parser reads each file and then checks its result before moving on'.split(' ')
 
@@ -365,17 +366,17 @@ async function measure(build) {
     const lag = { text: [], tool: [] }
     const problems = []
     let newest = 0
+    let disorderedSince
     terminal.onFrame((screen, at) => {
       const visible = [...screen.matchAll(MARKER)].map((match) => Number(match[1]))
       if (visible.length === 0) return
       const broken = visible.findIndex((value, index) => index > 0 && value <= visible[index - 1])
-      if (broken !== -1) {
+      // The terminal reads a frame in pieces, so rows that moved can show twice for a moment.
+      if (broken === -1) disorderedSince = undefined
+      else disorderedSince ??= at
+      if (disorderedSince !== undefined && at - disorderedSince > DISORDER_MS) {
         const pair = visible.slice(broken - 1, broken + 1)
-        const lines = screen
-          .split('\n')
-          .filter((line) => pair.some((value) => line.includes(`m${String(value).padStart(6, '0')}`)))
-          .map((line) => line.trim())
-        problems.push(`a frame showed ${pair.join(' before ')}: ${lines.join(' | ')}`.slice(0, 600))
+        problems.push(`the screen showed ${pair.join(' before ')} for ${DISORDER_MS} ms\n${screen}`)
       }
       newest = Math.max(newest, visible.at(-1))
       while (waiting.length > 0 && waiting[0].marker <= newest) {
