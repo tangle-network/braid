@@ -2,6 +2,8 @@ import { canonicalJson } from './canonical.js'
 import { MAX_RUN_CONTENT_BYTES } from './redaction.js'
 import type { BraidRun } from './state.js'
 
+// Tool content stops here, so a run full of tool output still has room for its answer.
+const MAX_RUN_TOOL_BYTES = 384 * 1024
 const TRUNCATION_MARKER = '… [truncated]'
 
 export interface ContentReservation {
@@ -9,8 +11,12 @@ export interface ContentReservation {
   readonly value: string
 }
 
-export function reserveText(run: BraidRun, value: string): ContentReservation {
-  const remaining = Math.max(0, MAX_RUN_CONTENT_BYTES - (run.contentBytes ?? 0))
+export function reserveText(
+  run: BraidRun,
+  value: string,
+  bound = MAX_RUN_CONTENT_BYTES,
+): ContentReservation {
+  const remaining = Math.max(0, bound - (run.contentBytes ?? 0))
   const bounded = utf8Prefix(value, remaining)
   const bytes = Buffer.byteLength(bounded, 'utf8')
   return {
@@ -41,7 +47,7 @@ export function reserveValue(
   value: unknown,
 ): { readonly run: BraidRun; readonly value: unknown } {
   const serialized = canonicalJson(value)
-  const reservation = reserveText(run, serialized)
+  const reservation = reserveText(run, serialized, MAX_RUN_TOOL_BYTES)
   if (reservation.value === serialized) return { run: reservation.run, value }
   return { run: reservation.run, value: TRUNCATION_MARKER }
 }

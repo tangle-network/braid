@@ -6,6 +6,7 @@ import {
   createConversationId,
   createEventId,
   createMessageId,
+  createMessagePartId,
   createOperationId,
   createRunId,
   createTurnId,
@@ -21,7 +22,17 @@ const runId = createRunId('run-failure-cause')
 const CAUSE =
   '[ { "code": "custom", "path": [ "part", "state", "output" ], "message": "event content exceeds its serialized byte bound or is not finite JSON" } ]'
 
-function failedAfterLongOutput(ending: BraidEvent) {
+const LONG_TEXT = Array.from(
+  { length: 9 },
+  (_, index): BraidEvent => ({
+    kind: 'run.text.delta',
+    runId,
+    text: 'x'.repeat(64 * 1024),
+    provider: provider(index + 1),
+  }),
+)
+
+function afterLongOutput(output: readonly BraidEvent[], ending: BraidEvent) {
   const events: BraidEvent[] = [
     { kind: 'workspace.opened', workspace: '/workspace/failure-cause' },
     {
@@ -33,15 +44,7 @@ function failedAfterLongOutput(ending: BraidEvent) {
       assistantMessageId: createMessageId('message-failure-cause-assistant'),
       text: 'edit a very large file',
     },
-    ...Array.from(
-      { length: 9 },
-      (_, index): BraidEvent => ({
-        kind: 'run.text.delta',
-        runId,
-        text: 'x'.repeat(64 * 1024),
-        provider: provider(index + 1),
-      }),
-    ),
+    ...output,
     ending,
   ]
   const state = replayEvents(
@@ -59,7 +62,7 @@ function failedAfterLongOutput(ending: BraidEvent) {
   const run = state.runs.find((candidate) => candidate.id === runId)
   assert.ok(run)
   assert.equal(run.contentTruncated, true, 'the output alone must spend the content bound')
-  return run
+  return { run, message: state.messages.find((candidate) => candidate.role === 'assistant') }
 }
 
 function provider(sequence: number) {
@@ -67,7 +70,7 @@ function provider(sequence: number) {
 }
 
 test('a run that spent its content bound still says why its provider reported it failed', () => {
-  const run = failedAfterLongOutput({
+  const { run } = afterLongOutput(LONG_TEXT, {
     kind: 'run.status.changed',
     runId,
     status: 'failed',
@@ -78,7 +81,7 @@ test('a run that spent its content bound still says why its provider reported it
 })
 
 test('a run that spent its content bound keeps the code and reason of its final result', () => {
-  const run = failedAfterLongOutput({
+  const { run } = afterLongOutput(LONG_TEXT, {
     kind: 'run.finished',
     runId,
     status: 'failed',
@@ -90,4 +93,29 @@ test('a run that spent its content bound keeps the code and reason of its final 
   })
   assert.equal(run.error, 'RUNTIME_FINAL_ERROR')
   assert.equal(runOutcomeDetail(run), CAUSE)
+})
+
+test('a run whose tools filled their share still shows its answer', () => {
+  const { message } = afterLongOutput(
+    Array.from(
+      { length: 9 },
+      (_, index): BraidEvent => ({
+        kind: 'run.tool.result',
+        runId,
+        partId: createMessagePartId(`part-tool-${index + 1}`),
+        toolName: 'read',
+        result: 'x'.repeat(64 * 1024),
+        provider: provider(index + 1),
+      }),
+    ),
+    {
+      kind: 'run.finished',
+      runId,
+      status: 'completed',
+      finalText: 'All nine files are fixed.',
+      usage: { input: 1, output: 2 },
+      provider: provider(10),
+    },
+  )
+  assert.equal(message?.text, 'All nine files are fixed.')
 })
