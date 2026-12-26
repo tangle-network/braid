@@ -401,7 +401,7 @@ function journaledRun(record) {
   }
 }
 
-async function measure(build, round) {
+async function measure(build, roundNumber) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'braid-screen-lag-')))
   const profileDirectory = join(root, 'profile')
   let startTurn
@@ -561,7 +561,7 @@ async function measure(build, round) {
       if (cast !== undefined) {
         const header = { version: 2, width: COLUMNS, height: ROWS, title: build.name }
         await writeFile(
-          join(options.cast, `${build.name}-${round}-${turn}.cast`),
+          join(options.cast, `${build.name}-${roundNumber}-${turn}.cast`),
           [header, ...cast].map((line) => `${JSON.stringify(line)}\n`).join(''),
         )
       }
@@ -648,8 +648,7 @@ async function measure(build, round) {
         () => undefined,
         (error) => String(error).slice(0, 500),
       )
-      unfinished.journal =
-        quit ?? journaledRun(JSON.parse(await readFile(recordPath, 'utf8')))
+      unfinished.journal = quit ?? journaledRun(JSON.parse(await readFile(recordPath, 'utf8')))
     }
     result.problems = [...new Set(problems)].slice(0, 10)
     if (options.profile) {
