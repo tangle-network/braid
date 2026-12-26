@@ -180,7 +180,8 @@ function budgetOrderedEvent(event: unknown): {
   const entries = Object.entries(event)
   const provider = (event as { readonly provider?: unknown }).provider
   const gained: Record<string, string> = {}
-  for (const key of OWN_BUDGET_FIELDS) {
+  const fields = recordValue(event)?.kind === 'run.requested' ? [...OWN_BUDGET_FIELDS, 'text'] : OWN_BUDGET_FIELDS
+  for (const key of fields) {
     const value = (event as Readonly<Record<string, unknown>>)[key]
     if (typeof value === 'string') gained[key] = value
   }
@@ -243,7 +244,17 @@ export function redactBraidEvent<T>(event: T): T {
     !Array.isArray(event) &&
     (event as { readonly kind?: unknown }).kind === 'conversation.imported'
   const isAnalysisEvent = analysisEvent(event)
-  const { provider, gained, ordered } = budgetOrderedEvent(event)
+  // The prompt also appears in the admission receipt. Redact both copies within the text limit
+  // so neither spends the metadata budget needed by the provider session and receipt digests.
+  const source = recordValue(event)
+  const receipt = source?.kind === 'run.requested' ? recordValue(source.receipt) : undefined
+  const requested = recordValue(receipt?.requested)
+  const receiptText = requested?.text
+  const metadata =
+    typeof receiptText === 'string'
+      ? { ...source, receipt: { ...receipt, requested: { ...requested, text: '' } } }
+      : event
+  const { provider, gained, ordered } = budgetOrderedEvent(metadata)
   const redacted = restoreKeyOrder(
     event,
     redactStructuredValueWithNumericTelemetry(
@@ -265,6 +276,13 @@ export function redactBraidEvent<T>(event: T): T {
       ]),
     ),
   ) as T
+  if (typeof receiptText === 'string') {
+    const target = recordValue(valueAtPath(redacted, ['receipt', 'requested']))
+    if (target === undefined) throw new RangeError('The admission receipt exceeds the event limit')
+    target.text = redactStructuredValueWithNumericTelemetry(receiptText, 'text', {
+      maxBytes: MAX_RUN_CONTENT_BYTES,
+    })
+  }
   if (isAnalysisEvent) {
     if (!analysisEvent(redacted) || !sameSourceIds(event.analysis, redacted.analysis)) {
       throw new RangeError('Analysis source identifiers exceed the bounded event payload')

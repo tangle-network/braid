@@ -59,9 +59,10 @@ for (const { harness, model } of runners) {
       // reads it, as after an upgrade.
       nativeRetainedBackends.push(harness)
       rpc = await startBraidRpc({ home, harness, model, endpoint: bridge.endpoint, bearer })
+      const followUp = 'Second turn. '.repeat(7_200).trimEnd()
       const second = await rpc.request('send', {
         operationId: 'op-session-route-second',
-        params: { text: 'Second turn.' },
+        params: { text: followUp },
       })
       assert.equal(second.type, 'ack', JSON.stringify(second))
       const settled = await rpc.until(
@@ -80,6 +81,7 @@ for (const { harness, model } of runners) {
       assert.equal(bridge.sessions.length, 0)
       assert.equal(bridge.requests.length, 2)
       assert.equal(bridge.requests[1]?.body.session_id, sessionId)
+      assert.ok(settled.state.messages.some((message) => message.text === followUp))
 
       // The turn after that reads the route from the run Braid just recorded, and still continues.
       const third = await rpc.request('send', {
