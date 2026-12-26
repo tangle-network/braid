@@ -11,6 +11,7 @@ import type { BraidEventEnvelope } from '../../domain/events.js'
 import { interactionRemainingMs, interactionRequestedAt } from '../../domain/interaction-timeout.js'
 import { runOutcomeDetail } from '../../domain/provider-values.js'
 import { runnerCommandsForBranch } from '../../domain/runner-commands.js'
+import { isSettled } from '../../domain/settled-records.js'
 import { activeRunForBranch, type BraidState, isActiveRunStatus } from '../../domain/state.js'
 import { turnTranscriptText } from '../../domain/turn-input.js'
 import {
@@ -148,6 +149,22 @@ function viewStatusForRun(status: BraidState['runs'][number]['status']): ViewSta
  */
 const ANSWERED_BY_POLICY = 'INTERACTION_ANSWERED_BY_POLICY'
 
+type MessagePart = BraidState['messages'][number]['parts'][number]
+const partViews = new WeakMap<
+  MessagePart,
+  { readonly visibleText: string | undefined; readonly view: TranscriptPartView }
+>()
+
+/** A settled part cannot change, so its text is redacted and bounded once and not on every frame. */
+function partView(part: MessagePart, visibleText: string | undefined): TranscriptPartView {
+  if (!isSettled(part)) return semanticPart(part, visibleText)
+  const known = partViews.get(part)
+  if (known !== undefined && known.visibleText === visibleText) return known.view
+  const view = semanticPart(part, visibleText)
+  partViews.set(part, { visibleText, view })
+  return view
+}
+
 function partFor(
   message: BraidState['messages'][number],
   visibleMessageText: string,
@@ -155,7 +172,7 @@ function partFor(
   const parts = message.parts
     .filter((part) => part.kind !== 'warning' || part.status !== ANSWERED_BY_POLICY)
     .map((part) =>
-      semanticPart(
+      partView(
         part,
         part.kind === 'text' && part.text === message.text ? visibleMessageText : undefined,
       ),

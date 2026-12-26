@@ -43,6 +43,11 @@ export class TranscriptView extends Container {
   #pendingHistoryPosition: 'start' | { readonly tailOffsetRows: number } | undefined
   #lastLines: readonly string[] = []
   readonly #expandedParts = new Set<string>()
+  /** What was drawn for each part view, and what it depended on besides the part itself. */
+  readonly #drawnParts = new WeakMap<
+    TranscriptPartView,
+    { readonly key: string; readonly component: Component }
+  >()
   #detailCursorId: string | undefined
   #detailPartsOf:
     | { readonly view: BraidViewModel; readonly parts: readonly TranscriptPartView[] }
@@ -81,12 +86,16 @@ export class TranscriptView extends Container {
     for (const id of this.#expandedParts) if (!present.has(id)) this.#expandedParts.delete(id)
     if (this.#detailCursorId !== undefined && !present.has(this.#detailCursorId))
       this.#detailCursorId = undefined
-    this.invalidate()
   }
+
+  /**
+   * The shell invalidates itself on every frame and key press. The theme never changes here, and
+   * each component sees a new text or width itself, so finished lines stay.
+   */
+  override invalidate(): void {}
 
   setViewportRows(rows: number): void {
     this.#viewportRows = Math.max(1, Math.floor(rows))
-    this.invalidate()
   }
 
   get followTail(): boolean {
@@ -188,7 +197,6 @@ export class TranscriptView extends Container {
     } else {
       this.#followTail = followTail
     }
-    this.invalidate()
   }
 
   #openHistory(position: 'start' | { readonly tailOffsetRows: number }): void {
@@ -310,7 +318,22 @@ export class TranscriptView extends Container {
     return container
   }
 
+  /** A part that did not change keeps its component, and with it the lines already laid out. */
   #part(part: TranscriptPartView, streamingTail: boolean): Component {
+    const key = JSON.stringify([
+      streamingTail,
+      this.#expandedParts.has(part.id),
+      this.#detailCursorId === part.id,
+      this.#view?.workspace,
+    ])
+    const drawn = this.#drawnParts.get(part)
+    if (drawn?.key === key) return drawn.component
+    const component = this.#drawPart(part, streamingTail)
+    this.#drawnParts.set(part, { key, component })
+    return component
+  }
+
+  #drawPart(part: TranscriptPartView, streamingTail: boolean): Component {
     const text = part.kind === 'text' ? streamingTailText(part.text, streamingTail) : part.text
     if (
       part.kind === 'text' &&
@@ -391,12 +414,12 @@ export class TranscriptView extends Container {
     const word =
       status === 'failed' || status === 'cancelled' || status === 'unknown' ? ` · ${status}` : ''
     const expanded = part.collapsed === false || this.#expandedParts.has(part.id)
-    const detail = displayPathText(detailText(part), this.#view?.workspace)
+    const detail = expanded ? displayPathText(detailText(part), this.#view?.workspace) : ''
     const focus = this.#detailCursorId === part.id ? this.#theme.accent('◆ ') : ''
     container.addChild(
       new Text(`${focus}${color(`${symbol} ${sanitizeTerminalText(label)}${word}`)}`, 1, 0),
     )
-    if (expanded && detail) {
+    if (detail) {
       if (part.kind === 'reasoning') {
         container.addChild(
           new SafeMarkdown(
@@ -555,8 +578,15 @@ export function streamingTailText(text: string, streamingTail: boolean): string 
   return STREAMING_TAIL_PREFIX
 }
 
+const partsWithDetail = new WeakMap<TranscriptPartView, boolean>()
+
+/** Kept for each part view: the answer formats the whole detail, and every frame asks. */
 function hasPartDetail(part: TranscriptPartView): boolean {
-  return detailText(part).length > 0 || part.error !== undefined
+  const known = partsWithDetail.get(part)
+  if (known !== undefined) return known
+  const present = detailText(part).length > 0 || part.error !== undefined
+  partsWithDetail.set(part, present)
+  return present
 }
 
 function detailText(part: TranscriptPartView): string {

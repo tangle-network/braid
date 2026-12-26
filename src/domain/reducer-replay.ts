@@ -18,6 +18,7 @@ import {
 } from './reducer-helpers.js'
 import { reduceLegacyEvent } from './reducer-legacy.js'
 import { isRuntimeEvent, reduceRuntimeEvent } from './reducer-runtime.js'
+import { settle } from './settled-records.js'
 import { normalizeActiveRuns, type BraidState, initialState } from './state.js'
 import { isCanonicalIsoDateTime } from './text.js'
 
@@ -75,17 +76,17 @@ function applyEnvelopeMetadata(
   if (options.finalize !== false) {
     next = finalizeReducedState(next)
   } else {
-    assertBraidState(next)
+    assertBraidState(settle(next))
   }
   return next
 }
 
 function finalizeReducedState(state: BraidState): BraidState {
-  const healthy = withHealth(normalizeActiveRuns(state))
-  const finalized = {
+  const healthy = settle(withHealth(normalizeActiveRuns(state)))
+  const finalized = settle({
     ...healthy,
     projectionChecksum: canonicalProjectionChecksum(healthy),
-  }
+  })
   assertBraidState(finalized)
   return finalized
 }
