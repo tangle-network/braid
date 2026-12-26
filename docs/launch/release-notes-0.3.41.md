@@ -24,7 +24,10 @@ The screen says less and means more:
 - An approval you already gave in advance no longer prints a warning before every tool call. The run's activity still lists each one.
 - An action that isn't available says why and what to do instead.
 
-Known limit: when a Claude Code subagent is woken by its own background command and then works for more than 10 seconds, the turn that waits for it can end while it still works.
+Known limits:
+
+- When an agent crashes, the background jobs it had started end with it. The agent is told that it was started again, so it can check them and start them anew.
+- When a Claude Code subagent is woken by its own background command and then works for more than 10 seconds, the turn that waits for it can end while it still works.
 
 Only Claude Code and Codex are started again inside a turn. When OpenCode dies, the turn fails with the reason, and you start a new session.
 
