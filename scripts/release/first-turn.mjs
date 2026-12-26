@@ -239,7 +239,13 @@ try {
   const { result, failures } = await firstTurn({
     root,
     braid: [binary],
-    verifyMarker: provider.verifyMarker,
+    verifyMarker(marker, streamedAnswer) {
+      provider.verifyMarker(marker)
+      assert.ok(
+        streamedAnswer.includes(marker),
+        `the RPC text deltas lost the first-turn marker: ${JSON.stringify(streamedAnswer)}`,
+      )
+    },
     environment,
     keyPath,
     endpoint,
