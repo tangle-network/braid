@@ -124,7 +124,10 @@ function* agentTurn(coordinates, marker, total) {
     yield {
       shown,
       kind: 'tool',
-      event: { type: 'message.part.updated', part: { ...part, state: { status: 'pending', input } } },
+      event: {
+        type: 'message.part.updated',
+        part: { ...part, state: { status: 'pending', input } },
+      },
     }
     yield {
       kind: 'result',

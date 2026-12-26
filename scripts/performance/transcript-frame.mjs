@@ -13,7 +13,9 @@ import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-const compiled = resolve(fileURLToPath(new URL('../../.test-dist-screen-lag/src/', import.meta.url)))
+const compiled = resolve(
+  fileURLToPath(new URL('../../.test-dist-screen-lag/src/', import.meta.url)),
+)
 const load = (path) => import(pathToFileURL(resolve(compiled, path)))
 const { createBraidApplication } = await load('app/composition.js')
 const { buildBraidViewModel } = await load('adapters/tui/ui-view-model.js')
