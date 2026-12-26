@@ -368,8 +368,15 @@ async function measure(build) {
     terminal.onFrame((screen, at) => {
       const visible = [...screen.matchAll(MARKER)].map((match) => Number(match[1]))
       if (visible.length === 0) return
-      if (visible.some((value, index) => index > 0 && value <= visible[index - 1]))
-        problems.push(`a frame showed markers out of order: ${visible.join(' ')}`.slice(0, 300))
+      const broken = visible.findIndex((value, index) => index > 0 && value <= visible[index - 1])
+      if (broken !== -1) {
+        const pair = visible.slice(broken - 1, broken + 1)
+        const lines = screen
+          .split('\n')
+          .filter((line) => pair.some((value) => line.includes(`m${String(value).padStart(6, '0')}`)))
+          .map((line) => line.trim())
+        problems.push(`a frame showed ${pair.join(' before ')}: ${lines.join(' | ')}`.slice(0, 600))
+      }
       newest = Math.max(newest, visible.at(-1))
       while (waiting.length > 0 && waiting[0].marker <= newest) {
         const event = waiting.shift()
