@@ -144,10 +144,14 @@ function eventFromEnvelope(context: IngestionPort, envelope: RuntimeEventEnvelop
   return withWholeTextDelta(context.currentState(), event)
 }
 
+/** A first part text above this may not fit the journal event beside its other fields. */
+const LONG_FIRST_TEXT_BYTES = 32 * 1024
+
 /**
  * A part update carries the whole text so far, already redacted as a whole. The incremental
  * sanitizer holds a delta back until its stream finishes, so the delta alone would leave the stored
- * text where the first update put it. The part's own growth is the delta the reducer appends.
+ * text where the first update put it. The part's own growth is the delta the reducer appends. A
+ * part that arrives already long, as after a reconnect, is all growth.
  */
 function withWholeTextDelta(state: BraidState, event: BraidEvent): BraidEvent {
   if (event.kind !== 'run.part.updated' || event.delta === undefined) return event
@@ -157,6 +161,8 @@ function withWholeTextDelta(state: BraidState, event: BraidEvent): BraidEvent {
   const stored = state.messages
     .find((message) => message.runId === event.runId && message.role === 'assistant')
     ?.parts.find((part) => part.id === event.part.id)?.text
+  if (stored === undefined && Buffer.byteLength(text, 'utf8') > LONG_FIRST_TEXT_BYTES)
+    return { ...event, delta: text }
   if (stored === undefined || !text.startsWith(stored)) return event
   return { ...event, delta: text.slice(stored.length) }
 }

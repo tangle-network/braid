@@ -139,6 +139,13 @@ export function updateMessage(
   )
 }
 
+/** The part's text is bounded by its event; the text it gained is not, so a longer one is whole. */
+function withFirstText(part: BraidMessagePart, delta: string | undefined): BraidMessagePart {
+  return delta === undefined || delta.length <= (part.text ?? '').length
+    ? part
+    : { ...part, text: delta }
+}
+
 export function upsertPart(
   message: BraidMessage,
   part: BraidMessagePart,
@@ -154,7 +161,7 @@ export function upsertPart(
               ? part.text
               : `${existing.text ?? ''}${delta}`,
         }
-      : part
+      : withFirstText(part, delta)
   const updatedParts = existing
     ? message.parts.map((candidate) => (candidate.id === part.id ? nextPart : candidate))
     : [...message.parts, nextPart]

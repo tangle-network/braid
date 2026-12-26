@@ -67,7 +67,7 @@ test('redaction keeps provider identity and short fields after a budget-filling 
   })
   assert.equal(redacted.error, 'RUNTIME_FINAL_ERROR')
   assert.equal(redacted.reason, 'the runner ended the turn')
-  assert.ok(redacted.finalText.endsWith('… [truncated]'))
+  assert.equal(redacted.finalText, FINAL_TEXT)
   assert.deepEqual(Object.keys(redacted), [
     'kind',
     'runId',
