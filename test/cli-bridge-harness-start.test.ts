@@ -1,58 +1,41 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { writeFile } from 'node:fs/promises'
+import { access, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
-import { canonicalAgentProfileDigest, type AgentProfile } from '@tangle-network/agent-interface'
+import type { ConnectionTestResult } from '../src/app/connection-action-types.js'
 import {
   type BraidRpcProcess,
   createBraidRpcHome,
   startBraidRpc,
 } from './support/braid-rpc-process.js'
 
-// Braid and the Bridge use their shipped entry points. Only the ACP child is scripted.
-// Echoing the prompt lets the assertion distinguish a runner answer from startup success.
-const echoAgent = `#!${process.execPath}
+// The installed Bridge can probe the binary's version. An ACP initialization records a start.
+const runnerProbe = (started: string) => `#!${process.execPath}
 if (process.argv.includes('--version')) {
   console.log('scripted ACP 1')
   process.exit(0)
 }
-const sessionId = require('node:crypto').randomUUID()
-let mounted = []
-const send = (body) => console.log(JSON.stringify({ jsonrpc: '2.0', ...body }))
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
-  const { id, method, params } = JSON.parse(line)
-  if (id === undefined) return
-  if (method === 'initialize') return send({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
-  if (method === 'session/new') {
-    mounted = params.mcpServers
-    return send({ id, result: { sessionId } })
-  }
-  if (method === 'session/prompt') {
-    const text = params.prompt.find((part) => part.type === 'text').text
-    send({ method: 'session/update', params: { sessionId, update: {
-      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer ' + text + ' mounts ' + JSON.stringify(mounted) }
-    } } })
-    return send({ id, result: { stopReason: 'end_turn' } })
-  }
-  send({ id, error: { code: -32601, message: 'Unknown method' } })
+  if (JSON.parse(line).method === 'initialize') require('node:fs').writeFileSync(${JSON.stringify(started)}, 'started')
+  process.exit(1)
 })
 `
 
-for (const [harness, binary] of [
-  ['qwen-code', 'QWEN_BIN'],
-  ['github-copilot', 'COPILOT_BIN'],
-  ['deepseek-harness', 'DSH_BIN'],
+for (const [harness, binary, name] of [
+  ['qwen-code', 'QWEN_BIN', 'Qwen Code'],
+  ['github-copilot', 'COPILOT_BIN', 'GitHub Copilot CLI'],
+  ['deepseek-harness', 'DSH_BIN', 'DeepSeek Harness'],
 ] as const) {
-  test(`braid rpc completes a turn through the installed Bridge with a ${harness} profile`, {
+  test(`braid rpc explains why ${name} is unavailable on the pinned Bridge`, {
     timeout: 90_000,
   }, async () => {
     const home = await createBraidRpcHome(harness)
     const bearer = 'scripted-bridge-test'
-    const agent = join(home.root, 'echo-agent.cjs')
-    await writeFile(agent, echoAgent, { mode: 0o700 })
+    const agent = join(home.root, 'runner-probe.cjs')
+    const started = join(home.root, 'acp-initialized')
+    await writeFile(agent, runnerProbe(started), { mode: 0o700 })
     const bridge = spawn(
       process.execPath,
       [
@@ -79,8 +62,6 @@ for (const [harness, binary] of [
           BRIDGE_HOST: '127.0.0.1',
           BRIDGE_JAIL_MODE: 'off',
           BRIDGE_TRACE: 'off',
-          BRIDGE_HOST_MAX_CONCURRENCY: '1',
-          BRIDGE_HOST_ACQUIRE_DEADLINE_MS: '300',
           [binary]: agent,
         },
         stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
@@ -96,106 +77,48 @@ for (const [harness, binary] of [
         }),
       ])
       assert.equal(typeof endpoint, 'string')
-      const profile =
-        harness === 'deepseek-harness'
-          ? ({
-              name: 'Reviewed inventory',
+      rpc = await startBraidRpc({ home, harness, model: 'default', endpoint, bearer })
+      if (harness === 'qwen-code') {
+        const path = join(home.workspace, 'qwen.json')
+        const saved = await rpc.request('save_profile', {
+          operationId: 'op-qwen-profile',
+          params: {
+            ref: path,
+            profile: {
+              name: 'Qwen inventory',
               harness,
               model: { default: 'default' },
-              mcp: {
-                inventory: {
-                  transport: 'stdio',
-                  command: 'true',
-                  args: [{ kind: 'public', value: 'reviewed' }],
-                },
-              },
-            } satisfies AgentProfile)
-          : undefined
-      rpc = await startBraidRpc({
-        home,
-        harness,
-        model: 'default',
-        endpoint,
-        bearer,
-        ...(profile ? { profile } : {}),
-      })
-      if (profile) {
-        const blocked = await rpc.request('send', {
-          operationId: 'op-before-approval',
-          params: { text: 'Hello' },
+              hooks: { stop: [{ command: 'true' }] },
+              mcp: { inventory: { transport: 'stdio', command: 'true' } },
+            },
+          },
         })
-        assert.equal(blocked.type, 'error')
-        assert.match(JSON.stringify(blocked), /inventory/)
-        const accepted = await rpc.request('trust_profile', {
-          operationId: 'op-approve-inventory',
-          params: { digest: canonicalAgentProfileDigest(profile) },
-        })
-        assert.equal(accepted.type, 'ack', JSON.stringify(accepted))
+        assert.equal(saved.type, 'error', JSON.stringify(saved))
+        assert.equal(saved.code, 'PROFILE_INVALID')
+        assert.match(saved.message, /BLOCKED_HOOKS/)
+        assert.match(saved.message, /BLOCKED_LOCAL_MCP/)
+        await assert.rejects(access(path), { code: 'ENOENT' })
       }
-      const marker = randomUUID()
       const sent = await rpc.request('send', {
         operationId: 'op-harness-start',
-        params: { text: marker },
+        params: { text: 'Hello' },
       })
-      assert.equal(sent.type, 'ack', JSON.stringify(sent))
-      const { state } = await rpc.until('the runner to answer', ({ state }) =>
-        state.runs.some((run) => ['failed', 'completed', 'unknown'].includes(run.status)),
-      )
-      assert.equal(state.runs[0]?.status, 'completed', JSON.stringify(state.runs))
-      assert.ok(state.messages.some((message) => message.text.includes(`answer ${marker}`)))
-      if (profile) {
-        const response = state.messages.find((message) =>
-          message.text.includes(`answer ${marker} mounts `),
-        )
-        assert.ok(response)
-        const mounts: unknown = JSON.parse(response.text.split(' mounts ')[1] ?? 'null')
-        assert.ok(Array.isArray(mounts))
-        assert.deepEqual(
-          mounts.map(({ name, command, args }) => ({ name, command, args })),
-          [{ name: 'inventory', command: 'true', args: ['reviewed'] }],
-        )
-      }
-      const sessionId = state.runs[0]?.providerSessionId
-      assert.ok(sessionId)
-      if (harness === 'qwen-code') {
-        const secondHome = await createBraidRpcHome('full-bridge')
-        let second: BraidRpcProcess | undefined
-        try {
-          second = await startBraidRpc({
-            home: secondHome,
-            harness,
-            model: 'default',
-            endpoint,
-            bearer,
-          })
-          const attempt = await second.request('send', {
-            operationId: 'op-full-bridge',
-            params: { text: 'Hello' },
-          })
-          const failure =
-            attempt.type === 'error'
-              ? attempt
-              : await second.until('full Bridge refusal', (value) =>
-                  value.state.runs.some((run) => run.status === 'failed'),
-                )
-          assert.match(JSON.stringify(failure), /close an idle session/i)
-        } finally {
-          await second?.kill()
-          await secondHome.remove()
-        }
-      }
-      const leavingForResume = harness === 'github-copilot'
-      await rpc.shutdown(leavingForResume ? 'detach' : 'wait')
-      if (leavingForResume) {
-        rpc = await startBraidRpc({ home, harness, model: 'default', endpoint, bearer })
-        await rpc.shutdown('wait')
-      }
-      const session = await fetch(`${endpoint}/v1/sessions/${encodeURIComponent(sessionId)}`, {
-        headers: { authorization: `Bearer ${bearer}` },
+      const reason = `${name} is waiting for a CLI Bridge update. Choose another runner for this connection.`
+      assert.equal(sent.type, 'error', JSON.stringify(sent))
+      assert.equal(sent.message, reason)
+      const probe = await rpc.request('test_connection', {
+        operationId: 'op-held-model-probe',
+        params: { connectionId: 'connection-rpc-proof-bridge' },
       })
-      assert.equal(session.status, 200)
-      const view = (await session.json()) as { status?: string }
-      assert.equal(view.status, leavingForResume ? 'idle' : 'closed')
+      assert.equal(probe.type, 'ack', JSON.stringify(probe))
+      const verification = (probe.result as ConnectionTestResult).modelVerification
+      assert.equal(verification.status, 'incompatible')
+      assert.equal(verification.message, reason)
+      const { state, view } = await rpc.full()
+      assert.equal(view.capabilities['run.send']?.reason, reason)
+      assert.equal(state.runs.length, 0)
+      await assert.rejects(access(started), { code: 'ENOENT' })
+      await rpc.shutdown()
     } finally {
       await rpc?.kill()
       bridge.kill()

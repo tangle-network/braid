@@ -406,6 +406,9 @@ export type NormalizedExecutionEvent = BraidRuntimeEvent | RuntimeEventEnvelope
 
 export type { NativeContinuationRefusalStatus } from '../domain/native-continuation-refusal.js'
 
+/** A provider explicitly refused to start this turn, so there is no run to reconnect to. */
+export class RunStartRefusedError extends Error {}
+
 export const NATIVE_CONTINUATION_REFUSED = 'NATIVE_CONTINUATION_REFUSED'
 
 /**
