@@ -1,9 +1,10 @@
 import type { TurnAttachment } from '../../domain/turn-input.js'
-import type {
-  AgentExactRunControlRef,
-  AgentProfile,
-  HarnessType,
-  WorkspaceRequest,
+import {
+  canonicalCandidateDigest,
+  type AgentExactRunControlRef,
+  type AgentProfile,
+  type HarnessType,
+  type WorkspaceRequest,
 } from '@tangle-network/agent-interface'
 import type { AgentEnvironmentProvider } from '@tangle-network/agent-interface/environment-provider'
 import {
@@ -110,6 +111,11 @@ export function createProviderRetainedPlan(
       ? admission.executionId
       : (prepared.executionId ?? safeExecutionId(runId)))
   const environmentIdempotencyKey = admission?.idempotencyKey ?? prepared.environmentIdempotencyKey
+  // Old managed intents omitted the turn profile. Replay those with their original request identity.
+  const outputSchema = prepared.profile.outputSchema
+  const turnOutputSchemaDigest = outputSchema !== undefined &&
+    (recovery?.receipt === undefined || recovery.receipt.materializationReceipt?.turnOutputSchemaDigest !== undefined)
+    ? canonicalCandidateDigest(outputSchema) : undefined
   const plan: ProviderRetainedPlan = {
     runId,
     prepared,
@@ -133,6 +139,7 @@ export function createProviderRetainedPlan(
     }),
     materializationReceipt: publicMaterializationReceipt({
       ...prepared.materializationReceipt,
+      ...(turnOutputSchemaDigest === undefined ? {} : { turnOutputSchemaDigest }),
       providerRunId: exactControlRef?.runId ?? prepared.providerRunId ?? executionId,
       retainedControl: 'exact-after-dispatch',
     }),
@@ -167,14 +174,18 @@ export function createProviderRetainedPlan(
   return Object.freeze(plan)
 }
 
-/**
- * A subscription turn carries its exact profile, because the Tangle provider selects a model seat
- * for each fresh native turn and refuses a turn without the profile it selects for. Managed turns
- * omit it and keep the request identity they were admitted with.
- */
-function subscriptionTurnProfile(profile: Readonly<AgentProfile>): {
-  readonly profile?: Readonly<AgentProfile>
-} {
+/** Bind each turn to the profile its provider needs to select a seat or enforce its authored schema. */
+function retainedTurnProfile(
+  profile: Readonly<AgentProfile>,
+  receipt: Readonly<Record<string, unknown>> | undefined,
+): { readonly profile?: Readonly<AgentProfile> } {
+  if (receipt?.turnOutputSchemaDigest !== undefined) {
+    if (profile.outputSchema === undefined ||
+        canonicalCandidateDigest(profile.outputSchema) !== receipt.turnOutputSchemaDigest) {
+      throw new Error('The retained turn profile differs from its admitted output schema')
+    }
+    return { profile }
+  }
   return profile.model?.metadata?.credentialSource === 'subscription' ? { profile } : {}
 }
 
@@ -189,7 +200,7 @@ export async function startProviderRetainedRun(
   // Do not destroy it after an ambiguous dispatch failure without a provider-issued creation receipt.
   const turn = {
     ...(input.contextTransfer === undefined ? {} : { contextTransfer: input.contextTransfer }),
-    ...subscriptionTurnProfile(plan.prepared.profile),
+    ...retainedTurnProfile(plan.prepared.profile, plan.materializationReceipt),
     ...providerTurnContent(input.text, plan.turnAttachments?.() ?? input.attachments),
     turnId: exactTurnId(input),
     interactions: input.interactions ?? {},
@@ -267,7 +278,7 @@ async function recoverProviderRetainedRun(
           ...(input.receipt.requested.portableContextTransferRequest === undefined
             ? {}
             : { contextTransfer: input.receipt.requested.portableContextTransferRequest }),
-          ...subscriptionTurnProfile(plan.prepared.profile),
+          ...retainedTurnProfile(plan.prepared.profile, input.receipt.materializationReceipt),
           ...providerTurnContent(
             input.receipt.requested.text,
             plan.turnAttachments?.() ?? input.receipt.requested.attachments,
