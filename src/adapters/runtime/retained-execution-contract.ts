@@ -1,3 +1,4 @@
+import type { TurnAttachment } from '../../domain/turn-input.js'
 import type { AgentExactRunControlRef } from '@tangle-network/agent-interface'
 import type {
   NativeContextContinuationExecution,
@@ -35,6 +36,7 @@ export interface RetainedExecutionPlan {
   readonly providerSessionId?: string
   readonly model: string
   readonly capabilities: RunCapabilities
+  readonly turnAttachments?: () => readonly TurnAttachment[]
   readonly materializationReceipt: Readonly<Record<string, unknown>>
   readonly start: (input: ExecuteTurnInput) => Promise<RetainedRunHandle>
   readonly reconnect: (

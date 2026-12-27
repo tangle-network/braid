@@ -421,6 +421,7 @@ export function createProductionComposition(
           resolveProductionTangleRetainedConnection(
             scopedOptions,
             recoveryInput(runId, providerSessionId, recovery, signal),
+            recovery,
           ),
         ...(workspaceBranchingProvider === undefined ? {} : { workspaceBranchingProvider }),
         ...verifierOption(scopedOptions),

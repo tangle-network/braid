@@ -1,6 +1,6 @@
 import { runnerSessionUnsupported } from '../../app/connection-errors.js'
 import type { ConnectionRecord } from '../../domain/entities.js'
-import type { ExecuteTurnInput } from '../../ports/execution.js'
+import type { ExecuteTurnInput, RetainedExecutionRecoveryContext } from '../../ports/execution.js'
 import { connectionEndpoint } from '../connections/production-connection-endpoints.js'
 import type { PreparedExecution } from './prepared-execution.js'
 import type {
@@ -96,6 +96,7 @@ export async function resolveProductionCliBridgeConnection(
 export async function resolveProductionTangleRetainedConnection(
   options: ProductionBackendResolverOptions,
   input: ExecuteTurnInput,
+  recovery?: Pick<RetainedExecutionRecoveryContext, 'receipt'>,
 ): Promise<PreparedTangleRetainedConnection> {
   const selected = await options.select(input)
   const selection =
@@ -107,7 +108,7 @@ export async function resolveProductionTangleRetainedConnection(
     throw new Error('The retained Tangle port received another connection kind')
   }
   refuseRunnerSessionResume(input, record)
-  return resolveTangleSandboxRetainedConnection(options, input, selection, record.id)
+  return resolveTangleSandboxRetainedConnection(options, input, selection, record.id, recovery)
 }
 
 export async function resolveProductionRegisteredRetainedConnection(

@@ -9,6 +9,7 @@ import { resolveTangleSandboxRetainedConnection } from '../src/adapters/runtime/
 import { createProviderRetainedPlan } from '../src/adapters/runtime/provider-retained-run.js'
 import { ConnectionRegistry } from '../src/app/connections.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
+import { createAdmissionReceipt } from '../src/domain/receipts.js'
 import { createConnectionId } from '../src/domain/ids.js'
 import { FakeTangleRetainedSandbox } from './support/tangle-retained-sandbox.js'
 
@@ -64,6 +65,28 @@ test('retained Tangle sends the selected bytes after the source path changes', a
       url: `data:image/png;base64,${bytes.toString('base64')}`,
     })
     assert.deepEqual(sent[2], input.attachments[1])
+
+    const admitted = createAdmissionReceipt({
+      ...input,
+      capabilities: plan.capabilities,
+      materializationReceipt: plan.materializationReceipt,
+      conversationId: 'conversation-attachment',
+      branchId: 'branch-attachment',
+      admittedAt: connection.createdAt,
+    })
+    await rm(image)
+    const cold = await resolveTangleSandboxRetainedConnection(
+      options, input, selection, connection.id, { receipt: admitted },
+    )
+    assert.deepEqual(cold.materializationReceipt.attachmentDigests, [digest, null])
+    // Queries only reconstruct the handle. An actual send must verify the old path.
+    await writeFile(image, 'replacement')
+    const recovered = createProviderRetainedPlan(cold, input.runId)
+    await assert.rejects(
+      recovered.start({ ...input, onRetainedAdmission: async () => {} }),
+      /changed since admission/u,
+    )
+    assert.equal(sandbox.dispatches.length, 1)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

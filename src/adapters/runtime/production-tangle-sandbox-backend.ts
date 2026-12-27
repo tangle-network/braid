@@ -1,3 +1,6 @@
+import { bindTangleTurnAttachments } from './tangle-turn-attachments.js'
+import { retainedCapabilities } from './retained-execution-projection.js'
+import type { TurnAttachment } from '../../domain/turn-input.js'
 import {
   type AgentExactRunControlRef,
   type AgentProfile,
@@ -16,7 +19,7 @@ import { snapshotWorkspaceRequest, workspaceRequestDigest } from '../../app/work
 import { canonicalDigest } from '../../domain/canonical.js'
 import type { ConnectionRecord, ConnectionResourceRequest } from '../../domain/entities.js'
 import type { ConnectionId } from '../../domain/ids.js'
-import type { ExecuteTurnInput } from '../../ports/execution.js'
+import type { ExecuteTurnInput, RetainedExecutionRecoveryContext } from '../../ports/execution.js'
 import {
   harnessSupportsModel,
   snapHarnessToModel,
@@ -195,6 +198,7 @@ export interface PreparedTangleRetainedConnection {
     signal?: AbortSignal,
     executionId?: string,
   ) => Promise<AgentExactRunControlRef | null>
+  readonly turnAttachments?: () => readonly TurnAttachment[]
   readonly materializationReceipt: Readonly<Record<string, unknown>>
 }
 
@@ -204,6 +208,7 @@ export async function resolveTangleSandboxRetainedConnection(
   input: ExecuteTurnInput,
   selection: ProductionExecutionSelection,
   connectionId: ConnectionId,
+  recovery?: Pick<RetainedExecutionRecoveryContext, 'receipt'>,
 ): Promise<PreparedTangleRetainedConnection> {
   const record = connectionRecord(connectionId, options)
   const idleTtlSeconds = record.providerOptions.idleTtlSeconds
@@ -253,7 +258,7 @@ export async function resolveTangleSandboxRetainedConnection(
     transferred ? stableProviderId('session-braid-', input.runId) : providerSessionId,
   )
   const lifecycle = retainedSandboxLifecycle(idleTtlSeconds)
-  const [{ createSandboxClient, withConnectionRouting }, { createTangleProvider }] =
+  const [{ createSandboxClient, withConnectionRouting }, tangle] =
     await Promise.all([
       import('../connections/production-connection-providers.js'),
       import('@tangle-network/agent-provider-tangle'),
@@ -282,8 +287,21 @@ export async function resolveTangleSandboxRetainedConnection(
     options.tangleRetainedControlLookup ?? createTangleRetainedControlLookup(observedClient.client)
   const confidential = nitroVerifiersForConnection(record, options)
   const modelCredentials = tangleModelCredentialsForConnection(record, options)
+  let bound: ReturnType<typeof bindTangleTurnAttachments> | undefined
+  const attachments = recovery?.receipt?.requested.attachments ?? input.attachments
+  const localFiles =
+    input.mode !== 'interactive' &&
+    attachments?.some((part) => part.path !== undefined && part.url === undefined)
   const provider = withConnectionRouting(
-    createTangleProvider({
+    tangle.createTangleProvider({
+      ...(localFiles
+        ? {
+            readTurnAttachment: (digest: string, signal?: AbortSignal) => {
+              if (!bound) throw new Error('The selected Tangle turn has no bound attachments')
+              return bound.read(digest, signal)
+            },
+          }
+        : {}),
       client: observedClient.client,
       defaultBackend: runner,
       name: 'tangle-sandbox',
@@ -318,6 +336,26 @@ export async function resolveTangleSandboxRetainedConnection(
       'The selected Tangle deployment cannot attach an accepted context transfer',
       { connectionId },
     )
+  const supported = retainedCapabilities(reportedCapabilities).inputParts
+  if (attachments && localFiles && attachments.every((part) => supported?.includes(part.type))) {
+    if (
+      !('tangleTurnAttachmentUrl' in tangle) ||
+      typeof tangle.tangleTurnAttachmentUrl !== 'function' ||
+      !('MAX_TANGLE_TURN_ATTACHMENT_BYTES' in tangle) ||
+      typeof tangle.MAX_TANGLE_TURN_ATTACHMENT_BYTES !== 'number'
+    ) {
+      throw new Error('The selected Tangle provider cannot carry local attachment bytes')
+    }
+    const urlForDigest = tangle.tangleTurnAttachmentUrl
+    bound = bindTangleTurnAttachments(
+      attachments,
+      (digest) => urlForDigest(digest),
+      tangle.MAX_TANGLE_TURN_ATTACHMENT_BYTES,
+      recovery === undefined
+        ? undefined
+        : { digests: recovery.receipt?.materializationReceipt?.attachmentDigests },
+    )
+  }
   const capabilities = reportedCapabilities
   const environmentRequestDigest = canonicalDigest({
     kind: 'tangle-retained-environment-request',
@@ -339,6 +377,7 @@ export async function resolveTangleSandboxRetainedConnection(
     runner,
     provider,
     capabilities,
+    ...(bound === undefined ? {} : { turnAttachments: bound.parts }),
     observation: observedClient.observation,
     providerSessionId,
     ...(input.contextTransferReceipt === undefined
@@ -365,6 +404,7 @@ export async function resolveTangleSandboxRetainedConnection(
         ...(signal === undefined ? {} : { signal }),
       }),
     materializationReceipt: {
+      ...(bound === undefined ? {} : { attachmentDigests: bound.digests }),
       provider: 'tangle-sandbox',
       backend: 'environment-provider',
       connectionId,

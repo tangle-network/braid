@@ -1,3 +1,4 @@
+import type { TurnAttachment } from '../../domain/turn-input.js'
 import type {
   AgentExactRunControlRef,
   AgentProfile,
@@ -61,6 +62,7 @@ export interface PreparedRetainedProviderConnection {
     signal?: AbortSignal,
     executionId?: string,
   ) => Promise<AgentExactRunControlRef | null>
+  readonly turnAttachments?: () => readonly TurnAttachment[]
   readonly materializationReceipt: Readonly<Record<string, unknown>>
 }
 
@@ -114,6 +116,7 @@ export function createProviderRetainedPlan(
     environmentIdempotencyKey,
     executionId,
     providerName: provider.name,
+    ...(prepared.turnAttachments === undefined ? {} : { turnAttachments: prepared.turnAttachments }),
     ...(environmentId === undefined ? {} : { environmentId }),
     providerSessionId:
       exactControlRef?.sessionId ??
@@ -183,7 +186,7 @@ export async function startProviderRetainedRun(
   const turn = {
     ...(input.contextTransfer === undefined ? {} : { contextTransfer: input.contextTransfer }),
     ...subscriptionTurnProfile(plan.prepared.profile),
-    ...providerTurnContent(input.text, input.attachments),
+    ...providerTurnContent(input.text, plan.turnAttachments?.() ?? input.attachments),
     turnId: exactTurnId(input),
     interactions: input.interactions ?? {},
     signal: input.signal,
@@ -261,7 +264,10 @@ async function recoverProviderRetainedRun(
             ? {}
             : { contextTransfer: input.receipt.requested.portableContextTransferRequest }),
           ...subscriptionTurnProfile(plan.prepared.profile),
-          ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
+          ...providerTurnContent(
+            input.receipt.requested.text,
+            plan.turnAttachments?.() ?? input.receipt.requested.attachments,
+          ),
           turnId: admission.turnId,
           interactions: input.receipt.requested.interactions ?? {},
           ...(input.signal === undefined ? {} : { signal: input.signal }),

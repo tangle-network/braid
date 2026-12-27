@@ -55,7 +55,7 @@ export async function continueRetainedNative(
 
   const providerOptions = plan.turnOptions?.(input)
   const turn = {
-    ...providerTurnContent(input.text, input.attachments),
+    ...providerTurnContent(input.text, plan.turnAttachments?.() ?? input.attachments),
     model: plan.model,
     ...(providerOptions === undefined ? {} : { providerOptions }),
   }
