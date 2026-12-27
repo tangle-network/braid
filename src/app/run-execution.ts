@@ -7,6 +7,7 @@ import {
   type ExecuteTurnInput,
   isNativeContinuationRefusal,
   type NativeContinuationRefusedError,
+  RunStartRefusedError,
 } from '../ports/execution.js'
 import type { ExecutionRunPort, SendAccess } from './application-ports.js'
 import { effectiveRunConfiguration } from './effective-run-configuration.js'
@@ -15,7 +16,7 @@ import {
   nativeContinuationRefusalRecord,
   refusedContinuationReason,
 } from './native-continuation-refusal.js'
-import { type RuntimeFailure, runtimeFailure } from './provider-values.js'
+import { runtimeFailure } from './provider-values.js'
 import { continueNative } from './run-admission-continuation.js'
 import {
   continuesFromObservedBoundary,
@@ -182,7 +183,6 @@ export async function executeRun(
     if (!terminalSeen) await finishWithoutTerminal(context, input, admission, abort)
   } catch (error) {
     if (context.ledger.isDetached(admission.runId)) return
-    const failure = runtimeFailure(error, 'RUNTIME_EXECUTION_ERROR')
     if (terminalSeen) throw error
     // The run is already terminal, so reconnection refuses it; read its final result once here.
     if (awaitingFinal && !abort.signal.aborted) await recoverPendingFinal(context, admission.runId)
@@ -190,7 +190,7 @@ export async function executeRun(
       sendAgain = await finishRefusedContinuation(context, input, admission, error)
       return
     }
-    await finishAfterError(context, input, admission, abort, failure)
+    await finishAfterError(context, input, admission, abort, error)
   } finally {
     context.ledger.deleteAbort(admission.runId)
     context.ledger.clearExplicitlyCancelled(admission.runId)
@@ -324,10 +324,12 @@ async function finishAfterError(
   input: import('./application-types.js').SendInput,
   admission: import('../domain/receipts.js').RunAdmissionReceipt,
   abort: AbortController,
-  failure: RuntimeFailure,
+  error: unknown,
 ): Promise<void> {
   if (context.isTerminal(context.findRun(admission.runId).status)) return
+  const failure = runtimeFailure(error, 'RUNTIME_EXECUTION_ERROR')
   if (
+    !(error instanceof RunStartRefusedError) &&
     !abort.signal.aborted &&
     admission.capabilities.streaming.replay &&
     admission.capabilities.events.cursor &&

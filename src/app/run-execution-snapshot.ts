@@ -1,3 +1,4 @@
+import { bridgeRunnerRefusal } from '../domain/cli-bridge-runner-availability.js'
 import type { AgentProfile } from '@tangle-network/agent-interface'
 import { snapshotAgentProfile } from '@tangle-network/agent-interface/profile-snapshot'
 import type { BraidState } from '../domain/state.js'
@@ -104,6 +105,11 @@ export function snapshotRunExecution(
     ...(nativeProof === undefined ? {} : { nativeContextBoundaryProof: nativeProof }),
   }
   return freezeDeep(structuredClone(snapshot))
+}
+
+export function snapshotRunnerRefusal(state: BraidState, snapshot: RunExecutionSnapshot) {
+  const connection = state.connections.find((item) => item.id === snapshot.connectionId)
+  return bridgeRunnerRefusal(connection?.kind, snapshot.profile.harness)
 }
 
 /**

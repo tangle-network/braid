@@ -1,3 +1,4 @@
+import { bridgeRunnerRefusal } from '../../domain/cli-bridge-runner-availability.js'
 import type { AgentProfile } from '@tangle-network/agent-interface'
 import { materializeBridgeModelRoute } from './cli-bridge-model-route.js'
 
@@ -21,6 +22,8 @@ export function cliBridgeModelValidationRequest(profile: Readonly<AgentProfile>)
   readonly agent_profile: AgentProfile
 } {
   const runner = profile.harness
+  const refusal = bridgeRunnerRefusal('cli-bridge', runner)
+  if (refusal) throw new Error(refusal)
   const authoredModel = profile.model?.default?.trim()
   if (runner === undefined || authoredModel === undefined || authoredModel.length === 0) {
     throw new Error('CLI Bridge model validation requires a profile runner and model.default')

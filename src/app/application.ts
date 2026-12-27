@@ -85,6 +85,7 @@ import {
   type RunExecutionSnapshot,
   snapshotRunExecution,
   snapshotRunRetry,
+  snapshotRunnerRefusal,
   snapshotSendRefusal,
 } from './run-execution-snapshot.js'
 import { drainQueue } from './run-execution.js'
@@ -672,6 +673,8 @@ export class BraidApplication {
       if (receipt !== undefined) return receipt
       throw new AppError('OPERATION_CONFLICT', 'The original send receipt is unavailable')
     }
+    const runnerRefusal = snapshotRunnerRefusal(this.#state, snapshot)
+    if (runnerRefusal) throw new AppError('RUNNER_UNAVAILABLE', runnerRefusal)
     // A runner or model switch carries the conversation into the new agent before its turn,
     // which is provider I/O, so it always takes the asynchronous admission path.
     const routeSwitch = routeSwitchFor(
@@ -750,6 +753,8 @@ export class BraidApplication {
         configuration.mode,
         this.#workspaceRequest,
       )
+      const runnerRefusal = snapshotRunnerRefusal(state, snapshot)
+      if (runnerRefusal) return runnerRefusal
       const routeSwitch = routeSwitchFor(state, snapshot, this.#execution, this.#workspaceRequest)
       if (routeSwitch !== undefined)
         return routeSwitch.kind === 'refused' ? routeSwitch.reason : undefined
