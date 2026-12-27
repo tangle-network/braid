@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -16,6 +17,11 @@ import test from 'node:test'
 import xterm from '@xterm/headless'
 import * as pty from 'node-pty'
 import { resolveCliBridgeCommand } from '../src/adapters/connections/local-cli-bridge-launcher.js'
+import {
+  createBraidRpcHome,
+  startBraidRpc,
+  type BraidRpcProcess,
+} from './support/braid-rpc-process.js'
 
 const COLUMNS = 80
 const ROWS = 24
@@ -529,3 +535,72 @@ for (const runner of RUNNERS.filter((entry) => selected?.includes(entry.harness)
     }
   })
 }
+
+test('a refused Bridge session explains the remedy in the terminal and persisted RPC state', {
+  timeout: 120_000,
+}, async () => {
+  const runner = RUNNERS.find((candidate) => candidate.harness === 'claude-code')
+  assert.ok(runner)
+  const home = await createBraidRpcHome('refused-session')
+  let bridge: Bridge | undefined
+  let braid: ReturnType<typeof startBraid> | undefined
+  let rpc: BraidRpcProcess | undefined
+  try {
+    const offered = await startBridge(home.root, runner)
+    assert.ok(!('unavailable' in offered), JSON.stringify(offered))
+    bridge = offered
+    const options = {
+      home,
+      harness: runner.harness,
+      model: runner.model,
+      endpoint: bridge.endpoint,
+      bearer: 'scripted-refusal',
+    }
+    rpc = await startBraidRpc(options)
+    const opened = await rpc.request('new_conversation', {
+      operationId: 'op-isolated-resume',
+      params: { nativeSessionId: randomUUID() },
+    })
+    assert.equal(opened.type, 'ack', JSON.stringify(opened))
+    const setup = rpc.terminalSetup
+    await rpc.shutdown()
+
+    const recording = new Recording()
+    braid = startBraid(setup, recording, bridge)
+    const terminal = braid
+    await terminal.until('the composer', () => COMPOSER.test(terminal.screen()))
+    await terminal.submit('Continue my session.')
+    const reason =
+      "Claude Code cannot resume this session on an isolated Bridge, so choose a connection that uses the runner's own configuration."
+    const shown = () =>
+      terminal
+        .screen()
+        .split('\n')
+        .map((line) => line.trim())
+        .join(' ')
+        .replace(/\s+/gu, ' ')
+    await terminal.until('the session refusal', () => shown().includes(reason))
+    assert.doesNotMatch(shown(), /cli-bridge 403|provider returned no run record|"error":/iu)
+    const captureRoot = process.env.BRAID_TERMINAL_CAPTURE_ROOT
+    if (captureRoot) {
+      await mkdir(captureRoot, { recursive: true })
+      await writeFile(
+        join(captureRoot, 'bridge-session-refusal.cast'),
+        recording.cast('A Bridge session refusal'),
+      )
+    }
+    await terminal.kill()
+    braid = undefined
+    rpc = await startBraidRpc(options)
+    const { state } = await rpc.full()
+    assert.equal(state.runs.at(-1)?.status, 'failed', JSON.stringify(state.runs))
+    assert.ok(JSON.stringify(state.runs).includes(reason))
+    assert.equal((await readFile(bridge.starts, 'utf8')).trim(), '')
+    await rpc.shutdown()
+  } finally {
+    await braid?.kill()
+    await rpc?.kill()
+    await bridge?.close()
+    await home.remove()
+  }
+})

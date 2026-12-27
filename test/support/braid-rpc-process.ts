@@ -40,6 +40,12 @@ export interface BraidRpcHome {
 }
 
 export interface BraidRpcProcess {
+  /** Open the terminal on this same conversation and encrypted database after the RPC exits. */
+  readonly terminalSetup: {
+    readonly workspace: string
+    readonly arguments: readonly string[]
+    readonly environment: NodeJS.ProcessEnv
+  }
   readonly workspace: string
   request(command: string, fields?: Record<string, unknown>): Promise<BraidRpcReply>
   full<State extends BraidRpcFullState = BraidRpcFullState>(): Promise<State>
@@ -115,21 +121,21 @@ export async function startBraidRpc(options: {
     XDG_DATA_HOME: join(home.root, 'data'),
   }
   delete env.FORCE_COLOR
-  const child: ChildProcessWithoutNullStreams = spawn(
-    process.execPath,
-    [
-      resolve('dist/bin/braid.js'),
-      'rpc',
-      '--workspace',
-      home.workspace,
-      '--config',
-      config,
-      ...(options.inlineProfile ? [] : ['--profile', profilePath]),
-      '--runner',
-      harness,
-    ],
-    { cwd: home.workspace, env, stdio: ['pipe', 'pipe', 'pipe'] },
-  )
+  const args = [
+    '--workspace',
+    home.workspace,
+    '--config',
+    config,
+    ...(options.inlineProfile ? [] : ['--profile', profilePath]),
+    '--runner',
+    harness,
+  ]
+  const binary = resolve('dist/bin/braid.js')
+  const child: ChildProcessWithoutNullStreams = spawn(process.execPath, [binary, 'rpc', ...args], {
+    cwd: home.workspace,
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
   const closed = once(child, 'close')
   const waiting = new Map<string, (reply: BraidRpcReply) => void>()
   let buffered = ''
@@ -196,6 +202,7 @@ export async function startBraidRpc(options: {
   assert.equal(initialized.type, 'ack', JSON.stringify(initialized))
   return {
     workspace: home.workspace,
+    terminalSetup: { workspace: home.workspace, arguments: [binary, ...args], environment: env },
     request,
     full,
     until,
