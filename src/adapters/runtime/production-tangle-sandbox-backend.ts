@@ -358,6 +358,9 @@ export async function resolveTangleSandboxRetainedConnection(
       input.signal,
     )
   }
+  const turnAttachments = bound?.parts ?? (localFiles ? () => {
+    throw new Error('The selected Tangle provider no longer accepts these attachments')
+  } : undefined)
   const capabilities = reportedCapabilities
   const environmentRequestDigest = canonicalDigest({
     kind: 'tangle-retained-environment-request',
@@ -379,9 +382,8 @@ export async function resolveTangleSandboxRetainedConnection(
     runner,
     provider,
     capabilities,
-    ...(bound === undefined
-      ? {}
-      : { turnAttachments: bound.parts, releaseTurnAttachments: bound.release }),
+    ...(turnAttachments === undefined ? {} : { turnAttachments }),
+    ...(bound === undefined ? {} : { releaseTurnAttachments: bound.release }),
     observation: observedClient.observation,
     providerSessionId,
     ...(input.contextTransferReceipt === undefined
