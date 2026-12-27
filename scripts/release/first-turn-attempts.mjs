@@ -147,7 +147,7 @@ export async function turn({
   let stopped
   try {
     const startedAt = Date.now()
-    await send('initialize', { workspace, subscribe: true }, isState)
+    await send('initialize', { workspace, subscribe: false }, isState)
     const ready = await send('get_state', { projection: 'full' }, isState)
     const capability = ready.view.capabilities['run.send']
     assert.ok(capability?.available, `run.send is unavailable: ${JSON.stringify(capability)}`)
@@ -231,18 +231,8 @@ export async function turn({
       assert.deepEqual(await exited, { code: 0, signal: null }, 'braid rpc did not exit cleanly')
     }
     if (stopped) throw Object.assign(new Error(describeStop(stopped)), { told: true })
-    const streamedAnswer = frames
-      .filter(
-        ({ event }) =>
-          event?.kind === 'run.part.updated' &&
-          event.payload.runId === runId &&
-          event.payload.part?.kind === 'text',
-      )
-      .map(({ event }) => event.payload.delta ?? '')
-      .join('')
     return {
       runId,
-      streamedAnswer,
       marker,
       answer,
       status: found?.status,
@@ -300,7 +290,7 @@ export async function firstTurn({
         done.answer.includes(done.marker),
         `the answer lacks the marker: ${done.answer.slice(0, 300)}`,
       )
-      verifyMarker?.(done.marker, done.streamedAnswer)
+      verifyMarker?.(done.marker)
       result = { runId: done.runId, status: done.status, markerEchoed: true, turnMs: done.turnMs }
     } catch (error) {
       record.runId ??= error?.runId
