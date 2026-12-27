@@ -1,3 +1,4 @@
+import { bridgeRunnerRefusal } from '../domain/cli-bridge-runner-availability.js'
 import { randomUUID } from 'node:crypto'
 import { readNoFollow } from '../adapters/persistence/safe-file.js'
 import type { BraidApplication } from '../app/application.js'
@@ -213,8 +214,14 @@ export async function createProductionSetupEditor(
     requiresCredential: (connection) =>
       (requireReplacementCredential && connection.credentialRef !== undefined) ||
       productionConnectionNeedsCredential(startupOptions, connection),
-    confirmation: (selection) =>
-      describeProductionSelection(selection, options.workspace, verification),
+    confirmation: (selection) => {
+      const reason = bridgeRunnerRefusal(selection.connection.kind, selection.profile.profile.harness)
+      return describeProductionSelection(
+        selection,
+        options.workspace,
+        reason ? { status: 'unverified', detail: reason } : verification,
+      )
+    },
     ...(options.reauthenticate
       ? {}
       : {

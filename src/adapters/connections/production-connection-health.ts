@@ -1,3 +1,4 @@
+import { bridgeRunnerRefusal } from '../../domain/cli-bridge-runner-availability.js'
 import { ConnectionError } from '../../app/connection-errors.js'
 import type {
   ConnectionHealth,
@@ -67,6 +68,10 @@ export async function verifyModelForConnection(
 ): Promise<ConnectionModelVerification> {
   const checkedAt = (verificationOptions.now ?? options.now ?? nowIso)()
   const normalizedModel = model.trim()
+  const refusal = bridgeRunnerRefusal(record.kind, verificationOptions.profile?.harness)
+  if (refusal) {
+    return { model: normalizedModel, status: 'incompatible', checkedAt, message: refusal }
+  }
   if (normalizedModel.length === 0) {
     return {
       model: '',

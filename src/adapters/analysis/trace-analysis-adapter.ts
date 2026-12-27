@@ -13,6 +13,7 @@ import type { ExternalOptimizerModelExecutionObservation } from '@tangle-network
 import type { AgentProfile } from '@tangle-network/agent-interface'
 import type { AnalysisCapabilityIssue } from '../../app/analysis-types.js'
 import { ConnectionError } from '../../app/connection-errors.js'
+import { bridgeRunnerRefusal } from '../../domain/cli-bridge-runner-availability.js'
 import type { ConnectionKind, ConnectionRecord } from '../../domain/entities.js'
 import type { RetainedRunAdmissionRecord } from '../../domain/run-contracts.js'
 import {
@@ -267,6 +268,15 @@ export async function createTraceAnalysisAdapter(
     })
   }
   const runner = profile.harness
+  const refusal = bridgeRunnerRefusal(connection.kind, runner)
+  if (refusal) {
+    return unavailable('unavailable', {
+      kind: 'connection-configuration-failed',
+      code: 'RUNNER_UNAVAILABLE',
+      message: refusal,
+      connectionId: id,
+    })
+  }
   if (connection.kind === 'cli-bridge' && runner === undefined) {
     return unavailable('unavailable', {
       kind: 'connection-configuration-failed',
