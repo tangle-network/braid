@@ -1,3 +1,4 @@
+import type { BraidState } from './state.js'
 import { oneLine } from './text.js'
 
 /**
@@ -53,29 +54,26 @@ export function parseRunnerCommands(value: unknown): readonly RunnerCommand[] {
  * session shows none until that session reports its own.
  */
 export function runnerCommandsForBranch(
-  state: {
-    readonly runs: ReadonlyArray<{
-      readonly conversationId: string
-      readonly branchId: string
-      readonly providerSessionId?: string
-      readonly runnerCommands?: readonly RunnerCommand[]
-    }>
-  },
+  state: Pick<BraidState, 'runs'>,
   conversationId: string | null | undefined,
   branchId: string | null | undefined,
-): readonly RunnerCommand[] {
-  if (conversationId == null || branchId == null) return []
+): { readonly commands: readonly RunnerCommand[]; readonly unavailableReason?: string } {
+  if (conversationId == null || branchId == null) return { commands: [] }
   let session: string | undefined
   for (let index = state.runs.length - 1; index >= 0; index -= 1) {
     const run = state.runs[index]
     if (run === undefined || run.conversationId !== conversationId || run.branchId !== branchId)
       continue
-    if (run.providerSessionId === undefined) return []
+    if (run.capabilities.environment?.sessions.commands === false) {
+      if (session !== undefined) return { commands: [] }
+      return { commands: [], unavailableReason: 'This runner does not list commands for this session.' }
+    }
+    if (run.providerSessionId === undefined) return { commands: [] }
     session ??= run.providerSessionId
-    if (run.providerSessionId !== session) return []
-    if (run.runnerCommands !== undefined) return run.runnerCommands
+    if (run.providerSessionId !== session) return { commands: [] }
+    if (run.runnerCommands !== undefined) return { commands: run.runnerCommands }
   }
-  return []
+  return { commands: [] }
 }
 
 /** The advertised command a composer line invokes, when its first word is `/name`. */

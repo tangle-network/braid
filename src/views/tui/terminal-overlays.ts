@@ -229,16 +229,19 @@ export class TerminalOverlayController {
 
   openCommandPalette(): void {
     const view = this.#controller.view()
+    const keys =
+      this.#columns() < 60
+        ? 'enter choose · ←/esc close'
+        : 'type to filter · enter to choose · ←/esc close'
     const palette = new SearchableSelector({
       title: 'Commands',
       items: [...commandItems(view.capabilities), ...runnerCommandItems(view.runnerCommands ?? [])],
       theme: this.#theme,
       markDescriptionOverflow: true,
       maxVisible: Math.max(1, Math.min(8, this.#rows() - 6)),
-      footer:
-        this.#columns() < 60
-          ? 'enter choose · ←/esc close'
-          : 'type to filter · enter to choose · ←/esc close',
+      footer: view.runnerCommandsUnavailableReason
+        ? `${view.runnerCommandsUnavailableReason}\n${keys}`
+        : keys,
       onSelect: (item) => {
         this.#modals.closeTop()
         if (item.value.startsWith(RUNNER_COMMAND_VALUE_PREFIX)) {

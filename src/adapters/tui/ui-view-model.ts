@@ -215,7 +215,7 @@ export function buildBraidViewModel(
     statusText,
     queueCount: state.queuedInputs.length,
     queue: Object.freeze(queueViews(state)),
-    runnerCommands: Object.freeze(runnerCommandViews(state)),
+    ...runnerCommandViews(state),
     ...(storageFailure === undefined
       ? {}
       : { storageFailure: sanitizeTerminalText(storageFailure) }),

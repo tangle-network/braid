@@ -756,6 +756,7 @@ export interface BraidViewModel {
    * without the slash. Sending `/name` runs one; an empty list means the runner reported none.
    */
   readonly runnerCommands?: readonly RunnerCommandView[]
+  readonly runnerCommandsUnavailableReason?: string
   readonly storageFailure?: string
   readonly cleanupUncertain?: string
   readonly notice?: string
@@ -873,6 +874,7 @@ export interface HeadlessState {
   readonly queue: readonly QueuedInputView[]
   /** Slash commands the runner advertises for this conversation's provider session. */
   readonly runnerCommands: readonly RunnerCommandView[]
+  readonly runnerCommandsUnavailableReason?: string
   readonly activeRunId: string | null
   readonly focusedRunId?: string | null
   readonly activeRuns?: readonly {

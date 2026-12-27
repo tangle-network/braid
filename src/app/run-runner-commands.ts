@@ -45,7 +45,7 @@ export async function recordRunnerCommands(
     return
   }
   const shown = runnerCommandsForBranch(context.currentState(), run.conversationId, run.branchId)
-  if (canonicalDigest(shown) === canonicalDigest(commands)) return
+  if (canonicalDigest(shown.commands) === canonicalDigest(commands)) return
   await context.commitAndWait({ kind: 'run.commands.advertised', runId: run.id, commands })
 }
 

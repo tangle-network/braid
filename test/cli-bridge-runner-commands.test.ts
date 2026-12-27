@@ -62,7 +62,9 @@ async function listedAfterOneTurn(input: {
     advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
     nativeRetainedBackends: [harness],
     ...(input.runnerCommands === undefined ? {} : { runnerCommands: input.runnerCommands }),
-    ...(input.runnerCommandsSupported === undefined ? {} : { runnerCommandsSupported: input.runnerCommandsSupported }),
+    ...(input.runnerCommandsSupported === undefined
+      ? {}
+      : { runnerCommandsSupported: input.runnerCommandsSupported }),
     responseText: 'ANSWERED',
   })
   let rpc: BraidRpcProcess | undefined
@@ -80,13 +82,17 @@ async function listedAfterOneTurn(input: {
       ({ state }) => state.runs.length === 1 && state.runs[0]?.status === 'completed',
     )
     // Braid reads the list when the run ends; an empty answer leaves the state as it was.
-    const expected = input.runnerCommands === undefined || input.runnerCommandsSupported === false ? 0 : 2
+    const expected =
+      input.runnerCommands === undefined || input.runnerCommandsSupported === false ? 0 : 2
     const listed = await rpc.until<CommandState>(
       'the command list to settle',
       ({ state }) => (state.runnerCommands?.length ?? 0) === expected,
     )
     if (input.runnerCommandsSupported === false) {
-      assert.equal(listed.state.runnerCommandsUnavailableReason, 'This runner does not list commands for this session.')
+      assert.equal(
+        listed.state.runnerCommandsUnavailableReason,
+        'This runner does not list commands for this session.',
+      )
     }
     await rpc.shutdown()
     return listed.state.runnerCommands ?? []

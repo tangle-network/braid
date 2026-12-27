@@ -6,7 +6,7 @@ import type {
 } from '@tangle-network/agent-interface'
 import type { RetainedRunHandle } from '@tangle-network/agent-runtime/kernel'
 import { canonicalDigest } from '../../domain/canonical.js'
-import type { RunnerCommand } from '../../domain/runner-commands.js'
+import { parseRunnerCommands, type RunnerCommand } from '../../domain/runner-commands.js'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import type {
   CancelRunInput,
@@ -417,15 +417,23 @@ export class RetainedExecutionPort implements ExecutionPort {
     return steerAcknowledgement(input.operationId, acknowledgement.status)
   }
 
-  /**
-   * Asked right after a run ends, while its plan is still held. A run this process never
-   * planned has no list here, and none is guessed.
-   */
+  /** Read the native session's commands while its retained handle is still held. */
   async runnerCommands(
     input: Parameters<NonNullable<ExecutionPort['runnerCommands']>>[0],
   ): Promise<readonly RunnerCommand[]> {
-    const read = this.#state.plan(input.runId)?.runnerCommands
-    return read === undefined ? [] : read(input.signal)
+    const plan = this.#state.plan(input.runId)
+    if (plan === undefined) return []
+    this.#state.assertProviderSession(plan, input.providerSessionId)
+    const handle = this.#state.handle(input.runId)
+    const supported =
+      handle?.capabilities.sessions.commands ?? plan.capabilities.environment?.sessions.commands
+    if (supported === false) return []
+    if (handle && 'commands' in handle && typeof handle.commands === 'function') {
+      return parseRunnerCommands(
+        await handle.commands(input.signal === undefined ? undefined : { signal: input.signal }),
+      )
+    }
+    return (await plan.runnerCommands?.(input.signal)) ?? []
   }
 
   /** Rebuilds the session's plan from its last run's receipt, so it works after a restart. */

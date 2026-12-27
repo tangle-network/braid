@@ -917,12 +917,14 @@ export async function startRuntimeBridgeServer(
               interactions: { ...document.interactions, kinds: [...options.interactionKinds] },
             }
       response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify({
-        ...advertised,
-        ...(options.runnerCommandsSupported === undefined
-          ? {}
-          : { sessions: { ...advertised.sessions, commands: options.runnerCommandsSupported } }),
-      }))
+      response.end(
+        JSON.stringify({
+          ...advertised,
+          ...(options.runnerCommandsSupported === undefined
+            ? {}
+            : { sessions: { ...advertised.sessions, commands: options.runnerCommandsSupported } }),
+        }),
+      )
       return
     }
     if (request.method === 'POST' && path === '/v1/context-transfers') {

@@ -558,8 +558,15 @@ function fieldsOf(request: BraidState['runs'][number]['interactions'][number]['r
 }
 
 /** The runner's advertised slash commands for the branch in view, safe to draw. */
-export function runnerCommandViews(state: BraidState): readonly RunnerCommandView[] {
-  return runnerCommandsForBranch(state, state.conversationId, state.branchId).map((command) => ({
+export function runnerCommandViews(
+  state: BraidState,
+): Pick<HeadlessState, 'runnerCommands' | 'runnerCommandsUnavailableReason'> {
+  const { commands, unavailableReason } = runnerCommandsForBranch(
+    state,
+    state.conversationId,
+    state.branchId,
+  )
+  const runnerCommands: RunnerCommandView[] = commands.map((command) => ({
     name: command.name,
     ...(command.description === undefined
       ? {}
@@ -569,6 +576,12 @@ export function runnerCommandViews(state: BraidState): readonly RunnerCommandVie
       : { argumentHint: sanitizeTerminalText(command.argumentHint) }),
     ...(command.source === undefined ? {} : { source: sanitizeTerminalText(command.source) }),
   }))
+  return {
+    runnerCommands: Object.freeze(runnerCommands),
+    ...(unavailableReason === undefined
+      ? {}
+      : { runnerCommandsUnavailableReason: unavailableReason }),
+  }
 }
 
 function queueViews(state: BraidState): readonly QueuedInputView[] {
@@ -1048,7 +1061,7 @@ export function toHeadlessState(
       }
     }),
     queue: queueViews(state),
-    runnerCommands: runnerCommandViews(state),
+    ...runnerCommandViews(state),
     activeRunId: state.activeRunId,
     focusedRunId: state.focusedRunId,
     activeRuns: state.activeRuns,
