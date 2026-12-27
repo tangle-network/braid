@@ -146,6 +146,7 @@ export interface RuntimeBridgeServerOptions {
      * `unknown` and so does the acknowledgement.
      */
     readonly mode?: 'acknowledged' | 'rejected' | 'unproven'
+    readonly beforeAcknowledgement?: () => Promise<void>
     readonly delayMs?: number
     readonly effect?: 'cancel_requested' | 'cancelled'
   }
@@ -1067,6 +1068,7 @@ export async function startRuntimeBridgeServer(
       cancellations.push({ runId, waitMs: Number.isFinite(waitMs) ? waitMs : 0 })
       const rawCancellation = await readBody(request)
       const exactCancellation = rawCancellation.length === 0 ? {} : JSON.parse(rawCancellation)
+      await options.cancellation?.beforeAcknowledgement?.()
       const configuredDelay = options.cancellation?.delayMs ?? 0
       if (configuredDelay > 0) await new Promise((resolve) => setTimeout(resolve, configuredDelay))
       const run = runs.get(runId)

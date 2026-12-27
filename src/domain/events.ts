@@ -310,6 +310,7 @@ export function eventRunId(event: BraidEvent): RunId | undefined {
     case 'workspace.opened':
     case 'draft.changed':
     case 'application.shutdown.requested':
+    case 'application.shutdown.completed':
     case 'workspace.recorded':
     case 'profile.registered':
     case 'profile.selected':

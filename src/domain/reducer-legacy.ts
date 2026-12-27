@@ -56,6 +56,7 @@ export function reduceLegacyEvent(
         | 'run.cancel.requested'
         | 'run.finished'
         | 'application.shutdown.requested'
+        | 'application.shutdown.completed'
     }
   >,
   envelope: BraidEventEnvelope,
@@ -180,6 +181,15 @@ export function reduceLegacyEvent(
           legacyOperation(state, parseOperationId(event.operationId), event, at, {
             kind: 'custom',
           }),
+        ),
+      }
+    case 'application.shutdown.completed':
+      return {
+        ...state,
+        operations: state.operations.map((operation) =>
+          operation.id === event.operationId
+            ? { ...operation, status: 'terminal', updatedAt: at }
+            : operation,
         ),
       }
     case 'run.finished': {

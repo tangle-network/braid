@@ -43,7 +43,7 @@ import type {
   RuntimeEventIngestionResult,
 } from './application-ports.js'
 import { wireApplicationRuntime } from './application-runtime-wiring.js'
-import { commitEventsAndWaitAtRevision } from './application-transition.js'
+import { commitEventsAndWaitAtRevision, commitEventsAndWaitWhen } from './application-transition.js'
 import type {
   AppSubscriber,
   ControlReceipt,
@@ -977,10 +977,10 @@ export class BraidApplication {
       state: () => this.#state,
       ownsRun: (runId) => this.#journal.runOwnership?.owns(runId) ?? true,
       ledger: this.#ledger,
-      commit: (event) => {
-        // A viewer that leaves records nothing; it owns no run to cancel or detach.
-        if (!this.readOnly) this.#commit(event)
-      },
+      commit: (event, admit) =>
+        this.readOnly
+          ? Promise.resolve(true)
+          : commitEventsAndWaitWhen(this.#transition, [event], admit),
       cancelRun: (value) => this.cancelRun(value),
       detachRun: (value) => this.detachRun(value),
       waitForIdle: () => this.waitForIdle(),

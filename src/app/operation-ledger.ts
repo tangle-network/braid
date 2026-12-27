@@ -17,6 +17,13 @@ export function cancelRequestDigest(
   })
 }
 
-export function shutdownRequestDigest(): string {
-  return canonicalDigest({ command: 'shutdown' })
+export function shutdownRequestDigest(
+  operationId: string,
+  mode?: 'wait' | 'detach' | 'cancel',
+): string {
+  return canonicalDigest({
+    kind: 'application.shutdown.requested',
+    operationId,
+    ...(mode === undefined ? {} : { mode }),
+  })
 }

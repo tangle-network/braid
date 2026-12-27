@@ -99,6 +99,7 @@ const LEGACY_EVENT_KINDS = [
   'run.cancel.requested',
   'run.finished',
   'application.shutdown.requested',
+  'application.shutdown.completed',
 ] as const
 
 type LegacyEventKind = (typeof LEGACY_EVENT_KINDS)[number]

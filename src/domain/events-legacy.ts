@@ -254,4 +254,9 @@ export type LegacyBraidEvent =
   | {
       readonly kind: 'application.shutdown.requested'
       readonly operationId: string
+      readonly mode?: 'wait' | 'cancel' | 'detach'
+    }
+  | {
+      readonly kind: 'application.shutdown.completed'
+      readonly operationId: string
     }

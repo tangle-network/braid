@@ -21,11 +21,7 @@ import type {
 import type { AppSubscriber, SendReceipt } from './application-types.js'
 import type { EffectDispatchResult, SerializedEffectCoordinator } from './effect-coordinator.js'
 import { AppError } from './errors.js'
-import {
-  cancelRequestDigest,
-  DEFAULT_CANCEL_REASON,
-  shutdownRequestDigest,
-} from './operation-ledger.js'
+import { cancelRequestDigest, DEFAULT_CANCEL_REASON } from './operation-ledger.js'
 import { snapshotFailure } from './provider-snapshot.js'
 import { runtimeFailure } from './provider-values.js'
 import { isTerminal } from './run-status.js'
@@ -248,11 +244,6 @@ export function restoreApplicationOperations(
         ...(event.binding?.cursor === undefined ? {} : { cursor: event.binding.cursor }),
         ...(event.reason === undefined ? {} : { reason: event.reason }),
         ...(event.text === undefined ? {} : { text: event.text }),
-      })
-    } else if (event.kind === 'application.shutdown.requested') {
-      target.ledger.setShutdown(event.operationId, {
-        digest: shutdownRequestDigest(),
-        completion: Promise.resolve(target.state()),
       })
     } else if (event.kind === 'run.control.acknowledged') {
       acknowledgements.set(event.operationId, {
