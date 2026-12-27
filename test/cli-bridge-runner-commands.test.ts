@@ -43,6 +43,7 @@ const ADVERTISED = [
 interface CommandState extends BraidRpcFullState {
   readonly state: BraidRpcFullState['state'] & {
     readonly runnerCommands?: ReadonlyArray<Readonly<Record<string, unknown>>>
+    readonly runnerCommandsUnavailableReason?: string
   }
 }
 
@@ -51,6 +52,7 @@ async function listedAfterOneTurn(input: {
   readonly name: string
   readonly runner: (typeof runners)[number]
   readonly runnerCommands?: RuntimeBridgeServerOptions['runnerCommands']
+  readonly runnerCommandsSupported?: boolean
 }): Promise<ReadonlyArray<Readonly<Record<string, unknown>>>> {
   const { harness, model } = input.runner
   const home = await createBraidRpcHome(input.name)
@@ -60,6 +62,7 @@ async function listedAfterOneTurn(input: {
     advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
     nativeRetainedBackends: [harness],
     ...(input.runnerCommands === undefined ? {} : { runnerCommands: input.runnerCommands }),
+    ...(input.runnerCommandsSupported === undefined ? {} : { runnerCommandsSupported: input.runnerCommandsSupported }),
     responseText: 'ANSWERED',
   })
   let rpc: BraidRpcProcess | undefined
@@ -77,11 +80,14 @@ async function listedAfterOneTurn(input: {
       ({ state }) => state.runs.length === 1 && state.runs[0]?.status === 'completed',
     )
     // Braid reads the list when the run ends; an empty answer leaves the state as it was.
-    const expected = input.runnerCommands === undefined ? 0 : 2
+    const expected = input.runnerCommands === undefined || input.runnerCommandsSupported === false ? 0 : 2
     const listed = await rpc.until<CommandState>(
       'the command list to settle',
       ({ state }) => (state.runnerCommands?.length ?? 0) === expected,
     )
+    if (input.runnerCommandsSupported === false) {
+      assert.equal(listed.state.runnerCommandsUnavailableReason, 'This runner does not list commands for this session.')
+    }
     await rpc.shutdown()
     return listed.state.runnerCommands ?? []
   } finally {
@@ -116,5 +122,17 @@ test('a Bridge that cannot list a session leaves Braid with no runner command', 
   timeout: 180_000,
 }, async () => {
   const listed = await listedAfterOneTurn({ name: 'runner-commands-none', runner: runners[0] })
+  assert.deepEqual(listed, [])
+})
+
+test('a runner that declares command discovery unavailable explains it in RPC state', {
+  timeout: 180_000,
+}, async () => {
+  const listed = await listedAfterOneTurn({
+    name: 'runner-commands-disabled',
+    runner: runners[0],
+    runnerCommands: ADVERTISED,
+    runnerCommandsSupported: false,
+  })
   assert.deepEqual(listed, [])
 })

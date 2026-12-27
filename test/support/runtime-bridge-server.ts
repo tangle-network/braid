@@ -102,6 +102,8 @@ export interface RuntimeBridgeServerOptions {
     readonly aliases?: readonly string[]
     readonly source?: string
   }>
+  /** An absent declaration allows older sessions to be queried for their native list. */
+  readonly runnerCommandsSupported?: boolean
   /**
    * What `GET /v1/native-sessions` lists: the sessions the runner started itself in the asked
    * working directory. Absent, the route refuses with 403 as a Bridge that isolates sessions
@@ -915,7 +917,12 @@ export async function startRuntimeBridgeServer(
               interactions: { ...document.interactions, kinds: [...options.interactionKinds] },
             }
       response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify(advertised))
+      response.end(JSON.stringify({
+        ...advertised,
+        ...(options.runnerCommandsSupported === undefined
+          ? {}
+          : { sessions: { ...advertised.sessions, commands: options.runnerCommandsSupported } }),
+      }))
       return
     }
     if (request.method === 'POST' && path === '/v1/context-transfers') {
