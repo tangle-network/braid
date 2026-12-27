@@ -113,3 +113,39 @@ test('a conversation deleted after a restart still closes its Bridge session', {
     await home.remove()
   }
 })
+
+test('each RPC process cancels its own active turn at EOF on the same journal', {
+  timeout: 180_000,
+}, async () => {
+  const { harness, model } = runners[0]
+  const home = await createBraidRpcHome('session-eof')
+  const bearer = randomBytes(24).toString('hex')
+  const bridge = await startRuntimeBridgeServer({
+    expectedBearer: bearer,
+    advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
+    nativeRetainedBackends: [harness],
+    holdStreams: true,
+  })
+  let rpc: BraidRpcProcess | undefined
+  try {
+    for (const iteration of [1, 2]) {
+      rpc = await startBraidRpc({ home, harness, model, endpoint: bridge.endpoint, bearer })
+      await acknowledged(rpc, 'new_conversation', `op-eof-new-${iteration}`, {})
+      await acknowledged(rpc, 'send', `op-eof-send-${iteration}`, { text: 'Wait here.' })
+      await rpc.until('the retained turn to stream', ({ state }) =>
+        state.runs.some(
+          (run) => run.id === bridge.requests[iteration - 1]?.runId && run.controlRef !== undefined,
+        ),
+      )
+      await rpc.eof()
+      assert.deepEqual(
+        bridge.cancellations.map(({ runId }) => runId),
+        bridge.requests.map(({ runId }) => runId),
+      )
+    }
+  } finally {
+    await rpc?.kill()
+    await bridge.close()
+    await home.remove()
+  }
+})

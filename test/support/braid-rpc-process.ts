@@ -18,7 +18,10 @@ export type BraidRpcReply = Exclude<BraidResponse, { readonly type: 'event' }>
 export interface BraidRpcFullState {
   readonly state: {
     readonly runs: ReadonlyArray<
-      Pick<HeadlessState['runs'][number], 'id' | 'status' | 'cursor' | 'cursorCommittedSequence'>
+      Pick<
+        HeadlessState['runs'][number],
+        'id' | 'status' | 'cursor' | 'cursorCommittedSequence' | 'controlRef'
+      >
     >
     readonly messages: ReadonlyArray<{ readonly role: string; readonly text: string }>
   }
@@ -46,6 +49,7 @@ export interface BraidRpcProcess {
   ): Promise<State>
   /** Ask for a waiting shutdown and require a clean exit that never printed the bearer. */
   shutdown(): Promise<void>
+  eof(): Promise<void>
   /** End the child if a failed test left it alive. */
   kill(): Promise<void>
   stderr(): string
@@ -189,8 +193,15 @@ export async function startBraidRpc(options: {
   }
   const initialized = await request('initialize', { params: { workspace: home.workspace } })
   assert.equal(initialized.type, 'ack', JSON.stringify(initialized))
+  const eof = async (): Promise<void> => {
+    child.stdin.end()
+    const [code] = await closed
+    assert.equal(code, 0, stderr)
+    assert.ok(!stderr.includes(bearer), 'braid rpc printed the Bridge bearer')
+  }
   return {
     workspace: home.workspace,
+    eof,
     request,
     full,
     until,
@@ -201,10 +212,7 @@ export async function startBraidRpc(options: {
         params: { mode: 'wait' },
       })
       assert.equal(stopped.type, 'ack', JSON.stringify(stopped))
-      child.stdin.end()
-      const [code] = await closed
-      assert.equal(code, 0, stderr)
-      assert.ok(!stderr.includes(bearer), 'braid rpc printed the Bridge bearer')
+      await eof()
     },
     async kill() {
       if (child.exitCode !== null || child.signalCode !== null) return

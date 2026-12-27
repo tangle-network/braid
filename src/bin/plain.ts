@@ -58,7 +58,7 @@ export async function runPlain(
     shutdownStarted = true
     return controller.dispatch({
       type: 'shutdown',
-      operationId: 'op-plain-shutdown',
+      operationId: `op-plain-shutdown-${globalThis.crypto.randomUUID()}`,
       mode: 'cancel',
     })
   }

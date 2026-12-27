@@ -174,7 +174,7 @@ export async function runRpc(
     shutdownStarted = true
     const result = await controller.dispatch({
       type: 'shutdown',
-      operationId: 'op-rpc-eof-shutdown',
+      operationId: `op-rpc-eof-${globalThis.crypto.randomUUID()}`,
       mode: 'cancel',
     })
     if (result.kind === 'accepted' && result.completion) await result.completion
