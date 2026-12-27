@@ -7,7 +7,10 @@ export function bridgeRunnerRefusal(
   connection: ConnectionKind | undefined,
   runner: HarnessType | undefined,
 ): string | undefined {
-  if (connection !== 'cli-bridge' || (runner !== 'qwen-code' && runner !== 'deepseek-harness')) {
+  if (
+    connection !== 'cli-bridge' ||
+    (runner !== 'qwen-code' && runner !== 'deepseek-harness' && runner !== 'github-copilot')
+  ) {
     return undefined
   }
   return `${harnessDisplayName(runner)} is waiting for a CLI Bridge update. Choose another runner for this connection.`

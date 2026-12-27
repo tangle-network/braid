@@ -114,59 +114,90 @@ test('a route that keeps no native session refuses to open a conversation on a r
   }
 })
 
-test('the RPC client sees which runner refused the profile permissions and what to change', {
-  timeout: 90_000,
-}, async () => {
-  const harness = 'factory-droids'
-  const model = 'default'
-  const home = await createBraidRpcHome('profile-refusal')
-  const bearer = 'scripted-bridge-test'
-  const bridge = await startRuntimeBridgeServer({
-    expectedBearer: bearer,
-    advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
-    nativeRetainedBackends: [harness],
-    sessionCreateRefusal: {
+for (const { label, response, outcome, expected } of [
+  {
+    label: 'explains a known profile refusal',
+    response: {
       status: 501,
       type: 'capability_denied',
-      message: `backend ${harness} cannot enforce agent_profile.permissions for this session`,
+      message: 'backend factory-droids cannot enforce agent_profile.permissions for this session',
     },
-  })
-  let rpc: BraidRpcProcess | undefined
-  try {
-    rpc = await startBraidRpc({
-      home,
-      harness,
-      model,
-      endpoint: bridge.endpoint,
-      bearer,
-      profile: {
-        name: 'Restricted tools',
+    outcome: 'failed',
+    expected: "Factory Droids cannot enforce the profile's permission rules",
+  },
+  {
+    label: 'reports a fixed remedy for an unfamiliar refusal',
+    response: {
+      status: 503,
+      type: 'unavailable',
+      provider_dispatch: 'not_started',
+      message: 'fixture-private description',
+      fix: 'fixture-private remedy',
+    },
+    outcome: 'failed',
+    expected:
+      'CLI Bridge could not start Factory Droids (HTTP 503). Check the connection and session settings.',
+  },
+  {
+    label: 'reconciles an admission error when dispatch is uncertain',
+    response: {
+      status: 501,
+      type: 'capability_denied',
+      provider_dispatch: 'unknown',
+      message: 'fixture-private description',
+    },
+    outcome: 'unknown',
+    expected:
+      'CLI Bridge could not start Factory Droids (HTTP 501). Check the connection and session settings.',
+  },
+] as const) {
+  test(`the RPC client ${label}`, { timeout: 90_000 }, async () => {
+    const harness = 'factory-droids'
+    const model = 'default'
+    const home = await createBraidRpcHome('profile-refusal')
+    const bearer = 'scripted-bridge-test'
+    const bridge = await startRuntimeBridgeServer({
+      expectedBearer: bearer,
+      advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
+      nativeRetainedBackends: [harness],
+      sessionCreateRefusal: response,
+    })
+    let rpc: BraidRpcProcess | undefined
+    try {
+      rpc = await startBraidRpc({
+        home,
         harness,
-        model: { default: model },
-        permissions: { bash: 'deny' },
-      },
-    })
-    const sent = await rpc.request('send', {
-      operationId: 'op-profile-denied',
-      params: { text: 'Review the workspace.' },
-    })
-    assert.equal(sent.type, 'ack', JSON.stringify(sent))
-    const { state } = await rpc.until('the refused turn', ({ state }) =>
-      state.runs.some((run) => ENDED.includes(run.status)),
-    )
-    const run = state.runs.at(-1)
-    assert.equal(run?.status, 'failed', JSON.stringify(run))
-    assert.match(
-      JSON.stringify(run),
-      /Factory Droids cannot enforce the profile's permission rules, so choose a runner that supports them\./u,
-    )
-    assert.doesNotMatch(JSON.stringify(state), /cli-bridge 501|provider returned no run record/iu)
-    assert.equal(bridge.sessions.length, 0)
-    assert.equal(bridge.requests.length, 0)
-    await rpc.shutdown()
-  } finally {
-    await rpc?.kill()
-    await bridge.close()
-    await home.remove()
-  }
-})
+        model,
+        endpoint: bridge.endpoint,
+        bearer,
+        profile: {
+          name: 'Restricted tools',
+          harness,
+          model: { default: model },
+          permissions: { bash: 'deny' },
+        },
+      })
+      const sent = await rpc.request('send', {
+        operationId: 'op-profile-denied',
+        params: { text: 'Review the workspace.' },
+      })
+      assert.equal(sent.type, 'ack', JSON.stringify(sent))
+      const { state } = await rpc.until('the refused turn', ({ state }) =>
+        state.runs.some((run) => ENDED.includes(run.status)),
+      )
+      const run = state.runs.at(-1)
+      assert.equal(run?.status, outcome, JSON.stringify(run))
+      assert.ok(JSON.stringify(run).includes(expected), JSON.stringify(run))
+      assert.doesNotMatch(JSON.stringify(state), /fixture-private|cli-bridge 501/iu)
+      if (outcome === 'unknown')
+        assert.match(JSON.stringify(run), /provider returned no run record/iu)
+      assert.equal(bridge.sessions.length, 0)
+      assert.equal(bridge.requests.length, 0)
+      await rpc.shutdown()
+    } finally {
+      await rpc?.kill()
+      await bridge.close()
+      await home.remove()
+    }
+  })
+}

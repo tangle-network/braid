@@ -10,6 +10,7 @@ import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import type { AgentProfile } from '@tangle-network/agent-interface'
 import type { BraidResponse } from '../../src/views/headless/protocol.js'
 import type { HeadlessState } from '../../src/views/shared/models.js'
 
@@ -68,6 +69,7 @@ export async function createBraidRpcHome(name: string): Promise<BraidRpcHome> {
 
 export async function startBraidRpc(options: {
   readonly home: BraidRpcHome
+  readonly profile?: AgentProfile
   readonly harness: string
   readonly model: string
   readonly endpoint: string
@@ -79,7 +81,7 @@ export async function startBraidRpc(options: {
   const config = join(run, 'braid.json')
   await writeFile(
     profilePath,
-    JSON.stringify({ name: 'rpc-proof', harness, model: { default: model } }),
+    JSON.stringify(options.profile ?? { name: 'rpc-proof', harness, model: { default: model } }),
     { mode: 0o600 },
   )
   const now = new Date().toISOString()

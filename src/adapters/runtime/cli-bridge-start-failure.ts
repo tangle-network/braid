@@ -16,8 +16,11 @@ export function bridgeStartFailure(error: unknown, runner: string): unknown {
       prefix &&
       message.startsWith(prefix)
     ) {
-      const detail = message.slice(prefix.length)
-      const body = bridgeErrorBody(detail)
+      const body = bridgeErrorBody(message.slice(prefix.length))
+      const reason = sessionRefusalMessage(harnessDisplayName(runner), body, status)
+      // An explicit, uncertain dispatch outcome takes precedence over an admission-looking error.
+      const dispatch = body?.provider_dispatch
+      if (dispatch !== undefined && dispatch !== 'not_started') return new Error(reason)
       if (status === 404 && body?.type === 'unknown_session') {
         return new NativeContinuationRefusedError({
           status: 'unknown_session',
@@ -34,12 +37,10 @@ export function bridgeStartFailure(error: unknown, runner: string): unknown {
           ...(actual.success ? { actualBoundary: actual.data } : {}),
         })
       }
-      if (!body && !detail.trimStart().startsWith('{')) return error
-      const reason = sessionRefusalMessage(harnessDisplayName(runner), body, status)
       // A server error may follow dispatch. Keep reconciliation unless the Bridge refused the
       // request at admission or explicitly confirmed it never dispatched the turn.
       const refused =
-        body?.provider_dispatch === 'not_started' ||
+        dispatch === 'not_started' ||
         (body?.type === 'capability_denied' && [400, 403, 501].includes(status))
       const failure = refused ? new RunStartRefusedError(reason) : new Error(reason)
       failure.name = 'CliBridgeRequestRejectedError'
@@ -74,14 +75,7 @@ function sessionRefusalMessage(
   }
   if (body?.type === 'executor_saturated')
     return 'All Bridge execution slots are occupied. Close an idle session or wait for an active session to finish, then retry.'
-  const fix = providerCause(body?.fix)
-  const next =
-    fix?.replace(/[.!]+$/u, '') ??
-    (body?.type === 'capability_denied'
-      ? 'choose a runner or connection that supports this request'
-      : 'check the connection and session settings')
-  if (!reason) return `CLI Bridge could not start ${runner} (HTTP ${status}), so ${next}.`
-  return `CLI Bridge could not start ${runner} (${reason.replace(/[.!]+$/u, '')}), so ${next}.`
+  return `CLI Bridge could not start ${runner} (HTTP ${status}). Check the connection and session settings.`
 }
 
 function bridgeErrorBody(text: string): Record<string, unknown> | undefined {

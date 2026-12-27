@@ -115,6 +115,8 @@ export interface RuntimeBridgeServerOptions {
   }>
   /** Refuse a new retained session with the Bridge's HTTP error envelope. */
   readonly sessionCreateRefusal?: {
+    readonly provider_dispatch?: string
+    readonly fix?: string
     readonly status: number
     readonly type: string
     readonly message: string
@@ -1184,8 +1186,8 @@ export async function startRuntimeBridgeServer(
         return
       }
       if (options.sessionCreateRefusal !== undefined) {
-        const { status, type, message } = options.sessionCreateRefusal
-        writeJson(response, status, { error: { message, type, provider_dispatch: 'not_started' } })
+        const { status, ...error } = options.sessionCreateRefusal
+        writeJson(response, status, { error })
         return
       }
       const session: RuntimeBridgeSession = {
