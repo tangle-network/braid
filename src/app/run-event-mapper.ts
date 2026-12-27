@@ -23,7 +23,7 @@ import {
   runtimeFailureCode,
 } from '../domain/runtime-diagnostics.js'
 import type { BraidFinalRuntimeEvent, BraidRuntimeEvent } from '../domain/runtime-events.js'
-import type { BraidMessagePart, RunStatus } from '../domain/state.js'
+import type { BraidMessagePart, BraidState, RunStatus } from '../domain/state.js'
 import { isCanonicalIsoDateTime } from '../domain/text.js'
 import {
   createInteractionRequest,
@@ -40,6 +40,7 @@ import {
   safePublicIdentifier,
 } from './provider-values.js'
 import type { RuntimeStreamSanitizer } from './run-stream-sanitizer.js'
+import { snapshotPartUpdate } from './run-part-stream.js'
 import { terminalAttentionStatusEvent } from './terminal-attention.js'
 
 function safeText(value: unknown, fallback = ''): string {
@@ -270,14 +271,12 @@ function canonicalPart(part: Part, source: ProviderEventMeta): BraidMessagePart 
       return {
         id: safePublicIdentifier(part.id) ?? 'part-text',
         kind: 'text',
-        text: safeText(part.text),
         source: sourceInfo,
       }
     case 'reasoning':
       return {
         id: safePublicIdentifier(part.id) ?? 'part-reasoning',
         kind: 'reasoning',
-        text: safeText(part.text),
         source: sourceInfo,
       }
     case 'tool': {
@@ -355,6 +354,7 @@ export function providerEventFor(
   event: BraidRuntimeEvent,
   provider: ProviderEventMeta,
   streamSanitizer?: RuntimeStreamSanitizer,
+  state?: BraidState,
 ): BraidEvent {
   const child = event.type === 'child-task' ? nativeChildEvent(event) : undefined
   if (event.type === 'child-task' && child === undefined) {
@@ -464,6 +464,8 @@ export function providerEventFor(
       }
     case 'message.part.updated': {
       const part = canonicalPart(event.part, provider)
+      if (event.part.type === 'text' || event.part.type === 'reasoning')
+        return snapshotPartUpdate(runId, event.part.text, part, provider, state, streamSanitizer)
       return {
         kind: 'run.part.updated',
         runId,

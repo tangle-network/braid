@@ -25,6 +25,8 @@ import { cancelRequestDigest, DEFAULT_CANCEL_REASON } from './operation-ledger.j
 import { snapshotFailure } from './provider-snapshot.js'
 import { runtimeFailure } from './provider-values.js'
 import { isTerminal } from './run-status.js'
+import type { RuntimeStreamSanitizer } from './run-stream-sanitizer.js'
+import { finishPartUpdates } from './run-part-stream.js'
 import { commitWhile, whileRunStatus } from './run-guarded-commit.js'
 import { RUN_EFFECT_KIND, runEffectRequest } from './run-admission.js'
 import { executeRun } from './run-execution.js'
@@ -475,6 +477,7 @@ export function admitPersistedSend(input: {
 }
 
 export interface CommitApplicationEventInput {
+  readonly partTail?: RuntimeStreamSanitizer['partTail'] | undefined
   readonly state: BraidState
   readonly event: BraidEvent
   readonly journal: ApplicationJournal
@@ -521,12 +524,15 @@ export function commitApplicationEvent(input: CommitApplicationEventInput): Brai
   const key = providerEventKey(input.event)
   if (key && input.providerEventKeys.hasProviderEvent(key)) return input.state
   if (input.journal.declines?.(input.event) === true) return input.state
+  let state = input.state
+  for (const event of finishPartUpdates(state, input.event, input.partTail))
+    state = commitApplicationEvent({ ...input, state, event })
   const redacted = redactedEventForCommit(input.event)
   const envelope = input.journal.envelope
-    ? input.journal.envelope(input.state, redacted)
+    ? input.journal.envelope(state, redacted)
     : {
-        sequence: input.state.sequence + 1,
-        revision: input.state.revision + 1,
+        sequence: state.sequence + 1,
+        revision: state.revision + 1,
         occurredAt: input.clock.now(),
         event: redacted,
       }
@@ -538,8 +544,8 @@ export function commitApplicationEvent(input: CommitApplicationEventInput): Brai
     )
   }
   const appendResult = result as { readonly appended?: boolean } | undefined
-  if (appendResult?.appended === false) return input.state
-  const nextState = reduceEvent(input.state, envelope)
+  if (appendResult?.appended === false) return state
+  const nextState = reduceEvent(state, envelope)
   if (key) input.providerEventKeys.addProviderEvent(key)
   input.publishState(nextState)
   publishToSubscribers(input.subscribers, nextState, envelope)
@@ -587,20 +593,23 @@ async function commitApplicationEventUnlocked(
   const key = providerEventKey(input.event)
   if (key && input.providerEventKeys.hasProviderEvent(key)) return input.state
   if (input.journal.declines?.(input.event) === true) return input.state
+  let state = input.state
+  for (const event of finishPartUpdates(state, input.event, input.partTail))
+    state = await commitApplicationEventUnlocked({ ...input, state, event })
   const redacted = redactedEventForCommit(input.event)
   const envelope = input.journal.envelope
-    ? input.journal.envelope(input.state, redacted)
+    ? input.journal.envelope(state, redacted)
     : {
-        sequence: input.state.sequence + 1,
-        revision: input.state.revision + 1,
+        sequence: state.sequence + 1,
+        revision: state.revision + 1,
         occurredAt: input.clock.now(),
         event: redacted,
       }
-  const nextState = reduceEvent(input.state, envelope)
+  const nextState = reduceEvent(state, envelope)
   const result = input.journal.appendWithState
     ? await input.journal.appendWithState(envelope, nextState)
     : await input.journal.append(envelope)
-  if (result?.appended === false) return input.state
+  if (result?.appended === false) return state
   if (key) input.providerEventKeys.addProviderEvent(key)
   input.publishState(nextState)
   publishToSubscribers(input.subscribers, nextState, envelope)

@@ -167,12 +167,15 @@ export function upsertPart(
     : [...message.parts, nextPart]
   const partsTruncated = updatedParts.length > MAX_RUN_PARTS
   const parts = partsTruncated ? updatedParts.slice(-MAX_RUN_PARTS) : updatedParts
-  const nextText =
-    nextPart.kind === 'text'
-      ? delta === undefined
-        ? (nextPart.text ?? message.text)
-        : `${message.text}${delta}`
-      : message.text
+  let nextText = message.text
+  if (nextPart.kind === 'text') {
+    if (part.stableTextLength !== undefined)
+      nextText = parts
+        .filter((item) => item.kind === 'text')
+        .map((item) => item.text ?? '')
+        .join('')
+    else nextText = delta === undefined ? (nextPart.text ?? message.text) : message.text + delta
+  }
   return {
     ...message,
     text: nextText,

@@ -7,6 +7,7 @@ import { MemoryCredentialStore } from '../src/adapters/credentials/memory.js'
 import { createDurableBraidApplication, DETERMINISTIC_PROFILE } from '../src/app/composition.js'
 import type { BraidRuntimeEvent, RuntimeEventEnvelope } from '../src/domain/runtime-events.js'
 import type { BraidState } from '../src/domain/state.js'
+import { projectSemanticEvent } from '../src/views/shared/semantic-projection.js'
 import { SequenceIds } from '../src/ports/ids.js'
 
 const AT = '2026-12-26T00:00:00.000Z'
@@ -18,17 +19,21 @@ function lines(count: number): string[] {
   )
 }
 
-function answerText(state: BraidState): string {
+function answerText(state: BraidState, kind: 'text' | 'reasoning'): string {
   return (
     state.messages
       .filter((message) => message.role === 'assistant')
       .flatMap((message) => message.parts)
-      .find((part) => part.kind === 'text')?.text ?? ''
+      .find((part) => part.kind === kind)?.text ?? ''
   )
 }
 
 /** Streams the pieces as one text part; returns its text while it streams, at its end, reopened. */
-async function streamed(pieces: readonly string[]): Promise<readonly string[]> {
+async function streamed(
+  pieces: readonly string[],
+  kind: 'text' | 'reasoning' = 'text',
+  deltas?: string[],
+): Promise<readonly string[]> {
   const root = await mkdtemp(join(tmpdir(), 'braid-long-answer-'))
   let finish!: () => void
   const read = new Promise<void>((resolve) => {
@@ -45,7 +50,7 @@ async function streamed(pieces: readonly string[]): Promise<readonly string[]> {
       text += delta
       yield envelope({
         type: 'message.part.updated',
-        part: { id: 'text-1', sessionID: 'session-1', messageID: 'message-1', type: 'text', text },
+        part: { id: 'text-1', sessionID: 'session-1', messageID: 'message-1', type: kind, text },
         delta,
       })
     }
@@ -77,14 +82,21 @@ async function streamed(pieces: readonly string[]): Promise<readonly string[]> {
     pieces.length
   )
     await new Promise((resolve) => setTimeout(resolve, 1))
-  const live = answerText(app.state())
+  const live = answerText(app.state(), kind)
   finish()
   await run.completion
-  const finished = answerText(app.state())
+  const finished = answerText(app.state(), kind)
+  if (deltas) {
+    for (const entry of app.events()) {
+      if (entry.event.kind !== 'run.part.updated' || entry.event.part.kind !== kind) continue
+      const { delta } = projectSemanticEvent(entry)
+      if (typeof delta === 'string') deltas.push(delta)
+    }
+  }
   await app.close()
 
   const reopened = await createDurableBraidApplication(options)
-  const resumed = answerText(reopened.app.state())
+  const resumed = answerText(reopened.app.state(), kind)
   await reopened.app.close()
   return [live, finished, resumed]
 }
@@ -118,4 +130,19 @@ test('a final text that no longer fits the run does not cut the answer it repeat
   const expected = pieces.join('')
   assert.ok(expected.length > 256 * 1024 && expected.length < 512 * 1024)
   assertWhole(await streamed(pieces), expected)
+})
+
+test('text and reasoning publish stable deltas and flush the pending tail once', {
+  timeout: 120_000,
+}, async () => {
+  for (const kind of ['text', 'reasoning'] as const) {
+    const deltas: string[] = []
+    const expected = 'Ready.\n[redacted bearer]\nDone.'
+    const texts = await streamed(['Ready.\nBearer fixture', '-sample-value\nDone.'], kind, deltas)
+    assertWhole(texts, expected)
+    assert.deepEqual(deltas, ['Ready.\n', '[redacted bearer]\n', 'Done.'])
+  }
+  const deltas: string[] = []
+  assertWhole(await streamed(['One reply.'], 'text', deltas), 'One reply.')
+  assert.deepEqual(deltas, ['', 'One reply.'])
 })

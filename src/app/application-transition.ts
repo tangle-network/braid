@@ -3,6 +3,7 @@ import type { BraidState } from '../domain/state.js'
 import type { Clock } from '../ports/clock.js'
 import {
   type ApplicationJournal,
+  type CommitApplicationEventInput,
   commitApplicationEvent,
   commitApplicationEventsAsync,
 } from './application-support.js'
@@ -12,6 +13,7 @@ import { AppError } from './errors.js'
 import type { RunLedger } from './run-ledger.js'
 
 export interface TransitionHost {
+  readonly partTail?: CommitApplicationEventInput['partTail']
   readonly state: () => BraidState
   readonly setState: (state: BraidState) => void
   readonly journal: ApplicationJournal
@@ -59,6 +61,7 @@ function commitEventInternal(host: TransitionHost, event: BraidEvent, recovery: 
       providerEventKeys: host.providerEventKeys,
       publishState: host.setState,
       subscribers: host.subscribers,
+      partTail: host.partTail,
     })
   } catch (error) {
     host.markStorageFailure(error)
@@ -151,6 +154,7 @@ function commitEventsInternal(
         providerEventKeys: host.providerEventKeys,
         publishState: host.setState,
         subscribers: host.subscribers,
+        partTail: host.partTail,
       },
       events,
       (state) => assertExpectedRevision(state, expectedRevision),

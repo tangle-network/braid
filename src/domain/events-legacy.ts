@@ -56,7 +56,9 @@ export type LegacyBraidEvent =
       readonly runId: string
       readonly part: BraidMessagePart
       readonly delta?: string
-      readonly provider: ProviderEventMeta
+      /** Replaceable tail after the part's committed prefix. */
+      readonly preview?: string
+      readonly provider?: ProviderEventMeta
     }
   | {
       readonly kind: 'run.reasoning.delta'

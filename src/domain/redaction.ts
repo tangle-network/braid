@@ -162,7 +162,7 @@ const BUDGET_LAST_FIELDS = new Set(['pendingText', 'text'])
 // A part update repeats the part's text so far before its delta: once that text neared the event's
 // budget, every later delta came out as '', so the journal and the screen stopped at 64 KB while
 // the provider went on. The repeated text stays in the event's budget: the reducer appends deltas.
-const OWN_BUDGET_FIELDS = ['delta', 'finalText'] as const
+const OWN_BUDGET_FIELDS = ['delta', 'finalText', 'preview'] as const
 
 /**
  * The event as the redactor should walk it: provider metadata (the event's journal identity) and

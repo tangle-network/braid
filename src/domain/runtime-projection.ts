@@ -37,6 +37,8 @@ export type RuntimeMessagePartKind =
   | 'unknown'
 
 export interface RuntimeMessagePart {
+  /** Committed UTF-16 prefix. A rewritten prefix disables further append-only output. */
+  readonly stableTextLength?: number
   readonly id: string
   readonly kind: RuntimeMessagePartKind
   readonly text?: string

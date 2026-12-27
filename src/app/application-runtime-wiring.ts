@@ -52,6 +52,7 @@ export function wireApplicationRuntime(
     state: input.currentState,
     setState,
     journal: input.journal,
+    partTail: (runId, id, eventId) => ports.ingestion.streamSanitizer.partTail(runId, id, eventId),
     clock: input.clock,
     providerEventKeys: input.ledger,
     subscribers: input.subscribers,
@@ -62,7 +63,7 @@ export function wireApplicationRuntime(
     markStorageFailure: input.markStorageFailure,
     readOnly: input.readOnly,
   }
-  const ports = buildApplicationPortRuntime({
+  const ports: PortViews = buildApplicationPortRuntime({
     currentState: input.currentState,
     profile: input.profile,
     commit: input.commit,

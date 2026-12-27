@@ -289,7 +289,27 @@ function updatePartEvent(
   let run = findRun(state, event.runId)
   let part = event.part
   let delta = event.delta
-  if (delta !== undefined) {
+  if (event.preview !== undefined && part.stableTextLength !== undefined) {
+    const previous = state.messages
+      .find((message) => message.runId === run.id && message.role === 'assistant')
+      ?.parts.find((candidate) => candidate.id === part.id)
+    const prior = previous?.text ?? ''
+    const prefix = part.stableTextLength < 0 ? '' : prior.slice(0, previous?.stableTextLength ?? 0)
+    const reservation = reserveText(
+      { ...run, contentBytes: Math.max(0, (run.contentBytes ?? 0) - Buffer.byteLength(prior)) },
+      prefix + (delta ?? '') + event.preview,
+    )
+    run = reservation.run
+    part = {
+      ...part,
+      text: reservation.value,
+      stableTextLength:
+        part.stableTextLength < 0
+          ? -1
+          : Math.min(prefix.length + (delta?.length ?? 0), reservation.value.length),
+    }
+    delta = undefined
+  } else if (delta !== undefined) {
     const reservation = reserveText(run, delta)
     run = reservation.run
     delta = reservation.value

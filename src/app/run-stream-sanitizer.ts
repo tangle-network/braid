@@ -10,12 +10,15 @@ export interface RuntimeStreamSanitizer {
   readonly push: (runId: string, stream: RuntimeStreamName, text: string) => string
   readonly complete: (runId: string, stream: RuntimeStreamName, text: string) => string
   readonly finish: (runId: string, stream: RuntimeStreamName) => string
+  readonly rememberPartTail: (runId: string, id: string, eventId: string, tail: string) => void
+  readonly partTail: (runId: string, id: string, eventId?: string) => string | undefined
   readonly reset: (runId: string) => void
 }
 
 interface ActiveStream {
   readonly sanitizer: IncrementalSecretTextSanitizer
   finished: boolean
+  partTail?: { readonly eventId: string; readonly text: string }
 }
 
 /** Owns incremental provider text state at the application ingestion boundary. */
@@ -53,6 +56,18 @@ export class ApplicationStreamSanitizer implements RuntimeStreamSanitizer {
     if (active.finished) return ''
     active.finished = true
     return active.sanitizer.finish()
+  }
+
+  // The end-of-input result may differ from the replaceable preview. Keep it only in memory
+  // until a part or run ends. The journal is sufficient for a conservative flush after restart.
+  rememberPartTail(runId: string, id: string, eventId: string, tail: string): void {
+    const active = this.#getOrCreate(runId, `part:${id}`)
+    if (active) active.partTail = { eventId, text: tail }
+  }
+
+  partTail(runId: string, id: string, eventId?: string): string | undefined {
+    const tail = this.#streams.get(runId)?.get(`part:${id}`)?.partTail
+    return tail && tail.eventId === eventId ? tail.text : undefined
   }
 
   reset(runId: string): void {

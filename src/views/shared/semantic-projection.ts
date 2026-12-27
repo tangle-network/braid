@@ -78,7 +78,11 @@ export function projectSemanticEvent(
       return withSource(event, {
         ...base,
         part: semanticPart(event.part),
-        ...(event.delta === undefined ? {} : { delta: text(event.delta) ?? '' }),
+        ...(event.delta !== undefined &&
+        (event.preview !== undefined ||
+          (event.part.kind !== 'text' && event.part.kind !== 'reasoning'))
+          ? { delta: sanitizeTerminalText(event.delta) }
+          : {}),
       })
     case 'run.tool.call':
       return withSource(event, {

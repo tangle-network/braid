@@ -108,46 +108,57 @@ export async function turn({
   const exited = new Promise((resolvePromise) =>
     child.once('exit', (code, signal) => resolvePromise({ code, signal })),
   )
-  const frames = []
-  const waiters = new Set()
+  const waiters = new Map()
+  let runId
+  let deltaBytes = 0
+  let markerStreamed = false
+  let tail = ''
   createInterface({ input: child.stdout }).on('line', (line) => {
-    frames.push(JSON.parse(line))
-    for (const waiter of waiters) waiter()
+    const frame = JSON.parse(line)
+    if (frame.type === 'ack' && frame.command === 'send') runId = frame.runId
+    const payload = frame.event?.payload
+    if (
+      frame.event?.kind === 'run.part.updated' &&
+      runId &&
+      payload.runId === runId &&
+      payload.part?.kind === 'text' &&
+      typeof payload.delta === 'string'
+    ) {
+      deltaBytes += Buffer.byteLength(payload.delta)
+      const window = tail + payload.delta
+      markerStreamed ||= window.includes(marker)
+      tail = window.slice(1 - marker.length)
+    }
+    waiters.get(frame.requestId)?.(frame)
   })
   child.stdin.on('error', () => {})
   const send = (command, params, done, operationId, replyMs = limits.replyMs) => {
     const requestId = `req-${randomUUID()}`
-    child.stdin.write(
-      `${JSON.stringify({ version: 1, requestId, command, ...(operationId ? { operationId } : {}), params })}\n`,
-    )
     return new Promise((resolvePromise, reject) => {
       const timer = setTimeout(() => {
-        waiters.delete(check)
+        waiters.delete(requestId)
         const said = stderr.trim() === '' ? '' : `; stderr: ${stderr}`
         reject(new Error(`braid rpc gave no answer to ${command} in ${seconds(replyMs)}${said}`))
       }, replyMs)
-      function check() {
-        const frame = frames.find(
-          (item) => item.requestId === requestId && (item.type === 'error' || done(item)),
-        )
-        if (!frame) return
+      waiters.set(requestId, (frame) => {
+        if (frame.type !== 'error' && !done(frame)) return
         clearTimeout(timer)
-        waiters.delete(check)
+        waiters.delete(requestId)
         if (frame.type === 'error')
           reject(new Error(`braid rpc ${command}: ${frame.code}: ${frame.message}`))
         else resolvePromise(frame)
-      }
-      waiters.add(check)
-      check()
+      })
+      child.stdin.write(
+        `${JSON.stringify({ version: 1, requestId, command, ...(operationId ? { operationId } : {}), params })}\n`,
+      )
     })
   }
   const isState = (frame) => frame.type === 'state'
   const isAck = (frame) => frame.type === 'ack'
-  let runId
   let stopped
   try {
     const startedAt = Date.now()
-    await send('initialize', { workspace, subscribe: false }, isState)
+    await send('initialize', { workspace, subscribe: true }, isState)
     const ready = await send('get_state', { projection: 'full' }, isState)
     const capability = ready.view.capabilities['run.send']
     assert.ok(capability?.available, `run.send is unavailable: ${JSON.stringify(capability)}`)
@@ -206,10 +217,9 @@ export async function turn({
         await exited
       }
     }
-    const answer = state.state.messages
-      .filter((message) => message.runId === runId && message.role === 'assistant')
-      .map((message) => message.text)
-      .join('\n')
+    const answers = state.state.messages.filter(
+      (message) => message.runId === runId && message.role === 'assistant',
+    )
     // What a supervising program reads about this run, once Braid has written how it ended. A
     // failed run's cause can land a moment after its status, so a failure waits for it.
     const statePath = join(dirname(configPath), LANE_STATE_FILE)
@@ -234,12 +244,14 @@ export async function turn({
     return {
       runId,
       marker,
-      answer,
+      markerEchoed: answers.some((message) => message.text.includes(marker)),
+      answerBytes: answers.reduce((bytes, message) => bytes + Buffer.byteLength(message.text), 0),
+      markerStreamed,
+      deltaBytes,
       status: found?.status,
       error: found?.error,
       outcomeDetail: found?.outcomeDetail,
       laneState,
-      stderr,
       turnMs: Date.now() - startedAt,
     }
   } catch (error) {
@@ -284,13 +296,13 @@ export async function firstTurn({
       assert.equal(
         done.status,
         'completed',
-        `the run ended ${done.status}: ${JSON.stringify(done.error ?? null)}; stderr: ${done.stderr}`,
+        `the run ended ${done.status} (${done.error ?? 'no error code'})`,
       )
-      assert.ok(
-        done.answer.includes(done.marker),
-        `the answer lacks the marker: ${done.answer.slice(0, 300)}`,
-      )
-      verifyMarker?.(done.marker)
+      assert.ok(done.markerEchoed, `the answer lacks the marker (${done.answerBytes} bytes)`)
+      if (verifyMarker) {
+        verifyMarker(done.marker)
+        assert.ok(done.markerStreamed, `the text deltas lack the marker (${done.deltaBytes} bytes)`)
+      }
       result = { runId: done.runId, status: done.status, markerEchoed: true, turnMs: done.turnMs }
     } catch (error) {
       record.runId ??= error?.runId
