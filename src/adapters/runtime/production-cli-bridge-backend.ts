@@ -1,3 +1,4 @@
+import { bridgeRunnerRefusal } from '../../domain/cli-bridge-runner-availability.js'
 import type {
   AgentEnvironmentCapabilities,
   AgentExactRunControlRef,
@@ -230,6 +231,8 @@ export async function prepareCliBridgeProviderRoute(
   if (record.kind !== 'cli-bridge') {
     throw new Error('The CLI Bridge provider route received another connection kind')
   }
+  const refusal = bridgeRunnerRefusal(record.kind, runner)
+  if (refusal) throw new ConnectionError('CONNECTION_UNSUPPORTED', refusal, { connectionId })
   const credential = await readConnectionCredential(record, options, endpoint)
   const bridgeUrl = normalizeCliBridgeProviderBaseUrl(endpoint, connectionId)
   const bridgeProvider = await import('@tangle-network/agent-provider-cli-bridge')

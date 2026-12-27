@@ -1,3 +1,4 @@
+import { bridgeRunnerRefusal } from '../domain/cli-bridge-runner-availability.js'
 import { basename, join, resolve } from 'node:path'
 import type { AgentProfile, HarnessType } from '@tangle-network/agent-interface'
 import {
@@ -12,6 +13,7 @@ import type {
   ProfileSourceSpec,
 } from '../app/profile-types.js'
 import { createProfileRecord, validateProfileShape } from '../app/profiles.js'
+import type { ConnectionKind } from '../domain/entities.js'
 import { compareCodeUnits } from '../domain/code-unit-order.js'
 import { redactSensitiveText } from '../domain/redaction.js'
 import type { BridgeModel } from './production-bridge-discovery.js'
@@ -201,8 +203,19 @@ export function projectSetupProfiles(
   endpoint: string,
   models: readonly BridgeModel[],
   discovered: ProfileDiscoveryResult,
+  connectionKind: ConnectionKind = 'cli-bridge',
 ): ProfileProjection {
-  const candidates = compatibleModels(models)
+  const advertised = compatibleModels(models)
+  const held = new Set<string>()
+  const available = (runner: HarnessType | undefined) => {
+    const reason = bridgeRunnerRefusal(connectionKind, runner)
+    if (reason) held.add(reason)
+    return !reason
+  }
+  const candidates = advertised.filter((candidate) => available(candidate.runner))
+  const trusted = discovered.profiles
+    .filter((record) => record.source.trusted && available(record.profile.harness))
+    .sort(profileSort)
   const explicitModel = options.model?.trim()
   const explicitRunner = options.runner?.trim()
   const matching = candidates.filter(
@@ -215,9 +228,10 @@ export function projectSetupProfiles(
   const diagnostics = discovered.issues.map((issue) =>
     redactSensitiveText(`${issue.source.label}: ${issue.issue.message}`, 512),
   )
+  diagnostics.push(...held)
   if (
     explicitModel !== undefined &&
-    !candidates.some(
+    !advertised.some(
       (candidate) => candidate.route === explicitModel || candidate.model === explicitModel,
     )
   ) {
@@ -227,7 +241,7 @@ export function projectSetupProfiles(
   }
   if (
     explicitRunner !== undefined &&
-    !candidates.some((candidate) => candidate.runner === explicitRunner)
+    !advertised.some((candidate) => candidate.runner === explicitRunner)
   ) {
     diagnostics.push(
       `Requested runner ${explicitRunner} has no compatible advertised model at ${endpoint}; the full catalog remains available and any matching trusted profile will still be validated when selected`,
@@ -239,7 +253,6 @@ export function projectSetupProfiles(
     )
   }
 
-  const trusted = discovered.profiles.filter((record) => record.source.trusted).sort(profileSort)
   const profiles: ProfileRecord[] = [...trusted]
   for (const record of trusted) {
     if (!hasRunnableTarget(record.profile)) {
