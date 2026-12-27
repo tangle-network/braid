@@ -7,6 +7,8 @@ import test from 'node:test'
 import { defineAgentProfile } from '@tangle-network/agent-interface'
 import { resolveTangleSandboxRetainedConnection } from '../src/adapters/runtime/production-tangle-sandbox-backend.js'
 import { createProviderRetainedPlan } from '../src/adapters/runtime/provider-retained-run.js'
+import * as tangleProvider from '@tangle-network/agent-provider-tangle'
+import { validateAttachments } from '../src/app/run-admission-validation.js'
 import { ConnectionRegistry } from '../src/app/connections.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
 import { createAdmissionReceipt } from '../src/domain/receipts.js'
@@ -53,6 +55,15 @@ test('retained Tangle sends the selected bytes after the source path changes', a
     const prepare = () => resolveTangleSandboxRetainedConnection(options, input, selection, connection.id)
     const prepared = await prepare()
     const plan = createProviderRetainedPlan(prepared, input.runId)
+    if (!('tangleTurnAttachmentUrl' in tangleProvider)) {
+      assert.throws(() => validateAttachments(input.attachments, plan.capabilities), {
+        code: 'ATTACHMENTS_UNSUPPORTED',
+      })
+      assert.equal(plan.materializationReceipt.attachmentDigests, undefined)
+      assert.equal(sandbox.dispatches.length, 0)
+      return
+    }
+    validateAttachments(input.attachments, plan.capabilities)
     await writeFile(image, Buffer.alloc(bytes.length, 8))
     const receipt = JSON.stringify(plan.materializationReceipt)
     const digest = createHash('sha256').update(bytes).digest('hex')
