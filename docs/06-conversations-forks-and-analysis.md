@@ -12,7 +12,7 @@ A turn is one user input plus the runtime activity it causes.
 
 A run is one admitted execution attempt for a turn.
 
-After a fully observed failed run, a connection whose provider capability document reports ordinary session continuation can accept a new turn on the same branch and provider session when the profile and connection still match. The failed run stays failed, and Braid never sends its message again. Unknown or incomplete runs do not qualify.
+After a fully observed failure or stop, the next message can continue the same provider session when the branch tip, profile and connection still match and the provider declares ordinary session continuation. A stopped turn also needs the exact dispatch reference for that session. Braid sends only the new message and preserves the earlier turn’s outcome. A stop before dispatch or an incomplete run cannot establish a session for the next message.
 
 A connection that continues only from a proven native boundary asks the provider where the failed run left its session. When the proof names that exact run, the next message continues the session with its memory. When the provider answers without one, the next message starts a fresh native session on the same branch, and its run says that the session starts without the earlier turns. When the provider cannot be reached, nothing is sent and the person can try again.
 

@@ -405,6 +405,10 @@ It narrows its declared interaction kinds to the backend catalog the Sandbox cli
 
 The Braid retained Tangle adapter supplies the requested map to Runtime's retained turn input.
 
+For headless Sandbox runs, Braid reads the selected provider’s `retainedControl.steer` and `turnInput.parts`. Steering requires exact run identity. A text-only provider gets a plain refusal when a user attaches an image or file. On a provider that accepts local files, Braid binds the selected bytes to a digest at admission. If a restart needs the file for dispatch, its contents must still match that digest.
+
+Braid asks the retained session for its native commands after a turn ends. Choosing a listed command sends its slash invocation to that runner. A session declaring `sessions.commands: false` gives the terminal and RPC client a reason command listing is unavailable.
+
 The provider exposes workspace branching only when Sandbox supplies keyed checkpoint and fork operations, operation lookup, inventory recovery, and explicit cleanup.
 
 The provider exposes an interactive agent only when the deployment reports the exact native-TUI fact and the linked SDK supplies all required start, status, attach, reattach, control, prompt, input, resize, and stop operations.
