@@ -573,6 +573,59 @@ test('retained Tangle composition exposes one native control through durable sta
   }
 })
 
+test('a retained Sandbox takes another turn on the same session after cancellation', async () => {
+  const sandbox = new FakeTangleRetainedSandbox()
+  const record: ConnectionRecord = {
+    ...connection('tangle-sandbox', 'post-cancel', 'https://sandbox.tangle.tools', true),
+    providerOptions: { transport: 'https', lifecycle: 'retained', idleTtlSeconds: 1_800 },
+  }
+  const credentials = new MemoryCredentialStore()
+  await credentials.store({
+    ref: credentialRef('cred:v1:credential-post-cancel'),
+    value: Buffer.from('test-only-sandbox-key'),
+  })
+  const journal = new MemoryJournal(new FixedClock())
+  const app = createBraidApplication({
+    production: composition(
+      record,
+      { credentials, sandboxClient: sandbox.client() },
+      defineAgentProfile({
+        name: 'retained turn',
+        harness: 'opencode',
+        model: { default: 'openai/gpt-5', provider: 'openai' },
+      }),
+    ),
+    journal,
+    effectStorage: journal,
+  })
+  try {
+    app.initialize('/workspace')
+    const first = app.send({ operationId: 'op-first', text: 'Start a turn.' })
+    await first.admissionReady
+    await waitForCondition(() => app.state().runs[0]?.controlRef !== undefined)
+    const stop = await app.cancelRun({ operationId: 'op-stop', runId: first.runId })
+    await stop.completion
+    await first.completion
+    assert.equal(app.state().runs[0]?.status, 'cancelled')
+    const original = sandbox.dispatches[0]
+    assert.ok(original)
+
+    const next = app.send({ operationId: 'op-next', text: 'Continue here.' })
+    await next.admissionReady
+    await waitForCondition(() => sandbox.dispatches.length === 2)
+    const resumed = sandbox.dispatches[1]
+    assert.ok(resumed)
+    assert.equal(resumed.boxId, original.boxId)
+    assert.equal(resumed.sessionId, original.sessionId)
+    assert.notEqual(resumed.executionId, original.executionId)
+    sandbox.complete(resumed.executionId, 'Resumed.')
+    await next.completion
+    assert.equal(app.state().messages.at(-1)?.text, 'Resumed.')
+  } finally {
+    await app.close()
+  }
+})
+
 test('retained Tangle composition routes interactive admission without creating a sandbox', async () => {
   const sandbox = new FakeTangleRetainedSandbox()
   const record: ConnectionRecord = {
