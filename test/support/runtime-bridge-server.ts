@@ -113,12 +113,8 @@ export interface RuntimeBridgeServerOptions {
     readonly updated_at: string
     readonly title?: string
   }>
-  /**
-   * How the Bridge answers a session create that asks to continue a runner's own session
-   * (`provider_options.nativeSessionId`). Absent, it accepts as a Bridge that shares the host
-   * user's setup does; cli-bridge refuses with 403 when it isolates sessions from that user.
-   */
-  readonly nativeResumeRefusal?: {
+  /** Refuse a new retained session with the Bridge's HTTP error envelope. */
+  readonly sessionCreateRefusal?: {
     readonly status: number
     readonly type: string
     readonly message: string
@@ -1187,13 +1183,9 @@ export async function startRuntimeBridgeServer(
         })
         return
       }
-      const providerOptions = body.provider_options as Record<string, unknown> | undefined
-      if (
-        options.nativeResumeRefusal !== undefined &&
-        providerOptions?.nativeSessionId !== undefined
-      ) {
-        const { status, type, message } = options.nativeResumeRefusal
-        writeJson(response, status, { error: { message, type } })
+      if (options.sessionCreateRefusal !== undefined) {
+        const { status, type, message } = options.sessionCreateRefusal
+        writeJson(response, status, { error: { message, type, provider_dispatch: 'not_started' } })
         return
       }
       const session: RuntimeBridgeSession = {
