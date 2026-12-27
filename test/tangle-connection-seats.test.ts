@@ -44,7 +44,7 @@ import { FixedClock } from '../src/ports/clock.js'
 import { credentialRef } from '../src/ports/credentials.js'
 import type { RetainedRunAdmissionRecord } from '../src/ports/execution.js'
 import { RandomIds } from '../src/ports/ids.js'
-import { FakeTangleRetainedSandbox } from './support/tangle-retained-sandbox.js'
+import { FakeTangleRetainedSandbox, prepareFakeTangleRetainedConnection } from './support/tangle-retained-sandbox.js'
 
 const at = '2026-10-14T12:00:00.000Z'
 const endpoint = 'https://sandbox.tangle.tools'
@@ -830,4 +830,32 @@ test('a retained subscription turn carries its exact profile so the provider sel
     else process.env.BRAID_SEAT_FORWARDED = previous
     await rm(resolver.directory, { recursive: true, force: true })
   }
+})
+
+
+test('managed retained schema turns bind the authored profile in the dispatch intent', async () => {
+  const sandbox = new FakeTangleRetainedSandbox()
+  const profile = defineAgentProfile({
+    name: 'Schema worker', harness: 'opencode', model: { default: 'openai/gpt-5' },
+    outputSchema: { type: 'object', properties: { answer: { type: 'integer' } } },
+  })
+  const input = {
+    operationId: 'record-schema', runId: 'run/schema', turnId: 'turn/schema', text: 'Return the answer.',
+    sessionId: 'retained-schema-session', profile, signal: new AbortController().signal,
+  }
+  const prepared = await prepareFakeTangleRetainedConnection({
+    sandbox, profile, runId: input.runId, providerSessionId: input.sessionId,
+  })
+  const admissions: RetainedRunAdmissionRecord[] = []
+  const plan = createProviderRetainedPlan(prepared, input.runId)
+  await assert.rejects(plan.start({
+    ...input, onRetainedAdmission: async (admission) => {
+      admissions.push(admission)
+      throw new Error('stopped after durable intent')
+    },
+  }))
+  const intent = admissions[0]
+  assert.ok(intent?.phase === 'intent')
+  assert.match(intent.partDigests ?? '', /(?:^| )turn\.profileDigest=/)
+  assert.equal(sandbox.createCalls.length, 0)
 })
