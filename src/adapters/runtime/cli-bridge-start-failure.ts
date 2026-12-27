@@ -75,7 +75,7 @@ function sessionRefusalMessage(
   }
   if (body?.type === 'executor_saturated')
     return 'All Bridge execution slots are occupied. Close an idle session or wait for an active session to finish, then retry.'
-  return `CLI Bridge could not start ${runner} (HTTP ${status}). Check the connection and session settings.`
+  return `CLI Bridge could not start ${runner} (HTTP ${status})${reason ? `: ${reason.replace(/[.!]+$/u, '')}` : ''}. Check the connection and session settings.`
 }
 
 function bridgeErrorBody(text: string): Record<string, unknown> | undefined {

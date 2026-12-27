@@ -126,17 +126,17 @@ for (const { label, response, outcome, expected } of [
     expected: "Factory Droids cannot enforce the profile's permission rules",
   },
   {
-    label: 'reports a fixed remedy for an unfamiliar refusal',
+    label: 'reports the redacted Bridge reason and a fixed remedy for an unfamiliar refusal',
     response: {
       status: 503,
       type: 'unavailable',
       provider_dispatch: 'not_started',
-      message: 'fixture-private description',
+      message: 'Model X not found for Bearer fixture-private-token',
       fix: 'fixture-private remedy',
     },
     outcome: 'failed',
     expected:
-      'CLI Bridge could not start Factory Droids (HTTP 503). Check the connection and session settings.',
+      'CLI Bridge could not start Factory Droids (HTTP 503): Model X not found for [redacted bearer]. Check the connection and session settings.',
   },
   {
     label: 'reconciles an admission error when dispatch is uncertain',
@@ -144,7 +144,7 @@ for (const { label, response, outcome, expected } of [
       status: 501,
       type: 'capability_denied',
       provider_dispatch: 'unknown',
-      message: 'fixture-private description',
+      message: '',
     },
     outcome: 'unknown',
     expected:
