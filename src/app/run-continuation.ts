@@ -13,17 +13,21 @@ export interface ContinuationInput {
   readonly connectionId?: string
 }
 
-/** Return a fully observed completed or failed branch tip with matching identity. */
+/** Return the fully observed branch tip eligible for a follow-up on this route. */
 function continuationRunFor(input: ContinuationInput): BraidState['runs'][number] | undefined {
   const previous = input.state.runs
     .filter((run) => run.conversationId === input.conversationId && run.branchId === input.branchId)
     .at(-1)
-  if (
-    previous === undefined ||
-    (previous.status !== 'completed' && previous.status !== 'failed') ||
-    !previous.complete
-  )
-    return undefined
+  if (previous === undefined || !previous.complete) return undefined
+  if (previous.status !== 'completed' && previous.status !== 'failed') {
+    // A stop before dispatch can have a proposed session ID even though no session was opened.
+    if (
+      (previous.status !== 'cancelled' && previous.status !== 'aborted') ||
+      previous.controlRef === undefined ||
+      previous.controlRef.sessionId !== previous.providerSessionId
+    )
+      return undefined
+  }
 
   const tip = input.state.messages
     .filter(
@@ -45,8 +49,8 @@ function continuationRunFor(input: ContinuationInput): BraidState['runs'][number
 /**
  * Return the only provider session that is safe for an ordinary follow-up.
  * A session is reusable only at the current branch tip and with the exact
- * recorded profile/connection identity. A failed turn can reuse an ordinary resumable session;
- * a provider requiring an exact native boundary must first prove where the failed run left it.
+ * recorded profile and connection. After a failure or stop, the provider must have advertised
+ * session continuation. Routes requiring a boundary proof continue through the native path.
  */
 export function continuationSessionFor(input: ContinuationInput): string | undefined {
   const previous = continuationRunFor(input)
@@ -54,7 +58,7 @@ export function continuationSessionFor(input: ContinuationInput): string | undef
     previous === undefined ||
     previous.providerSessionId === undefined ||
     !previous.capabilities.sessions.continue ||
-    (previous.status === 'failed' &&
+    (previous.status !== 'completed' &&
       (previous.capabilities.environment?.sessions.continue !== true ||
         runSupportsNativeContinuation(previous.capabilities)))
   )
@@ -242,6 +246,8 @@ function refusedContinuation(input: ContinuationInput):
     (run) =>
       run.complete &&
       (run.status === 'completed' ||
+        run.status === 'cancelled' ||
+        run.status === 'aborted' ||
         (run.status === 'failed' && run.nativeContinuationRefusal === undefined)),
   )
   if (source === undefined || source.providerSessionId === undefined) return undefined
