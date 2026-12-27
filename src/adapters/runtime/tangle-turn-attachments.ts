@@ -9,8 +9,11 @@ export function bindTangleTurnAttachments(
   urlForDigest: (sha256: string) => string,
   limit: number,
   saved?: { readonly digests: unknown },
+  admissionSignal?: AbortSignal,
 ) {
+  admissionSignal?.throwIfAborted()
   const bytes = new Map<string, Buffer>()
+  const reads = new Map<string, number>()
   const paths = new Map<string, string>()
   const digests: (string | null)[] = []
   let remaining = limit
@@ -27,6 +30,7 @@ export function bindTangleTurnAttachments(
       remaining -= data.length
       const sha256 = createHash('sha256').update(data).digest('hex')
       bytes.set(sha256, data)
+      reads.set(sha256, (reads.get(sha256) ?? 0) + 1)
       digest = sha256
     } else if (Array.isArray(saved.digests) && saved.digests.length === attachments.length) {
       digest = saved.digests[index]
@@ -44,8 +48,15 @@ export function bindTangleTurnAttachments(
       url: urlForDigest(digest),
     }
   })
+  function release() {
+    bytes.clear()
+    reads.clear()
+    admissionSignal?.removeEventListener('abort', release)
+  }
+  if (bytes.size > 0) admissionSignal?.addEventListener('abort', release, { once: true })
   return {
     digests,
+    release,
     parts(): readonly TurnAttachment[] {
       return parts.map((part) => {
         if (!part) throw new Error('The saved Tangle turn has no digest for a selected attachment')
@@ -57,13 +68,22 @@ export function bindTangleTurnAttachments(
       const path = paths.get(digest)
       if (path === undefined) throw new Error('Unknown Tangle turn attachment')
       const snapshot = bytes.get(digest)
-      if (snapshot !== undefined) return snapshot
+      if (snapshot !== undefined) {
+        const uses = reads.get(digest)! - 1
+        if (uses > 0) {
+          reads.set(digest, uses)
+        } else {
+          bytes.delete(digest)
+          reads.delete(digest)
+          if (bytes.size === 0) release()
+        }
+        return snapshot
+      }
       // A restart can reconstruct status or results without re-opening a caller's files.
-      const data = readSelected(path, remaining)
+      // A resend holds only the verified buffer it returns to this transport call.
+      const data = readSelected(path, limit)
       if (createHash('sha256').update(data).digest('hex') !== digest)
         throw new Error('The selected Tangle attachment has changed since admission')
-      remaining -= data.length
-      bytes.set(digest, data)
       return data
     },
   }

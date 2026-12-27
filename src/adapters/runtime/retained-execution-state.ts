@@ -55,6 +55,7 @@ export class RetainedExecutionState {
 
   rememberPrepared(runId: string, key: string, plan: RetainedExecutionPlan): void {
     this.#assertAdmissionCapacity(runId)
+    if (this.#prepared.has(runId)) this.#plans.get(runId)?.releaseTurnAttachments?.()
     this.#prepared.set(runId, key)
     this.rememberPlan(runId, plan)
   }
@@ -71,7 +72,7 @@ export class RetainedExecutionState {
   }
 
   discardPrepared(runId: string): void {
-    this.#prepared.delete(runId)
+    if (this.#prepared.delete(runId)) this.#plans.get(runId)?.releaseTurnAttachments?.()
   }
 
   plan(runId: string): RetainedExecutionPlan | undefined {

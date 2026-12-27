@@ -6,7 +6,7 @@ export interface TrackedApplicationOperation {
 export interface AdmissionRegistration {
   readonly runId: string
   readonly signal: AbortSignal
-  release(): void
+  release(abandoned?: boolean): void
 }
 
 export const DEFAULT_APPLICATION_DRAIN_TIMEOUT_MS = 5_000
@@ -47,7 +47,8 @@ export class ApplicationLifecycle {
     const registration: AdmissionRegistration = {
       runId,
       signal: controller.signal,
-      release: () => {
+      release: (abandoned) => {
+        if (abandoned && !controller.signal.aborted) controller.abort(new Error('Admission abandoned'))
         if (this.#admissions.get(runId) === entry) this.#admissions.delete(runId)
       },
     }

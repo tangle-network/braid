@@ -180,7 +180,7 @@ export function durableSend(input: DurableSendInput): SendReceipt {
       throw error
     })
     .finally(() => {
-      registration.release()
+      registration.release(admission.admissionStatus === 'unavailable')
     })
   const task = admissionTask.then((result) => result.completion)
   task.catch(() => undefined)

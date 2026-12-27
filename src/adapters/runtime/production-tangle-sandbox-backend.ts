@@ -199,6 +199,7 @@ export interface PreparedTangleRetainedConnection {
     executionId?: string,
   ) => Promise<AgentExactRunControlRef | null>
   readonly turnAttachments?: () => readonly TurnAttachment[]
+  readonly releaseTurnAttachments?: () => void
   readonly materializationReceipt: Readonly<Record<string, unknown>>
 }
 
@@ -354,6 +355,7 @@ export async function resolveTangleSandboxRetainedConnection(
       recovery === undefined
         ? undefined
         : { digests: recovery.receipt?.materializationReceipt?.attachmentDigests },
+      input.signal,
     )
   }
   const capabilities = reportedCapabilities
@@ -377,7 +379,9 @@ export async function resolveTangleSandboxRetainedConnection(
     runner,
     provider,
     capabilities,
-    ...(bound === undefined ? {} : { turnAttachments: bound.parts }),
+    ...(bound === undefined
+      ? {}
+      : { turnAttachments: bound.parts, releaseTurnAttachments: bound.release }),
     observation: observedClient.observation,
     providerSessionId,
     ...(input.contextTransferReceipt === undefined

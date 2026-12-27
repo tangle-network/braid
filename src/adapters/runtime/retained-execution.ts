@@ -111,7 +111,7 @@ export class RetainedExecutionPort implements ExecutionPort {
     }
     const starting = Promise.resolve().then(async (): Promise<RetainedRunStart> => {
       if (input.nativeContextBoundaryProof === undefined) return { handle: await plan.start(input) }
-      return continueRetainedNative(plan, input)
+      return continueRetainedNative(plan, input).finally(plan.releaseTurnAttachments)
     })
     const startingHandle = starting.then(({ handle }) => handle)
     this.#state.rememberStartingHandle(input.runId, startingHandle)

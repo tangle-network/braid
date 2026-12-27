@@ -63,6 +63,7 @@ export interface PreparedRetainedProviderConnection {
     executionId?: string,
   ) => Promise<AgentExactRunControlRef | null>
   readonly turnAttachments?: () => readonly TurnAttachment[]
+  readonly releaseTurnAttachments?: () => void
   readonly materializationReceipt: Readonly<Record<string, unknown>>
 }
 
@@ -117,6 +118,9 @@ export function createProviderRetainedPlan(
     executionId,
     providerName: provider.name,
     ...(prepared.turnAttachments === undefined ? {} : { turnAttachments: prepared.turnAttachments }),
+    ...(prepared.releaseTurnAttachments === undefined
+      ? {}
+      : { releaseTurnAttachments: prepared.releaseTurnAttachments }),
     ...(environmentId === undefined ? {} : { environmentId }),
     providerSessionId:
       exactControlRef?.sessionId ??
@@ -132,7 +136,7 @@ export function createProviderRetainedPlan(
       providerRunId: exactControlRef?.runId ?? prepared.providerRunId ?? executionId,
       retainedControl: 'exact-after-dispatch',
     }),
-    start: (input) => startProviderRetainedRun(plan, input),
+    start: (input) => startProviderRetainedRun(plan, input).finally(plan.releaseTurnAttachments),
     reconnect: (exact) => reconnectRetainedRun({ provider: plan.provider, controlRef: exact }),
     recover: (input) => recoverProviderRetainedRun(plan, input),
     discover: async (braidRunId, signal) => {

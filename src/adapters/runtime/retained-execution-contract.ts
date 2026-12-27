@@ -37,6 +37,7 @@ export interface RetainedExecutionPlan {
   readonly model: string
   readonly capabilities: RunCapabilities
   readonly turnAttachments?: () => readonly TurnAttachment[]
+  readonly releaseTurnAttachments?: () => void
   readonly materializationReceipt: Readonly<Record<string, unknown>>
   readonly start: (input: ExecuteTurnInput) => Promise<RetainedRunHandle>
   readonly reconnect: (
