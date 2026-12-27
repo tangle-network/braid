@@ -467,7 +467,7 @@ export async function loadProductionProfileCatalog(
   const merged = { profiles, issues: discovered.issues }
   if (connection.kind !== 'cli-bridge') {
     return projectSetupProfiles(options, connection.endpoint ?? '', [], merged, connection.kind)
-        .profiles
+      .profiles
   }
   const endpoint = canonicalBridgeEndpoint({
     ...options,

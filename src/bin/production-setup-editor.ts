@@ -216,9 +216,9 @@ export async function createProductionSetupEditor(
       productionConnectionNeedsCredential(startupOptions, connection),
     confirmation: (selection) => {
       const reason = bridgeRunnerRefusal(
-          selection.connection.kind,
-          selection.profile.profile.harness,
-        )
+        selection.connection.kind,
+        selection.profile.profile.harness,
+      )
       return describeProductionSelection(
         selection,
         options.workspace,
