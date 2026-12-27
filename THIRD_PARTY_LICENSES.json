@@ -494,7 +494,7 @@
     {
       "license": "MIT",
       "name": "@tangle-network/sandbox",
-      "version": "1.0.917"
+      "version": "1.0.1140"
     },
     {
       "license": "Apache-2.0",
@@ -1460,6 +1460,11 @@
       "license": "MIT",
       "name": "undici",
       "version": "8.12.3"
+    },
+    {
+      "license": "MIT",
+      "name": "undici",
+      "version": "8.14.0"
     },
     {
       "license": "MIT",

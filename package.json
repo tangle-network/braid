@@ -148,7 +148,7 @@
     "@tangle-network/agent-provider-tangle": "5.0.15",
     "@tangle-network/agent-runtime": "15.0.16",
     "@tangle-network/brand": "1.31.14",
-    "@tangle-network/sandbox": "1.0.917",
+    "@tangle-network/sandbox": "1.0.1140",
     "@tangle-network/tcloud-attestation": "0.1.1",
     "@types/node": "26.6.4",
     "@xterm/headless": "6.0.0",
