@@ -833,10 +833,12 @@ test('a retained subscription turn carries its exact profile so the provider sel
 })
 
 
-test('managed retained schema turns bind the authored profile in the dispatch intent', async () => {
+test('managed retained schema turns forward their authored profile after intent recovery', async () => {
   const sandbox = new FakeTangleRetainedSandbox()
   const profile = defineAgentProfile({
-    name: 'Schema worker', harness: 'opencode', model: { default: 'openai/gpt-5' },
+    name: 'Schema worker',
+    harness: 'opencode',
+    model: { default: 'openai/gpt-5' },
     outputSchema: { type: 'object', properties: { answer: { type: 'integer' } } },
   })
   const input = {
@@ -846,16 +848,38 @@ test('managed retained schema turns bind the authored profile in the dispatch in
   const prepared = await prepareFakeTangleRetainedConnection({
     sandbox, profile, runId: input.runId, providerSessionId: input.sessionId,
   })
+  const { outputSchema: _schema, ...existingProfile } = profile
+  const existing = await prepared.provider.create({
+    profile: existingProfile, backend: prepared.runner, idempotencyKey: prepared.environmentIdempotencyKey,
+  })
+  const sent: unknown[] = []
+  const provider: typeof prepared.provider = {
+    ...prepared.provider,
+    create: async () => ({
+      ...existing,
+      dispatch: async (turn) => {
+        sent.push(turn.profile)
+        throw new Error('observed dispatch')
+      },
+    }),
+  }
+  const plan = createProviderRetainedPlan({ ...prepared, provider }, input.runId)
   const admissions: RetainedRunAdmissionRecord[] = []
-  const plan = createProviderRetainedPlan(prepared, input.runId)
   await assert.rejects(plan.start({
     ...input, onRetainedAdmission: async (admission) => {
       admissions.push(admission)
-      throw new Error('stopped after durable intent')
+      if (admission.phase === 'intent') throw new Error('stopped after durable intent')
     },
   }))
-  const intent = admissions[0]
-  assert.ok(intent?.phase === 'intent')
-  assert.match(intent.partDigests ?? '', /(?:^| )turn\.profileDigest=/)
-  assert.equal(sandbox.createCalls.length, 0)
+  const admission = admissions[0]
+  assert.ok(admission?.phase === 'intent')
+  const receipt = createAdmissionReceipt({
+    runId: input.runId, turnId: input.turnId, operationId: input.operationId,
+    conversationId: 'conversation-schema', branchId: 'branch-schema', admittedAt: at, profile,
+    text: input.text, provider: plan.providerName, capabilities: plan.capabilities,
+    materializationReceipt: plan.materializationReceipt,
+  })
+  assert.equal(sent.length, 0)
+  await assert.rejects(plan.recover!({ admission, receipt, onRetainedAdmission: async () => {} }))
+  assert.deepEqual(sent, [profile])
 })
