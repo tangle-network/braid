@@ -98,7 +98,6 @@ export type BraidIntent =
   | { readonly type: 'resize'; readonly columns: number; readonly rows: number }
   | {
       readonly type: 'shutdown'
-      readonly closeOwnedBridgeSessions?: boolean
       readonly operationId: string
       readonly mode?: 'wait' | 'detach' | 'cancel'
     }

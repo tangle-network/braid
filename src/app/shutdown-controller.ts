@@ -23,7 +23,6 @@ export interface ShutdownControllerInput {
     readonly operationId: string
     readonly runId: string
   }) => Promise<{ readonly completion: Promise<BraidState> }>
-  readonly closeSessions?: () => Promise<void>
   readonly waitForIdle: () => Promise<BraidState>
 }
 
@@ -49,10 +48,7 @@ export function shutdownApplication(input: ShutdownControllerInput): ShutdownRec
     (candidate) => isLiveRunStatus(candidate.status) && input.ownsRun?.(candidate.id) !== false,
   )
   const runId = state.activeRunId ?? activeRuns[0]?.id
-  const completion = completeShutdown(input, activeRuns).then(async (state) => {
-    if (input.mode !== 'detach') await input.closeSessions?.()
-    return state
-  })
+  const completion = completeShutdown(input, activeRuns)
   input.ledger.setShutdown(input.operationId, { digest, completion })
   return {
     operationId: input.operationId,

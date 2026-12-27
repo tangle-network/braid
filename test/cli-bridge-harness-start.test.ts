@@ -40,15 +40,14 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 })
 `
 
-for (const [harness, binary, shutdown, heldRunner] of [
-  ['qwen-code', 'QWEN_BIN', 'wait', 'Qwen Code'],
-  ['github-copilot', 'COPILOT_BIN', 'wait', undefined],
-  ['github-copilot', 'COPILOT_BIN', 'detach', undefined],
-  ['deepseek-harness', 'DSH_BIN', 'wait', 'DeepSeek Harness'],
+for (const [harness, binary, heldRunner] of [
+  ['qwen-code', 'QWEN_BIN', 'Qwen Code'],
+  ['github-copilot', 'COPILOT_BIN', undefined],
+  ['deepseek-harness', 'DSH_BIN', 'DeepSeek Harness'],
 ] as const) {
   const title = heldRunner
     ? `braid rpc explains why ${heldRunner} is unavailable on the pinned Bridge`
-    : `braid rpc completes a turn with ${harness} and shuts down with ${shutdown}`
+    : `braid rpc completes a turn through the installed Bridge with a ${harness} profile`
   test(title, {
     timeout: 90_000,
   }, async () => {
@@ -83,8 +82,6 @@ for (const [harness, binary, shutdown, heldRunner] of [
           BRIDGE_HOST: '127.0.0.1',
           BRIDGE_JAIL_MODE: 'off',
           BRIDGE_TRACE: 'off',
-          BRIDGE_HOST_MAX_CONCURRENCY: '1',
-          BRIDGE_HOST_ACQUIRE_DEADLINE_MS: '300',
           [binary]: agent,
         },
         stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
@@ -152,46 +149,7 @@ for (const [harness, binary, shutdown, heldRunner] of [
       )
       assert.equal(state.runs[0]?.status, 'completed', JSON.stringify(state.runs))
       assert.ok(state.messages.some((message) => message.text.includes(`answer ${marker}`)))
-      const sessionId = state.runs[0]?.providerSessionId
-      assert.ok(sessionId)
-      if (shutdown === 'wait') {
-        const secondHome = await createBraidRpcHome('full-bridge')
-        let second: BraidRpcProcess | undefined
-        try {
-          second = await startBraidRpc({
-            home: secondHome,
-            harness,
-            model: 'default',
-            endpoint,
-            bearer,
-          })
-          const attempt = await second.request('send', {
-            operationId: 'op-full-bridge',
-            params: { text: 'Hello' },
-          })
-          const failure =
-            attempt.type === 'error'
-              ? attempt
-              : await second.until('full Bridge refusal', (value) =>
-                  value.state.runs.some((run) => run.status === 'failed'),
-                )
-          assert.match(JSON.stringify(failure), /close an idle session/i)
-        } finally {
-          await second?.kill()
-          await secondHome.remove()
-        }
-      }
-      await rpc.shutdown(shutdown)
-      if (shutdown === 'detach') {
-        rpc = await startBraidRpc({ home, harness, model: 'default', endpoint, bearer })
-        await rpc.shutdown('wait')
-      }
-      const session = await fetch(`${endpoint}/v1/sessions/${encodeURIComponent(sessionId)}`, {
-        headers: { authorization: `Bearer ${bearer}` },
-      })
-      assert.equal(session.status, 200)
-      const view = (await session.json()) as { status?: string }
-      assert.equal(view.status, shutdown === 'detach' ? 'idle' : 'closed')
+      await rpc.shutdown()
     } finally {
       await rpc?.kill()
       bridge.kill()

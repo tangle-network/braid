@@ -58,11 +58,7 @@ import { runnerSessionUnsupported } from './connection-errors.js'
 import { executeControlEffect } from './control-effects.js'
 import { createConversationActions } from './conversation-composition.js'
 import { ConversationOperationCoordinator } from './conversation-operation-coordinator.js'
-import {
-  closeProviderSessions,
-  endedTerminalSessions,
-  ownedBridgeSessions,
-} from './conversation-session-close.js'
+import { closeProviderSessions, endedTerminalSessions } from './conversation-session-close.js'
 import type { ConversationActions } from './conversations.js'
 import { createDurableSender } from './durable-send.js'
 import { SerializedEffectCoordinator } from './effect-coordinator.js'
@@ -977,7 +973,6 @@ export class BraidApplication {
 
   shutdown(input: {
     readonly operationId: string
-    readonly closeOwnedBridgeSessions?: boolean
     readonly mode?: 'wait' | 'detach' | 'cancel'
   }): ShutdownReceipt {
     const opId = operationId(input.operationId, 'shutdown')
@@ -994,16 +989,6 @@ export class BraidApplication {
       cancelRun: (value) => this.cancelRun(value),
       detachRun: (value) => this.detachRun(value),
       waitForIdle: () => this.waitForIdle(),
-      ...(input.closeOwnedBridgeSessions && !this.readOnly
-        ? {
-            closeSessions: () =>
-              closeProviderSessions(
-                this.#execution,
-                ownedBridgeSessions(this.#state, this.#ledger),
-                true,
-              ),
-          }
-        : {}),
     })
   }
 

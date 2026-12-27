@@ -1,6 +1,6 @@
 import { NativeContextBoundaryProofSchema } from '@tangle-network/agent-interface'
 import { harnessDisplayName } from '@tangle-network/agent-interface/harness'
-import { BRIDGE_SLOTS_OCCUPIED, providerCause } from '../../domain/provider-values.js'
+import { providerCause } from '../../domain/provider-values.js'
 import { NativeContinuationRefusedError, RunStartRefusedError } from '../../ports/execution.js'
 
 /** The provider carries the Bridge's HTTP response in the rejected-request error's message. */
@@ -72,8 +72,8 @@ function sessionRefusalMessage(
       return `${runner} cannot enforce ${rules}, so choose a runner that supports them.`
     }
   }
-  if (body?.type === 'executor_saturated' || reason === BRIDGE_SLOTS_OCCUPIED)
-    return BRIDGE_SLOTS_OCCUPIED
+  if (body?.type === 'executor_saturated')
+    return 'All Bridge execution slots are occupied. Close an idle session or wait for an active session to finish, then retry.'
   const fix = providerCause(body?.fix)
   const next =
     fix?.replace(/[.!]+$/u, '') ??
