@@ -105,6 +105,7 @@ export interface ProfileValidationReport {
 
 export interface ProfileValidationOptions {
   readonly securityPolicy?: AgentProfileSecurityPolicy
+  readonly policyForProfile?: (profile: Readonly<AgentProfile>) => AgentProfileSecurityPolicy
   readonly provider?: ProfileProvider
   readonly acceptedProviderWarningCodes?: readonly string[]
   readonly signal?: AbortSignal

@@ -14,7 +14,14 @@ import type {
 import { validateProductionSelection } from './production-setup-validation.js'
 import type { ProductionStartupLoadOptions } from './production-startup.js'
 
+export interface PendingProfileReview {
+  readonly record: import('../app/profile-types.js').ProfileRecord
+  readonly connectionId: string
+  readonly startupOptions: ProductionStartupLoadOptions
+}
+
 export interface ProductionApplicationHandle {
+  readonly pendingProfile?: PendingProfileReview
   readonly app: BraidApplication
   readonly connections?: ConnectionRegistry
   readonly nativeInteractive?: NativeInteractiveExecutionControl

@@ -99,7 +99,7 @@ test('a conversation deleted after a restart still closes its Bridge session', {
     await acknowledged(rpc, 'send', 'op-close-restart-send', { text: 'First turn.' })
     await rpc.until('the turn to complete', ({ state }) => completedRuns(state) === 1)
     const sessionId = bridge.sessions[0]?.id
-    await rpc.shutdown()
+    await rpc.shutdown('detach')
 
     // The new process holds no plan for the run; the close is rebuilt from the run's receipt.
     rpc = await startBraidRpc({ home, harness, model, endpoint: bridge.endpoint, bearer })

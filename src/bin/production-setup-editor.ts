@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { readNoFollow } from '../adapters/persistence/safe-file.js'
 import type { BraidApplication } from '../app/application.js'
 import { type ConfigurationSelection, ConfigurationSession } from '../app/configuration-session.js'
-import { ConnectionRegistry } from '../app/connections.js'
+import { executableProfileReview } from '../app/profile-executable-trust.js'
+import { connectionExecutionDigest, ConnectionRegistry } from '../app/connections.js'
 import type { ProductionCompositionConfig } from '../app/production-composition.js'
 import { ProfileActionService } from '../app/profile-actions.js'
 import type { ProfileRecord } from '../app/profile-types.js'
@@ -213,8 +214,18 @@ export async function createProductionSetupEditor(
     requiresCredential: (connection) =>
       (requireReplacementCredential && connection.credentialRef !== undefined) ||
       productionConnectionNeedsCredential(startupOptions, connection),
-    confirmation: (selection) =>
-      describeProductionSelection(selection, options.workspace, verification),
+    confirmation: (selection) => {
+      const review = executableProfileReview(selection.profile.profile)
+      const granted = startupOptions.profileTrust?.approved(
+        selection.profile.profile,
+        connectionExecutionDigest(selection.connection),
+      )
+      return describeProductionSelection(
+        selection,
+        options.workspace,
+        review && !granted ? { status: 'unverified', detail: review.detail } : verification,
+      )
+    },
     ...(options.reauthenticate
       ? {}
       : {
@@ -321,7 +332,11 @@ export async function createProductionSetupEditor(
             },
             activate: async (next, prepared) => {
               assertUnchanged()
-              if (configured) {
+              if (configured && !next.pendingProfile) {
+                const securityPolicy = commitOptions.profileTrust?.policy(
+                  prepared.profile.profile,
+                  connectionExecutionDigest(prepared.connection),
+                )
                 await new ProfileActionService({
                   host: {
                     state: () => next.app.state(),
@@ -329,6 +344,7 @@ export async function createProductionSetupEditor(
                     runtime: next.app.runtimeSelection,
                   },
                   profiles: [prepared.profile],
+                  ...(securityPolicy ? { securityPolicy } : {}),
                 }).select({
                   operationId: `operation-setup-profile-${randomUUID()}`,
                   ref: prepared.profile.id,

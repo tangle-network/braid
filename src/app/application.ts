@@ -58,7 +58,11 @@ import { runnerSessionUnsupported } from './connection-errors.js'
 import { executeControlEffect } from './control-effects.js'
 import { createConversationActions } from './conversation-composition.js'
 import { ConversationOperationCoordinator } from './conversation-operation-coordinator.js'
-import { closeProviderSessions, endedTerminalSessions } from './conversation-session-close.js'
+import {
+  closeProviderSessions,
+  endedTerminalSessions,
+  ownedBridgeSessions,
+} from './conversation-session-close.js'
 import type { ConversationActions } from './conversations.js'
 import { createDurableSender } from './durable-send.js'
 import { SerializedEffectCoordinator } from './effect-coordinator.js'
@@ -380,7 +384,10 @@ export class BraidApplication {
       state: () => this.#state,
       ledger: this.#ledger,
     })
-    if (this.readOnly) {
+    if (this.#execution.sendRefusal && !this.readOnly) {
+      // A pending profile can record the review. The configured app recovers live runs after approval.
+      interactionReconciliation.resolve()
+    } else if (this.readOnly) {
       // A viewer reconciles nothing: each run's owner does, and the viewer follows its events.
       interactionReconciliation.resolve()
       this.#follower = new JournalFollower(this.#transition, {
@@ -617,6 +624,8 @@ export class BraidApplication {
   }
 
   send(input: SendInput): SendReceipt {
+    if (this.#execution.sendRefusal)
+      throw new AppError('SEND_UNAVAILABLE', this.#execution.sendRefusal)
     this.#assertAdmissionOpen()
     assertWritable(this.#storageFailure)
     operationId(input.operationId, 'send')
@@ -731,6 +740,7 @@ export class BraidApplication {
    */
   sendRefusal(input: Pick<SendInput, 'conversationId' | 'branchId'> = {}): string | undefined {
     if (this.readOnly) return readOnlyRefusal().message
+    if (this.#execution.sendRefusal) return this.#execution.sendRefusal
     const state = this.#state
     if (state.workspace === null) return undefined
     try {
@@ -968,6 +978,7 @@ export class BraidApplication {
 
   shutdown(input: {
     readonly operationId: string
+    readonly closeOwnedBridgeSessions?: boolean
     readonly mode?: 'wait' | 'detach' | 'cancel'
   }): ShutdownReceipt {
     const opId = operationId(input.operationId, 'shutdown')
@@ -984,6 +995,16 @@ export class BraidApplication {
       cancelRun: (value) => this.cancelRun(value),
       detachRun: (value) => this.detachRun(value),
       waitForIdle: () => this.waitForIdle(),
+      ...(input.closeOwnedBridgeSessions && !this.readOnly
+        ? {
+            closeSessions: () =>
+              closeProviderSessions(
+                this.#execution,
+                ownedBridgeSessions(this.#state, this.#ledger),
+                true,
+              ),
+          }
+        : {}),
     })
   }
 

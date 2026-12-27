@@ -202,7 +202,7 @@ export function capabilityMap(
             ? 'The agent is still working on your last message'
             : state.workspace === null
               ? 'Initialize a workspace before sending'
-              : 'Configure a connection before sending',
+              : (sendRefusal ?? 'Configure a connection before sending'),
         }
   const runConfigurationAvailable =
     state.workspace !== null && (deterministicFixture || configuredConnection)

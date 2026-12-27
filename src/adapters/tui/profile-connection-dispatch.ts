@@ -20,6 +20,9 @@ import type { ConnectionRecord } from '../../domain/entities.js'
 import type { BraidIntent, UiDispatchResult } from '../../views/shared/intents.js'
 
 export interface ProfileConnectionDispatchOptions {
+  readonly reviewCandidate?: ProfileActionOptions['reviewCandidate']
+  readonly trustProfile?: ProfileActionOptions['trustProfile']
+  readonly policyForProfile?: ProfileActionOptions['policyForProfile']
   readonly profiles?: readonly SourceProfileRecord[]
   readonly discovery?: ProfileDiscoveryInput
   readonly provider?: ProfileProvider
@@ -67,8 +70,11 @@ export function createProfileConnectionDispatchServices(
   return {
     ...(options.learning === undefined ? {} : { learning: options.learning }),
     profiles: new ProfileActionService({
+      ...(options.trustProfile ? { trustProfile: options.trustProfile } : {}),
+      ...(options.policyForProfile ? { policyForProfile: options.policyForProfile } : {}),
       host,
       ...(options.profiles === undefined ? {} : { profiles: options.profiles }),
+      ...(options.reviewCandidate ? { reviewCandidate: options.reviewCandidate } : {}),
       ...(options.discovery === undefined ? {} : { discovery: options.discovery }),
       ...(options.provider === undefined ? {} : { provider: options.provider }),
       ...(options.securityPolicy === undefined ? {} : { securityPolicy: options.securityPolicy }),
@@ -139,6 +145,13 @@ export async function dispatchProfileConnectionIntent(
         await services.profiles.list(stringParam(intent.command, intent.params, 'query')),
         services.revision(),
       )
+    case 'trust_profile': {
+      const result = await services.profiles.trust(
+        requiredString(intent.command, intent.params, 'digest'),
+        requiredOperationId(intent),
+      )
+      return accepted(result, result.revision, intent.operationId)
+    }
     case 'validate_profile':
       return accepted(
         await services.profiles.validate(requiredString(intent.command, intent.params, 'ref')),
@@ -227,6 +240,17 @@ async function dispatchProfileCommand(
     if (ref === undefined) throw new AppError('INVALID_PARAMS', '/profile validate requires a ref')
     return accepted(await service.validate(ref), revision())
   }
+  if (verb === 'trust') {
+    if (!ref || !intent.operationId)
+      throw new AppError('INVALID_PARAMS', '/profile trust requires the reviewed profile digest')
+    const result = await service.trust(ref, intent.operationId)
+    return accepted(
+      result,
+      result.revision,
+      intent.operationId,
+      'Profile version approved for this connection.',
+    )
+  }
   if (verb === 'save') {
     if (ref === undefined) throw new AppError('INVALID_PARAMS', '/profile save requires a ref')
     if (intent.operationId === undefined)
@@ -293,8 +317,14 @@ async function dispatchConnectionCommand(
   )
 }
 
-function accepted(data: unknown, revision: number, operationId?: string): UiDispatchResult {
+function accepted(
+  data: unknown,
+  revision: number,
+  operationId?: string,
+  notice?: string,
+): UiDispatchResult {
   return {
+    ...(notice ? { notice } : {}),
     kind: 'accepted',
     revision,
     ...(operationId === undefined ? {} : { operationId }),

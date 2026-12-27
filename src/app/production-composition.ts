@@ -1,3 +1,4 @@
+import { snapshotAgentProfile } from '@tangle-network/agent-interface/profile-snapshot'
 import { type AgentProfile, harnessTypeSchema } from '@tangle-network/agent-interface'
 import { materializeBridgeModelRoute } from '../adapters/connections/cli-bridge-model-route.js'
 import { nitroVerifiersForConnection } from '../adapters/connections/nitro-confidential-attestation.js'
@@ -41,6 +42,7 @@ import type {
 import type { NativeInteractiveExecutionControl } from '../ports/native-interactive-execution.js'
 import { ConnectionError } from './connection-errors.js'
 import { ConnectionRegistry, connectionExecutionDigest } from './connections.js'
+import { AppError } from './errors.js'
 import { assertValidProfile } from './profile-validation.js'
 import { snapshotWorkspaceRequest, type WorkspaceRequest } from './workspace-request.js'
 
@@ -64,6 +66,7 @@ export class ProductionCompositionError extends Error {
 }
 
 export interface ProductionCompositionConfig {
+  readonly profileTrust?: import('./profile-executable-trust.js').ExecutableProfileTrust
   /** The complete canonical profile selected for this process. */
   readonly profile: Readonly<AgentProfile>
   /** Candidate connections loaded from the selected configuration source. */
@@ -160,8 +163,12 @@ export function createProductionComposition(
 
   let profile: Readonly<AgentProfile>
   try {
-    profile = assertValidProfile(config.profile)
+    const selected = config.connections?.find?.((record) => record?.id === config.connectionId)
+    const securityPolicy =
+      selected && config.profileTrust?.policy(config.profile, connectionExecutionDigest(selected))
+    profile = assertValidProfile(config.profile, securityPolicy ? { securityPolicy } : {})
   } catch (error) {
+    if (error instanceof AppError && error.code === 'PROFILE_TRUST_REQUIRED') throw error
     throw new ProductionCompositionError(
       'PRODUCTION_PROFILE_INVALID',
       'The selected profile is not a valid canonical AgentProfile',
@@ -259,6 +266,7 @@ export function createProductionComposition(
 
   const resolveConnectionProvider = createConnectionProviderResolver(config.connectionOptions ?? {})
   const resolverOptionsBase: ProductionBackendResolverOptions = {
+    ...(config.profileTrust ? { profileTrust: config.profileTrust } : {}),
     ...(config.connectionOptions ?? {}),
     connections,
     resolveConnectionProvider,
@@ -316,7 +324,16 @@ export function createProductionComposition(
       recovery,
       signal,
     )
+  const checkProfile = (candidate: Readonly<AgentProfile>, connectionDigest: string) => {
+    const policy = config.profileTrust?.policy(candidate, connectionDigest)
+    assertValidProfile(candidate, policy ? { securityPolicy: policy } : {})
+  }
   const context = createProviderContextTransferPort({
+    checkProfile: (candidate, id) =>
+      checkProfile(
+        snapshotAgentProfile(candidate),
+        connectionExecutionDigest(connections.select({ connectionId: id ?? connection.id }).record),
+      ),
     resolve: async (destination, target) => {
       const destinationConnection = connections.select({
         connectionId: target?.connectionId ?? connection.id,
@@ -450,6 +467,7 @@ export function createProductionComposition(
     connections,
     defaultConnectionId: connection.id,
     create: createExecution,
+    checkProfile: (input, connectionDigest) => checkProfile(input.profile, connectionDigest),
     context,
   })
 

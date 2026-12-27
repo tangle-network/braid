@@ -172,6 +172,7 @@ export function restoreApplicationOperations(
       const run = target.state().runs.find((candidate) => candidate.id === event.runId)
       if (run) {
         target.ledger.setOperation({
+          restored: true,
           digest:
             event.requestDigest ??
             canonicalDigest({

@@ -48,6 +48,13 @@ import {
 } from './profiles.js'
 
 export interface ProfileActionOptions {
+  readonly reviewCandidate?: () => SourceProfileRecord | undefined
+  readonly trustProfile?: (
+    record: SourceProfileRecord,
+    digest: string,
+    operationId: string,
+  ) => Promise<{ readonly revision: number; readonly replayed: boolean }>
+  readonly policyForProfile?: ProfileValidationOptions['policyForProfile']
   readonly host: ActionHost
   readonly profiles?: readonly SourceProfileRecord[]
   readonly discovery?: ProfileDiscoveryInput
@@ -117,6 +124,20 @@ export class ProfileActionService {
       profiles: searchProfiles(catalog.records, query).map((record) => this.#summary(record)),
       issues: catalog.issues,
     }
+  }
+
+  async trust(digest: string, operationId: string) {
+    parseOperation(operationId, 'trust_profile')
+    const { records } = await this.#catalog()
+    const record = records.find(
+      (candidate) => candidate.source.trusted && candidate.digest === digest,
+    )
+    if (!record || !this.#options.trustProfile)
+      throw new AppError(
+        'PROFILE_TRUST_MISMATCH',
+        'Review the exact digest of a listed profile before granting trust.',
+      )
+    return { digest, ...(await this.#options.trustProfile(record, digest, operationId)) }
   }
 
   async validate(ref: string): Promise<ProfileValidationResult> {
@@ -370,7 +391,14 @@ export class ProfileActionService {
       )
       records.set(profileSourceKey(active), active)
     }
-    return { records: [...records.values()], issues: discovered.issues }
+    const candidates = [...records.values()]
+    const review = this.#options.reviewCandidate?.()
+    if (
+      review &&
+      !candidates.some((record) => record.digest === review.digest && record.source.trusted)
+    )
+      candidates.push(review)
+    return { records: candidates, issues: discovered.issues }
   }
 
   async #find(ref: string): Promise<SourceProfileRecord> {
@@ -399,6 +427,9 @@ export class ProfileActionService {
         ? {}
         : { securityPolicy: this.#options.securityPolicy }),
       ...(this.#options.provider === undefined ? {} : { provider: this.#options.provider }),
+      ...(this.#options.policyForProfile
+        ? { policyForProfile: this.#options.policyForProfile }
+        : {}),
       ...(this.#options.acceptedProviderWarningCodes === undefined
         ? {}
         : { acceptedProviderWarningCodes: this.#options.acceptedProviderWarningCodes }),

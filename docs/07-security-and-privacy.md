@@ -190,6 +190,8 @@ Project-controlled configuration is inactive until the workspace identity and co
 
 Trust review includes `.braid/config.json`, selected profile sources, hooks, local MCP commands, resource destinations, environment references, and executable files.
 
+When a selected profile declares hooks or a local MCP server, Braid names them and shows the canonical profile digest. Inspect that profile, then enter `/profile trust <digest>` in the terminal. An RPC client sends `trust_profile` with an operation ID and `params.digest`. Approval applies to the selected workspace configuration, connection and exact profile contents. Braid records the approval in its encrypted local event journal. Changes to the profile contents or the connection’s execution settings require a fresh approval. Choosing a profile in Setup saves the selection and leaves its executable contents pending review.
+
 All Braid local paths are converted to canonical absolute paths before policy checks.
 
 Linux and macOS path operations call the operating system's descriptor-relative functions through Koffi.

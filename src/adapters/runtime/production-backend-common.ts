@@ -28,6 +28,7 @@ export type ProductionExecutionSelector = (
 ) => ProductionExecutionSelection | Promise<ProductionExecutionSelection>
 
 export interface ProductionBackendResolverOptions extends ProductionConnectionOptions {
+  readonly profileTrust?: import('../../app/profile-executable-trust.js').ExecutableProfileTrust
   readonly connections: ConnectionCatalog
   readonly select: ProductionExecutionSelector
   readonly resolveConnectionProvider?: (

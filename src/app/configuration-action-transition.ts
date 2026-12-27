@@ -10,6 +10,10 @@ export type ConfigurationOperation = OperationRecord & {
 
 export interface ConfigurationActionTransition {
   readonly state: () => BraidState
+  readonly approveProfile: (
+    operation: OperationRecord & { readonly kind: 'profile-trust' },
+    expectedRevision: number,
+  ) => Promise<BraidState>
   readonly requestOperation: (input: {
     readonly operation: ConfigurationOperation
     readonly expectedRevision?: number
@@ -131,6 +135,10 @@ export function createConfigurationActionTransition(
     ])
   return Object.freeze({
     state: () => host.state(),
+    approveProfile: (
+      operation: OperationRecord & { readonly kind: 'profile-trust' },
+      expectedRevision: number,
+    ) => commit([{ kind: 'operation.updated', operation }], expectedRevision),
     requestOperation,
     failOperation,
     selectProfile,

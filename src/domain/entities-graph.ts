@@ -81,6 +81,7 @@ export interface GraphEdgeRecord {
 
 export type OperationKind =
   | 'profile-save'
+  | 'profile-trust'
   | 'connection-change'
   | 'conversation-create'
   | 'conversation-open'

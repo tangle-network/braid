@@ -119,6 +119,8 @@ export interface ShutdownRecord {
 }
 
 export interface OperationRecord {
+  /** A replay can identify the previous process's run without owning its provider session. */
+  readonly restored?: true
   /** Private, immutable request; never part of the durable/redacted ledger projection. */
   readonly request?: RunExecutionSnapshot
   readonly digest: string
