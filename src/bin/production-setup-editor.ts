@@ -215,7 +215,10 @@ export async function createProductionSetupEditor(
       (requireReplacementCredential && connection.credentialRef !== undefined) ||
       productionConnectionNeedsCredential(startupOptions, connection),
     confirmation: (selection) => {
-      const reason = bridgeRunnerRefusal(selection.connection.kind, selection.profile.profile.harness)
+      const reason = bridgeRunnerRefusal(
+          selection.connection.kind,
+          selection.profile.profile.harness,
+        )
       return describeProductionSelection(
         selection,
         options.workspace,
