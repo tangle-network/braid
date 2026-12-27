@@ -22,11 +22,24 @@ export function retainedCapabilities(
     readonly inputParts?: RunCapabilities['inputParts']
   } = {},
 ): RunCapabilities {
+  // Older provider documents omit these declarations. The Bridge supplies its route's
+  // projection explicitly, including an empty list on text-only routes.
+  const turnInput = environment.turnInput
+  const parts = turnInput && 'parts' in turnInput ? turnInput.parts : undefined
+  const inputParts =
+    options.inputParts ??
+    (Array.isArray(parts)
+      ? parts.filter((part) => part === 'text' || part === 'image' || part === 'file')
+      : undefined)
+  const declaredControl = environment.retainedControl
+  const steer =
+    options.steer ??
+    (declaredControl !== undefined && 'steer' in declaredControl && declaredControl.steer === true)
   const retainedControl =
-    environment.retainedControl?.exactRunIdentity === true &&
-    environment.retainedControl.resultIdentity === true &&
-    environment.retainedControl.eventIdentity === true &&
-    environment.retainedControl.cancellationIdempotency === true
+    declaredControl?.exactRunIdentity === true &&
+    declaredControl.resultIdentity === true &&
+    declaredControl.eventIdentity === true &&
+    declaredControl.cancellationIdempotency === true
   return Object.freeze({
     streaming: {
       live: environment.streaming.live,
@@ -41,14 +54,14 @@ export function retainedCapabilities(
     controls: {
       cancel: retainedControl,
       // A steer names the exact running execution, so it needs the same identity cancel does.
-      steer: retainedControl && options.steer === true,
+      steer: retainedControl && steer === true,
       queue: true,
       status: retainedControl,
       recreate: retainedControl,
     },
     events: { stableIdentity: true, sequence: true, cursor: true },
     usage: environment.usage,
-    ...(options.inputParts === undefined ? {} : { inputParts: [...options.inputParts] }),
+    ...(inputParts === undefined ? {} : { inputParts: [...inputParts] }),
     environment,
   })
 }
