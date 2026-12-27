@@ -61,6 +61,13 @@ test('retained Tangle sends the selected bytes after the source path changes', a
       })
       assert.equal(plan.materializationReceipt.attachmentDigests, undefined)
       assert.equal(sandbox.dispatches.length, 0)
+      assert.notEqual(process.env.HC_CANDIDATE_TESTS, '1', 'the packed provider must advertise byte delivery')
+      // A persisted admitted turn may reach the resend path after a provider downgrade.
+      await assert.rejects(
+        plan.start({ ...input, onRetainedAdmission: async () => {} }),
+        /no longer accepts.*attachments/u,
+      )
+      assert.equal(sandbox.createCalls.length, 0)
       return
     }
     validateAttachments(input.attachments, plan.capabilities)
