@@ -34,6 +34,13 @@ import type { ExecutionPort } from '../src/ports/execution.js'
 import { RandomIds } from '../src/ports/ids.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
+import type { HeadlessState } from '../src/views/shared/models.js'
+import {
+  createBraidRpcHome,
+  startBraidRpc,
+  type BraidRpcFullState,
+  type BraidRpcProcess,
+} from './support/braid-rpc-process.js'
 import { FlowRecording } from './support/flow-recording.js'
 import {
   type RuntimeBridgeNativeTurn,
@@ -530,4 +537,118 @@ test('a message that waits behind a background job never ends the run, not even 
     },
     hungLimitMs,
   )
+})
+
+const hiddenNoticeBody = 'PRIVATE_HARNESS_NOTICE_BODY'
+
+function harnessNotices(turn: RuntimeBridgeNativeTurn): void {
+  for (const event of [
+    { kind: 'todo', items: [hiddenNoticeBody] },
+    { kind: 'todo', items: [hiddenNoticeBody] },
+    { kind: 'background', output: hiddenNoticeBody },
+    { kind: 'compaction', summary: hiddenNoticeBody },
+    {
+      kind: 'unknown',
+      name: 'fixture\u0007.method',
+      disposition: 'declined',
+      payload: hiddenNoticeBody,
+    },
+    { kind: 'unknown', name: 'n'.repeat(160), disposition: 'notice' },
+  ]) {
+    turn.emit({
+      type: 'raw',
+      backend: 'claude-code',
+      event: { type: 'cli-bridge.live.event', event },
+    })
+  }
+  turn.emit({
+    type: 'warning',
+    code: 'unsupported_interaction',
+    message: 'an MCP server asked for input cli-bridge cannot publish; it was declined',
+  })
+  turn.settle()
+}
+
+test('unfamiliar harness names and declined requests reach braid rpc without their contents', {
+  timeout: 60_000,
+}, async () => {
+  const home = await createBraidRpcHome('harness-notice')
+  const bearer = 'fixture-harness-notice'
+  const harness = 'claude-code'
+  const model = 'claude-opus-5-5'
+  const bridge = await startRuntimeBridgeServer({
+    expectedBearer: bearer,
+    advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
+    nativeRetainedBackends: [harness],
+    nativeRunner: harnessNotices,
+  })
+  let rpc: BraidRpcProcess | undefined
+  try {
+    rpc = await startBraidRpc({ home, bearer, endpoint: bridge.endpoint, harness, model })
+    const sent = await rpc.request('send', {
+      operationId: 'op-harness-notice',
+      params: { text: 'Hello.' },
+    })
+    assert.equal(sent.type, 'ack', JSON.stringify(sent))
+    const completed = await rpc.until<
+      BraidRpcFullState & { state: Pick<HeadlessState, 'messages'> }
+    >('the completed turn', ({ state }) => state.runs[0]?.status === 'completed')
+    const shown = JSON.stringify(completed)
+    for (const name of ['todo', 'background', 'compaction', 'fixture.method', 'n'.repeat(128)]) {
+      assert.ok(shown.includes(name), `missing harness notice ${name}`)
+    }
+    assert.ok(shown.includes("Codex asked for something this version can't answer: mcpServer/elicitation/request"))
+    const messages: HeadlessState['messages'] = completed.state.messages
+    const todo = messages
+      .flatMap((message) => message.parts ?? [])
+      .filter((part) => part.kind === 'warning' && part.text?.endsWith(': todo'))
+    assert.equal(todo.length, 1, 'one visible warning for repeated todo updates')
+    assert.ok(shown.includes('HARNESS_REQUEST_DECLINED'))
+    assert.ok(!shown.includes('n'.repeat(129)))
+    assert.ok(!shown.includes(hiddenNoticeBody))
+    await rpc.shutdown()
+  } finally {
+    await rpc?.kill()
+    await bridge.close()
+    await home.remove()
+  }
+})
+
+test('unfamiliar harness names appear on the terminal transcript', {
+  timeout: 60_000,
+}, async () => {
+  await withConversation({ nativeRunner: harnessNotices }, async ({ app }) => {
+    const recording = new FlowRecording(
+      'harness-notice',
+      process.env.BRAID_HARNESS_NOTICE_CAPTURE_ROOT,
+      100,
+      36,
+    )
+    const { terminal } = recording
+    const view = new BraidTerminalApp({
+      controller: createApplicationUiController(app),
+      tui: new TuiMainScreen(terminal),
+      theme: createBraidTheme(false),
+      workspace: '/workspace',
+      nextOperationId: () => 'op-harness-notice-terminal',
+    })
+    const done = view.start()
+    const screen = () => terminal.getViewport().join('\n')
+    try {
+      terminal.sendInput('Hello.')
+      await waitUntil('the typed text', () => view.editor.getText() === 'Hello.', screen)
+      terminal.sendInput('\r')
+      await waitUntil(
+        'the declined method in the transcript',
+        () => screen().includes('fixture.method') && screen().includes('mcpServer/elicitation/request'),
+        screen,
+      )
+      assert.ok(!screen().includes(hiddenNoticeBody))
+      await recording.frame('declined-request')
+      await recording.finish('A declined harness request')
+    } finally {
+      view.stop()
+      await done
+    }
+  })
 })

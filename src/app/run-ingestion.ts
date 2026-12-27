@@ -140,7 +140,36 @@ function eventFromEnvelope(context: IngestionPort, envelope: RuntimeEventEnvelop
     },
     envelope.sequence,
   )
-  const event = providerEventFor(envelope.runId, envelope.event, meta, context.streamSanitizer)
+  const event = providerEventFor(
+    envelope.runId,
+    envelope.event,
+    meta,
+    context.streamSanitizer,
+    (message) => {
+      // An older Bridge can repeat its raw fallback in every turn. Keep the original
+      // receipt for cursor progress when this session already has the visible warning.
+      const state = context.currentState()
+      const run = context.findRun(envelope.runId)
+      const sessionRuns = new Set(
+        state.runs
+          .filter(
+            (other) =>
+              other.id === run.id ||
+              (run.providerSessionId !== undefined &&
+                other.providerSessionId === run.providerSessionId &&
+                other.connectionId === run.connectionId &&
+                other.conversationId === run.conversationId),
+          )
+          .map((other) => other.id),
+      )
+      return state.messages.some(
+        (record) =>
+          record.runId !== undefined &&
+          sessionRuns.has(record.runId) &&
+          record.parts.some((part) => part.kind === 'warning' && part.text === message),
+      )
+    },
+  )
   return withWholeTextDelta(context.currentState(), event)
 }
 
