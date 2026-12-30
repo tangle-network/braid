@@ -242,6 +242,9 @@ async function dispatchCliBridgeTurn(
         ...(turn.contextTransfer === undefined ? {} : { contextTransfer: turn.contextTransfer }),
       },
       identity: { sessionId: turn.sessionId, executionId: turn.executionId },
+      // The environment is this process's handle on a session that every turn shares. Without this,
+      // Runtime stops the handle and its runs when a reply is lost, and no later turn can use it.
+      preserveEnvironment: true,
       onAdmission: turn.onAdmission,
     })
   } catch (error) {
