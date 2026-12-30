@@ -1148,6 +1148,8 @@ test('/reconcile of a lost message only asks, and /reconnect finds that the runn
   timeout: 240_000,
 }, async () => {
   const { chat, answered } = await answeredConversation()
+  // The journal masks what follows `key:`, and the runner gets the message as the person wrote it.
+  const text = 'what word did I ask you to keep? Answer with key: word'
   try {
     assert.ok(answered.harnessSessionId !== undefined, chat.evidence())
     const nativeSession = answered.harnessSessionId
@@ -1155,7 +1157,7 @@ test('/reconcile of a lost message only asks, and /reconnect finds that the runn
       chat.relay.setReachable(false)
       await NEVER_REACHED()
     })
-    await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
+    await dispatchSend(chat.app, 'operation-recall', text)
     const lost = chat.app.state().runs.at(-1)
     assert.ok(lost?.status === 'unknown', chat.evidence())
 
@@ -1195,11 +1197,7 @@ test('/reconcile of a lost message only asks, and /reconnect finds that the runn
     )
     assert.equal(again?.providerSessionId, answered.providerSessionId, chat.evidence())
     assert.equal(again?.harnessSessionId, nativeSession, chat.evidence())
-    assert.deepEqual(
-      chat.runnerTurns(),
-      ['remember the word heron', 'what word did I ask you to keep?'],
-      chat.evidence(),
-    )
+    assert.deepEqual(chat.runnerTurns(), ['remember the word heron', text], chat.evidence())
     // A restart sends nothing more: the refused run had already ended.
     const settled = chat.relay.requests.length
     await chat.restartBraid()

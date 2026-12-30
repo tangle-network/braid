@@ -1,9 +1,15 @@
 import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/profile-runtime.js'
 import { canonicalDigest } from '../domain/canonical.js'
+import { type RecoveredMessage, recoveredMessage } from '../domain/recovered-message.js'
 import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
 import type { BraidRun } from '../domain/state.js'
 import type { NativeContinuationRefusedError } from '../ports/execution.js'
-import type { ExecutionRunPort, ReplayPort, StateReader } from './application-ports.js'
+import type {
+  ExecutionRunPort,
+  LedgerAccess,
+  ReplayPort,
+  StateReader,
+} from './application-ports.js'
 import { effectiveRunConfiguration } from './effective-run-configuration.js'
 import {
   nativeContinuationRefusalRecord,
@@ -36,6 +42,7 @@ export async function finishRefusedContinuation(
   const sendAgain =
     record.next === 'continue-from-actual' &&
     !run.operationId.startsWith(OWN_TURN_SEND) &&
+    !messageOf(context, run).masked &&
     !context.ledger.isDetached(runId) &&
     isLastOnBranch(context, run) &&
     context.ledger.controlForRun(runId, 'cancel') === undefined &&
@@ -53,6 +60,11 @@ export async function finishRefusedContinuation(
     nativeContinuationRefusal: record,
   })
   if (sendAgain) context.ledger.markSendAgain(runId)
+}
+
+/** The run's message as this process sent it, or the masked copy a restart leaves. */
+function messageOf(context: LedgerAccess, run: BraidRun): RecoveredMessage {
+  return recoveredMessage(run.receipt.requested, context.ledger.operationForRun(run.id)?.request)
 }
 
 /** A message sent after later ones ran would land behind them, so Braid never sends it then. */
@@ -76,7 +88,8 @@ export async function continueAfterOwnTurn(
   refusedRunId: string,
 ): Promise<boolean> {
   const refused = context.findRun(refusedRunId)
-  const { text, attachments, mode } = refused.receipt.requested
+  const { text, attachments } = messageOf(context, refused)
+  const { mode } = refused.receipt.requested
   const { conversationId, branchId } = refused
   const operationId = `${OWN_TURN_SEND}${canonicalDigest(refused.operationId).slice(0, 40)}`
   try {

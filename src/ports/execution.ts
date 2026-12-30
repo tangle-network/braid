@@ -141,7 +141,7 @@ export interface RetainedExecutionRecoveryContext {
    * What this process sent. The receipt keeps a copy with secrets and metadata masked, so after a
    * restart only that copy is left.
    */
-  readonly sent?: Pick<ExecuteTurnInput, 'profile' | 'text'>
+  readonly sent?: Pick<ExecuteTurnInput, 'profile' | 'text' | 'attachments'>
   /**
    * The person cancelled the message, sent later ones, or was told that Braid does not send it
    * again: recovery finds its run and never sends it.

@@ -6,6 +6,7 @@ import type {
 } from '@tangle-network/agent-interface'
 import type { RetainedRunHandle } from '@tangle-network/agent-runtime/kernel'
 import { canonicalDigest } from '../../domain/canonical.js'
+import { recoveredMessage } from '../../domain/recovered-message.js'
 import type { RunnerCommand } from '../../domain/runner-commands.js'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import type {
@@ -22,6 +23,7 @@ import type {
 import { runSupportsNativeContinuation } from '../../ports/execution.js'
 import { canonicalAgentProfileDigestHex } from '../agent-interface/profile-runtime.js'
 import { DispatchLimit } from './dispatch-limit.js'
+import { maskedCopyError } from './message-to-send-again.js'
 import type {
   RetainedExecutionDriver,
   RetainedExecutionPlan,
@@ -212,6 +214,12 @@ export class RetainedExecutionPort implements ExecutionPort {
       suppliedControlRef,
       input.signal,
     )
+    if (
+      continuationInput !== undefined &&
+      input.receipt !== undefined &&
+      recoveredMessage(input.receipt.requested, input.sent).masked
+    )
+      throw maskedCopyError()
     const recoveryControlRef =
       continuationInput === undefined
         ? suppliedControlRef

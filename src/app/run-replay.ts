@@ -508,7 +508,7 @@ function recoveryContext(context: ReplayPort, run: BraidRun): RetainedExecutionR
   const sent = context.ledger.operationForRun(run.id)?.request
   return {
     ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
-    ...(sent === undefined ? {} : { sent: { profile: sent.profile, text: sent.text } }),
+    ...(sent === undefined ? {} : { sent }),
     ...(withdrawn ? { withdrawn } : {}),
   }
 }
