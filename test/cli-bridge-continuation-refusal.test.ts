@@ -1061,7 +1061,7 @@ test('after a restart, a lost message that Braid keeps only masked is not sent, 
     await chat.app.reconnectRun({ operationId: 'operation-reconnect', runId: lost.id })
     await chat.app.waitForIdle()
     const refused = chat.app.state().runs.at(-1)
-    assert.equal(refused?.id, lost.id, chat.evidence())
+    assert.ok(refused?.id === lost.id, chat.evidence())
     assert.equal(refused.status, 'failed', chat.evidence())
     assert.match(
       runOutcomeDetail(refused) ?? '',
