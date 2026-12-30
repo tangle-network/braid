@@ -1,4 +1,5 @@
 import type { AgentProfileSecurityPolicy } from '@tangle-network/agent-interface'
+import type { ProfileRecord as DomainProfileRecord } from '../domain/entities.js'
 import { parseProfileId } from '../domain/ids.js'
 import { redactSensitiveText } from '../domain/redaction.js'
 import type { ActionHost } from './action-host.js'
@@ -283,8 +284,15 @@ export class ProfileActionService {
       throw new AppError('PROFILE_READ_ONLY', 'The selected profile source is not writable')
     }
 
-    const expectedBytesDigest = profileRevision(target.source.revision)
-    const expectedProfileDigest = profileRevision(existing?.digest)
+    // The catalog may have read this file just now, so only the registered record can tell whether
+    // the file changed since the person chose or saved it.
+    const opened = existing === undefined ? undefined : this.#lastRegistered(existing)
+    const expectedBytesDigest = profileRevision((opened ?? target).source.revision)
+    const expectedProfileDigest = profileRevision(
+      opened === undefined
+        ? existing?.digest
+        : `sha256:${opened.executionDigest ?? opened.digest}`,
+    )
     const draftRecord =
       existing === undefined
         ? createProfileRecord(target.source, report.profile)
@@ -386,6 +394,20 @@ export class ProfileActionService {
       records.set(profileSourceKey(active), active)
     }
     return { records: [...records.values()], notKept, issues: discovered.issues }
+  }
+
+  /** What Braid last chose or saved at the record's path. */
+  #lastRegistered({ source }: SourceProfileRecord): DomainProfileRecord | undefined {
+    return this.#options.host
+      .state()
+      .profiles.filter(
+        (record) => record.source.kind === 'file' && record.source.reference === source.reference,
+      )
+      .reduce<DomainProfileRecord | undefined>(
+        (last, record) =>
+          last === undefined || record.updatedAt >= last.updatedAt ? record : last,
+        undefined,
+      )
   }
 
   async #find(ref: string): Promise<SourceProfileRecord> {
