@@ -1051,8 +1051,7 @@ test('a message steered into a running Claude Code turn changes that turn, throu
   try {
     const sent = dispatchSend(chat.app, 'operation-slow', 'slow: spell it backwards')
     await until(
-      () =>
-        chat.runnerTurns().length === 2 && chat.app.state().runs.at(-1)?.status === 'streaming',
+      () => chat.runnerTurns().length === 2 && chat.app.state().runs.at(-1)?.status === 'running',
       'the running turn',
     ).catch((error: unknown) => {
       throw new Error(`${String(error)}; ${chat.evidence()}`)
