@@ -4,13 +4,14 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import type { StreamEvent } from '@tangle-network/agent-interface'
 import type { RuntimeStreamEvent } from '@tangle-network/agent-runtime'
 import { openSqliteStorage } from '../src/adapters/storage/sqlite.js'
 import { createBraidApplication } from '../src/app/composition.js'
 import { StorageJournal } from '../src/app/storage-journal.js'
 import { journalProviderIdentity } from '../src/app/storage-journal-support.js'
+import type { BraidEvent } from '../src/domain/events.js'
 import { createRunId } from '../src/domain/ids.js'
-import { redactBraidEvent } from '../src/domain/redaction.js'
 import { FixedClock } from '../src/ports/clock.js'
 import { credentialRef } from '../src/ports/credentials.js'
 import type { ExecutionPort } from '../src/ports/execution.js'
@@ -48,40 +49,32 @@ async function openFileStorage(root: string) {
   })
 }
 
-test('redaction keeps provider identity and short fields after a budget-filling final text', () => {
-  assert.ok(FINAL_TEXT.length > 64 * 1024)
-  const redacted = redactBraidEvent({
-    kind: 'run.finished',
-    runId: 'run-7ea692b3-ebf8-44c4-9d43-1f0a2b3c4d5e',
-    status: 'failed',
-    finalText: FINAL_TEXT,
-    usage: { inputTokens: 1, outputTokens: 2 },
-    error: 'RUNTIME_FINAL_ERROR',
-    reason: 'the runner ended the turn',
-    provider: { eventId: PROVIDER_EVENT_ID, providerSequence: 4307, receivedAt: RECEIVED_AT },
-  })
-  assert.deepEqual(redacted.provider, {
-    eventId: PROVIDER_EVENT_ID,
-    providerSequence: 4307,
-    receivedAt: RECEIVED_AT,
-  })
-  assert.equal(redacted.error, 'RUNTIME_FINAL_ERROR')
-  assert.equal(redacted.reason, 'the runner ended the turn')
-  assert.equal(redacted.finalText, FINAL_TEXT)
-  assert.deepEqual(Object.keys(redacted), [
-    'kind',
-    'runId',
-    'status',
-    'finalText',
-    'usage',
-    'error',
-    'reason',
-    'provider',
-  ])
-})
+// A failed build prints its whole log. The tool call's arguments and output alone reach the event's
+// budget, and its error, its source event and the replay cursor are written after them.
+const LONG_LOG = `pnpm build\n${'compiling a module '.repeat(6_000)}\nthe last line names the failing file`
+const PARTS = [
+  {
+    id: 'text-1',
+    type: 'text',
+    text: FINAL_TEXT,
+  },
+  {
+    id: 'tool-1',
+    type: 'tool',
+    tool: 'bash',
+    callID: 'call-1',
+    state: {
+      status: 'error',
+      input: { command: 'pnpm build', script: 'build the next module; '.repeat(5_000) },
+      error: LONG_LOG,
+      output: LONG_LOG,
+    },
+  },
+] as const
 
-test('a final whose text fills the redaction budget finishes the run instead of latching storage', async () => {
+test('text past an event budget leaves the identity, cursor and error beside it whole', async () => {
   assert.ok(sqliteAvailable, 'better-sqlite3-multiple-ciphers is required')
+  assert.ok(FINAL_TEXT.length > 64 * 1024)
   const root = await mkdtemp(join(tmpdir(), 'braid-final-identity-'))
   const clock = new FixedClock('2026-11-23T09:43:13.000Z')
   let release: (() => void) | undefined
@@ -104,17 +97,38 @@ test('a final whose text fills the redaction budget finishes the run instead of 
   await new Promise<void>((resolve) => setImmediate(resolve))
   const runId = receipt.runId
 
+  for (const [index, part] of PARTS.entries()) {
+    const sequence = index + 1
+    const result = await app.ingestRuntimeEvent({
+      runId,
+      eventId: `4307:${sequence}`,
+      sequence,
+      cursor: `cursor-${sequence}`,
+      receivedAt: RECEIVED_AT,
+      event: {
+        type: 'message.part.updated',
+        part: { ...part, sessionID: 'session-1', messageID: 'message-1' },
+      } as unknown as StreamEvent,
+    })
+    assert.deepEqual(result, { accepted: true, duplicate: false })
+  }
   const result = await app.ingestRuntimeEvent({
     runId,
     eventId: PROVIDER_EVENT_ID,
-    sequence: 1,
+    sequence: PARTS.length + 1,
+    cursor: 'cursor-final',
     receivedAt: RECEIVED_AT,
-    event: { type: 'final', status: 'completed', text: FINAL_TEXT } as never,
+    event: {
+      type: 'final',
+      status: 'failed',
+      text: FINAL_TEXT,
+      reason: 'the build failed',
+    } as never,
   })
   assert.deepEqual(result, { accepted: true, duplicate: false })
   await app.whenDurable()
   assert.equal(app.storageFailure(), undefined)
-  assert.equal(app.state().runs.find((run) => run.id === runId)?.status, 'completed')
+  assert.equal(app.state().runs.find((run) => run.id === runId)?.status, 'failed')
   release?.()
   await receipt.completion.catch(() => undefined)
   await app.close()
@@ -122,10 +136,33 @@ test('a final whose text fills the redaction budget finishes the run instead of 
   const storage = await openFileStorage(root)
   const events = await storage.events({ runId: createRunId(runId) })
   await storage.close()
+  const stored = events.flatMap((event) => {
+    const payload = event.payload as unknown as { readonly __braidEvent?: BraidEvent } | null
+    return payload?.__braidEvent === undefined ? [] : [payload.__braidEvent]
+  })
+  const parts = stored.flatMap((event) => (event.kind === 'run.part.updated' ? [event.part] : []))
+  assert.deepEqual(
+    parts.map((part) => part.source),
+    PARTS.map((_, index) => ({
+      eventId: `4307:${index + 1}`,
+      sequence: index + 1,
+      cursor: `cursor-${index + 1}`,
+    })),
+  )
+  const failed = parts.at(-1)
+  assert.equal(failed?.status, 'failed')
+  assert.match(failed?.error ?? '', /^pnpm build (?:compiling a module )+.*…$/u)
+  assert.match(String(failed?.result), /^pnpm build\n(?:compiling a module )+.*… \[truncated\]$/u)
+  assert.ok(Buffer.byteLength(JSON.stringify(failed)) <= 65 * 1024)
+
   const finished = events.filter((event) => event.kind === 'run.finished')
   assert.equal(finished.length, 1)
   assert.equal(finished[0]?.providerEventId, PROVIDER_EVENT_ID)
   assert.equal(finished[0]?.receivedAt, RECEIVED_AT)
+  const final = stored.find((event) => event.kind === 'run.finished')
+  assert.equal(final?.provider?.cursor, 'cursor-final')
+  assert.equal(final?.finalText, FINAL_TEXT)
+  assert.match(final?.reason ?? '', /the build failed/u)
 })
 
 test('the journal stores a bounded, replay-stable form of an unusable provider identity', () => {

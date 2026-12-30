@@ -154,87 +154,33 @@ function valueAtPath(value: unknown, path: readonly string[]): unknown {
   return path.reduce<unknown>((current, key) => recordValue(current)?.[key], value)
 }
 
-// Stream text that can fill an event's whole byte budget. The redactor spends one budget in key
-// order and turns every string after the budget into '', so these fields go last.
-const BUDGET_LAST_FIELDS = new Set(['pendingText', 'text'])
-
-// The text a run gains with this event. It has its own budget, the bound on a whole run's content.
-// A part update repeats the part's text so far before its delta: once that text neared the event's
-// budget, every later delta came out as '', so the journal and the screen stopped at 64 KB while
-// the provider went on. The repeated text stays in the event's budget: the reducer appends deltas.
-const OWN_BUDGET_FIELDS = ['delta', 'finalText'] as const
+// The text a run gains with this event has the bound on a whole run's content, not the event's.
+// A part update repeats the part's text so far before its delta: when the two shared one budget,
+// the journal and the screen stopped at 64 KB while the provider went on. The repeated text stays
+// in the event's budget: the reducer appends deltas.
+const RUN_CONTENT_FIELDS = ['delta', 'finalText']
 
 /**
- * The event as the redactor should walk it: provider metadata (the event's journal identity) and
- * the text the run gains apart, and other long stream text after the short fields. A 66 KB
- * `run.finished.finalText` once emptied the `error`, `reason` and `provider.eventId` written
- * after it; storage refused the empty identity and ended fleet lanes with exit 75.
+ * The event's fields that are bounded apart from the event: the text its run gains, and provider
+ * metadata, the event's journal identity, which no number of other strings may cut.
  */
-function budgetOrderedEvent(event: unknown): {
-  readonly provider: unknown
-  readonly gained: Readonly<Record<string, string>>
-  readonly ordered: unknown
-} {
-  if (event === null || typeof event !== 'object' || Array.isArray(event))
-    return { provider: undefined, gained: {}, ordered: event }
-  const entries = Object.entries(event)
-  const provider = (event as { readonly provider?: unknown }).provider
-  const gained: Record<string, string> = {}
-  const fields =
-    recordValue(event)?.kind === 'run.requested'
-      ? [...OWN_BUDGET_FIELDS, 'text']
-      : OWN_BUDGET_FIELDS
-  for (const key of fields) {
-    const value = (event as Readonly<Record<string, unknown>>)[key]
-    if (typeof value === 'string') gained[key] = value
+function fieldsBoundedApart(
+  source: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const content =
+    source.kind === 'run.requested' ? [...RUN_CONTENT_FIELDS, 'text'] : RUN_CONTENT_FIELDS
+  const apart: Record<string, unknown> = {}
+  for (const key of content) {
+    if (typeof source[key] === 'string')
+      apart[key] = redactStructuredValueWithNumericTelemetry(source[key], key, {
+        maxBytes: MAX_RUN_CONTENT_BYTES,
+      })
   }
-  const kept = entries.filter(([key]) => key !== 'provider' && !Object.hasOwn(gained, key))
-  return {
-    gained,
-    provider:
-      provider !== null && typeof provider === 'object' && !Array.isArray(provider)
-        ? provider
-        : undefined,
-    ordered: Object.fromEntries([
-      ...kept.filter(([key]) => !BUDGET_LAST_FIELDS.has(key)),
-      ...kept.filter(([key]) => BUDGET_LAST_FIELDS.has(key)),
-      // A non-object provider is not event metadata; it shares the event's budget as before.
-      ...entries.filter(
-        ([key, value]) =>
-          key === 'provider' &&
-          (value === null || typeof value !== 'object' || Array.isArray(value)),
-      ),
-    ]),
-  }
-}
-
-/** The redacted event in the input's key order, with the fields that were redacted apart. */
-function restoreKeyOrder(
-  event: unknown,
-  redacted: unknown,
-  provider: unknown,
-  gained: Readonly<Record<string, unknown>>,
-): unknown {
-  if (
-    event === null ||
-    typeof event !== 'object' ||
-    Array.isArray(event) ||
-    redacted === null ||
-    typeof redacted !== 'object' ||
-    Array.isArray(redacted)
-  )
-    return redacted
-  const source = redacted as Record<string, unknown>
-  const output: Record<string, unknown> = {}
-  for (const key of Object.keys(event)) {
-    if (key === 'provider' && provider !== undefined) output[key] = provider
-    else if (Object.hasOwn(gained, key)) output[key] = gained[key]
-    else if (Object.hasOwn(source, key)) output[key] = source[key]
-  }
-  // Keys the redactor added, such as its truncation marker.
-  for (const [key, value] of Object.entries(source))
-    if (!Object.hasOwn(output, key)) output[key] = value
-  return output
+  if (recordValue(source.provider) !== undefined)
+    apart.provider = redactStructuredValueWithNumericTelemetry(source.provider, 'provider', {
+      maxItems: 20_000,
+    })
+  return apart
 }
 
 export function redactBraidEvent<T>(event: T): T {
@@ -253,32 +199,28 @@ export function redactBraidEvent<T>(event: T): T {
   const receipt = source?.kind === 'run.requested' ? recordValue(source.receipt) : undefined
   const requested = recordValue(receipt?.requested)
   const receiptText = requested?.text
+  const apart = source === undefined ? {} : fieldsBoundedApart(source)
   const metadata =
-    typeof receiptText === 'string'
-      ? { ...source, receipt: { ...receipt, requested: { ...requested, text: '' } } }
-      : event
-  const { provider, gained, ordered } = budgetOrderedEvent(metadata)
-  const redacted = restoreKeyOrder(
-    event,
-    redactStructuredValueWithNumericTelemetry(
-      ordered,
-      undefined,
-      importEvent
-        ? { maxDepth: 32, maxItems: 500_000, maxBytes: MAX_CONVERSATION_IMPORT_EVENT_BYTES }
-        : isAnalysisEvent
-          ? { maxItems: 100_000, maxBytes: MAX_ANALYSIS_EVENT_BYTES }
-          : { maxItems: 20_000 },
-    ),
-    provider === undefined
-      ? undefined
-      : redactStructuredValueWithNumericTelemetry(provider, 'provider', { maxItems: 20_000 }),
-    Object.fromEntries(
-      Object.entries(gained).map(([key, value]) => [
-        key,
-        redactStructuredValueWithNumericTelemetry(value, key, { maxBytes: MAX_RUN_CONTENT_BYTES }),
-      ]),
-    ),
+    source === undefined
+      ? event
+      : {
+          ...source,
+          // Each keeps its place, so the redacted event has the input's key order.
+          ...Object.fromEntries(Object.keys(apart).map((key) => [key, null])),
+          ...(typeof receiptText === 'string'
+            ? { receipt: { ...receipt, requested: { ...requested, text: '' } } }
+            : {}),
+        }
+  const redacted = redactStructuredValueWithNumericTelemetry(
+    metadata,
+    undefined,
+    importEvent
+      ? { maxDepth: 32, maxItems: 500_000, maxBytes: MAX_CONVERSATION_IMPORT_EVENT_BYTES }
+      : isAnalysisEvent
+        ? { maxItems: 100_000, maxBytes: MAX_ANALYSIS_EVENT_BYTES }
+        : { maxItems: 20_000 },
   ) as T
+  if (source !== undefined) Object.assign(redacted as object, apart)
   if (typeof receiptText === 'string') {
     const target = recordValue(valueAtPath(redacted, ['receipt', 'requested']))
     if (target === undefined) throw new RangeError('The admission receipt exceeds the event limit')

@@ -162,6 +162,11 @@ function closingProvider(
       if (options.expire !== undefined) {
         await options.expire
         yield { type: 'interaction.cancel', id: request.id, reason: 'timeout' }
+        // The runner works on without an answer, so nothing waits on the person any more.
+        await waitUntil(
+          () => app()?.state().runs.at(-1)?.status === 'streaming' || input.signal.aborted,
+          'the run to go on after its request timed out',
+        )
       } else {
         await waitUntil(() => recorded() || input.signal.aborted, 'a recorded response')
         if (input.signal.aborted) return
