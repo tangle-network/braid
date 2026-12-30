@@ -114,9 +114,11 @@ export function reduceInteractionEvent(
         ...state,
         ...base,
         runs: updateRun(state, event.runId, (candidate) =>
-          withPendingInteractionIndex(
-            withProviderProgress(candidate, event.provider),
-            replaceInteraction(candidate, event.interactionId, next),
+          resumeRunAfterInteraction(
+            withPendingInteractionIndex(
+              withProviderProgress(candidate, event.provider),
+              replaceInteraction(candidate, event.interactionId, next),
+            ),
           ),
         ),
       }
@@ -278,7 +280,8 @@ export function reduceInteractionEvent(
 }
 
 /**
- * Answering the last pending interaction releases the run back to streaming. The waiting status
+ * An answer to the last pending interaction, or its provider closing it unanswered (its time ran
+ * out, its runner withdrew it), releases the run back to streaming. The waiting status
  * is derived here instead of stored on the interaction, so journals written before this rule
  * replay to the same state. A run that already ended keeps its terminal status, because a late
  * or repeated answer must not wake it, and a legacy truncated run whose pending index is unknown
