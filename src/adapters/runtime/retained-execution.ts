@@ -790,10 +790,7 @@ function continuationToRecover(
 /** Braid recorded that it was about to send the message, and no run of the provider's. */
 function isUndispatched(
   admission: RetainedRunAdmissionRecord | undefined,
-): admission is Extract<
-  RetainedRunAdmissionRecord,
-  { readonly phase: 'intent' | 'environment' }
-> {
+): admission is Extract<RetainedRunAdmissionRecord, { readonly phase: 'intent' | 'environment' }> {
   return admission?.phase === 'intent' || admission?.phase === 'environment'
 }
 

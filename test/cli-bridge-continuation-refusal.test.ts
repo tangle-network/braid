@@ -44,8 +44,8 @@ import { canonicalDigest } from '../src/domain/canonical.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
 import { createConnectionId, createOperationId } from '../src/domain/ids.js'
 import { runOutcomeDetail } from '../src/domain/provider-values.js'
-import type { ExecutionPort } from '../src/ports/execution.js'
 import { FixedClock } from '../src/ports/clock.js'
+import type { ExecutionPort } from '../src/ports/execution.js'
 import { SequenceIds } from '../src/ports/ids.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
@@ -1006,10 +1006,12 @@ test('a message lost before the Bridge got it is sent again in the same session,
 }, async () => {
   const { chat, answered } = await answeredConversation()
   try {
-    chat.relay.beforeNextMessage(NEVER_REACHED)
-    // The agent's health check times out on the loaded host while Braid asks again, for the
-    // capability document and then for the session itself.
-    chat.relay.answerNotReady({ capabilities: 2, sessions: 2 })
+    chat.relay.beforeNextMessage(async () => {
+      // The agent's health check times out on the loaded host while Braid asks again, for the
+      // capability document and then for the session itself. Before the first send it answered.
+      chat.relay.answerNotReady({ capabilities: 2, sessions: 2 })
+      await NEVER_REACHED()
+    })
     await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
 
     assert.equal(chat.app.state().runs.length, 2, chat.evidence())
@@ -1169,7 +1171,10 @@ test('a message steered into a running Claude Code turn changes that turn, throu
   try {
     const sent = dispatchSend(chat.app, 'operation-slow', 'slow: spell it backwards')
     await until(
-      () => chat.runnerTurns().length === 2 && chat.app.state().runs.at(-1)?.status === 'running',
+      // The runner says nothing yet, so the run is still `starting` on the screen.
+      () =>
+        chat.runnerTurns().length === 2 &&
+        chat.app.state().runs.at(-1)?.controlRef !== undefined,
       'the running turn',
     ).catch((error: unknown) => {
       throw new Error(`${String(error)}; ${chat.evidence()}`)
