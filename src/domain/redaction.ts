@@ -54,7 +54,7 @@ export {
   redactStructuredValue,
   redactStructuredValueWithNumericTelemetry,
 } from './bounded-structured.js'
-export { redactSensitiveText, redactSensitiveUrls } from './secret-sanitizer.js'
+export { holdsRedactedText, redactSensitiveText, redactSensitiveUrls } from './secret-sanitizer.js'
 
 /**
  * State and receipts keep this projection, and both must still be a canonical AgentProfile, so a

@@ -505,8 +505,10 @@ function recoveryContext(context: ReplayPort, run: BraidRun): RetainedExecutionR
     context.ledger.isExplicitlyCancelled(run.id) ||
     context.ledger.controlForRun(run.id, 'cancel') !== undefined ||
     !isLastOnBranch(context, run)
+  const sent = context.ledger.operationForRun(run.id)?.request
   return {
     ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
+    ...(sent === undefined ? {} : { sent: { profile: sent.profile, text: sent.text } }),
     ...(withdrawn ? { withdrawn } : {}),
   }
 }

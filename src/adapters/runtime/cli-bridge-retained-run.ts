@@ -11,6 +11,7 @@ import {
 } from '@tangle-network/agent-runtime/kernel'
 import { canonicalDigest } from '../../domain/canonical.js'
 import { publicMaterializationReceipt } from '../../domain/materialization-receipt.js'
+import { holdsRedactedText } from '../../domain/redaction.js'
 import { parseRunnerCommands } from '../../domain/runner-commands.js'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import {
@@ -19,8 +20,10 @@ import {
   type RetainedExecutionRecoveryContext,
   type RetainedRunAdmissionRecord,
   type RetainedRunAdmissionRecorder,
+  RunStartRefusedError,
   withObservedBoundaryAdmission,
 } from '../../ports/execution.js'
+import { canonicalAgentProfileDigestHex } from '../agent-interface/profile-runtime.js'
 import { bridgeStartFailure } from './cli-bridge-start-failure.js'
 import { exactTurnId, safeExecutionId, stableProviderId } from './production-backend-common.js'
 import type { PreparedCliBridgeConnection } from './production-cli-bridge-backend.js'
@@ -90,8 +93,9 @@ export async function createCliBridgeRetainedPlan(
     (admission?.phase === 'intent' || admission?.phase === 'environment'
       ? admission.sessionId
       : prepared.providerSessionId)
-  const environmentIdempotencyKey =
-    admission?.idempotencyKey ?? retainedEnvironmentIdempotencyKey(providerSessionId)
+  // Never the admission's own key: the journal masks every field named like a key, and a create
+  // with the masked one names another environment than the first send did.
+  const environmentIdempotencyKey = retainedEnvironmentIdempotencyKey(providerSessionId)
   const providerName = provider.name
   // The provider projects its own document: no runner name decides what a route can do.
   const { cliBridgeControls } = await import('@tangle-network/agent-provider-cli-bridge')
@@ -310,19 +314,29 @@ async function recoverCliBridgeRetainedRun(
   }
   if (input.withdrawn === true) return null
   const { requested } = input.receipt
+  const text = input.sent?.text ?? requested.text
+  if (
+    canonicalAgentProfileDigestHex(plan.prepared.profile) !== input.receipt.profileDigest ||
+    (input.sent === undefined && holdsRedactedText(text))
+  )
+    throw new RunStartRefusedError(
+      'This message never reached the runner. Braid keeps only a copy with its secrets masked, so it does not send it again. Send it again yourself.',
+    )
   return dispatchCliBridgeTurn(plan, {
-    text: requested.text,
+    text,
     attachments: requested.attachments,
     interactions: requested.interactions,
     contextTransfer: plan.prepared.contextTransfer,
     contextTransferReceipt: requested.portableContextTransferReceipt,
     turnId: admission.turnId,
-    idempotencyKey: admission.idempotencyKey,
+    idempotencyKey: plan.environmentIdempotencyKey,
     sessionId: admission.sessionId,
     executionId: admission.executionId,
     signal: input.signal,
     onAdmission: input.onRetainedAdmission,
-    ...(admission.phase === 'intent' ? { intent: admission } : {}),
+    ...(admission.phase === 'intent'
+      ? { intent: { ...admission, idempotencyKey: plan.environmentIdempotencyKey } }
+      : {}),
   })
 }
 

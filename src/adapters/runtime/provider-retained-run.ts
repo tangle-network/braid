@@ -106,7 +106,8 @@ export function createProviderRetainedPlan(
     (admission?.phase === 'intent' || admission?.phase === 'environment'
       ? admission.executionId
       : (prepared.executionId ?? safeExecutionId(runId)))
-  const environmentIdempotencyKey = admission?.idempotencyKey ?? prepared.environmentIdempotencyKey
+  // Never the admission's own key: the journal masks every field named like a key.
+  const { environmentIdempotencyKey } = prepared
   const plan: ProviderRetainedPlan = {
     runId,
     prepared,
@@ -235,7 +236,7 @@ async function recoverProviderRetainedRun(
     if (input.receipt === undefined || input.onRetainedAdmission === undefined) return null
     const result = await recoverRetainedRun({
       provider: plan.provider,
-      admission,
+      admission: { ...admission, idempotencyKey: plan.environmentIdempotencyKey },
       replay: {
         ...(input.receipt.requested.portableContextTransferReceipt === undefined
           ? {}
@@ -254,14 +255,17 @@ async function recoverProviderRetainedRun(
             : { secrets: [...plan.prepared.secretNames] }),
           name: plan.prepared.environmentName,
           metadata: plan.prepared.environmentMetadata,
-          idempotencyKey: admission.idempotencyKey,
+          idempotencyKey: plan.environmentIdempotencyKey,
         },
         turn: {
           ...(input.receipt.requested.portableContextTransferRequest === undefined
             ? {}
             : { contextTransfer: input.receipt.requested.portableContextTransferRequest }),
           ...subscriptionTurnProfile(plan.prepared.profile),
-          ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
+          ...providerTurnContent(
+            input.sent?.text ?? input.receipt.requested.text,
+            input.receipt.requested.attachments,
+          ),
           turnId: admission.turnId,
           interactions: input.receipt.requested.interactions ?? {},
           ...(input.signal === undefined ? {} : { signal: input.signal }),
