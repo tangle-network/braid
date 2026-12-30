@@ -29,6 +29,7 @@ import { reconnectRun } from './run-replay.js'
 import { commitRequiredRecovery } from './run-required-commit.js'
 import { recordRunnerCommands } from './run-runner-commands.js'
 import {
+  dispatchLimitMs,
   endsProviderRun,
   IdleArm,
   pumpWithIdleBound,
@@ -72,6 +73,7 @@ export async function executeRun(
         ? {}
         : { workspaceRoot: admission.requested.workspaceRoot }),
       signal: abort.signal,
+      dispatchLimitMs: dispatchLimitMs(context.execution),
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
       ...sessionEnvironmentInput(context.currentState(), input.sessionId),
       ...(admission.requested.nativeSessionId === undefined
@@ -102,7 +104,7 @@ export async function executeRun(
           admission: retainedAdmission,
         })
         if (committed !== undefined) await committed
-        // An intent or an environment precedes the dispatch, which reports its own failure. The
+        // An intent or an environment precedes the dispatch, which the adapter bounds itself. The
         // provider run exists once its reference is recorded, so silence from here on is a stall.
         if (
           retainedAdmission.phase !== 'dispatched' &&

@@ -39,10 +39,12 @@ import { createApplicationUiController } from '../src/adapters/tui/application-u
 import type { BraidApplication } from '../src/app/application.js'
 import { createBraidApplication } from '../src/app/composition.js'
 import { MemoryJournal } from '../src/app/journal.js'
+import { createProductionComposition } from '../src/app/production-composition.js'
 import { canonicalDigest } from '../src/domain/canonical.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
 import { createConnectionId, createOperationId } from '../src/domain/ids.js'
 import { runOutcomeDetail } from '../src/domain/provider-values.js'
+import type { ExecutionPort } from '../src/ports/execution.js'
 import { FixedClock } from '../src/ports/clock.js'
 import { SequenceIds } from '../src/ports/ids.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
@@ -187,8 +189,15 @@ interface Relay {
   beforeNextMessage(action: () => Promise<void>): void
   /** The next message reaches the Bridge, and its reply never reaches Braid. */
   loseNextReply(): void
-  /** The next requests are answered as by a Bridge whose agent failed its health check in time. */
-  answerNotReady(requests: number): void
+  /** The next message reaches the Bridge, and its reply stays out while the connection is open. */
+  withholdNextReply(): void
+  /**
+   * The next capability reads, or session creations, are answered as by a Bridge whose agent did
+   * not pass its health check in time.
+   */
+  answerNotReady(requests: { capabilities: number; sessions: number }): void
+  /** How many of those answers are still to come. */
+  notReadyLeft(): number
   /** While unreachable, the relay drops every request, as a Bridge that stopped answering. */
   setReachable(reachable: boolean): void
   /** Drops every open connection too, so a run being watched is lost to Braid. */
@@ -216,8 +225,8 @@ async function startRelay(
   const upstream = new URL(target)
   const requests: { method: string; path: string }[] = []
   let held: (() => Promise<void>) | undefined
-  let losesReply = false
-  let notReady = 0
+  let reply: 'lost' | 'withheld' | undefined
+  const notReady = { capabilities: 0, sessions: 0 }
   let reachable = true
   const server: Server = createServer(async (incoming, outgoing) => {
     const request = { method: incoming.method ?? 'GET', path: incoming.url ?? '/' }
@@ -236,8 +245,13 @@ async function startRelay(
         return
       }
     }
-    if (notReady > 0 && request.path.startsWith('/v1/capabilities')) {
-      notReady -= 1
+    const asked = request.path.startsWith('/v1/capabilities')
+      ? 'capabilities'
+      : request.method === 'POST' && request.path === '/v1/sessions'
+        ? 'sessions'
+        : undefined
+    if (asked !== undefined && notReady[asked] > 0) {
+      notReady[asked] -= 1
       outgoing.writeHead(503, { 'content-type': 'application/json' })
       outgoing.end(
         JSON.stringify({
@@ -249,8 +263,8 @@ async function startRelay(
       )
       return
     }
-    const dropsReply = losesReply && isMessage(request)
-    if (dropsReply) losesReply = false
+    const withheld = isMessage(request) ? reply : undefined
+    if (withheld !== undefined) reply = undefined
     const forwarded = httpRequest(
       {
         host: upstream.hostname,
@@ -260,9 +274,9 @@ async function startRelay(
         headers: { ...incoming.headers, host: upstream.host },
       },
       (answer) => {
-        if (dropsReply) {
+        if (withheld !== undefined) {
           answer.resume()
-          outgoing.destroy()
+          if (withheld === 'lost') outgoing.destroy()
           return
         }
         if (options.hideObservedBoundaryContinuation === true && incoming.url === '/') {
@@ -301,11 +315,15 @@ async function startRelay(
       held = action
     },
     loseNextReply() {
-      losesReply = true
+      reply = 'lost'
+    },
+    withholdNextReply() {
+      reply = 'withheld'
     },
     answerNotReady(requests) {
-      notReady = requests
+      Object.assign(notReady, requests)
     },
+    notReadyLeft: () => notReady.capabilities + notReady.sessions,
     async close() {
       server.closeAllConnections()
       server.close()
@@ -368,10 +386,25 @@ async function startBridge(
   )
 }
 
+/** The production execution with a shorter wait for the answer to a message. */
+function withDispatchLimit(
+  { execution }: { readonly execution: ExecutionPort },
+  dispatchLimitMs: number,
+): ExecutionPort {
+  return new Proxy(execution, {
+    get(target, property) {
+      if (property === 'dispatchLimitMs') return dispatchLimitMs
+      const value = Reflect.get(target, property, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
 async function bridgeApp(
   endpoint: string,
   workspace: string,
   restored?: MemoryJournal,
+  dispatchLimitMs?: number,
 ): Promise<{ readonly app: BraidApplication; readonly journal: MemoryJournal }> {
   const connection: ConnectionRecord = {
     id: createConnectionId('connection-local-bridge'),
@@ -385,17 +418,21 @@ async function bridgeApp(
   }
   const clock = new FixedClock()
   const journal = restored ?? new MemoryJournal(clock)
+  const production = {
+    profile: defineAgentProfile({
+      name: 'Claude Code',
+      harness: 'claude-code',
+      model: { default: 'sonnet' },
+    }),
+    connections: [connection],
+    connectionId: connection.id,
+    connectionOptions: {},
+  }
   const app = createBraidApplication({
-    production: {
-      profile: defineAgentProfile({
-        name: 'Claude Code',
-        harness: 'claude-code',
-        model: { default: 'sonnet' },
-      }),
-      connections: [connection],
-      connectionId: connection.id,
-      connectionOptions: {},
-    },
+    production,
+    ...(dispatchLimitMs === undefined
+      ? {}
+      : { execution: withDispatchLimit(createProductionComposition(production), dispatchLimitMs) }),
     clock,
     ids: new SequenceIds(),
     journal,
@@ -462,6 +499,7 @@ async function conversation(
   options: {
     readonly hideObservedBoundaryContinuation?: boolean
     readonly unattended?: boolean
+    readonly dispatchLimitMs?: number
   } = {},
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'braid-continuation-refusal-')))
@@ -475,7 +513,8 @@ async function conversation(
       ? {}
       : { hideObservedBoundaryContinuation: options.hideObservedBoundaryContinuation }),
   })
-  let { app, journal } = await bridgeApp(relay.endpoint, workspace)
+  const { dispatchLimitMs } = options
+  let { app, journal } = await bridgeApp(relay.endpoint, workspace, undefined, dispatchLimitMs)
   const runnerLines = () => (existsSync(runnerLog) ? readFileSync(runnerLog, 'utf8') : '')
   async function moveRunner(session: string): Promise<void> {
     const marker = runnerLog + '.move.' + session
@@ -495,7 +534,7 @@ async function conversation(
     /** Closes Braid and opens it again over the same journal. */
     async restartBraid() {
       await app.close()
-      ;({ app } = await bridgeApp(relay.endpoint, workspace, journal))
+      ;({ app } = await bridgeApp(relay.endpoint, workspace, journal, dispatchLimitMs))
       await app.whenDurable()
       await app.waitForIdle()
     },
@@ -695,8 +734,8 @@ const OWN_TURN =
   'Claude Code ran a turn on its own outside Braid after its last reply, so this message did not run.'
 
 /** A conversation with one completed turn, against a Bridge that admits the observed boundary. */
-async function answeredConversation() {
-  const chat = await conversation()
+async function answeredConversation(options: Parameters<typeof conversation>[0] = {}) {
+  const chat = await conversation(options)
   try {
     const root = (await fetch(`${chat.relay.endpoint}/`).then((response) => response.json())) as {
       readonly capabilities?: { readonly nativeContinuation?: unknown }
@@ -968,8 +1007,9 @@ test('a message lost before the Bridge got it is sent again in the same session,
   const { chat, answered } = await answeredConversation()
   try {
     chat.relay.beforeNextMessage(NEVER_REACHED)
-    // The agent's health check times out on the loaded host while Braid asks again.
-    chat.relay.answerNotReady(3)
+    // The agent's health check times out on the loaded host while Braid asks again, for the
+    // capability document and then for the session itself.
+    chat.relay.answerNotReady({ capabilities: 2, sessions: 2 })
     await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
 
     assert.equal(chat.app.state().runs.length, 2, chat.evidence())
@@ -982,12 +1022,82 @@ test('a message lost before the Bridge got it is sent again in the same session,
       chat.evidence(),
     )
     assert.equal(new Set(chat.runnerSessions()).size, 1, chat.runnerSessions().join('\n'))
+    assert.equal(chat.relay.notReadyLeft(), 0, `each answer was given; ${chat.evidence()}`)
   } finally {
     await chat.close()
   }
 })
 
-test('/reconnect of a lost message finds that the runner moved on, and the message runs in the same session', {
+test('when the connection stays open and never answers a message, Braid follows the turn the Bridge started', {
+  timeout: 180_000,
+}, async () => {
+  const { chat } = await answeredConversation({ dispatchLimitMs: 5_000 })
+  try {
+    chat.relay.withholdNextReply()
+    const sent = dispatchSend(chat.app, 'operation-slow', 'slow: spell it backwards')
+    await until(
+      () => chat.app.state().runs.at(-1)?.controlRef !== undefined,
+      'Braid holding the run the Bridge started',
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}; ${chat.evidence()}`)
+    })
+    chat.releaseRunner()
+    await sent
+
+    assert.equal(chat.app.state().runs.length, 2, chat.evidence())
+    assert.equal(chat.app.state().runs.at(-1)?.status, 'completed', chat.evidence())
+    assert.deepEqual(
+      chat.runnerTurns(),
+      ['remember the word heron', 'slow: spell it backwards'],
+      chat.evidence(),
+    )
+  } finally {
+    await chat.close()
+  }
+})
+
+test('a message cancelled while Braid sends it again is stopped, and never runs after that', {
+  timeout: 180_000,
+}, async () => {
+  const { chat } = await answeredConversation()
+  try {
+    let cancelled: Promise<unknown> | undefined
+    const cancelRequested = () =>
+      chat.app.events().some(({ event }) => event.kind === 'run.cancel.requested')
+    chat.relay.beforeNextMessage(async () => {
+      chat.relay.beforeNextMessage(async () => {
+        // The second attempt is on its way to the Bridge when the person cancels.
+        const run = chat.app.state().runs.at(-1)
+        assert.ok(run)
+        cancelled = createApplicationUiController(chat.app).dispatch({
+          type: 'cancel-run',
+          operationId: 'operation-cancel',
+          runId: run.id,
+        })
+        await until(cancelRequested, 'the cancel')
+      })
+      await NEVER_REACHED()
+    })
+    await dispatchSend(chat.app, 'operation-slow', 'slow: spell it backwards')
+    await cancelled
+    await until(() => chat.app.state().runs.at(-1)?.status === 'cancelled', 'the stop').catch(
+      (error: unknown) => {
+        throw new Error(`${String(error)}; ${chat.evidence()}`)
+      },
+    )
+    // Released now, a runner that still held the message would answer it.
+    chat.releaseRunner()
+    await dispatchSend(chat.app, 'operation-next', 'what word did I ask you to keep?')
+    const [, stopped, next] = chat.app.state().runs
+    assert.equal(stopped?.status, 'cancelled', chat.evidence())
+    assert.equal(next?.status, 'completed', chat.evidence())
+    assert.doesNotMatch(JSON.stringify(chat.app.state().messages), /The slow work is done/u)
+  } finally {
+    await chat.close()
+  }
+})
+
+test('/reconcile of a lost message only asks, and /reconnect finds that the runner moved on, and the message runs in the same session', {
   timeout: 240_000,
 }, async () => {
   const { chat, answered } = await answeredConversation()
@@ -1002,8 +1112,16 @@ test('/reconnect of a lost message finds that the runner moved on, and the messa
     const lost = chat.app.state().runs.at(-1)
     assert.ok(lost?.status === 'unknown', chat.evidence())
 
-    // The runner takes a turn by itself while nobody watches, as when its background job ends.
+    // Its line says that Braid does not send the message again, so asking how it ended does not.
     chat.relay.setReachable(true)
+    const asked = chat.relay.requests.length
+    await chat.app.reconcileRun({ operationId: 'operation-reconcile', runId: lost.id })
+    await chat.app.waitForIdle()
+    assert.equal(chat.app.state().runs.at(-1)?.status, 'unknown', chat.evidence())
+    assert.ok(chat.relay.requests.length > asked, 'the Bridge was asked')
+    assert.equal(chat.messagesSince(asked).length, 0, chat.evidence())
+
+    // The runner takes a turn by itself while nobody watches, as when its background job ends.
     await chat.moveRunnerPastCommittedTurn(answered.providerSessionId)
     const attached = await createApplicationUiController(chat.app).dispatch({
       type: 'run-command',

@@ -23,6 +23,8 @@ import { stopHungRun } from './run-hung-stop.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
 import { finishRefusedContinuation, isLastOnBranch } from './run-refused-continuation.js'
 import {
+  awaitsDispatch,
+  dispatchLimitMs,
   endsProviderRun,
   hungLimitMs,
   IdleArm,
@@ -77,7 +79,7 @@ export async function reconnectRun(
     })
   }
   let attachedNotified = false
-  const reachability = new ProviderReachability()
+  const reachability = new ProviderReachability(dispatchLimitMs(context.execution))
   const attached = () => {
     if (attachedNotified) return
     attachedNotified = true
@@ -127,6 +129,16 @@ export async function reconnectRun(
     const silence = new ProviderSilence(input.silentSince)
     const stopped = () => abort.signal.aborted || context.ledger.isDetached(run.id)
     for (;;) {
+      // A cancel that came in while Braid waited to send the message again decides: the message
+      // is not sent, and the run ends as that cancel is answered.
+      const waiting = context.findRun(run.id)
+      if (
+        awaitsDispatch(waiting) &&
+        (waiting.status === 'unknown' || context.ledger.isExplicitlyCancelled(run.id))
+      ) {
+        await context.ledger.controlForRun(run.id, 'cancel')?.completion.catch(() => undefined)
+        break
+      }
       if (probeFirst) {
         const verdict = await probeProvider(context, run.id, abort.signal)
         // Right after a refused connection, `unknown` or no answer is the same restart or load seen
@@ -260,7 +272,7 @@ async function replayFromCursor(
   let sawTerminal = false
   const idle = new IdleArm()
   if (providerEnded) idle.settle(resultIdleMs(context.execution))
-  else idle.arm()
+  else if (!awaitsDispatch(run)) idle.arm()
   // A replay re-sends the backlog of a long reasoning stream at once. Merged and read with a
   // turn of the event loop between groups, as the live stream is, it cannot hold requests,
   // output drains and timers behind its commits.
@@ -278,7 +290,9 @@ async function replayFromCursor(
         admission,
       })
       if (committed !== undefined) await committed
+      if (!awaitsDispatch(context.findRun(runId))) idle.arm()
     },
+    dispatchLimitMs: dispatchLimitMs(context.execution),
     signal: abort.signal,
   })
   const outcome = await pumpWithIdleBound(
@@ -286,6 +300,7 @@ async function replayFromCursor(
     streamIdleMs(context.execution),
     idle,
     async (envelope) => {
+      idle.arm()
       if (endsProviderRun(envelope.event)) idle.settle(resultIdleMs(context.execution))
       const result = await context.ingestRuntimeEvent(envelope)
       // A newly committed event proves the stream re-attached; a re-sent duplicate proves less.
@@ -330,29 +345,37 @@ type ProviderVerdict =
 const UNREACHABLE_WINDOW_MS = 30_000
 const UNREACHABLE_FIRST_PAUSE_MS = 250
 const UNREACHABLE_MAX_PAUSE_MS = 2_000
-/**
- * A provider that answers "not ready" is there, with the run intact, on a host too busy to answer
- * its own health check: nine fleet lanes ended as unknown on that answer in minutes of host load
- * (2026-12-15 to 12-27) while their runners worked on. So Braid asks for up to five minutes.
- */
-const NOT_READY_WINDOW_MS = 300_000
 
 /** A refused connection or a provider that is not ready yet: neither says anything about the run. */
 function mayAnswerSoon(error: unknown): boolean {
   return isProviderUnreachable(error) || isProviderNotReady(error)
 }
 
+/**
+ * How long Braid asks a provider again. One that answers "not ready" is there, on a host too busy
+ * to answer its own health check, so it gets the dispatch limit from the first such failure. A
+ * refused connection keeps its own window, counted from the last time the provider answered.
+ */
 class ProviderReachability {
   #since: number | undefined
+  #refusedSince: number | undefined
+  #notReady = false
   #pause = UNREACHABLE_FIRST_PAUSE_MS
-  #windowMs = UNREACHABLE_WINDOW_MS
+
+  constructor(readonly notReadyMs: number) {}
 
   /** Waits before the next attempt; false once the window is spent or the run was aborted. */
   async wait(signal: AbortSignal | undefined, cause: unknown): Promise<boolean> {
-    if (isProviderNotReady(cause)) this.#windowMs = NOT_READY_WINDOW_MS
     const now = performance.now()
     this.#since ??= now
-    const remaining = this.#since + this.#windowMs - now
+    if (isProviderNotReady(cause)) {
+      this.#notReady = true
+      this.#refusedSince = undefined
+    } else if (isProviderUnreachable(cause)) this.#refusedSince ??= now
+    const remaining = Math.min(
+      this.#since + (this.#notReady ? this.notReadyMs : UNREACHABLE_WINDOW_MS) - now,
+      (this.#refusedSince ?? now) + UNREACHABLE_WINDOW_MS - now,
+    )
     if (remaining <= 0 || signal?.aborted === true) return false
     const pause = Math.min(this.#pause, remaining)
     this.#pause = Math.min(this.#pause * 2, UNREACHABLE_MAX_PAUSE_MS)
@@ -371,8 +394,9 @@ class ProviderReachability {
 
   reset(): void {
     this.#since = undefined
+    this.#refusedSince = undefined
+    this.#notReady = false
     this.#pause = UNREACHABLE_FIRST_PAUSE_MS
-    this.#windowMs = UNREACHABLE_WINDOW_MS
   }
 }
 
@@ -470,9 +494,14 @@ async function reportSilence(context: ReplayPort, runId: string, detail: string)
   )
 }
 
-/** Recovery sends a message its provider never got, unless the person has withdrawn it since. */
+/**
+ * Recovery sends a message its provider never got, unless the person has withdrawn it since, or
+ * the run already ended as unknown: its line says that Braid does not send the message again, so
+ * `/reconcile` only asks. `/reconnect` puts the run back to `reconnecting`, and then it may.
+ */
 function recoveryContext(context: ReplayPort, run: BraidRun): RetainedExecutionRecoveryContext {
   const withdrawn =
+    run.status === 'unknown' ||
     context.ledger.isExplicitlyCancelled(run.id) ||
     context.ledger.controlForRun(run.id, 'cancel') !== undefined ||
     !isLastOnBranch(context, run)
@@ -591,7 +620,7 @@ export async function reconcileRun(
       ...(input.signal === undefined ? {} : { signal: input.signal }),
       ...(statusOnly ? { statusOnly } : {}),
     })
-  const reachability = new ProviderReachability()
+  const reachability = new ProviderReachability(dispatchLimitMs(context.execution))
   let snapshot: ProviderRunSnapshot | null | typeof STALLED
   let stalledRead = 'the provider status read timed out'
   for (;;) {

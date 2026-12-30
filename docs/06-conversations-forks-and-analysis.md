@@ -16,7 +16,7 @@ After a fully observed failed run, a connection whose provider capability docume
 
 A connection that continues only from a proven native boundary asks the provider where the failed run left its session. When the proof names that exact run, the next message continues the session with its memory. When the provider answers without one, the next message starts a fresh native session on the same branch, and its run says that the session starts without the earlier turns. When the provider cannot be reached, nothing is sent and the person can try again.
 
-A run whose outcome is unknown keeps its branch closed until `/reconcile` learns how it ended. Its line says that Braid cannot tell whether the turn finished, that nothing is sent again, and that `/reconcile` or `/new` is next.
+A run whose outcome is unknown keeps its branch closed until `/reconcile` learns how it ended. `/reconcile` never sends the message, also when the connection has no record of it; `/reconnect` does then, because the person asks for it. Its line says that Braid cannot tell whether the turn finished, that nothing is sent again, and that `/reconcile` or `/new` is next.
 
 An analysis is a separate child node that reads frozen run evidence and never becomes conversation context implicitly.
 

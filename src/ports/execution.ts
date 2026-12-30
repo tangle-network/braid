@@ -71,6 +71,8 @@ export interface ExecuteTurnInput {
   readonly contextTransferReceipt?: ContextTransferReceipt
   readonly contextTransfer?: ContextTransferRequest
   readonly onRetainedAdmission?: RetainedRunAdmissionRecorder
+  /** A retained adapter gives up on an unanswered message after this; see `ExecutionPort`. */
+  readonly dispatchLimitMs?: number
 }
 
 export type { RetainedRunAdmissionRecord, RetainedRunAdmissionRecorder }
@@ -135,7 +137,10 @@ export interface ProviderRunSnapshot {
 export interface RetainedExecutionRecoveryContext {
   readonly retainedAdmission?: RetainedRunAdmissionRecord
   readonly receipt?: RunAdmissionReceipt
-  /** The person cancelled the message or sent later ones: recovery finds its run, never sends it. */
+  /**
+   * The person cancelled the message, sent later ones, or was told that Braid does not send it
+   * again: recovery finds its run and never sends it.
+   */
   readonly withdrawn?: true
   /** Receipt-bound remote workspace request; absent on legacy receipts. */
   readonly workspaceRequest?: Readonly<WorkspaceRequest>
@@ -182,6 +187,14 @@ export interface ExecutionCapabilities {
   readonly cancel: boolean
 }
 
+/**
+ * How long one message waits for its provider to answer it, and how long a provider that answers
+ * "not ready" is asked again. Both happen on a host under load, where a runner takes minutes to
+ * start: nine fleet lanes ended as unknown on "not ready" while their runners worked on
+ * (2026-12-15 to 12-27). A connection can also stay open and never answer.
+ */
+export const DEFAULT_DISPATCH_LIMIT_MS = 300_000
+
 export interface ExecutionPort {
   /** Whether Braid must use the pending admission path for this adapter. */
   readonly admissionMode?: 'sync' | 'async'
@@ -192,6 +205,8 @@ export interface ExecutionPort {
   readonly streamIdleMs?: number
   /** Deadline for the provider status read that follows a silent stream; defaults to 15 seconds. */
   readonly statusTimeoutMs?: number
+  /** Replaces `DEFAULT_DISPATCH_LIMIT_MS`. */
+  readonly dispatchLimitMs?: number
   /** Wait for the exact result after the provider reports its run ended; defaults to 75 seconds. */
   readonly resultIdleMs?: number
   /**
@@ -290,6 +305,7 @@ export interface ExecutionPort {
       readonly controlRef?: AgentExactRunControlRef
       readonly signal: AbortSignal
       readonly onRetainedAdmission?: RetainedRunAdmissionRecorder
+      readonly dispatchLimitMs?: number
       /**
        * The run is already terminal from a streamed status and awaits only its final result.
        * A stream failure then falls back to the exact result instead of ending the replay.
@@ -408,6 +424,9 @@ export type { NativeContinuationRefusalStatus } from '../domain/native-continuat
 
 /** A provider explicitly refused to start this turn, so there is no run to reconnect to. */
 export class RunStartRefusedError extends Error {}
+
+/** The provider is there and cannot serve this runner yet, which says nothing about any run. */
+export class ProviderNotReadyError extends Error {}
 
 export const NATIVE_CONTINUATION_REFUSED = 'NATIVE_CONTINUATION_REFUSED'
 
