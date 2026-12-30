@@ -402,7 +402,7 @@ export class ConversationBranches {
     const destinationBranchId = stableBranchIds(operationId, branchDigest).branchId
     const destinationProfile = input.destinationProfile
     const sourceProfile = boundBranchProfile(state, source.branch)
-    const selectedProfile = this.#host.profile?.() ?? state.profile
+    const selectedProfile = sourceProfile ?? this.#host.profile?.() ?? state.profile
     const sourceRunner = source.branch.overrides.runner ?? (sourceProfile ?? state.profile).harness
     const targetOverrides = runOverrides({
       inherited: source.branch.overrides,
@@ -412,7 +412,7 @@ export class ConversationBranches {
       ...(input.mode === undefined ? {} : { mode: input.mode }),
     })
     const target = resolveEffectiveProfile({
-      profile: { profile: destinationProfile?.profile ?? sourceProfile ?? selectedProfile },
+      profile: { profile: destinationProfile?.profile ?? selectedProfile },
       branchOverrides: {
         ...(targetOverrides.runner === undefined ? {} : { harness: targetOverrides.runner }),
         ...(targetOverrides.model === undefined ? {} : { model: targetOverrides.model }),
@@ -440,7 +440,7 @@ export class ConversationBranches {
     const profileSelection =
       destinationProfile === undefined
         ? undefined
-        : forkProfileSelection(destinationProfile, sourceProfile ?? selectedProfile)
+        : forkProfileSelection(destinationProfile, selectedProfile)
     // The branch binding is a journal event, so refuse before acceptance when
     // event redaction could not replay the selected profile exactly.
     const profileRetained =
