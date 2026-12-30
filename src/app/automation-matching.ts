@@ -3,7 +3,7 @@ import { canonicalDigest } from '../domain/canonical.js'
 import type { AutomationRuleScope } from '../domain/entities-interactions.js'
 import type { AutomationRuleMatcher, AutomationRuleRecord } from '../domain/entities-runtime.js'
 import type { BraidInteraction } from '../domain/runtime-projection.js'
-import { interactionHasSecretField } from './interaction-response.js'
+import { interactionHasSecretField } from '../domain/bounded-structured.js'
 
 /**
  * Optional metadata that is stored with an existing Braid rule record without

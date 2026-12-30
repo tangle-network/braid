@@ -9,12 +9,24 @@ import {
   type AgentAttentionState,
 } from '../../domain/agent-attention.js'
 import { redactSensitiveText } from '../../domain/secret-sanitizer.js'
-import type { AgentEntry, AgentSource } from '../../ports/agent-attention.js'
+import {
+  AgentActionDeclined,
+  type AgentEntry,
+  type AgentReceipt,
+  type AgentSource,
+} from '../../ports/agent-attention.js'
+import type { AgentOperation } from '../../ports/agent-operations.js'
 import { readAttentionProgram } from './reader.js'
 import { runSourceCommand, openTerminal, type AgentHost } from './commands.js'
 
 // Bound the synchronous projection and subsequent sorting work before visiting any source rows.
 const MAX_ATTENTION_ITEMS_PER_SOURCE = 2048
+
+/** `fleet send` and `fleet stop`: the lane is no longer what the operator saw, and nothing happened. */
+const CHANGED = 76
+const changed = 'The agent changed after you looked. Nothing was sent; read it again.'
+/** ssh's own exit status when the connection fails. */
+const SSH_LOST = 255
 
 type Source = 'native-session' | 'fleet-lane'
 type Command = {
@@ -81,6 +93,50 @@ function action(source: Source, value: unknown, readOnly: boolean): Command | un
   return
 }
 
+function record(output: string): Record<string, unknown> {
+  try {
+    return object(JSON.parse(output))
+  } catch {
+    return {}
+  }
+}
+
+/** What Fleet's journal says about one send or stop. It reads; it never sends or stops anything. */
+async function fleetReceipt(
+  host: AgentHost,
+  { id, kind }: Pick<AgentOperation, 'id' | 'kind'>,
+  signal: AbortSignal,
+): Promise<AgentReceipt> {
+  const args = kind === 'answer' ? ['messages', '--id', id, '--json'] : ['operation', id, '--json']
+  const { code, output } = await runSourceCommand(host, 'fleet', args, { signal })
+  if (code === 4) return { state: 'absent', message: 'Fleet never received it' }
+  // An older Fleet has no operation command, and its stop took no ID.
+  if (code === 2 && kind === 'cancel')
+    return { state: 'untracked', message: 'This Fleet keeps no stop receipts' }
+  if (code !== 0) throw new Error('Fleet could not look up ' + id)
+  if (kind === 'cancel') {
+    const { id: known, state } = record(output)
+    if (known !== id) throw new Error('Fleet returned another receipt for ' + id)
+    if (state === 'stopped') return { state: 'settled', message: 'Fleet confirmed the stop' }
+    if (state === 'refused') return { state: 'declined', message: 'Fleet refused the stop' }
+    return { state: 'untracked', message: 'Fleet cannot tell whether the stop finished' }
+  }
+  const rows: unknown = JSON.parse(output)
+  const found = (Array.isArray(rows) ? rows : []).map(object).find((row) => row.id === id)
+  if (!found) throw new Error('Fleet returned no receipt for ' + id)
+  if (found.withdrawn_ns) return { state: 'declined', message: 'Fleet withdrew the answer' }
+  const confirmed = found.acted_ns
+    ? 'ACTED'
+    : found.read_ns
+      ? 'READ'
+      : found.confirmed_ns && found.state === 'confirmed'
+        ? 'CONFIRMED'
+        : undefined
+  return confirmed
+    ? { state: 'settled', message: 'Fleet receipt ' + confirmed }
+    : { state: 'accepted', message: 'Fleet accepted it; delivery is unconfirmed' }
+}
+
 function waitRecipient(
   v: Record<string, unknown>,
   source: Source,
@@ -134,6 +190,11 @@ function entry(
   const commands = (Array.isArray(v.actions) ? v.actions : [])
     .map((a) => action(source, a, readOnly))
     .filter((a) => a !== undefined)
+    // The mark wins over an offered answer: a message would store the secret on the way.
+    .filter((a) => a.kind !== 'answer' || v.answerSecret !== true)
+  // A Fleet that reports revisions also checks them, and answers a stop by its operation ID.
+  const revision =
+    typeof v.revision === 'string' && /^[\w-]{1,128}$/u.test(v.revision) ? v.revision : undefined
   const answerEffect = commands.find((command) => command.kind === 'answer')?.effect
   const since =
     typeof v.since === 'string' && Number.isFinite(Date.parse(v.since))
@@ -188,6 +249,8 @@ function entry(
           object(v.evidence).path,
           waitsOn,
           commands,
+          revision ?? null,
+          v.answerSecret === true,
         ]),
       )
       .digest('hex'),
@@ -205,6 +268,7 @@ function entry(
     ...(ownerRepliedAt ? { ownerRepliedAt } : {}),
     summary: attentionText(v.summary, 200),
     ...(answerEffect ? { answerEffect } : {}),
+    ...(v.answerSecret === true ? { answerSecret: true as const } : {}),
     actions: commands.map((c) => c.kind),
   }
   return {
@@ -214,29 +278,49 @@ function entry(
       const command = commands.find((c) => c.kind === intent.kind)
       if (!command) throw new Error('Action is unavailable')
       if (intent.kind === 'open') return openTerminal(host, command.program, command.args, signal)
+      const operation = { id: intent.operationId, kind: intent.kind }
+      const observed = revision ? ['--if-revision', revision] : []
       if (intent.kind === 'cancel') {
         const result = await runSourceCommand(
           host,
           'fleet',
-          [...command.args, '--reason', 'Cancelled from Braid'],
+          [
+            ...command.args,
+            '--reason',
+            'Cancelled from Braid',
+            ...(revision ? ['--id', intent.operationId, ...observed] : []),
+          ],
           { timeout: 120_000, signal },
         )
-        if (result.code !== 0) throw new Error('Fleet declined or could not confirm the stop')
-        return 'Fleet confirmed the stop'
+        if (result.code === CHANGED) throw new AgentActionDeclined(changed)
+        if (!revision) {
+          if (result.code !== 0) throw new Error('Fleet declined or could not confirm the stop')
+          return 'Fleet confirmed the stop'
+        }
+        if (result.code === SSH_LOST) throw new Error('The connection ended before Fleet answered')
+        const { state, message } = await fleetReceipt(host, operation, signal)
+        if (state === 'settled') return message + ' · ' + intent.operationId
+        if (state === 'untracked') throw new Error(message)
+        throw new AgentActionDeclined(state === 'absent' ? 'Fleet did not take the stop' : message)
       }
       if (intent.kind !== 'answer') throw new Error('Unsupported action')
-      const { output } = await runSourceCommand(
+      const { code, output } = await runSourceCommand(
         host,
         'fleet',
-        [...command.args, '--id', intent.operationId, '--json'],
+        [...command.args, '--id', intent.operationId, ...observed, '--json'],
         { input: intent.text, timeout: 120_000, signal },
       )
-      let receipt: Record<string, unknown> = {}
-      try {
-        receipt = object(JSON.parse(output))
-      } catch {}
-      if (receipt.id !== intent.operationId || receipt.accepted !== true)
-        throw new Error('Fleet returned no matching receipt for ' + intent.operationId)
+      if (code === CHANGED) throw new AgentActionDeclined(changed)
+      const receipt = record(output)
+      if (receipt.id !== intent.operationId || receipt.accepted !== true) {
+        // Fleet itself ended, so an ID it does not know was never sent. A lost connection proves nothing.
+        if (code !== 0 && code !== SSH_LOST) {
+          const { state, message } = await fleetReceipt(host, operation, signal)
+          if (state === 'absent') throw new AgentActionDeclined('Fleet did not accept the message')
+          if (state === 'settled') return message + ' · ' + intent.operationId
+        }
+        throw new Error('Fleet returned no matching receipt')
+      }
       const state = attentionText(receipt.state, 32)
       const verified =
         ['IN_TRANSCRIPT', 'READ', 'ACTED'].includes(state) ||
@@ -250,27 +334,9 @@ function entry(
           // A read-only lookup follows the one accepted send. Never enqueue or retry its body.
           for (const seconds of [2, 4, 8, 16, 30, 30, 30]) {
             await delay(seconds * 1000, undefined, { signal })
-            const result = await runSourceCommand(
-              host,
-              'fleet',
-              ['messages', '--id', intent.operationId, '--json'],
-              { signal },
-            )
-            if (result.code !== 0) continue
-            const rows: unknown = JSON.parse(result.output)
-            if (!Array.isArray(rows)) continue
-            const receipt = rows.map(object).find((record) => record.id === intent.operationId)
-            if (!receipt) continue
-            if (receipt.withdrawn_ns) return 'Fleet withdrew the answer · ' + intent.operationId
-            const confirmed = receipt.acted_ns
-              ? 'ACTED'
-              : receipt.read_ns
-                ? 'READ'
-                : receipt.confirmed_ns && receipt.state === 'confirmed'
-                  ? 'CONFIRMED'
-                  : undefined
-            if (confirmed)
-              return row.title + ' · Fleet receipt ' + confirmed + ' · ' + intent.operationId
+            const found = await fleetReceipt(host, operation, signal).catch(() => undefined)
+            if (found?.state === 'settled' || found?.state === 'declined')
+              return row.title + ' · ' + found.message + ' · ' + intent.operationId
           }
           return undefined
         },
@@ -292,5 +358,11 @@ export function commandSource(host: AgentHost, source: Source, readOnly: boolean
         return item ? [item] : []
       })
     },
+    ...(fleet
+      ? {
+          receipt: (operation: AgentOperation, signal: AbortSignal) =>
+            fleetReceipt(host, operation, signal),
+        }
+      : {}),
   }
 }

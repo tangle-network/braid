@@ -33,6 +33,8 @@ export interface LaneState {
   readonly attention: {
     readonly kind: 'permission' | 'question' | 'plan' | 'input'
     readonly since: string
+    /** The answer is secret: a supervisor opens Braid for it and never sends it as a message. */
+    readonly secret?: true
   } | null
 }
 
@@ -121,13 +123,22 @@ export function laneStateFor(
     attention:
       waiting === undefined
         ? null
-        : { kind: waiting.need ?? 'input', since: since(`${waiting.runId}:${waiting.need}`) },
+        : {
+            kind: waiting.need ?? 'input',
+            since: since(`${waiting.runId}:${waiting.need}`),
+            ...(waiting.secret ? { secret: true as const } : {}),
+          },
   }
 }
 
 /** What changes in a lane state; `at` alone is no change. */
 export function laneStateKey(state: LaneState): string {
-  return JSON.stringify([state.conversation, state.run, state.attention?.kind ?? null])
+  return JSON.stringify([
+    state.conversation,
+    state.run,
+    state.attention?.kind ?? null,
+    state.attention?.secret ?? false,
+  ])
 }
 
 /**

@@ -21,4 +21,27 @@ The Fleet and native CLI readers accept up to 2,048 items and 8 MiB per source r
 
 `braid agents --json` takes one snapshot. It returns all sorted rows, their reported `waitsOn` recipients and `ownerRepliedAt` times, the names of unavailable sources, and `sourceIssues` with each failure's name, reason and suggested command when available. A partial snapshot exits with status 1. Raw process output, capability handles and conversation transcripts stay outside this projection.
 
+## One effect for each action
+
+Braid gives every answer and stop an ID and saves it before sending, one owner-only file for each under `~/.local/state/braid/agent-operations`. The file names the source, the row, its title, the kind and the time. It never holds the message. When the source confirms the outcome, Braid deletes the file.
+
+If the console closes or loses the source's answer, delivery is unknown and nothing is sent again on its own. The next console asks the source what became of each saved ID and shows every reply until your next action; it deletes a file only after showing its outcome. Acting on that row again checks first:
+
+- The source already has the earlier one: Braid shows that receipt and sends nothing. Your new answer stays in the composer, because the agent may ask something else by now. Enter sends it as a new action.
+- The source never received it: Braid sends under the same ID, so a late first attempt still has one effect.
+- The source cannot tell what became of a stop: Braid sends the new one.
+- The source cannot be reached: nothing is sent, and your answer stays in the composer.
+
+| Producer | Refuses an outdated view | Same ID acts once | Receipt lookup |
+| --- | --- | --- | --- |
+| Fleet that reports a `revision` on each row | Yes, when it accepts the answer or stop | Yes | Yes |
+| Older Fleet | No | Answers only | Answers only |
+| Discovery workers | No | Within one console | No, so Braid saves no ID and says when delivery is unknown |
+
+An outdated view means the agent changed after you looked: the action is declined, nothing happens, and the next refresh shows the current row. Fleet compares when it accepts the message. A follow-up that it queues behind a running turn or an open prompt is delivered later, whatever the agent does in between.
+
+## Secret answers
+
+When the asker marks an answer secret, the row says **Secret answer** and offers no message, whatever the source lists. Open the agent and type it into its own prompt. The mark comes from the asker's own field type, so it holds for a word that looks ordinary. A run Braid hosts passes the mark to its supervisor as `attention.secret` in `braid-state.json`, and `braid agents --json` reports it as `answerSecret`.
+
 Queue messages go to the selected producer as ordinary text. Drafts are masked while editing. Braid refuses text changed by its credential or terminal sanitizer before dispatch. Use a credential reference or the original protected interaction for secret values.

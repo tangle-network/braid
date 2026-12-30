@@ -51,6 +51,8 @@ interface QueueLine {
 
 type Prompt = { kind: 'answer' | 'cancel'; row: AgentRow } | { kind: 'search' }
 
+const SECRET_ANSWER = 'This answer is secret. Open the agent and type it there.'
+
 const answerCopy = {
   'answers-question': { label: 'Answer question', hint: 'Enter answers the pending question' },
   'follow-up': { label: 'Send follow-up', hint: 'Enter queues text for after this turn' },
@@ -87,6 +89,10 @@ export class AgentQueueScreen {
   #input = new Input()
   #answer: MaskedSecretInput | undefined
   #notice = ''
+  /** What earlier actions came to, each on its own line until the operator acts again. */
+  #receipts: string[] = []
+  /** The answer in flight, kept so one that was not sent goes back into the composer. */
+  #sending = ''
   #sourceOffset: number | undefined
   #busy = false
   focused = false
@@ -106,14 +112,45 @@ export class AgentQueueScreen {
     this.actions.redraw()
   }
 
-  notice(message: string): void {
+  /** `unsent`: the action had no effect, so a typed answer is still the operator's to send. */
+  notice(message: string, unsent = false): void {
     this.#busy = false
-    this.receipt(message)
+    const row = this.#queue.rows.find(({ id }) => id === this.#selected)
+    if (unsent && this.#sending && row?.actions.includes('answer'))
+      this.#compose(row, this.#sending)
+    this.#sending = ''
+    this.#notice = this.#line(message)
+    this.actions.redraw()
   }
 
   receipt(message: string): void {
-    this.#notice = oneLine(redactSensitiveText(message), 200) ?? ''
+    this.#receipts.push(this.#line(message))
     this.actions.redraw()
+  }
+
+  #line(message: string): string {
+    return oneLine(redactSensitiveText(message), 200) ?? ''
+  }
+
+  #notices(): string[] {
+    return this.#notice ? [...this.#receipts, this.#notice] : this.#receipts
+  }
+
+  #compose(row: AgentRow, draft = ''): void {
+    this.#prompt = { kind: 'answer', row }
+    this.#answer = new MaskedSecretInput({
+      onSubmit: (bytes) => {
+        this.#answer = undefined
+        this.#prompt = undefined
+        try {
+          const text = new TextDecoder().decode(bytes).trim()
+          if (text) this.#act(row, 'answer', text)
+        } finally {
+          bytes.fill(0)
+        }
+      },
+    })
+    if (draft) this.#answer.handleInput(draft)
   }
 
   #sourceIssues(): readonly AgentSourceIssue[] {
@@ -132,14 +169,15 @@ export class AgentQueueScreen {
       ...sourceFix(issue).flatMap((line) => wrapTextWithAnsi(line, w)),
     ])
     if (!body.length) body.push('All sources are available')
-    const count = Math.max(1, this.height() - 2 - Number(Boolean(this.#notice)))
+    const notices = this.#notices()
+    const count = Math.max(1, this.height() - 2 - notices.length)
     const offset = Math.max(0, Math.min(this.#sourceOffset ?? 0, body.length - count))
     this.#sourceOffset = offset
     const scroll = body.length > count ? '↑↓ scroll · ' : ''
     return [
       header,
       ...body.slice(offset, offset + count),
-      ...(this.#notice ? [this.#notice] : []),
+      ...notices,
       this.theme.muted(scroll + 'Esc back · r refresh'),
     ].map((line) => truncateToWidth(line, w, '…'))
   }
@@ -216,6 +254,8 @@ export class AgentQueueScreen {
     this.#selected = row.id
     const operationId = this.actions.operationId()
     this.#busy = true
+    this.#receipts = []
+    this.#sending = text
     this.#notice =
       kind === 'answer'
         ? 'Waiting for delivery receipt…'
@@ -288,6 +328,7 @@ export class AgentQueueScreen {
         this.#input = new Input()
         this.#input.setValue(this.#query)
       } else if (matchesKey(data, 'escape')) {
+        this.#receipts = []
         this.#query = ''
         this.#group = undefined
       } else if (matchesKey(data, 'down') || data === 'j')
@@ -301,22 +342,10 @@ export class AgentQueueScreen {
       else if (row && (data === 'a' || data === 'x')) {
         const kind = data === 'a' ? 'answer' : 'cancel'
         if (row.actions.includes(kind)) {
-          this.#prompt = { kind, row }
-          if (kind === 'answer') {
-            this.#answer = new MaskedSecretInput({
-              onSubmit: (bytes) => {
-                this.#answer = undefined
-                this.#prompt = undefined
-                try {
-                  const text = new TextDecoder().decode(bytes).trim()
-                  if (text) this.#act(row, 'answer', text)
-                } finally {
-                  bytes.fill(0)
-                }
-              },
-            })
-          }
-        } else this.notice('This source offers no ' + kind + ' action')
+          if (kind === 'answer') this.#compose(row)
+          else this.#prompt = { kind, row }
+        } else if (kind === 'answer' && row.answerSecret) this.notice(SECRET_ANSWER)
+        else this.notice('This source offers no ' + kind + ' action')
       }
     }
     this.actions.redraw()
@@ -366,7 +395,7 @@ export class AgentQueueScreen {
         6 -
         Number(Boolean(row?.nativeSession)) -
         Number(this.#prompt?.kind === 'answer') -
-        Number(Boolean(this.#notice)) -
+        this.#notices().length -
         sourceLines.length,
     )
     // Keep the selected section's heading with its rows. Jumping to the first waiting turn
@@ -449,7 +478,9 @@ export class AgentQueueScreen {
             r.place +
               (r.actions.includes('answer')
                 ? ' · ' + answerCopy[r.answerEffect ?? 'unknown'].label
-                : ''),
+                : r.answerSecret
+                  ? ' · Secret answer'
+                  : ''),
           ),
       )
     }
@@ -480,6 +511,7 @@ export class AgentQueueScreen {
                 : ''),
         ),
         row.summary || row.title,
+        ...(row.answerSecret ? [theme.warning(SECRET_ANSWER)] : []),
         ...(row.ownerRepliedAt && (row.state === 'needs-you' || ownerSection(row) === 'Your turn')
           ? [
               answeredSince(row)
@@ -498,7 +530,7 @@ export class AgentQueueScreen {
           : []),
       )
     lines.push(...sourceLines)
-    if (this.#notice) lines.push(this.#notice)
+    lines.push(...this.#notices())
     const prompt = this.#prompt
     if (prompt?.kind === 'cancel')
       lines.push(theme.warning('Cancel ' + prompt.row.title + '?  y / n'))
