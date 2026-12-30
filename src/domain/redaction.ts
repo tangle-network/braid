@@ -218,7 +218,7 @@ export function redactBraidEvent<T>(event: T): T {
         ? { maxItems: 100_000, maxBytes: MAX_ANALYSIS_EVENT_BYTES }
         : { maxItems: 20_000 },
   ) as T
-  if (source !== undefined) Object.assign(redacted as object, apart)
+  Object.assign(recordValue(redacted) ?? {}, apart)
   if (typeof receiptText === 'string') {
     const target = recordValue(valueAtPath(redacted, ['receipt', 'requested']))
     if (target === undefined) throw new RangeError('The admission receipt exceeds the event limit')
