@@ -135,8 +135,9 @@ test('the agent list marks a conversation that waits for a secret answer, and no
       })
       assert.equal(sent.type, 'ack', JSON.stringify(sent))
       await rpc.until('the question', ({ state }) => state.runs[0]?.status === 'waiting')
+      // Without the profile and the runner, which this command refuses.
       const { arguments: launch, environment } = rpc.terminalSetup
-      const [binary = '', ...configured] = launch
+      const [binary = '', ...configured] = launch.slice(0, 5)
       const listed = await new Promise<string>((resolve) => {
         // This home has no Fleet, so the list is partial and the command ends with status 1.
         execFile(
