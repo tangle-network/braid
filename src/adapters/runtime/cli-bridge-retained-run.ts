@@ -7,7 +7,6 @@ import type { CliBridgeProvider } from '@tangle-network/agent-provider-cli-bridg
 import {
   type RetainedRunHandle,
   reconnectRetainedRun,
-  recoverRetainedRun,
   startRetainedRun,
 } from '@tangle-network/agent-runtime/kernel'
 import { canonicalDigest } from '../../domain/canonical.js'
@@ -123,6 +122,7 @@ export async function createCliBridgeRetainedPlan(
     start: (input) => startCliBridgeRetainedRun(plan, input),
     reconnect: (controlRef) => reconnectCliBridgeRetainedRun(plan, controlRef),
     recover: (input) => recoverCliBridgeRetainedRun(plan, input),
+    resumesUndispatchedTurn: true,
     discover: (braidRunId, signal) => discoverCliBridgeControlRef(plan, braidRunId, signal),
     observe: () => prepared.observation.snapshot(),
     runnerCommands: runnerCommandReader(provider, providerSessionId),
@@ -180,32 +180,72 @@ export async function startCliBridgeRetainedRun(
   if (input.onRetainedAdmission === undefined) {
     throw new Error('Retained CLI Bridge execution requires a durable admission recorder')
   }
+  return dispatchCliBridgeTurn(plan, {
+    text: input.text,
+    attachments: input.attachments,
+    interactions: input.interactions,
+    contextTransfer: input.contextTransfer,
+    contextTransferReceipt: input.contextTransferReceipt,
+    turnId: exactTurnId(input),
+    idempotencyKey: plan.environmentIdempotencyKey,
+    sessionId: plan.prepared.providerSessionId,
+    executionId: plan.executionId,
+    signal: input.signal,
+    onAdmission: input.onRetainedAdmission,
+  })
+}
+
+interface CliBridgeTurn {
+  readonly text: string
+  readonly attachments: ExecuteTurnInput['attachments']
+  readonly interactions: ExecuteTurnInput['interactions']
+  readonly contextTransfer: ExecuteTurnInput['contextTransfer']
+  readonly contextTransferReceipt: ExecuteTurnInput['contextTransferReceipt']
+  readonly turnId: string
+  readonly idempotencyKey: string
+  readonly sessionId: string
+  readonly executionId: string
+  readonly signal: AbortSignal | undefined
+  readonly onAdmission: RetainedRunAdmissionRecorder
+  /** The persisted intent a recovery replays; Runtime refuses material that differs from it. */
+  readonly intent?: Extract<RetainedRunAdmissionRecord, { readonly phase: 'intent' }>
+}
+
+/**
+ * Sends one turn. The Bridge keys a turn by its execution, so sending the same turn again after
+ * its reply was lost returns the run the first request started.
+ */
+async function dispatchCliBridgeTurn(
+  plan: CliBridgeRetainedPlan,
+  turn: CliBridgeTurn,
+): Promise<RetainedRunHandle> {
   try {
     return await startRetainedRun({
       provider: plan.provider,
-      ...(input.contextTransferReceipt === undefined
+      ...(turn.intent === undefined ? {} : { intent: turn.intent }),
+      ...(turn.contextTransferReceipt === undefined
         ? {}
-        : { contextTransferReceipt: input.contextTransferReceipt }),
+        : { contextTransferReceipt: turn.contextTransferReceipt }),
       environment: {
         profile: plan.prepared.profile,
         backend: plan.prepared.runner,
         workspace: cliBridgeWorkspace(plan),
-        idempotencyKey: plan.environmentIdempotencyKey,
+        idempotencyKey: turn.idempotencyKey,
         ...nativeSessionOptions(plan),
       },
       turn: {
-        ...providerTurnContent(input.text, input.attachments),
-        turnId: exactTurnId(input),
-        interactions: input.interactions ?? {},
-        ...turnProviderOptions(input.interactions),
-        signal: input.signal,
-        ...(input.contextTransfer === undefined ? {} : { contextTransfer: input.contextTransfer }),
+        ...providerTurnContent(turn.text, turn.attachments),
+        turnId: turn.turnId,
+        interactions: turn.interactions ?? {},
+        ...turnProviderOptions(turn.interactions),
+        ...(turn.signal === undefined ? {} : { signal: turn.signal }),
+        ...(turn.contextTransfer === undefined ? {} : { contextTransfer: turn.contextTransfer }),
       },
-      identity: {
-        sessionId: plan.prepared.providerSessionId,
-        executionId: plan.executionId,
-      },
-      onAdmission: input.onRetainedAdmission,
+      identity: { sessionId: turn.sessionId, executionId: turn.executionId },
+      // The environment is this process's handle on a session that every turn shares. Without this,
+      // Runtime stops the handle and its runs when a reply is lost, and no later turn can use it.
+      preserveEnvironment: true,
+      onAdmission: turn.onAdmission,
     })
   } catch (error) {
     const refusal = bridgeStartFailure(error, plan.prepared.runner)
@@ -248,6 +288,10 @@ export async function reconnectCliBridgeRetainedRun(
   return reconnectRetainedRun({ provider: plan.provider, controlRef })
 }
 
+/**
+ * Follow a turn whose dispatch Braid never saw confirmed: the run it started, when the Bridge
+ * holds one, and otherwise the same turn sent again.
+ */
 async function recoverCliBridgeRetainedRun(
   plan: CliBridgeRetainedPlan,
   input: RetainedExecutionRecoveryContext & {
@@ -257,50 +301,29 @@ async function recoverCliBridgeRetainedRun(
   },
 ): Promise<RetainedRunHandle | null> {
   const admission = headlessRetainedAdmission(input.admission)
-  if (admission === undefined) return null
-  if (admission.phase === 'intent') {
-    if (input.receipt === undefined || input.onRetainedAdmission === undefined) return null
-    const result = await recoverRetainedRun({
-      provider: plan.provider,
-      admission,
-      replay: {
-        ...(input.receipt.requested.portableContextTransferReceipt === undefined
-          ? {}
-          : { contextTransferReceipt: input.receipt.requested.portableContextTransferReceipt }),
-        environment: {
-          profile: plan.prepared.profile,
-          backend: plan.prepared.runner,
-          workspace: cliBridgeWorkspace(plan),
-          idempotencyKey: admission.idempotencyKey,
-          ...nativeSessionOptions(plan),
-        },
-        turn: {
-          ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
-          turnId: admission.turnId,
-          interactions: input.receipt.requested.interactions ?? {},
-          ...turnProviderOptions(input.receipt.requested.interactions),
-          ...(input.signal === undefined ? {} : { signal: input.signal }),
-          ...(plan.prepared.contextTransfer === undefined
-            ? {}
-            : { contextTransfer: plan.prepared.contextTransfer }),
-        },
-        identity: {
-          sessionId: admission.sessionId,
-          executionId: admission.executionId,
-        },
-      },
-      onAdmission: input.onRetainedAdmission,
-    })
-    return result.outcome === 'recovered' ? result.handle : null
+  if (admission === undefined || admission.phase === 'dispatched') return null
+  // Only a caller that records admissions may send the turn; a status read just looks it up.
+  if (input.receipt === undefined || input.onRetainedAdmission === undefined) return null
+  if (admission.phase === 'environment') {
+    const controlRef = await discoverCliBridgeControlRef(plan, input.receipt.runId, input.signal)
+    if (controlRef !== null) return reconnectCliBridgeRetainedRun(plan, controlRef)
   }
-  if (admission.phase !== 'environment') return null
-  const result = await recoverRetainedRun({
-    provider: plan.provider,
-    environmentId: admission.environmentId,
+  if (input.withdrawn === true) return null
+  const { requested } = input.receipt
+  return dispatchCliBridgeTurn(plan, {
+    text: requested.text,
+    attachments: requested.attachments,
+    interactions: requested.interactions,
+    contextTransfer: plan.prepared.contextTransfer,
+    contextTransferReceipt: requested.portableContextTransferReceipt,
+    turnId: admission.turnId,
+    idempotencyKey: admission.idempotencyKey,
     sessionId: admission.sessionId,
     executionId: admission.executionId,
+    signal: input.signal,
+    onAdmission: input.onRetainedAdmission,
+    ...(admission.phase === 'intent' ? { intent: admission } : {}),
   })
-  return result.outcome === 'recovered' ? result.handle : null
 }
 
 /** Recover the exact server-issued digest after a client crashed during dispatch. */

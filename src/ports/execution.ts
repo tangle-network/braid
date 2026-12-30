@@ -135,6 +135,8 @@ export interface ProviderRunSnapshot {
 export interface RetainedExecutionRecoveryContext {
   readonly retainedAdmission?: RetainedRunAdmissionRecord
   readonly receipt?: RunAdmissionReceipt
+  /** The person cancelled the message or sent later ones: recovery finds its run, never sends it. */
+  readonly withdrawn?: true
   /** Receipt-bound remote workspace request; absent on legacy receipts. */
   readonly workspaceRequest?: Readonly<WorkspaceRequest>
   readonly workspaceRoot?: string

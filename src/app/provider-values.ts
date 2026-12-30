@@ -136,6 +136,21 @@ export function isProviderUnreachable(error: unknown): boolean {
   return false
 }
 
+/**
+ * True when CLI Bridge answered that the runner's backend is not ready (HTTP 503,
+ * `backend_not_ready`), as when its health check timed out on a loaded host.
+ */
+export function isProviderNotReady(error: unknown): boolean {
+  let current = error
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH && typeof current === 'object'; depth += 1) {
+    if (current === null) return false
+    const message = safeProperty(current, 'message')
+    if (typeof message === 'string' && /"type":\s*"backend_not_ready"/u.test(message)) return true
+    current = safeProperty(current, 'cause')
+  }
+  return false
+}
+
 /** A thrown runtime failure: its stable code and, when the provider said why, its redacted cause. */
 export interface RuntimeFailure {
   readonly code: string

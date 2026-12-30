@@ -89,6 +89,7 @@ init()
 let firstAnswer = true
 let awaitingRead
 let asked
+let slow
 readline.createInterface({ input: process.stdin }).on('line', (raw) => {
   const message = JSON.parse(raw)
   if (awaitingRead && message.type === 'control_response' && message.response?.request_id === awaitingRead) {
@@ -130,12 +131,22 @@ readline.createInterface({ input: process.stdin }).on('line', (raw) => {
       request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'npm test' } } })
     return
   }
+  if (slow) {
+    // A message read during a turn joins that turn, as Claude Code does at the next tool boundary.
+    slow.texts.push(text)
+    slow.commands.push(message.uuid)
+    return
+  }
   if (text.startsWith('slow:')) {
+    slow = { texts: [], commands: [message.uuid] }
     const waiting = setInterval(() => {
       if (!fs.existsSync(log + '.release')) return
       clearInterval(waiting)
-      answer('The slow work is done.')
-      emit({ type: 'command_lifecycle', command_uuid: message.uuid, state: 'completed' })
+      const { texts, commands } = slow
+      slow = undefined
+      answer(['The slow work is done.', ...texts.map((said) => 'I was told: ' + said)].join(' '))
+      for (const command of commands)
+        emit({ type: 'command_lifecycle', command_uuid: command, state: 'completed' })
     }, 50)
     return
   }
@@ -174,6 +185,12 @@ interface Relay {
   readonly requests: { readonly method: string; readonly path: string }[]
   /** Runs `action` before the next message is forwarded to the Bridge. */
   beforeNextMessage(action: () => Promise<void>): void
+  /** The next message reaches the Bridge, and its reply never reaches Braid. */
+  loseNextReply(): void
+  /** The next requests are answered as by a Bridge whose agent failed its health check in time. */
+  answerNotReady(requests: number): void
+  holdNextReply(): void
+  answerNotReadyCreate(requests: number): void
   /** While unreachable, the relay drops every request, as a Bridge that stopped answering. */
   setReachable(reachable: boolean): void
   /** Drops every open connection too, so a run being watched is lost to Braid. */
@@ -201,6 +218,10 @@ async function startRelay(
   const upstream = new URL(target)
   const requests: { method: string; path: string }[] = []
   let held: (() => Promise<void>) | undefined
+  let losesReply = false
+  let holdsReply = false
+  let notReadyCreate = 0
+  let notReady = 0
   let reachable = true
   const server: Server = createServer(async (incoming, outgoing) => {
     const request = { method: incoming.method ?? 'GET', path: incoming.url ?? '/' }
@@ -219,6 +240,26 @@ async function startRelay(
         return
       }
     }
+    const createNotReady =
+      notReadyCreate > 0 && request.method === 'POST' && request.path === '/v1/sessions'
+    if (createNotReady || (notReady > 0 && request.path.startsWith('/v1/capabilities'))) {
+      if (createNotReady) notReadyCreate -= 1
+      else notReady -= 1
+      outgoing.writeHead(503, { 'content-type': 'application/json' })
+      outgoing.end(
+        JSON.stringify({
+          error: {
+            message: 'backend "claude-code" is not ready: health probe timed out after 15000ms',
+            type: 'backend_not_ready',
+          },
+        }),
+      )
+      return
+    }
+    const dropsReply = losesReply && isMessage(request)
+    if (dropsReply) losesReply = false
+    const keepsReply = holdsReply && isMessage(request)
+    if (keepsReply) holdsReply = false
     const forwarded = httpRequest(
       {
         host: upstream.hostname,
@@ -228,6 +269,15 @@ async function startRelay(
         headers: { ...incoming.headers, host: upstream.host },
       },
       (answer) => {
+        if (keepsReply) {
+          answer.resume()
+          return
+        }
+        if (dropsReply) {
+          answer.resume()
+          outgoing.destroy()
+          return
+        }
         if (options.hideObservedBoundaryContinuation === true && incoming.url === '/') {
           const chunks: Buffer[] = []
           answer.on('data', (chunk: Buffer) => chunks.push(chunk))
@@ -262,6 +312,18 @@ async function startRelay(
     },
     beforeNextMessage(action) {
       held = action
+    },
+    holdNextReply() {
+      holdsReply = true
+    },
+    answerNotReadyCreate(requests) {
+      notReadyCreate = requests
+    },
+    loseNextReply() {
+      losesReply = true
+    },
+    answerNotReady(requests) {
+      notReady = requests
     },
     async close() {
       server.closeAllConnections()
@@ -879,6 +941,169 @@ test('when Braid cannot send the message again, the refused run says so and the 
   }
 })
 
+/** The reply to a message is lost on its way; what the runner then does decides each case. */
+const NEVER_REACHED = async (): Promise<void> => {
+  throw new Error('the message never reaches the Bridge')
+}
+
+test('when the reply to a message is lost, Braid follows the turn the Bridge started, and the runner hears it once', {
+  timeout: 180_000,
+}, async () => {
+  const { chat, answered } = await answeredConversation()
+  try {
+    chat.relay.loseNextReply()
+    const sent = dispatchSend(chat.app, 'operation-slow', 'slow: spell it backwards')
+    await until(
+      () =>
+        chat.runnerTurns().length === 2 && chat.app.state().runs.at(-1)?.controlRef !== undefined,
+      'Braid holding the run the Bridge started',
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}; ${chat.evidence()}`)
+    })
+    chat.releaseRunner()
+    await sent
+
+    assert.equal(chat.app.state().runs.length, 2, chat.evidence())
+    const followed = chat.app.state().runs.at(-1)
+    assert.equal(followed?.status, 'completed', chat.evidence())
+    assert.equal(followed?.providerSessionId, answered.providerSessionId, chat.evidence())
+    assert.deepEqual(
+      chat.runnerTurns(),
+      ['remember the word heron', 'slow: spell it backwards'],
+      chat.evidence(),
+    )
+    assert.ok(
+      !chat.relay.requests.some((request) => /\/continue(?:\?|$)/u.test(request.path)),
+      `the ordinary turn was recovered as itself; ${chat.evidence()}`,
+    )
+  } finally {
+    await chat.close()
+  }
+})
+
+test('a message lost before the Bridge got it is sent again in the same session, once', {
+  timeout: 180_000,
+}, async () => {
+  const { chat, answered } = await answeredConversation()
+  try {
+    chat.relay.beforeNextMessage(NEVER_REACHED)
+    // The agent's health check times out on the loaded host while Braid asks again.
+    chat.relay.answerNotReady(3)
+    await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
+
+    assert.equal(chat.app.state().runs.length, 2, chat.evidence())
+    const recalled = chat.app.state().runs.at(-1)
+    assert.equal(recalled?.status, 'completed', chat.evidence())
+    assert.equal(recalled?.providerSessionId, answered.providerSessionId, chat.evidence())
+    assert.deepEqual(
+      chat.runnerTurns(),
+      ['remember the word heron', 'what word did I ask you to keep?'],
+      chat.evidence(),
+    )
+    assert.equal(new Set(chat.runnerSessions()).size, 1, chat.runnerSessions().join('\n'))
+  } finally {
+    await chat.close()
+  }
+})
+
+test('/reconnect of a lost message finds that the runner moved on, and the message runs in the same session', {
+  timeout: 240_000,
+}, async () => {
+  const { chat, answered } = await answeredConversation()
+  try {
+    assert.ok(answered.harnessSessionId !== undefined, chat.evidence())
+    const nativeSession = answered.harnessSessionId
+    chat.relay.beforeNextMessage(async () => {
+      chat.relay.setReachable(false)
+      await NEVER_REACHED()
+    })
+    await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
+    const lost = chat.app.state().runs.at(-1)
+    assert.ok(lost?.status === 'unknown', chat.evidence())
+
+    // The runner takes a turn by itself while nobody watches, as when its background job ends.
+    chat.relay.setReachable(true)
+    await chat.moveRunnerPastCommittedTurn(answered.providerSessionId)
+    const attached = await createApplicationUiController(chat.app).dispatch({
+      type: 'run-command',
+      operationId: 'operation-reconnect',
+      command: 'reconnect',
+      args: [lost.id],
+    })
+    assert.equal(attached.kind, 'accepted', `${JSON.stringify(attached)}; ${chat.evidence()}`)
+    await until(
+      () =>
+        chat.app.state().runs.length === 3 && chat.app.state().runs.at(-1)?.status === 'completed',
+      'the message sent again',
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}; ${chat.evidence()}`)
+    })
+    await chat.app.waitForIdle()
+
+    const [, refused, again] = chat.app.state().runs
+    assert.equal(refused?.id, lost.id)
+    assert.equal(
+      refused === undefined ? undefined : runOutcomeDetail(refused),
+      `${OWN_TURN} Braid is sending it again to continue from where Claude Code is now.`,
+      chat.evidence(),
+    )
+    assert.equal(again?.providerSessionId, answered.providerSessionId, chat.evidence())
+    assert.equal(again?.harnessSessionId, nativeSession, chat.evidence())
+    assert.deepEqual(
+      chat.runnerTurns(),
+      ['remember the word heron', 'what word did I ask you to keep?'],
+      chat.evidence(),
+    )
+    // A restart sends nothing more: the refused run had already ended.
+    const settled = chat.relay.requests.length
+    await chat.restartBraid()
+    assert.equal(chat.messagesSince(settled).length, 0, chat.evidence())
+  } finally {
+    await chat.close()
+  }
+})
+
+test('a message steered into a running Claude Code turn changes that turn, through the installed Bridge', {
+  timeout: 180_000,
+}, async () => {
+  const { chat } = await answeredConversation()
+  try {
+    const sent = dispatchSend(chat.app, 'operation-slow', 'slow: spell it backwards')
+    await until(
+      () => chat.runnerTurns().length === 2 && chat.app.state().runs.at(-1)?.status === 'running',
+      'the running turn',
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}; ${chat.evidence()}`)
+    })
+    const controller = createApplicationUiController(chat.app)
+    assert.equal(
+      controller.view().capabilities['run.steer']?.available,
+      true,
+      `the Bridge's own document offers steering; ${chat.evidence()}`,
+    )
+    const steered = await controller.dispatch({
+      type: 'steer',
+      operationId: 'operation-steer',
+      text: 'use capital letters',
+    })
+    assert.equal(steered.kind, 'accepted', `${JSON.stringify(steered)}; ${chat.evidence()}`)
+    assert.equal(chat.runnerTurns().at(-1), 'use capital letters', chat.evidence())
+    chat.releaseRunner()
+    await sent
+
+    // One turn took the guidance: no second run began, and its answer shows what it was told.
+    assert.equal(chat.app.state().runs.length, 2, chat.evidence())
+    assert.equal(chat.app.state().runs.at(-1)?.status, 'completed', chat.evidence())
+    assert.match(
+      chat.app.state().messages.at(-1)?.text ?? '',
+      /I was told: use capital letters/u,
+      chat.evidence(),
+    )
+  } finally {
+    await chat.close()
+  }
+})
+
 /** The person's own terminal over a conversation; a capture root keeps its screens. */
 function terminalFor(chat: Awaited<ReturnType<typeof conversation>>, name: string) {
   const flow = new FlowRecording(name, process.env.BRAID_OWN_TURN_CAPTURE_ROOT, 100, 40)
@@ -1115,6 +1340,75 @@ test('after Braid loses a run, the person is told what to do and /reconcile open
     await terminal.flow.finish('A lost run says what to do, and /reconcile settles it')
   } finally {
     await terminal.close()
+    await chat.close()
+  }
+})
+
+test('SKEPTIC hang: a message whose reply never comes on an open connection does not hold the run for ever', {
+  timeout: 300_000,
+}, async () => {
+  const { chat } = await answeredConversation()
+  try {
+    chat.relay.holdNextReply()
+    const sent = dispatchSend(chat.app, 'operation-slow', 'slow: spell it backwards')
+    sent.catch(() => undefined)
+    await until(() => chat.runnerTurns().length === 2, 'the runner hearing the message')
+    chat.releaseRunner()
+    const began = Date.now()
+    await until(
+      () => {
+        const run = chat.app.state().runs.at(-1)
+        return run?.controlRef !== undefined || ['completed', 'failed', 'unknown'].includes(run?.status ?? '')
+      },
+      'Braid noticing that the reply never came',
+      200_000,
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}; status=${chat.app.state().runs.at(-1)?.status}; ${chat.evidence()}`)
+    })
+    console.log(`SKEPTIC-HANG noticed after ${Date.now() - began} ms, status=${chat.app.state().runs.at(-1)?.status}`)
+  } finally {
+    chat.relay.drop()
+    await chat.close()
+  }
+})
+
+test('SKEPTIC 503: the health check that fails at the session create is asked again too', {
+  timeout: 180_000,
+}, async () => {
+  const { chat } = await answeredConversation()
+  try {
+    chat.relay.beforeNextMessage(NEVER_REACHED)
+    chat.relay.answerNotReadyCreate(3)
+    await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
+    assert.equal(chat.app.state().runs.at(-1)?.status, 'completed', chat.evidence())
+  } finally {
+    await chat.close()
+  }
+})
+
+test('SKEPTIC cancel: a message cancelled while recovery sends it again never runs', {
+  timeout: 180_000,
+}, async () => {
+  const { chat } = await answeredConversation()
+  try {
+    let cancelled: unknown
+    let heardAtCancel = -1
+    chat.relay.beforeNextMessage(async () => {
+      chat.relay.beforeNextMessage(async () => {
+        const run = chat.app.state().runs.at(-1)
+        assert.ok(run)
+        cancelled = await createApplicationUiController(chat.app)
+          .dispatch({ type: 'cancel-run', operationId: 'operation-cancel', runId: run.id })
+          .catch((error: unknown) => String(error))
+        heardAtCancel = chat.runnerTurns().length
+      })
+      await NEVER_REACHED()
+    })
+    await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
+    await new Promise((resolve) => setTimeout(resolve, 3_000))
+    console.log(`SKEPTIC-CANCEL answer=${JSON.stringify(cancelled)?.slice(0, 600)} heardAtCancel=${heardAtCancel} heardAfter=${chat.runnerTurns().length} status=${chat.app.state().runs.at(-1)?.status}`)
+    assert.deepEqual(chat.runnerTurns(), ['remember the word heron'], chat.evidence())
+  } finally {
     await chat.close()
   }
 })

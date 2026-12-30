@@ -1,21 +1,13 @@
-import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/profile-runtime.js'
-import { canonicalDigest } from '../domain/canonical.js'
 import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
 import { type BraidRuntimeEvent, isRuntimeEventEnvelope } from '../domain/runtime-events.js'
 import { activeRunForBranch } from '../domain/state.js'
 import {
   type ExecuteTurnInput,
   isNativeContinuationRefusal,
-  type NativeContinuationRefusedError,
   RunStartRefusedError,
 } from '../ports/execution.js'
 import type { ExecutionRunPort, SendAccess } from './application-ports.js'
-import { effectiveRunConfiguration } from './effective-run-configuration.js'
-import {
-  freshSessionAfterFailureNotice,
-  nativeContinuationRefusalRecord,
-  refusedContinuationReason,
-} from './native-continuation-refusal.js'
+import { freshSessionAfterFailureNotice } from './native-continuation-refusal.js'
 import { runtimeFailure } from './provider-values.js'
 import { continueNative } from './run-admission-continuation.js'
 import {
@@ -28,7 +20,13 @@ import { eventIdFor, providerMeta } from './run-event-mapper.js'
 import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
 import { continuesTerminal, recoverPendingFinal } from './run-final-recovery.js'
 import { coalesceReadyEvents } from './run-stream-coalescing.js'
+import {
+  continueAfterOwnTurn,
+  finishRefusedContinuation,
+  selectedConfiguration,
+} from './run-refused-continuation.js'
 import { reconnectRun } from './run-replay.js'
+import { commitRequiredRecovery } from './run-required-commit.js'
 import { recordRunnerCommands } from './run-runner-commands.js'
 import {
   endsProviderRun,
@@ -49,8 +47,6 @@ export async function executeRun(
   // Set when a provider status frame made the run terminal before the stream's final event.
   let awaitingFinal = false
   let eventSequence = 0
-  // Set when Braid sends a refused message once more itself, ahead of the queue.
-  let sendAgain = false
   const idle = new IdleArm()
   // When the provider last showed the run alive: its admission, then each event it sent.
   let providerActiveAt: number | undefined
@@ -106,7 +102,13 @@ export async function executeRun(
           admission: retainedAdmission,
         })
         if (committed !== undefined) await committed
-        // The provider run exists now, so silence from here on is a stall.
+        // An intent or an environment precedes the dispatch, which reports its own failure. The
+        // provider run exists once its reference is recorded, so silence from here on is a stall.
+        if (
+          retainedAdmission.phase !== 'dispatched' &&
+          retainedAdmission.phase !== 'interactive_started'
+        )
+          return
         providerActiveAt = performance.now()
         idle.arm()
       },
@@ -187,7 +189,7 @@ export async function executeRun(
     // The run is already terminal, so reconnection refuses it; read its final result once here.
     if (awaitingFinal && !abort.signal.aborted) await recoverPendingFinal(context, admission.runId)
     if (isNativeContinuationRefusal(error) && !abort.signal.aborted) {
-      sendAgain = await finishRefusedContinuation(context, input, admission, error)
+      await finishRefusedContinuation(context, admission.runId, error)
       return
     }
     await finishAfterError(context, input, admission, abort, error)
@@ -200,15 +202,13 @@ export async function executeRun(
       context.isTerminal(finalRun.status) && finalRun.status !== 'unknown'
         ? recordRunnerCommands(context, finalRun).catch(() => undefined)
         : undefined
-    if (sendAgain && (await continueAfterOwnTurn(context, input, admission.runId))) {
-      // The run of the message sent again drains the queue when it ends.
-    } else if (
+    if (
       context.isTerminal(finalRun.status) &&
       (finalRun.status !== 'unknown' ||
         (finalRun.capabilities.controls.cancel && context.execution.cancelRun === undefined)) &&
       !context.currentState().missingHistory.some((range) => range.runId === finalRun.id)
     )
-      await drainQueue(context)
+      await continueAfterRun(context, admission.runId)
     await listing
   }
 }
@@ -401,121 +401,13 @@ function startsFreshAfterFailure(
   })
 }
 
-/** Marks the one send Braid makes itself, so its refusal is never sent again. */
-const OWN_TURN_SEND = 'operation-own-turn-'
-
 /**
- * The provider refused the continuation and keeps that answer for the operation, so reconnecting
- * would send the same refused operation again. The run ends failed with the plain reason.
- * Returns whether Braid sends the message once more as a new operation: only when the runner
- * moved its own session on, so the session and its memory continue, and the person still has the
- * same agent selected.
+ * What follows a run that ended: the message its provider refused, sent once more, or the branch's
+ * queue. The run of the message sent again empties the queue when it ends.
  */
-async function finishRefusedContinuation(
-  context: ExecutionRunPort,
-  input: RunExecutionSnapshot,
-  admission: import('../domain/receipts.js').RunAdmissionReceipt,
-  refusal: NativeContinuationRefusedError,
-): Promise<boolean> {
-  const { runId } = admission
-  if (context.isTerminal(context.findRun(runId).status)) return false
-  const record = nativeContinuationRefusalRecord(refusal)
-  const selected = selectedConfiguration(context, input)
-  const sendAgain =
-    record.next === 'continue-from-actual' &&
-    !input.operationId.startsWith(OWN_TURN_SEND) &&
-    context.ledger.controlForRun(runId, 'cancel') === undefined &&
-    !context.ledger.isExplicitlyCancelled(runId) &&
-    selected.connectionId === input.connectionId &&
-    canonicalAgentProfileDigestHex(selected.profile) === admission.profileDigest
-  await commitRequiredRecovery(context, {
-    kind: 'run.finished',
-    runId,
-    status: 'failed',
-    finalText: '',
-    usage: UNKNOWN_TURN_USAGE,
-    error: refusal.code,
-    reason: refusedContinuationReason(refusal, record, admission, sendAgain),
-    nativeContinuationRefusal: record,
-  })
-  return sendAgain
-}
-
-/**
- * Sends the refused message from the boundary the provider observed. Only the live execution of
- * the refused run calls this, so restart and replay never do. When the send fails, the refused
- * run says so, because its line already announced it.
- */
-async function continueAfterOwnTurn(
-  context: ExecutionRunPort,
-  input: RunExecutionSnapshot,
-  refusedRunId: string,
-): Promise<boolean> {
-  const operationId = `${OWN_TURN_SEND}${canonicalDigest(input.operationId).slice(0, 40)}`
-  try {
-    const receipt = await continueNative(context, {
-      ...selectedConfiguration(context, input),
-      operationId,
-      text: input.text,
-      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
-      ...(input.mode === undefined ? {} : { mode: input.mode }),
-      conversationId: input.conversationId,
-      branchId: input.branchId,
-    })
-    if (receipt.admissionReady !== undefined) await receipt.admissionReady
-    return true
-  } catch (error) {
-    if (context.currentState().runs.some((run) => run.operationId === operationId)) return true
-    const committed = context.commitAndWait({
-      kind: 'run.warning',
-      runId: refusedRunId,
-      code: 'NOT_SENT_AGAIN',
-      message: `Braid could not send this message again, so it has not run. Send it again yourself. ${runtimeFailure(error, 'RUNTIME_EXECUTION_ERROR').text}`,
-      provider: {
-        eventId: `${refusedRunId}:not-sent-again`,
-        providerSequence: context.findRun(refusedRunId).lastProviderSequence,
-      },
-    })
-    if (committed !== undefined) await committed
-    return false
-  }
-}
-
-/** The profile and connection a send on the run's branch would use now. */
-function selectedConfiguration(
-  context: ExecutionRunPort,
-  input: Pick<RunExecutionSnapshot, 'conversationId' | 'branchId' | 'mode'>,
-) {
-  const { conversationId, branchId, mode } = input
-  return effectiveRunConfiguration(context.currentState(), context.profile(), {
-    conversationId,
-    branchId,
-    ...(mode === undefined ? {} : { mode }),
-  })
-}
-
-async function commitRequiredRecovery(
-  context: ExecutionRunPort,
-  event: import('../domain/events.js').BraidEvent,
-): Promise<void> {
-  let durableEvent = event
-  if (event.kind === 'run.finished' && event.finalText.length === 0) {
-    const pending = finishPendingText(context, event.runId)
-    if (pending.length > 0) durableEvent = { ...event, finalText: pending, finalTextMode: 'append' }
-  } else if (event.kind === 'run.unknown') {
-    const pending = finishPendingText(context, event.runId)
-    if (pending.length > 0) durableEvent = { ...event, pendingText: pending }
-  }
-  const commit = context.commitAndWaitRecovery ?? context.commitAndWait
-  const result = commit(durableEvent)
-  if (result !== undefined) await result
-  if (event.kind === 'run.finished' || event.kind === 'run.unknown')
-    context.streamSanitizer.reset(event.runId)
-}
-
-function finishPendingText(context: ExecutionRunPort, runId: string): string {
-  const pending = context.streamSanitizer.finish(runId, 'text')
-  return pending
+export async function continueAfterRun(context: ExecutionRunPort, runId: string): Promise<void> {
+  if (context.ledger.takeSendAgain(runId) && (await continueAfterOwnTurn(context, runId))) return
+  await drainQueue(context)
 }
 
 export async function drainQueue(context: ExecutionRunPort & SendAccess): Promise<void> {
