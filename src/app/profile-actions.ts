@@ -5,6 +5,7 @@ import type { ActionHost } from './action-host.js'
 import { operationReplay, parseOperation, requestDigest } from './conversation-support.js'
 import type { ForkDestinationProfile } from './conversation-types.js'
 import { AppError } from './errors.js'
+import { profileNotKept } from './exact-profile.js'
 import {
   acknowledgedProfileOperation,
   findProfileRecord,
@@ -18,6 +19,7 @@ import {
   profileSelectionFromOperation,
   profileSelectionOperationResult,
   reconciliationRequired,
+  runnableProfile,
   type SafeProfileValidationReport,
   safeProfileSummary,
   safeValidationReport,
@@ -101,6 +103,8 @@ export interface ProfileSaveResult {
 
 interface CatalogResult {
   readonly records: readonly SourceProfileRecord[]
+  /** Registered profiles of which only a masked copy is left; none of them can run. */
+  readonly notKept: readonly SourceProfileRecord[]
   readonly issues: readonly ProfileDiscoveryIssue[]
 }
 
@@ -121,7 +125,7 @@ export class ProfileActionService {
 
   async validate(ref: string): Promise<ProfileValidationResult> {
     const catalog = await this.#catalog()
-    const record = this.#requireRecord(catalog.records, ref)
+    const record = this.#requireRecord(catalog, ref)
     const report = await validateProfile(record.profile, this.#validationOptions())
     const availableModelIds = [
       ...new Set(
@@ -152,11 +156,12 @@ export class ProfileActionService {
   /**
    * Resolve a fork destination through the same catalog and validation as `/profile`.
    * Only configured sources, trusted-workspace discovery, and already registered
-   * profiles can match; nothing outside that catalog is read.
+   * profiles can match; nothing outside that catalog is read, and a registered profile
+   * whose saved copy is masked is read from its file again.
    */
   async resolveForFork(ref: string): Promise<ForkDestinationProfile> {
     const catalog = await this.#catalog()
-    const record = findProfileRecord(catalog.records, ref)
+    const record = this.#findRecord(catalog, ref)
     if (record === undefined)
       throw new AppError(
         'PROFILE_NOT_FOUND',
@@ -348,8 +353,16 @@ export class ProfileActionService {
 
   async #catalog(): Promise<CatalogResult> {
     const records = new Map<string, SourceProfileRecord>()
-    for (const record of this.#options.host.state().profiles.map(fromDomainProfile)) {
-      records.set(profileSourceKey(record), record)
+    const notKept: SourceProfileRecord[] = []
+    for (const registered of this.#options.host.state().profiles) {
+      const record = await runnableProfile(registered)
+      if (record === undefined) {
+        notKept.push(fromDomainProfile(registered))
+        continue
+      }
+      const key = profileSourceKey(record)
+      // A file read again must not replace the record that registered the same text.
+      if (record.id === registered.id || !records.has(key)) records.set(key, record)
     }
     for (const record of this.#options.profiles ?? []) records.set(profileSourceKey(record), record)
     const discovered =
@@ -357,29 +370,38 @@ export class ProfileActionService {
         ? { profiles: [], issues: [] }
         : await discoverProfiles(this.#options.discovery)
     for (const record of discovered.profiles) records.set(profileSourceKey(record), record)
-    if (records.size === 0) {
+    if (records.size === 0 && notKept.length === 0) {
+      const { runtime, state } = this.#options.host
+      const profile = runtime?.profile() ?? state().profile
       const active = createProfileRecord(
         {
           kind: 'inline',
           reference: 'braid:active',
-          label: this.#options.host.state().profile.name ?? 'Active profile',
+          label: profile.name ?? 'Active profile',
           writable: false,
           trusted: true,
         },
-        this.#options.host.state().profile,
+        profile,
       )
       records.set(profileSourceKey(active), active)
     }
-    return { records: [...records.values()], issues: discovered.issues }
+    return { records: [...records.values()], notKept, issues: discovered.issues }
   }
 
   async #find(ref: string): Promise<SourceProfileRecord> {
     const catalog = await this.#catalog()
-    return this.#requireRecord(catalog.records, ref)
+    return this.#requireRecord(catalog, ref)
   }
 
-  #requireRecord(records: readonly SourceProfileRecord[], ref: string): SourceProfileRecord {
-    const record = findProfileRecord(records, ref)
+  #findRecord(catalog: CatalogResult, ref: string): SourceProfileRecord | undefined {
+    const record = findProfileRecord(catalog.records, ref)
+    const notKept = record ?? findProfileRecord(catalog.notKept, ref)
+    if (record === undefined && notKept !== undefined) throw profileNotKept(notKept)
+    return record
+  }
+
+  #requireRecord(catalog: CatalogResult, ref: string): SourceProfileRecord {
+    const record = this.#findRecord(catalog, ref)
     if (record === undefined) {
       throw new AppError(
         'PROFILE_NOT_FOUND',

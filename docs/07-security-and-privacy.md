@@ -105,6 +105,9 @@ Environment-variable references store the variable name, never its value.
 
 Secret interaction answers are held only long enough to validate and submit the response and are excluded from journal events, drafts, history, logs, clipboard actions, traces, screenshots, crash reports, and feedback.
 
+A stored digest of an answer is keyed with the database key, because a short secret can be found from a plain digest by trying every guess.
+Braid versions before this rule stored plain digests of answers in the encrypted journal and in exported state; those records stay readable and keep their digest, so change a short secret that was typed as an answer in an older version if anyone else could read either.
+
 An interaction containing a secret answer field cannot be converted into an automation rule; manual response is the only first-release path.
 
 The exact text of a queued message or a steer stays in the memory of the process that took it, never in the journal.

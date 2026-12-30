@@ -10,9 +10,11 @@ import { type Digest, parseProfileId } from '../domain/ids.js'
 import { redactProfile, redactSensitiveText } from '../domain/redaction.js'
 import { acknowledgedOperation, type parseOperation } from './conversation-support.js'
 import { AppError } from './errors.js'
+import { exactProfile } from './exact-profile.js'
 import {
   describeProfileSource,
   type ProfileValidationReport,
+  resolveProfileSource,
   type ProfileRecord as SourceProfileRecord,
   summarizeProfile,
 } from './profiles.js'
@@ -211,6 +213,21 @@ export function fromDomainProfile(record: DomainProfileRecord): SourceProfileRec
     digest: canonicalAgentProfileDigest(profile),
     agentInterfacePackageVersion: 'durable-state',
   }
+}
+
+/**
+ * A registered profile as it can run now. A file that holds another profile by now is a new
+ * record, so choosing it by its path is choosing its present text. Undefined when only a masked
+ * copy is left.
+ */
+export async function runnableProfile(
+  record: DomainProfileRecord,
+): Promise<SourceProfileRecord | undefined> {
+  const profile = exactProfile(record)
+  if (profile !== undefined) return fromDomainProfile({ ...record, profile })
+  if (record.source.kind !== 'file') return undefined
+  const { reference } = record.source
+  return resolveProfileSource({ kind: 'file', path: reference, reference }).catch(() => undefined)
 }
 
 function toDomainSourceKind(kind: SourceProfileRecord['source']['kind']): DomainProfileSourceKind {

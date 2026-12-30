@@ -247,6 +247,7 @@ export class BraidApplication {
       execution: this.#execution,
       ledger: this.#ledger,
       effects: this.#effects,
+      fingerprint,
       owner: this.#controlOwner,
       ports: () => this.#portViews,
       whenDurable: () => this.whenDurable(),
@@ -261,7 +262,8 @@ export class BraidApplication {
       setState: (state) => {
         this.#state = state
       },
-      profile: () => this.runtimeSelection.profile(),
+      // Only compared with a refused run's profile before its message is sent again.
+      profile: () => this.runtimeSelection.loadedProfile(),
       commit: (event) => this.#commit(event),
       commitAndWait: (event) => {
         if (this.#asynchronousJournal) return this.#commitAndWait(event)
@@ -510,7 +512,7 @@ export class BraidApplication {
     if (this.#execution.nativeSessions === undefined) throw runnerSessionUnsupported()
     const configuration = effectiveRunConfiguration(
       this.#state,
-      this.runtimeSelection.profile(),
+      () => this.runtimeSelection.profile(),
       {},
     )
     return this.#execution.nativeSessions({
@@ -659,7 +661,7 @@ export class BraidApplication {
     }
     const configuration = effectiveRunConfiguration(
       this.#state,
-      this.runtimeSelection.profile(),
+      () => this.runtimeSelection.profile(),
       resolvedInput,
     )
     const snapshot = snapshotRunExecution(
@@ -722,7 +724,7 @@ export class BraidApplication {
     const target = resolveConversationTarget(this.#state, input)
     const configuration = effectiveRunConfiguration(
       this.#state,
-      this.runtimeSelection.profile(),
+      () => this.runtimeSelection.profile(),
       target,
     )
     return nativeContinuationSource({
@@ -750,7 +752,7 @@ export class BraidApplication {
       if (this.nativeContinuationRunId(target) !== undefined) return undefined
       const configuration = effectiveRunConfiguration(
         state,
-        this.runtimeSelection.profile(),
+        () => this.runtimeSelection.profile(),
         target,
       )
       const snapshot = snapshotRunExecution(
@@ -767,7 +769,8 @@ export class BraidApplication {
       if (routeSwitch !== undefined)
         return routeSwitch.kind === 'refused' ? routeSwitch.reason : undefined
       return snapshotSendRefusal(state, snapshot)
-    } catch {
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'PROFILE_NOT_KEPT') return error.message
       // A branch this probe cannot resolve gets admission's own, more specific refusal.
       return undefined
     }
@@ -977,7 +980,7 @@ export class BraidApplication {
       throw new AppError('UNKNOWN_RUN', 'The native continuation run is unavailable')
     const configuration = effectiveRunConfiguration(
       this.#state,
-      this.runtimeSelection.profile(),
+      () => this.runtimeSelection.profile(),
       source === undefined
         ? {}
         : { conversationId: source.conversationId, branchId: source.branchId },
