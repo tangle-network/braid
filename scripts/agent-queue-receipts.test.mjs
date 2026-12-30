@@ -256,7 +256,10 @@ test('an action happens once across a killed console, and a secret answer never 
 
     // 4. The asker marked this answer secret. The console opens no composer for it.
     await view.find('vault')
-    await view.until('the secret row', /Secret answer[\s\S]*This answer is secret\. Open the agent/u)
+    await view.until(
+      'the secret row',
+      /Secret answer[\s\S]*This answer is secret\. Open the agent/u,
+    )
     assert.doesNotMatch(view.screen(), /a steer/u)
     view.write('a')
     await delay(200)

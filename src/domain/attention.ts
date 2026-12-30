@@ -81,9 +81,7 @@ export function attentionSummary(runs: readonly RunAttention[]): AttentionSummar
   return { waiting: count('waiting'), working: count('working'), detached: count('detached') }
 }
 
-function attentionOf(
-  run: BraidRun,
-): Pick<RunAttention, 'state' | 'need' | 'secret'> | undefined {
+function attentionOf(run: BraidRun): Pick<RunAttention, 'state' | 'need' | 'secret'> | undefined {
   switch (run.status) {
     case 'waiting':
       return {

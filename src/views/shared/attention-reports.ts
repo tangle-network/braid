@@ -133,7 +133,12 @@ export function laneStateFor(
 
 /** What changes in a lane state; `at` alone is no change. */
 export function laneStateKey(state: LaneState): string {
-  return JSON.stringify([state.conversation, state.run, state.attention?.kind ?? null, state.attention?.secret ?? false])
+  return JSON.stringify([
+    state.conversation,
+    state.run,
+    state.attention?.kind ?? null,
+    state.attention?.secret ?? false,
+  ])
 }
 
 /**
