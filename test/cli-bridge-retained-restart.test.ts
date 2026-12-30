@@ -17,11 +17,15 @@ import {
 } from '../src/app/production-composition.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
 import { createConnectionId } from '../src/domain/ids.js'
+import { runOutcomeDetail } from '../src/domain/provider-values.js'
 import { isRuntimeEventEnvelope } from '../src/domain/runtime-events.js'
 import type { ExecutionPort, RetainedRunAdmissionRecord } from '../src/ports/execution.js'
 import { RandomIds } from '../src/ports/ids.js'
 import { FileCredentialStore } from './support/file-credentials.js'
-import { startRuntimeBridgeServer } from './support/runtime-bridge-server.js'
+import {
+  type RuntimeBridgeServerOptions,
+  startRuntimeBridgeServer,
+} from './support/runtime-bridge-server.js'
 
 const now = '2026-08-11T12:00:00.000Z'
 
@@ -566,7 +570,11 @@ test('a restarted reconnect fails typed within the bound when the provider never
 })
 
 /** Runs one turn in a separate braid process and SIGKILLs it once the provider cursor is durable. */
-async function killClientMidTurn(root: string, configuration: ProductionCompositionConfig) {
+async function killClientMidTurn(
+  root: string,
+  configuration: ProductionCompositionConfig,
+  environment: Readonly<Record<string, string>> = {},
+) {
   const child = spawn(
     process.execPath,
     [new URL('./support/cli-bridge-restart-child.js', import.meta.url).pathname],
@@ -575,6 +583,7 @@ async function killClientMidTurn(root: string, configuration: ProductionComposit
         ...process.env,
         RESTART_ROOT: root,
         RESTART_CONFIGURATION: JSON.stringify(configuration),
+        ...environment,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
@@ -688,6 +697,53 @@ test('a message queued on a run braid followed again after a restart goes to the
     await rm(root, { recursive: true, force: true })
   }
 })
+
+for (const kept of [
+  { length: 600_000, as: 'cut off' },
+  // An earlier Braid cut a text here without a mark, so this copy looks the same as its copy.
+  { length: 512 * 1024, as: 'as an earlier version cut it' },
+]) {
+  test(`after a restart, a lost message that Braid keeps ${kept.as} is not sent, and its run says so`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'braid-cut-message-'))
+    const bridgeOptions: {
+      sessionCreateRefusal?: NonNullable<RuntimeBridgeServerOptions['sessionCreateRefusal']>
+    } = {
+      sessionCreateRefusal: {
+        status: 503,
+        type: 'backend_not_ready',
+        message: 'backend "pi" is not ready: health probe timed out after 15000ms',
+      },
+    }
+    const bridge = await startRuntimeBridgeServer(bridgeOptions)
+    const configuration = production(bridge.endpoint)
+    let restarted: DurableBraidApplication | undefined
+    try {
+      const runId = await killClientMidTurn(root, configuration, {
+        RESTART_LOST_LENGTH: String(kept.length),
+      })
+      assert.equal(bridge.requests.length, 0, 'the first process never got its message through')
+      delete bridgeOptions.sessionCreateRefusal
+      restarted = await restartWithoutReconnect(root, configuration)
+      const app = restarted.app
+      const run = () => app.state().runs[0]
+      assert.equal(run()?.id, runId)
+      await waitFor(
+        () => bridge.requests.length > 0 || ['failed', 'unknown'].includes(run()?.status ?? ''),
+      )
+      assert.equal(bridge.requests.length, 0, 'the beginning of a message was sent as the whole')
+      const refused = run()
+      assert.ok(refused?.status === 'failed', refused?.status)
+      assert.match(
+        runOutcomeDetail(refused) ?? '',
+        /never reached the runner\. .+ Send it again yourself\./u,
+      )
+    } finally {
+      await restarted?.app.close().catch(() => undefined)
+      await bridge.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
 
 for (const failure of [
   { name: 'answers the replay with 410', replayFailureStatus: 410 },

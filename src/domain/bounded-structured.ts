@@ -1,5 +1,5 @@
 import { isCredentialRefId } from './ids.js'
-import { redactSensitiveText } from './secret-sanitizer.js'
+import { redactSensitiveText, TRUNCATION_MARKER } from './secret-sanitizer.js'
 
 export const STRUCTURED_REDACTION_MARKER = '[redacted]'
 const MAX_DEPTH = 8
@@ -11,7 +11,6 @@ const MAX_ALLOWED_BYTES = 16 * 1024 * 1024
 const MAX_KEY_BYTES = 128
 /** Bytes a long text leaves every other string of the value: more than any public identifier. */
 const MIN_FAIR_BYTES = 128
-const TRUNCATION_MARKER = '… [truncated]'
 const OPAQUE_REFERENCE = /^(?:cred:v1:|sha(?:256|512):)[A-Za-z0-9._:/-]{1,512}$/u
 const SAFE_NUMERIC_FIELDS = new Set([
   'inputtokens',

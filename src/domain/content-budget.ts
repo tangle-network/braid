@@ -1,10 +1,10 @@
 import { canonicalJson } from './canonical.js'
 import { MAX_RUN_CONTENT_BYTES } from './redaction.js'
+import { TRUNCATION_MARKER } from './secret-sanitizer.js'
 import type { BraidRun } from './state.js'
 
 // Tool content stops here, so a run full of tool output still has room for its answer.
 const MAX_RUN_TOOL_BYTES = 384 * 1024
-const TRUNCATION_MARKER = '… [truncated]'
 
 export interface ContentReservation {
   readonly run: BraidRun
