@@ -30,6 +30,7 @@ If the console closes or loses the source's answer, delivery is unknown and noth
 - The source already has the earlier one: Braid shows that receipt and sends nothing. Your new answer stays in the composer, because the agent may ask something else by now. Enter sends it as a new action.
 - The source accepted the earlier one but has not confirmed delivery: Braid says so, sends nothing and keeps the file. The next console reports the outcome once the source has one.
 - The source never received it, and you repeat the same request: Braid sends under the same ID, so a late first attempt still has one effect.
+- The source never received it, and it declines the repeat too: Braid keeps the first file, because the first attempt can still arrive. If it arrived meanwhile, Braid shows that receipt instead.
 - The source never received it, and your text or the source's revision differs: Braid sends the new request under its own ID and keeps the earlier file. If the first attempt arrives late after all, Braid reports it.
 - The source cannot tell what became of a stop: Braid sends the new one.
 - The source cannot be reached: nothing is sent, and your answer stays in the composer.
@@ -44,6 +45,6 @@ An outdated view means the agent changed after you looked: the action is decline
 
 ## Secret answers
 
-When the asker marks an answer secret, the row says **Secret answer** and offers no message, whatever the source lists. Open the agent and type it into its own prompt. The mark comes from the asker's own field type, so it holds for a word that looks ordinary. A run Braid hosts passes the mark to its supervisor as `attention.secret` in `braid-state.json`, and `braid agents --json` reports it as `answerSecret`.
+When the asker marks an answer secret, the row says **Secret answer** and offers no message, whatever the source lists. Open the agent and type it into its own prompt. The mark comes from the asker's own field type, so it holds for a word that looks ordinary. A run Braid hosts passes the mark to its supervisor as `attention.secret` in `braid-state.json`, and `braid agents --json` reports it as `answerSecret`, for a lane and for a conversation of the current workspace alike.
 
 Queue messages go to the selected producer as ordinary text. Drafts are masked while editing. Braid refuses text changed by its credential or terminal sanitizer before dispatch. Use a credential reference or the original protected interaction for secret values.
