@@ -57,6 +57,9 @@ function safeToolValue(value: unknown): unknown {
   return redactToolValue(value, PROVIDER_VALUE_LIMITS)
 }
 
+const INVALID_INTERACTION_KIND = 'provider.invalid.interaction'
+const INVALID_INTERACTION_TITLE = 'Provider interaction unavailable'
+
 interface SafeInteractionRequest {
   readonly request: InteractionRequest
   readonly responseBinding: InteractionBinding
@@ -85,23 +88,38 @@ function safeInteractionRequest(value: unknown, runId: string): SafeInteractionR
     const request = createInteractionRequest(material as InteractionRequestMaterial)
     return { request, responseBinding }
   } catch (error) {
-    return invalidInteractionRequest(
-      runId,
-      error instanceof StructuredValueLimitError
-        ? 'This request is too large to show whole, so it can only be cancelled.'
-        : undefined,
-    )
+    if (!(error instanceof StructuredValueLimitError) || !publicBinding(responseBinding))
+      return invalidInteractionRequest(runId)
+    // It keeps the provider's identity, so the cancel reaches the request that waits for it.
+    const request = createInteractionRequest({
+      id: interactionId,
+      kind: INVALID_INTERACTION_KIND,
+      title: INVALID_INTERACTION_TITLE,
+      body: 'This request is too large to show whole, so it can only be cancelled.',
+      answerSpec: { fields: [] },
+      allowedOutcomes: ['cancelled'],
+      onTimeout: 'fail',
+      binding: { ...parsed.binding, interactionId },
+    })
+    return { request, responseBinding }
   }
 }
 
-function invalidInteractionRequest(runId: string, body?: string): SafeInteractionRequest {
+function publicBinding(binding: InteractionBinding): boolean {
+  return [binding.provider, binding.environmentId, binding.sessionId, binding.executionId].every(
+    (value) => safePublicIdentifier(value) === value,
+  )
+}
+
+/** Stands for a request with no identity Braid can use, so no answer to it can reach the provider. */
+function invalidInteractionRequest(runId: string): SafeInteractionRequest {
   const exactRunId = safePublicIdentifier(runId) ?? 'run-invalid'
-  const interactionId = localInteractionId(exactRunId, 'invalid')
+  const providerInteractionId = 'invalid'
+  const interactionId = localInteractionId(exactRunId, providerInteractionId)
   const request = createInteractionRequest({
     id: interactionId,
-    kind: 'provider.invalid.interaction',
-    title: 'Provider interaction unavailable',
-    ...(body === undefined ? {} : { body }),
+    kind: INVALID_INTERACTION_KIND,
+    title: INVALID_INTERACTION_TITLE,
     answerSpec: { fields: [] },
     allowedOutcomes: ['cancelled'],
     onTimeout: 'fail',
@@ -114,7 +132,13 @@ function invalidInteractionRequest(runId: string, body?: string): SafeInteractio
       interactionId,
     },
   })
-  return { request, responseBinding: interactionResponseBinding(request) }
+  return {
+    request,
+    responseBinding: {
+      ...interactionResponseBinding(request),
+      interactionId: providerInteractionId,
+    },
+  }
 }
 
 export function usageFromMetadata(metadata: Record<string, unknown> | undefined): TurnUsage {

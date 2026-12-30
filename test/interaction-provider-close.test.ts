@@ -291,7 +291,9 @@ test('a plan too large to show whole can only be cancelled', async () => {
     [`${'計'.repeat(12_000)}${lastStep}`, false],
   ] as const) {
     let app: BraidApplication | undefined
-    const shown = () => app?.state().runs.at(-1)?.interactions[0]?.request
+    const interaction = () => app?.state().runs.at(-1)?.interactions[0]
+    const shown = () => interaction()?.request
+    const delivered: InteractionResponse[] = []
     app = createBraidApplication({
       fixture: 'deterministic',
       execution: {
@@ -314,15 +316,22 @@ test('a plan too large to show whole can only be cancelled', async () => {
               },
             }),
           }
-          await waitUntil(() => shown() !== undefined || input.signal.aborted, 'the request')
+          await waitUntil(
+            () => (whole ? shown() : delivered[0]) !== undefined || input.signal.aborted,
+            whole ? 'the request' : 'the cancel to reach the provider',
+          )
           yield finalEvent(input.runId)
+        },
+        respondInteraction: async ({ command }) => {
+          delivered.push(command.response)
+          return { operationId: command.operationId, outcome: 'accepted' as const }
         },
       },
     })
     try {
       app.initialize('/workspace')
       const run = app.send({ operationId: 'operation-long-plan', text: 'plan the migration' })
-      await run.completion
+      await waitUntil(() => shown() !== undefined, 'the request')
       const request = shown()
       if (whole) {
         assert.equal(request?.kind, 'plan')
@@ -331,7 +340,20 @@ test('a plan too large to show whole can only be cancelled', async () => {
         assert.equal(request?.kind, 'provider.invalid.interaction')
         assert.deepEqual(request?.allowedOutcomes, ['cancelled'])
         assert.match(request?.body ?? '', /too large to show whole/u)
+        const interactionId = request?.id ?? ''
+        const answer = (outcome: 'accepted' | 'cancelled') =>
+          app?.respondInteraction({
+            operationId: `operation-long-plan-${outcome}`,
+            runId: run.runId,
+            interactionId,
+            response: { id: interactionId, outcome },
+          })
+        await assert.rejects(async () => answer('accepted'), { code: 'INVALID_INTERACTION_RESPONSE' })
+        await (await answer('cancelled'))?.completion
+        assert.deepEqual(delivered, [{ id: 'interaction-long-plan', outcome: 'cancelled' }])
+        assert.equal(interaction()?.status, 'cancelled')
       }
+      await run.completion
     } finally {
       await app.close()
     }
