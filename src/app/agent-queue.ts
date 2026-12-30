@@ -1,8 +1,15 @@
 import { createHash } from 'node:crypto'
+import { canonicalDigest } from '../domain/canonical.js'
 import { redactSensitiveText } from '../domain/secret-sanitizer.js'
 import type { AgentIntent, AgentQueue, AgentSourceIssue } from '../domain/agent-attention.js'
-import { AgentSourceUnavailable } from '../ports/agent-attention.js'
-import type { AgentEntry, AgentSource, PendingAgentReceipt } from '../ports/agent-attention.js'
+import { AgentActionDeclined, AgentSourceUnavailable } from '../ports/agent-attention.js'
+import type {
+  AgentEntry,
+  AgentReceipt,
+  AgentSource,
+  PendingAgentReceipt,
+} from '../ports/agent-attention.js'
+import type { AgentOperation, AgentOperationStore } from '../ports/agent-operations.js'
 
 interface QueueItem {
   readonly entry: AgentEntry
@@ -24,6 +31,7 @@ function joinSession(lane: AgentEntry, session: AgentEntry): AgentEntry {
     .update(JSON.stringify([lane.nativeSessionKey, lane.row.binding, session.row.binding]))
     .digest('hex')
   return {
+    ...(lane.revision ? { revision: lane.revision } : {}),
     row: {
       ...lane.row,
       binding,
@@ -106,17 +114,24 @@ export class AgentQueueController {
   readonly #loading = new Set<AgentSource>()
   readonly #failed = new Map<AgentSource, AgentSourceIssue>()
   readonly #abort = new AbortController()
+  readonly #startedAt = Date.now()
   #items = new Map<string, QueueItem>()
   readonly #pending = new Map<AgentSource, Promise<void>>()
   #acting: Promise<string | PendingAgentReceipt> | undefined
   readonly #verifications = new Set<Promise<void>>()
   readonly #onReceipt: (message: string) => void
+  readonly #operations: AgentOperationStore | undefined
+  /** Sources asked about the operations an earlier console left behind. */
+  readonly #recovered = new Set<AgentSource>()
+  #recovering = false
 
   constructor(
     sources: readonly AgentSource[],
     changed: () => void,
     onReceipt: (message: string) => void = () => {},
+    operations?: AgentOperationStore,
   ) {
+    this.#operations = operations
     this.#sources = sources
     this.#changed = changed
     this.#onReceipt = onReceipt
@@ -139,6 +154,7 @@ export class AgentQueueController {
       const rows = await Promise.resolve().then(() => source.read(this.#abort.signal))
       this.#entries.set(source, rows)
       this.#failed.delete(source)
+      if (this.#recovering) this.#recoverOnce(source)
     } catch (error) {
       const issue = error instanceof AgentSourceUnavailable ? error : undefined
       this.#failed.set(source, {
@@ -212,25 +228,174 @@ export class AgentQueueController {
       !current.entry.row.actions.includes(intent.kind)
     )
       throw new Error('This action is no longer available')
-    return current.entry.act(intent, this.#abort.signal)
+    if (intent.kind === 'open') return current.entry.act(intent, this.#abort.signal)
+    // Without a receipt to read back, a saved ID could never settle.
+    if (!this.#operations || !current.source.receipt) return this.#send(intent, current.entry)
+    return this.#submit(intent, current, this.#operations)
+  }
+
+  async #send(
+    intent: AgentIntent,
+    entry: AgentEntry,
+    next = 'Read the agent before you repeat it',
+  ): Promise<string | PendingAgentReceipt> {
+    try {
+      return await entry.act(intent, this.#abort.signal)
+    } catch (error) {
+      if (error instanceof AgentActionDeclined) throw error
+      const reason = error instanceof Error ? error.message : 'The source did not answer'
+      throw new Error(`Delivery unknown: ${reason}. ${next} · ${intent.operationId}`)
+    }
+  }
+
+  /** Saves the ID first, so an action that loses its answer is looked up later and never repeated. */
+  async #submit(
+    intent: AgentIntent,
+    { entry, source }: QueueItem,
+    operations: AgentOperationStore,
+  ): Promise<string | PendingAgentReceipt> {
+    if (intent.kind === 'open') throw new Error('Opening needs no receipt')
+    let operation: AgentOperation = {
+      id: intent.operationId,
+      source: source.name,
+      row: intent.id,
+      title: entry.row.title,
+      kind: intent.kind,
+      at: new Date().toISOString(),
+      digest: canonicalDigest([
+        intent.kind,
+        intent.id,
+        entry.revision ?? null,
+        intent.kind === 'answer' ? intent.text : null,
+      ]),
+    }
+    const replaced: AgentOperation[] = []
+    for (const known of await operations.list()) {
+      if (
+        known.accepted ||
+        known.source !== source.name ||
+        known.row !== intent.id ||
+        known.kind !== intent.kind
+      )
+        continue
+      const receipt = await this.#lookup(source, known).catch(() => {
+        throw new AgentActionDeclined('Delivery still unknown. Nothing was sent · ' + known.id)
+      })
+      if (receipt.state === 'absent') {
+        // An attempt can still be late. Under the same ID it is this request's one effect; any other
+        // request needs its own ID, or the late one would answer for it.
+        if (known.digest === operation.digest) operation = { ...operation, id: known.id }
+        else replaced.push(known)
+        continue
+      }
+      if (receipt.state === 'accepted') await operations.save({ ...known, accepted: true })
+      else await operations.remove(known.id)
+      // The agent may ask something else by now, so the operator decides whether this one goes too.
+      if (receipt.state === 'settled' || receipt.state === 'accepted')
+        throw new AgentActionDeclined(
+          `Your earlier ${intent.kind}: ${receipt.message}. This one was not sent · ${known.id}`,
+        )
+    }
+    try {
+      await operations.save(operation)
+    } catch {
+      throw new AgentActionDeclined("Could not save this action's ID. Nothing was sent.")
+    }
+    try {
+      const result = await this.#send(
+        { ...intent, operationId: operation.id },
+        entry,
+        'Repeat it to check first',
+      )
+      for (const known of replaced) await operations.save({ ...known, replaced: true })
+      if (typeof result === 'string') {
+        await operations.remove(operation.id)
+        return result
+      }
+      await operations.save({ ...operation, accepted: true })
+      return {
+        message: result.message,
+        verify: async (signal) => {
+          const receipt = await result.verify(signal)
+          if (receipt) await operations.remove(operation.id)
+          return receipt
+        },
+      }
+    } catch (error) {
+      if (error instanceof AgentActionDeclined) await operations.remove(operation.id)
+      throw error
+    }
+  }
+
+  async #lookup(source: AgentSource, operation: AgentOperation): Promise<AgentReceipt> {
+    if (!source.receipt) throw new Error('This source keeps no receipts')
+    return source.receipt(operation, this.#abort.signal)
+  }
+
+  /**
+   * Reports what became of the actions an earlier console submitted. It never sends one again. Call
+   * it once receipts can be shown: a record is deleted only after its outcome was reported.
+   */
+  recover(): void {
+    this.#recovering = true
+    for (const source of this.#entries.keys()) this.#recoverOnce(source)
+  }
+
+  #recoverOnce(source: AgentSource): void {
+    if (!this.#operations || !source.receipt || this.#recovered.has(source)) return
+    this.#recovered.add(source)
+    this.#follow(this.#recover(source, this.#operations))
+  }
+
+  async #recover(source: AgentSource, operations: AgentOperationStore): Promise<void> {
+    for (const operation of await operations.list()) {
+      if (operation.source !== source.name || Date.parse(operation.at) >= this.#startedAt) continue
+      const what = `${operation.title} · earlier ${operation.kind}: `
+      const receipt = await this.#lookup(source, operation).catch(() => undefined)
+      if (this.#abort.signal.aborted) return
+      // Its delivery was reported open when the producer took it; the next news is the outcome.
+      if (receipt?.state === 'accepted' && operation.accepted) continue
+      // The operator sent another request instead; only its late arrival is news.
+      if (receipt?.state === 'absent' && operation.replaced) continue
+      this.#onReceipt(
+        what +
+          (receipt === undefined
+            ? 'delivery unknown, its source did not answer'
+            : receipt.state === 'absent'
+              ? 'it never arrived. Repeat it to send'
+              : receipt.message) +
+          ' · ' +
+          operation.id,
+      )
+      if (receipt?.state === 'accepted') await operations.save({ ...operation, accepted: true })
+      else if (receipt && receipt.state !== 'absent') await operations.remove(operation.id)
+    }
+  }
+
+  #follow(work: Promise<void>): void {
+    const followed = work
+      .catch(() => {})
+      .finally(() => {
+        this.#verifications.delete(followed)
+      })
+    this.#verifications.add(followed)
   }
 
   async dispatch(intent: AgentIntent): Promise<string> {
     if (intent.kind === 'answer' && redactSensitiveText(intent.text) !== intent.text)
       throw new Error('Message withheld. Use a credential reference or the protected interaction.')
+    if (intent.kind === 'answer' && this.#items.get(intent.id)?.entry.row.answerSecret)
+      throw new Error('This answer is secret. Open the agent and type it there.')
     if (this.#acting) throw new Error('An action is already in progress')
     this.#acting = this.#currentAction(intent)
     try {
       const result = await this.#acting
       if (typeof result === 'string') return result
-      const confirmation = result
-        .verify(this.#abort.signal)
-        .then((receipt) => {
+      this.#follow(
+        result.verify(this.#abort.signal).then((receipt) => {
           if (receipt && !this.#abort.signal.aborted) this.#onReceipt(receipt)
-        })
-        .catch(() => {})
-        .finally(() => this.#verifications.delete(confirmation))
-      this.#verifications.add(confirmation)
+        }),
+      )
       return result.message
     } finally {
       this.#acting = undefined

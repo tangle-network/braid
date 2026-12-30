@@ -12,7 +12,8 @@ import {
 import type { AutomationContext, CreateAutomationRuleInput } from './automation-rule-types.js'
 import { AppError } from './errors.js'
 import { parseInteractionRequest } from './interaction-request.js'
-import { checkInteractionResponse, interactionHasSecretField } from './interaction-response.js'
+import { interactionHasSecretField } from '../domain/bounded-structured.js'
+import { checkInteractionResponse } from './interaction-response.js'
 
 export interface NormalizedAutomationRule {
   readonly operationId: string
