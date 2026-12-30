@@ -23,12 +23,14 @@ The Fleet and native CLI readers accept up to 2,048 items and 8 MiB per source r
 
 ## One effect for each action
 
-Braid gives every answer and stop an ID and saves it before sending, one owner-only file for each under `~/.local/state/braid/agent-operations`. The file names the source, the row, its title, the kind and the time. It never holds the message. When the source confirms the outcome, Braid deletes the file.
+Braid gives every answer and stop an ID and saves it before sending, one owner-only file for each under `~/.local/state/braid/agent-operations`. The file names the source, the row, its title, the kind and the time. It never holds the message. It does hold a SHA-256 digest of the kind, row, revision and text, so Braid can tell a repeat from another request. The digest is not secret protection: someone who can read the file can check a guess at a short answer against it. When the source confirms the outcome, Braid deletes the file.
 
-If the console closes or loses the source's answer, delivery is unknown and nothing is sent again on its own. The next console asks the source what became of each saved ID and shows every reply until your next action; it deletes a file only after showing its outcome. Acting on that row again checks first:
+If the console closes or loses the source's answer, delivery is unknown and nothing is sent again on its own. The next console asks the source what became of each saved ID and shows every reply until your next action; it deletes a file only after showing its outcome, except that a file older than seven days is deleted without a report. Acting on that row again checks first:
 
 - The source already has the earlier one: Braid shows that receipt and sends nothing. Your new answer stays in the composer, because the agent may ask something else by now. Enter sends it as a new action.
-- The source never received it: Braid sends under the same ID, so a late first attempt still has one effect.
+- The source accepted the earlier one but has not confirmed delivery: Braid says so, sends nothing and keeps the file. The next console reports the outcome once the source has one.
+- The source never received it, and you repeat the same request: Braid sends under the same ID, so a late first attempt still has one effect.
+- The source never received it, and your text or the source's revision differs: Braid sends the new request under its own ID and keeps the earlier file. If the first attempt arrives late after all, Braid reports it.
 - The source cannot tell what became of a stop: Braid sends the new one.
 - The source cannot be reached: nothing is sent, and your answer stays in the composer.
 

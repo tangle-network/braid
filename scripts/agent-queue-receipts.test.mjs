@@ -31,6 +31,7 @@ const hang = () => {
   writeFileSync(file('reached'), 'yes')
   setTimeout(() => {}, 20_000)
 }
+const keep = (effect) => appendFileSync(file('effects.jsonl'), JSON.stringify(effect) + '\\n')
 const print = (value, code = 0) => {
   process.stdout.write(JSON.stringify(value))
   process.exitCode = code
@@ -39,12 +40,18 @@ const lanes = JSON.parse(readFileSync(file('lanes.json'), 'utf8'))
 const mode = existsSync(file('mode')) ? readFileSync(file('mode'), 'utf8') : ''
 const act = (kind, body) => {
   const id = option('--id')
-  if (mode === 'lost-before') return hang()
-  if (!effects().some((effect) => effect.id === id)) {
+  if (mode === 'lost-before') {
+    writeFileSync(file('late.json'), JSON.stringify({ id, kind, lane: args[0], body }))
+    return hang()
+  }
+  const known = effects().find((effect) => effect.id === id)
+  // As Fleet: an ID it knows never takes another text.
+  if (known && known.body !== body) return process.exit(78)
+  if (!known) {
     const { revision } = lanes.find((lane) => lane.project === args[0])
     if (option('--if-revision') !== (mode === 'moved' ? revision + '-moved' : revision))
       return print({ id, accepted: false, state: 'DECLINED' }, 76)
-    appendFileSync(file('effects.jsonl'), JSON.stringify({ id, kind, lane: args[0], body }) + '\\n')
+    keep({ id, kind, lane: args[0], body })
   }
   if (mode === 'lost-after') return hang()
   // What ssh reports when the connection ends under a command that already ran.
@@ -56,7 +63,15 @@ else if (command === 'send') act('send', readFileSync(0, 'utf8'))
 else if (command === 'stop') act('stop')
 else if (command === 'messages') {
   const found = effects().filter((effect) => effect.id === option('--id'))
-  print(found.map(({ id }) => ({ id, state: 'confirmed', confirmed_ns: 1, read_ns: 1 })), found.length ? 0 : 4)
+  const receipt =
+    mode === 'accepted'
+      ? { state: 'accepted' }
+      : mode === 'withdrawn'
+        ? { state: 'accepted', withdrawn_ns: 1 }
+        : { state: 'confirmed', confirmed_ns: 1, read_ns: 1 }
+  print(found.map(({ id }) => ({ id, ...receipt })), found.length ? 0 : 4)
+  // The first attempt arrives right after the console heard that it had not.
+  if (mode === 'late' && !found.length) keep(JSON.parse(readFileSync(file('late.json'), 'utf8')))
 } else if (command === 'operation') {
   const found = effects().find((effect) => effect.id === args[0])
   if (found) print({ id: found.id, kind: 'stop', state: 'stopped' })
@@ -161,9 +176,8 @@ async function filesUnder(directory) {
   )
 }
 
-test('an action happens once across a killed console, and a secret answer never leaves the prompt', {
-  timeout: 180_000,
-}, async () => {
+/** One operator's home, the producer on its PATH, and every console opened in it. */
+async function workspace() {
   const directory = await mkdtemp(join(tmpdir(), 'braid-receipts-'))
   const store = join(directory, '.local', 'state', 'braid', 'agent-operations')
   const record = Object.assign([], { startedAt: performance.now() })
@@ -202,10 +216,36 @@ test('an action happens once across a killed console, and a secret answer never 
     await eventually('the producer was never asked', () => stat(path).catch(() => undefined))
     await rm(path)
   }
+  const close = async () => {
+    for (const view of consoles) await view.kill().catch(() => undefined)
+    await rm(directory, { recursive: true, force: true })
+  }
+  await writeFile(join(directory, 'package.json'), '{"type":"commonjs"}')
+  await writeFile(join(directory, 'fleet'), PRODUCER)
+  await chmod(join(directory, 'fleet'), 0o755)
+  return {
+    directory,
+    store,
+    record,
+    open,
+    mode,
+    lanes,
+    effects,
+    saved,
+    nothingSaved,
+    effectCount,
+    reached,
+    close,
+  }
+}
+
+test('an action happens once across a killed console, and a secret answer never leaves the prompt', {
+  timeout: 180_000,
+}, async () => {
+  const at = await workspace()
+  const { directory, store, record, open, mode, lanes, effects, saved } = at
+  const { nothingSaved, effectCount, reached } = at
   try {
-    await writeFile(join(directory, 'package.json'), '{"type":"commonjs"}')
-    await writeFile(join(directory, 'fleet'), PRODUCER)
-    await chmod(join(directory, 'fleet'), 0o755)
     const secret = lane('vault', 'v1', { answerSecret: true, summary: 'Which passphrase?' })
     await lanes(lane('alpha', 'a1'), lane('beta', 'b1'), secret)
 
@@ -323,8 +363,98 @@ test('an action happens once across a killed console, and a secret answer never 
     assert.ok(!view.screen().includes(SECRET_WORD))
     await writeCapture(record, view.screen())
   } finally {
-    for (const view of consoles) await view.kill().catch(() => undefined)
-    await rm(directory, { recursive: true, force: true })
+    await at.close()
+  }
+})
+
+test('a changed answer never takes the ID of a late one', { timeout: 120_000 }, async () => {
+  const at = await workspace()
+  const { store, open, mode, lanes, effects, saved, reached } = at
+  const sent = async () => (await effects()).map(({ id, body }) => [id, body])
+  try {
+    await lanes(lane('beta', 'b1'), lane('gamma', 'g1'))
+    await mode('lost-before')
+    let view = open()
+    await view.until('the lanes', /beta[\s\S]*gamma/u)
+    await view.find('beta')
+    await view.answer('Rebase first.')
+    await reached()
+    const [first] = await saved()
+    assert.ok(!JSON.stringify(first).includes('Rebase'), 'the record holds no message')
+    await view.kill()
+    await mode('')
+    view = open()
+    await view.until('the missing message', /beta · earlier answer: it never arrived/u)
+
+    // The first text arrives between the console's lookup and its next send.
+    await mode('late')
+    await view.find('beta')
+    await view.answer('Squash first.')
+    await view.until('the receipt', /Fleet receipt READ · braid-/u)
+    const arrived = await sent()
+    assert.deepEqual(
+      arrived.map(([, body]) => body),
+      ['Rebase first.', 'Squash first.'],
+      'the console reported a text that was never sent',
+    )
+    assert.equal(arrived[0][0], first.id)
+    assert.notEqual(arrived[1][0], first.id)
+    await view.kill()
+    await mode('')
+    view = open()
+    await view.until('the late arrival', /beta · earlier answer: Fleet receipt READ/u)
+    await at.nothingSaved()
+    await view.kill()
+
+    // A record written before digests were kept is still looked up, and lends its ID to nothing.
+    const { digest: _, ...plain } = first
+    const old = { ...plain, id: 'braid-no-digest', row: 'proof:fleet-lane:gamma', title: 'gamma' }
+    await writeFile(join(store, `${old.id}.json`), JSON.stringify(old))
+    view = open()
+    await view.until('the older record', /gamma · earlier answer: it never arrived/u)
+    await view.find('gamma')
+    await view.answer('Ship it.')
+    await view.until('the receipt', /Fleet receipt READ · braid-/u)
+    const [id, body] = (await sent()).at(-1)
+    assert.equal(body, 'Ship it.')
+    assert.notEqual(id, old.id)
+    assert.deepEqual(await saved(), [{ ...old, replaced: true }])
+  } finally {
+    await at.close()
+  }
+})
+
+test('an accepted answer is kept until it is delivered', { timeout: 120_000 }, async () => {
+  const at = await workspace()
+  const { open, mode, lanes, effects, saved } = at
+  try {
+    await lanes(lane('alpha', 'a1'))
+    await mode('cut-after')
+    let view = open()
+    await view.until('the lane', /alpha/u)
+    await view.find('alpha')
+    await view.answer('Take the smaller fix.')
+    await view.until('the lost receipt', /Delivery unknown/u)
+    const [first] = await saved()
+    await mode('accepted')
+    await view.find('alpha')
+    await view.answer('Take the smaller fix.')
+    await view.until('the open delivery', /Your earlier answer: Fleet accepted it; delivery is/u)
+    assert.deepEqual(
+      await saved(),
+      [{ ...first, accepted: true }],
+      'the accepted answer was forgotten before its delivery was known',
+    )
+    await view.kill()
+
+    // The message is withdrawn while no console is open. The next one says so, once.
+    await mode('withdrawn')
+    view = open()
+    await view.until('the outcome', /alpha · earlier answer: Fleet withdrew the answer/u)
+    await at.nothingSaved()
+    assert.equal((await effects()).length, 1)
+  } finally {
+    await at.close()
   }
 })
 

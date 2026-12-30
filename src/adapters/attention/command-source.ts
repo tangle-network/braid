@@ -273,6 +273,7 @@ function entry(
   }
   return {
     ...(nativeSessionKey ? { nativeSessionKey } : {}),
+    ...(revision ? { revision } : {}),
     row,
     async act(intent, signal) {
       const command = commands.find((c) => c.kind === intent.kind)

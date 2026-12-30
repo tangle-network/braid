@@ -8,8 +8,12 @@ export interface AgentOperation {
   readonly title: string
   readonly kind: Exclude<AgentAction, 'open'>
   readonly at: string
+  /** SHA-256 of the kind, row, revision and text. Only an equal request may reuse the ID. */
+  readonly digest?: string
   /** The producer took it; only its delivery is still open. */
   readonly accepted?: true
+  /** It had not arrived when another request was sent in its place; it can still arrive late. */
+  readonly replaced?: true
 }
 
 /** Outlives the console, so an uncertain action keeps the ID its producer knows it by. */

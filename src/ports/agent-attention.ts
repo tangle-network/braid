@@ -32,6 +32,8 @@ export interface PendingAgentReceipt {
 export interface AgentEntry {
   /** Exact transport, source-reported place and native session id. Absent if any identity is missing. */
   readonly nativeSessionKey?: string
+  /** What the producer compares before it acts, if it reports one. */
+  readonly revision?: string
   readonly row: AgentRow
   readonly act: (intent: AgentIntent, signal: AbortSignal) => Promise<string | PendingAgentReceipt>
 }

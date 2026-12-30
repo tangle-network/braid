@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { canonicalDigest } from '../domain/canonical.js'
 import { redactSensitiveText } from '../domain/secret-sanitizer.js'
 import type { AgentIntent, AgentQueue, AgentSourceIssue } from '../domain/agent-attention.js'
 import { AgentActionDeclined, AgentSourceUnavailable } from '../ports/agent-attention.js'
@@ -30,6 +31,7 @@ function joinSession(lane: AgentEntry, session: AgentEntry): AgentEntry {
     .update(JSON.stringify([lane.nativeSessionKey, lane.row.binding, session.row.binding]))
     .digest('hex')
   return {
+    ...(lane.revision ? { revision: lane.revision } : {}),
     row: {
       ...lane.row,
       binding,
@@ -260,25 +262,38 @@ export class AgentQueueController {
       title: entry.row.title,
       kind: intent.kind,
       at: new Date().toISOString(),
+      digest: canonicalDigest([
+        intent.kind,
+        intent.id,
+        entry.revision ?? null,
+        intent.kind === 'answer' ? intent.text : null,
+      ]),
     }
-    const uncertain = (await operations.list()).find(
-      (known) =>
-        !known.accepted &&
-        known.source === source.name &&
-        known.row === intent.id &&
-        known.kind === intent.kind,
-    )
-    if (uncertain) {
-      const receipt = await this.#lookup(source, uncertain).catch(() => {
-        throw new AgentActionDeclined('Delivery still unknown. Nothing was sent · ' + uncertain.id)
+    const replaced: AgentOperation[] = []
+    for (const known of await operations.list()) {
+      if (
+        known.accepted ||
+        known.source !== source.name ||
+        known.row !== intent.id ||
+        known.kind !== intent.kind
+      )
+        continue
+      const receipt = await this.#lookup(source, known).catch(() => {
+        throw new AgentActionDeclined('Delivery still unknown. Nothing was sent · ' + known.id)
       })
-      // The producer never admitted it. The same ID still means one effect if that attempt is late.
-      if (receipt.state === 'absent') operation = uncertain
-      else await operations.remove(uncertain.id)
+      if (receipt.state === 'absent') {
+        // An attempt can still be late. Under the same ID it is this request's one effect; any other
+        // request needs its own ID, or the late one would answer for it.
+        if (known.digest === operation.digest) operation = { ...operation, id: known.id }
+        else replaced.push(known)
+        continue
+      }
+      if (receipt.state === 'accepted') await operations.save({ ...known, accepted: true })
+      else await operations.remove(known.id)
       // The agent may ask something else by now, so the operator decides whether this one goes too.
       if (receipt.state === 'settled' || receipt.state === 'accepted')
         throw new AgentActionDeclined(
-          `Your earlier ${intent.kind}: ${receipt.message}. This one was not sent · ${uncertain.id}`,
+          `Your earlier ${intent.kind}: ${receipt.message}. This one was not sent · ${known.id}`,
         )
     }
     try {
@@ -292,6 +307,7 @@ export class AgentQueueController {
         entry,
         'Repeat it to check first',
       )
+      for (const known of replaced) await operations.save({ ...known, replaced: true })
       if (typeof result === 'string') {
         await operations.remove(operation.id)
         return result
@@ -339,6 +355,8 @@ export class AgentQueueController {
       if (this.#abort.signal.aborted) return
       // Its delivery was reported open when the producer took it; the next news is the outcome.
       if (receipt?.state === 'accepted' && operation.accepted) continue
+      // The operator sent another request instead; only its late arrival is news.
+      if (receipt?.state === 'absent' && operation.replaced) continue
       this.#onReceipt(
         what +
           (receipt === undefined
