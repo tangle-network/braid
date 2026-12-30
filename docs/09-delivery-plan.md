@@ -476,7 +476,7 @@ Only an operator can start a release. The [protected configuration](08-verificat
 With `--pr`, the command runs these steps in order and stops at the first failure of a blocking step:
 
 1. Run the full code gate at the PR head on the pinned Beelink: format, lint, typecheck, boundaries, an import of every `scripts/live-required/*.mjs`, `pnpm test`, and `pnpm run test:property`.
-   `pnpm test` includes the [fresh-workspace first-run check](08-verification.md#local-merge-gate) on the packed tarball; this gate is the blocking pre-merge check.
+   The [fresh-workspace first-run check](08-verification.md#local-merge-gate) on the packed tarball is not in this gate: GitHub runs it on the pull request, and the merge waits for it. Both block the merge.
 2. Run `--runs` advisory `node scripts/live-required.mjs live-tangle` runs (default 1) on the same Beelink with the protected configuration.
    They never hold the merge; a failure stops further runs and is reported on the PR.
    The owner approved making them advisory on 2026-12-14; reverting is the `runs` default in `live-release.mjs` and this paragraph and its twin in 08-verification.md.

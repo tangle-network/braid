@@ -36,12 +36,15 @@ function run(command, commandArgs) {
   }
 }
 
-// Every script test runs.
+// Every script test runs here but one. This one installs and starts the real OpenCode, so the
+// First run workflow runs it on each pull request, and `pnpm test:first-run` runs it by hand.
+const firstRunTest = 'scripts/first-run/packed-first-run.test.mjs'
 async function scriptTests() {
   const found = await readdir(resolve(repository, 'scripts'), { recursive: true })
   return found
     .filter((path) => path.endsWith('.test.mjs'))
     .map((path) => `scripts/${path}`)
+    .filter((path) => path !== firstRunTest)
     .sort()
 }
 

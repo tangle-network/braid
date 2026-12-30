@@ -87,6 +87,11 @@ jobs:
       - name: Run source checks once
         run: pnpm check
 
+      # `pnpm check` leaves this one out: pull requests run it in the First run workflow.
+      # A release runs it on the commit that ships.
+      - name: Install and start the packed program
+        run: node scripts/test-script-files.mjs scripts/first-run/packed-first-run.test.mjs
+
       - name: Retain private proof tools outside the npm archive
         run: cp -a .script-dist "$BRAID_RELEASE_ARTIFACT_ROOT/proof-tools"
 

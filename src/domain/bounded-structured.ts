@@ -9,6 +9,9 @@ const MAX_ALLOWED_DEPTH = 32
 const MAX_ALLOWED_ITEMS = 500_000
 const MAX_ALLOWED_BYTES = 16 * 1024 * 1024
 const MAX_KEY_BYTES = 128
+/** Bytes a long text leaves every other string of the value: more than any public identifier. */
+const MIN_FAIR_BYTES = 128
+const TRUNCATION_MARKER = '… [truncated]'
 const OPAQUE_REFERENCE = /^(?:cred:v1:|sha(?:256|512):)[A-Za-z0-9._:/-]{1,512}$/u
 const SAFE_NUMERIC_FIELDS = new Set([
   'inputtokens',
@@ -199,35 +202,65 @@ interface RedactionContext {
   readonly redactionMarker: string
   readonly stringTransform: (value: string) => string
   readonly seen: WeakSet<object>
+  /** The size of every string kept so far, before any is cut. */
+  readonly stringBytes: number[]
   remainingItems: number
   usedBytes: number
 }
 
+/** One string in full, for `fitStrings` to cut once every string's size is known. */
 function boundedString(value: string, context: RedactionContext): string {
-  const remaining = Math.max(0, context.maxBytes - context.usedBytes)
-  const sanitized = redactSensitiveText(value, context.maxBytes)
-  let output = context.stringTransform(sanitized)
-  if (Buffer.byteLength(output, 'utf8') > remaining) {
-    if (context.reject) throw new StructuredValueLimitError('bytes', context.maxBytes)
-    const marker = '… [truncated]'
-    const markerBytes = Buffer.byteLength(marker, 'utf8')
-    const prefixBytes = Math.max(0, remaining - markerBytes)
-    let used = 0
-    let prefix = ''
-    for (const character of output) {
-      const size = Buffer.byteLength(character, 'utf8')
-      if (used + size > prefixBytes) break
-      prefix += character
-      used += size
-    }
-    const boundedMarker = takeUtf8Prefix(marker, Math.max(0, remaining - used))
-    output = prefix + boundedMarker
-  }
-  context.usedBytes = Math.min(
-    context.maxBytes,
-    context.usedBytes + Buffer.byteLength(output, 'utf8'),
-  )
+  const output = context.stringTransform(redactSensitiveText(value, context.maxBytes))
+  const bytes = Buffer.byteLength(output, 'utf8')
+  context.usedBytes += bytes
+  context.stringBytes.push(bytes)
+  if (context.reject && context.usedBytes > context.maxBytes)
+    throw new StructuredValueLimitError('bytes', context.maxBytes)
   return output
+}
+
+/**
+ * Fit the value's strings to its byte budget by max-min fairness: every string gets the same
+ * largest cap the budget allows, so a long text gives up its own bytes and never the identifiers,
+ * errors and cursors beside it. A 66 KB text once emptied every field after it, and the emptied
+ * provider cursor ended fleet lanes. Only past `maxBytes / MIN_FAIR_BYTES` strings is the budget
+ * spent in key order.
+ */
+function fitStrings(value: unknown, context: RedactionContext): unknown {
+  if (context.usedBytes <= context.maxBytes) return value
+  const cap = Math.max(MIN_FAIR_BYTES, fairShare(context.stringBytes, context.maxBytes))
+  let remaining = context.maxBytes
+  const fit = (child: unknown): unknown => {
+    if (typeof child === 'string') {
+      if (child === context.redactionMarker) return child
+      const kept = cutText(child, Math.min(cap, remaining))
+      remaining -= Buffer.byteLength(kept, 'utf8')
+      return kept
+    }
+    if (Array.isArray(child)) return child.map(fit)
+    if (!isRecord(child)) return child
+    for (const [key, entry] of Object.entries(child)) setOwn(child, key, fit(entry))
+    return child
+  }
+  return fit(value)
+}
+
+/** The largest cap for which the sizes, each cut to it, sum to at most `budget`. */
+function fairShare(sizes: readonly number[], budget: number): number {
+  let remaining = budget
+  const ascending = [...sizes].sort((left, right) => left - right)
+  for (const [index, size] of ascending.entries()) {
+    const share = Math.floor(remaining / (ascending.length - index))
+    if (size > share) return share
+    remaining -= size
+  }
+  return budget
+}
+
+function cutText(value: string, bytes: number): string {
+  if (Buffer.byteLength(value, 'utf8') <= bytes) return value
+  const prefix = takeUtf8Prefix(value, bytes - Buffer.byteLength(TRUNCATION_MARKER, 'utf8'))
+  return prefix + takeUtf8Prefix(TRUNCATION_MARKER, bytes - Buffer.byteLength(prefix, 'utf8'))
 }
 
 function takeUtf8Prefix(value: string, bytes: number): string {
@@ -373,7 +406,7 @@ export function redactStructuredValue(
   key?: string,
   limits: StructuredRedactionLimits = {},
 ): unknown {
-  return sanitize(value, key, 0, createContext(limits, false))
+  return redactAndFit(value, key, createContext(limits, false))
 }
 
 /**
@@ -428,7 +461,11 @@ export function redactStructuredValueWithNumericTelemetry(
   key?: string,
   limits: StructuredRedactionLimits = {},
 ): unknown {
-  return sanitize(value, key, 0, createContext(limits, true))
+  return redactAndFit(value, key, createContext(limits, true))
+}
+
+function redactAndFit(value: unknown, key: string | undefined, context: RedactionContext): unknown {
+  return fitStrings(sanitize(value, key, 0, context), context)
 }
 
 function createContext(
@@ -445,6 +482,7 @@ function createContext(
     redactionMarker: limits.redactionMarker ?? STRUCTURED_REDACTION_MARKER,
     stringTransform: limits.stringTransform ?? identity,
     seen: new WeakSet<object>(),
+    stringBytes: [],
     remainingItems: maxItems,
     usedBytes: 0,
   }
