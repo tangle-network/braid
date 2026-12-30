@@ -112,10 +112,20 @@ test('text past an event budget leaves the identity, cursor and error beside it 
     })
     assert.deepEqual(result, { accepted: true, duplicate: false })
   }
+  // Deltas that arrive in a burst are merged into one event.
+  const burst = await app.ingestRuntimeEvent({
+    runId,
+    eventId: '4307:burst',
+    sequence: PARTS.length + 1,
+    cursor: 'cursor-burst',
+    receivedAt: RECEIVED_AT,
+    event: { type: 'text_delta', text: FINAL_TEXT.repeat(2) },
+  })
+  assert.deepEqual(burst, { accepted: true, duplicate: false })
   const result = await app.ingestRuntimeEvent({
     runId,
     eventId: PROVIDER_EVENT_ID,
-    sequence: PARTS.length + 1,
+    sequence: PARTS.length + 2,
     cursor: 'cursor-final',
     receivedAt: RECEIVED_AT,
     event: {
@@ -154,6 +164,11 @@ test('text past an event budget leaves the identity, cursor and error beside it 
   assert.match(failed?.error ?? '', /^pnpm build (?:compiling a module )+.*…$/u)
   assert.match(String(failed?.result), /^pnpm build\n(?:compiling a module )+.*… \[truncated\]$/u)
   assert.ok(Buffer.byteLength(JSON.stringify(failed)) <= 65 * 1024)
+
+  const merged = stored.find((event) => event.kind === 'run.text.delta')
+  assert.equal(merged?.provider?.cursor, 'cursor-burst')
+  // The sanitizer holds the last characters back, in case a credential starts there.
+  assert.ok((merged?.text.length ?? 0) > 120 * 1024, String(merged?.text.length))
 
   const finished = events.filter((event) => event.kind === 'run.finished')
   assert.equal(finished.length, 1)

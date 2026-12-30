@@ -768,6 +768,11 @@ A cross-runner handoff always creates a new provider session identifier.
 
 A replay cursor advances only after Braid durably commits the associated event.
 
+A stored event has a text budget (`redactBraidEvent`). A value past it is cut at the same length for every string in it, so a long text gives up its own bytes and never the cursor, identifiers or error beside it.
+The text a run gains with an event is bounded apart, by the limit on a whole run's content.
+
+A run is `waiting` only while one of its requests is pending: an answer, or its provider closing the request unanswered, returns it to `streaming`.
+
 An SSE connection ending without a terminal event triggers status reconciliation and replay, not a locally invented terminal state.
 A stream that stays open but delivers no event also triggers it, because an open connection is not evidence of a live run: sidecar heartbeats keep a dead stream looking alive.
 Each ingested event counts as activity, and Braid arms the idle bound after the first one, because dispatch and provisioning precede it and report their own failures.

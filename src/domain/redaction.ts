@@ -154,11 +154,11 @@ function valueAtPath(value: unknown, path: readonly string[]): unknown {
   return path.reduce<unknown>((current, key) => recordValue(current)?.[key], value)
 }
 
-// The text a run gains with this event has the bound on a whole run's content, not the event's.
-// A part update repeats the part's text so far before its delta: when the two shared one budget,
-// the journal and the screen stopped at 64 KB while the provider went on. The repeated text stays
-// in the event's budget: the reducer appends deltas.
-const RUN_CONTENT_FIELDS = ['delta', 'finalText']
+// The text a run gains with this event has the bound on a whole run's content, not the event's: a
+// burst of deltas arrives merged as one, and a part update repeats the part's text so far before
+// its delta. Sharing the event's budget stopped the journal and the screen at 64 KB while the
+// provider went on. That repeated text, in `part`, stays in the event's budget.
+const RUN_CONTENT_FIELDS = ['delta', 'finalText', 'pendingText', 'text']
 
 /**
  * The event's fields that are bounded apart from the event: the text its run gains, and provider
@@ -167,10 +167,8 @@ const RUN_CONTENT_FIELDS = ['delta', 'finalText']
 function fieldsBoundedApart(
   source: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
-  const content =
-    source.kind === 'run.requested' ? [...RUN_CONTENT_FIELDS, 'text'] : RUN_CONTENT_FIELDS
   const apart: Record<string, unknown> = {}
-  for (const key of content) {
+  for (const key of RUN_CONTENT_FIELDS) {
     if (typeof source[key] === 'string')
       apart[key] = redactStructuredValueWithNumericTelemetry(source[key], key, {
         maxBytes: MAX_RUN_CONTENT_BYTES,
