@@ -1,0 +1,37 @@
+name: First run
+
+# Installs the packed program as a new user would and starts it with a real OpenCode, whose only
+# model is a scripted one inside the test. It runs a pull request's own code, so it gets no
+# secrets, a read-only token, and no cache another job can write.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: first-run-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # scripts/release/live-release.mjs reads this check by the job's name before it merges.
+  first-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.19.0
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install and start the packed program
+        run: pnpm test:first-run
