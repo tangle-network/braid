@@ -1320,7 +1320,8 @@ for (const lost of ['create', 'startInteractive'] as const)
           (reply) =>
             (reply.state.runs[0]?.lastProviderSequence ?? 0) > 0 || givenUp(reply) !== undefined,
         )
-        assert.equal(givenUp(settledStart), undefined, 'Braid gave up on the terminal')
+        const reason = givenUp(settledStart)
+        assert.equal(reason, undefined, `Braid gave up on the terminal: ${reason}`)
         const run = settledStart.state.runs[0]
         assert.equal(run?.retainedAdmission?.phase, 'interactive_started')
         // Recovery read this admission: the journal had already masked both keys.
