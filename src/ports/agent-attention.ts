@@ -1,4 +1,5 @@
 import type { AgentIntent, AgentRow } from '../domain/agent-attention.js'
+import type { AgentOperation } from './agent-operations.js'
 
 /** Only operator-safe reasons and repair commands belong in the queue. */
 export class AgentSourceUnavailable extends Error {
@@ -8,6 +9,18 @@ export class AgentSourceUnavailable extends Error {
   ) {
     super(reason)
   }
+}
+
+/** The producer proved the action had no effect, so the operator can decide again. */
+export class AgentActionDeclined extends Error {}
+
+/**
+ * What a producer says became of one operation. `absent`: it never admitted that ID, so the same ID
+ * is safe to send. `untracked`: it keeps no receipt, or its own receipt cannot say.
+ */
+export interface AgentReceipt {
+  readonly state: 'settled' | 'accepted' | 'declined' | 'absent' | 'untracked'
+  readonly message: string
 }
 
 export interface PendingAgentReceipt {
@@ -26,5 +39,7 @@ export interface AgentEntry {
 export interface AgentSource {
   readonly name: string
   read(signal: AbortSignal): Promise<readonly AgentEntry[]>
+  /** Looks an operation up without acting. Rejects while the producer cannot be reached. */
+  receipt?(operation: AgentOperation, signal: AbortSignal): Promise<AgentReceipt>
   close?(): Promise<void>
 }

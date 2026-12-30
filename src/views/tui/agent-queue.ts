@@ -51,6 +51,8 @@ interface QueueLine {
 
 type Prompt = { kind: 'answer' | 'cancel'; row: AgentRow } | { kind: 'search' }
 
+const SECRET_ANSWER = 'This answer is secret. Open the agent and type it there.'
+
 const answerCopy = {
   'answers-question': { label: 'Answer question', hint: 'Enter answers the pending question' },
   'follow-up': { label: 'Send follow-up', hint: 'Enter queues text for after this turn' },
@@ -316,7 +318,8 @@ export class AgentQueueScreen {
               },
             })
           }
-        } else this.notice('This source offers no ' + kind + ' action')
+        } else if (kind === 'answer' && row.answerSecret) this.notice(SECRET_ANSWER)
+        else this.notice('This source offers no ' + kind + ' action')
       }
     }
     this.actions.redraw()
@@ -449,7 +452,9 @@ export class AgentQueueScreen {
             r.place +
               (r.actions.includes('answer')
                 ? ' · ' + answerCopy[r.answerEffect ?? 'unknown'].label
-                : ''),
+                : r.answerSecret
+                  ? ' · Secret answer'
+                  : ''),
           ),
       )
     }
@@ -480,6 +485,7 @@ export class AgentQueueScreen {
                 : ''),
         ),
         row.summary || row.title,
+        ...(row.answerSecret ? [theme.warning(SECRET_ANSWER)] : []),
         ...(row.ownerRepliedAt && (row.state === 'needs-you' || ownerSection(row) === 'Your turn')
           ? [
               answeredSince(row)

@@ -276,6 +276,8 @@ export interface ConversationAttentionView {
   readonly state: 'waiting' | 'working' | 'detached'
   /** Why a waiting run waits; `input` is a runner at its own prompt. */
   readonly need?: 'permission' | 'question' | 'plan' | 'input'
+  /** An answer the run waits for is secret; only its own prompt may take it. */
+  readonly secret?: true
   readonly runId: string
   readonly branchId: string
   /** The runner's own terminal owns the run; /attach opens it. */

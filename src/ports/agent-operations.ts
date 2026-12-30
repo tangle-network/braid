@@ -1,0 +1,21 @@
+import type { AgentAction } from '../domain/agent-attention.js'
+
+/** One submitted action whose outcome Braid has not finished reading. It never holds the message. */
+export interface AgentOperation {
+  readonly id: string
+  readonly source: string
+  readonly row: string
+  readonly title: string
+  readonly kind: Exclude<AgentAction, 'open'>
+  readonly at: string
+  /** The producer took it; only its delivery is still open. */
+  readonly accepted?: true
+}
+
+/** Outlives the console, so an uncertain action keeps the ID its producer knows it by. */
+export interface AgentOperationStore {
+  list(): Promise<readonly AgentOperation[]>
+  /** Resolves only once the operation would survive this process. */
+  save(operation: AgentOperation): Promise<void>
+  remove(id: string): Promise<void>
+}

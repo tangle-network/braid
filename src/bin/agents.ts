@@ -3,6 +3,7 @@ import type { AgentHost } from '../adapters/attention/commands.js'
 import { configuredHost, localAgentHost, openTerminal } from '../adapters/attention/commands.js'
 import { AgentSourceUnavailable } from '../ports/agent-attention.js'
 import { commandSource } from '../adapters/attention/command-source.js'
+import { operationStore } from '../adapters/attention/operation-store.js'
 import { AgentQueueController } from '../app/agent-queue.js'
 import type { AgentSource } from '../ports/agent-attention.js'
 import { journalSource } from './attention-journal.js'
@@ -71,6 +72,8 @@ export async function runAgents(
     providers,
     () => changed(),
     (message) => receipt(message),
+    // A snapshot or read-only console submits nothing, so it leaves the records alone.
+    json || options.readOnly ? undefined : operationStore(),
   )
   if (json) {
     try {

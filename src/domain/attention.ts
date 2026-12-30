@@ -1,3 +1,4 @@
+import { interactionHasSecretField } from './bounded-structured.js'
 import type { BraidRun } from './entities-messages.js'
 import type { BraidState } from './state.js'
 import { terminalDetailWaits } from './terminal-attention.js'
@@ -25,6 +26,8 @@ export interface RunAttention {
   readonly state: AttentionState
   /** Present only while the run waits. */
   readonly need?: AttentionNeed
+  /** An answer the run waits for is secret, so only its own prompt may take it. */
+  readonly secret?: true
   /** The runner's own terminal owns this run, so its prompt is answered there, after /attach. */
   readonly terminal: boolean
 }
@@ -80,10 +83,18 @@ export function attentionSummary(runs: readonly RunAttention[]): AttentionSummar
 
 function attentionOf(
   run: BraidRun,
-): { readonly state: AttentionState; readonly need?: AttentionNeed } | undefined {
+): Pick<RunAttention, 'state' | 'need' | 'secret'> | undefined {
   switch (run.status) {
     case 'waiting':
-      return { state: 'waiting', need: needOf(run) }
+      return {
+        state: 'waiting',
+        need: needOf(run),
+        ...(run.interactions.some(
+          ({ status, request }) => status === 'pending' && interactionHasSecretField(request),
+        )
+          ? { secret: true as const }
+          : {}),
+      }
     case 'detached':
       return leftAtPrompt(run) ? { state: 'waiting', need: 'input' } : { state: 'detached' }
     case 'reconnecting':
