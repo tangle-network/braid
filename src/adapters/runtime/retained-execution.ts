@@ -158,10 +158,12 @@ export class RetainedExecutionPort implements ExecutionPort {
     assertRecoveryIdentity(input.retainedAdmission, input.providerSessionId, input.controlRef)
     const persistedControlRef = controlRefFromAdmission(input.retainedAdmission)
     const suppliedControlRef = input.controlRef ?? persistedControlRef
-    const continuationInput =
-      suppliedControlRef === undefined
-        ? nativeContinuationInputFromRecovery(input.runId, input, input.signal)
-        : undefined
+    const continuationInput = continuationToRecover(
+      input.runId,
+      input,
+      suppliedControlRef,
+      input.signal,
+    )
     const recoveryControlRef =
       continuationInput === undefined
         ? suppliedControlRef
@@ -451,21 +453,17 @@ export class RetainedExecutionPort implements ExecutionPort {
       readonly statusOnly?: boolean
     } & RetainedExecutionRecoveryContext,
   ): Promise<ProviderRunSnapshot | null> {
-    if (
-      input.controlRef === undefined &&
-      controlRefFromAdmission(input.retainedAdmission) === undefined
-    ) {
-      const continuation = nativeContinuationInputFromRecovery(
-        input.runId,
-        input,
-        input.signal ?? new AbortController().signal,
-      )
-      if (continuation !== undefined) {
-        return {
-          runId: input.runId,
-          status: 'reconnecting',
-          sessionId: continuation.nativeContextBoundaryProof.sessionId,
-        }
+    const continuation = continuationToRecover(
+      input.runId,
+      input,
+      input.controlRef ?? controlRefFromAdmission(input.retainedAdmission),
+      input.signal ?? new AbortController().signal,
+    )
+    if (continuation !== undefined) {
+      return {
+        runId: input.runId,
+        status: 'reconnecting',
+        sessionId: continuation.nativeContextBoundaryProof.sessionId,
       }
     }
     const resolved = await this.#handleFor(
@@ -475,7 +473,7 @@ export class RetainedExecutionPort implements ExecutionPort {
       input.signal,
       input,
     )
-    if (!resolved) return null
+    if (!resolved) return this.#undispatchedTurn(input)
     const snapshot = await resolved.handle.status({
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     })
@@ -506,6 +504,22 @@ export class RetainedExecutionPort implements ExecutionPort {
         error: error instanceof Error ? error.message : 'Retained result unavailable',
       }
     }
+  }
+
+  /** The provider holds no run for a turn that recovery will send: it waits for that, not lost. */
+  #undispatchedTurn(
+    input: { readonly runId: string } & RetainedExecutionRecoveryContext,
+  ): ProviderRunSnapshot | null {
+    const admission = input.retainedAdmission
+    if (
+      input.receipt === undefined ||
+      input.withdrawn === true ||
+      (admission?.phase !== 'intent' && admission?.phase !== 'environment') ||
+      this.#state.isCancellationRequested(input.runId) ||
+      this.#state.plan(input.runId)?.resumesUndispatchedTurn !== true
+    )
+      return null
+    return { runId: input.runId, status: 'reconnecting', sessionId: admission.sessionId }
   }
 
   async respondInteraction(input: {
@@ -739,6 +753,22 @@ export class RetainedExecutionPort implements ExecutionPort {
     const exact = this.#state.validateControlRef(plan, controlRef)
     if (active !== undefined) this.#state.assertSameControlRef(active.controlRef, exact)
   }
+}
+
+/**
+ * The native continuation to ask for again: a run that has neither a provider run nor an admission
+ * of its own. A receipt can carry a boundary proof while the message itself went as an ordinary
+ * turn; that turn recorded its admission, and only that admission finds or resends it. Asking for a
+ * continuation instead would be a second request, which the provider refuses while the first runs.
+ */
+function continuationToRecover(
+  runId: string,
+  recovery: RetainedExecutionRecoveryContext,
+  controlRef: AgentExactRunControlRef | undefined,
+  signal: AbortSignal,
+): ReturnType<typeof nativeContinuationInputFromRecovery> {
+  if (controlRef !== undefined || recovery.retainedAdmission !== undefined) return undefined
+  return nativeContinuationInputFromRecovery(runId, recovery, signal)
 }
 
 function controlRefFromAdmission(

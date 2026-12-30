@@ -2,24 +2,26 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { canonicalDigest } from '../domain/canonical.js'
 import type { BraidEvent } from '../domain/events.js'
 import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
-import type { BraidState } from '../domain/state.js'
-import { isNativeContinuationRefusal, type ProviderRunSnapshot } from '../ports/execution.js'
+import type { BraidRun, BraidState } from '../domain/state.js'
+import {
+  isNativeContinuationRefusal,
+  type ProviderRunSnapshot,
+  type RetainedExecutionRecoveryContext,
+  RunStartRefusedError,
+} from '../ports/execution.js'
 import type { ReconcileInput, ReconnectInput, ReplayPort } from './application-ports.js'
 import { AppError } from './errors.js'
-import {
-  nativeContinuationRefusalRecord,
-  refusedContinuationReason,
-} from './native-continuation-refusal.js'
 import {
   safeSnapshotDetail,
   safeSnapshotText,
   safeSnapshotUsage,
   snapshotFailure,
 } from './provider-snapshot.js'
-import { isProviderUnreachable, runtimeFailure } from './provider-values.js'
+import { isProviderNotReady, isProviderUnreachable, runtimeFailure } from './provider-values.js'
 import { commitWhile, whileRunStatus } from './run-guarded-commit.js'
 import { stopHungRun } from './run-hung-stop.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
+import { finishRefusedContinuation, isLastOnBranch } from './run-refused-continuation.js'
 import {
   endsProviderRun,
   hungLimitMs,
@@ -127,11 +129,12 @@ export async function reconnectRun(
     for (;;) {
       if (probeFirst) {
         const verdict = await probeProvider(context, run.id, abort.signal)
-        // Right after a refused connection, `unknown` is the same restart seen through the status
-        // read, so it is asked again too; otherwise the provider's `unknown` stands.
+        // Right after a refused connection, `unknown` or no answer is the same restart or load seen
+        // through the status read, so it is asked again too; otherwise the answer stands.
         const retry =
-          verdict.kind === 'unreachable' || (verdict.kind === 'unknown' && reachability.active)
-        if (retry && !stopped() && (await reachability.wait(abort.signal))) continue
+          verdict.kind === 'unreachable' ||
+          ((verdict.kind === 'unknown' || verdict.kind === 'unanswered') && reachability.active)
+        if (retry && !stopped() && (await reachability.wait(abort.signal, verdict.cause))) continue
         if (verdict.kind === 'unanswered' && !stopped() && patience.again()) continue
         if (verdict.kind !== 'live' && verdict.kind !== 'terminal') {
           await commitUnknownIfLive(
@@ -179,7 +182,7 @@ export async function reconnectRun(
           attached()
         })
       } catch (error) {
-        if (!isProviderUnreachable(error) || stopped() || !(await reachability.wait(abort.signal)))
+        if (!mayAnswerSoon(error) || stopped() || !(await reachability.wait(abort.signal, error)))
           throw error
         probeFirst = true
         continue
@@ -205,17 +208,18 @@ export async function reconnectRun(
   } catch (error) {
     const current = context.findRun(run.id)
     if (isNativeContinuationRefusal(error) && !context.isTerminal(current.status)) {
-      // A continuation recovery asked for again was refused; asking once more repeats it.
-      const record = nativeContinuationRefusalRecord(error)
+      // The message recovery asked for again was refused; asking once more repeats the answer.
+      await finishRefusedContinuation(context, run.id, error)
+    } else if (error instanceof RunStartRefusedError && !context.isTerminal(current.status)) {
+      const failure = runtimeFailure(error, 'RUNTIME_EXECUTION_ERROR')
       await context.commitAndWait({
         kind: 'run.finished',
         runId: run.id,
         status: 'failed',
         finalText: '',
         usage: UNKNOWN_TURN_USAGE,
-        error: error.code,
-        reason: refusedContinuationReason(error, record, current.receipt),
-        nativeContinuationRefusal: record,
+        error: failure.code,
+        ...(failure.cause === undefined ? {} : { reason: failure.cause }),
       })
     } else if (!context.isTerminal(current.status))
       await context.commitAndWait({
@@ -266,7 +270,7 @@ async function replayFromCursor(
     afterSequence: run.lastProviderSequence,
     ...(run.providerSessionId === undefined ? {} : { providerSessionId: run.providerSessionId }),
     ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
-    ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
+    ...recoveryContext(context, run),
     onRetainedAdmission: async (admission) => {
       const committed = context.commitAndWait({
         kind: 'run.retained.admitted',
@@ -310,10 +314,11 @@ async function resumeLiveStatus(context: ReplayPort, runId: string): Promise<voi
 type ProviderVerdict =
   | { readonly kind: 'live'; readonly status: string }
   | { readonly kind: 'terminal' }
-  | { readonly kind: 'lost'; readonly detail: string }
-  | { readonly kind: 'unreachable'; readonly detail: string }
-  | { readonly kind: 'unanswered'; readonly detail: string }
-  | { readonly kind: 'unknown'; readonly detail: string }
+  | {
+      readonly kind: 'lost' | 'unreachable' | 'unanswered' | 'unknown'
+      readonly detail: string
+      readonly cause?: unknown
+    }
 
 /**
  * A provider that refuses connections may be restarting with the run intact: CLI Bridge
@@ -325,16 +330,29 @@ type ProviderVerdict =
 const UNREACHABLE_WINDOW_MS = 30_000
 const UNREACHABLE_FIRST_PAUSE_MS = 250
 const UNREACHABLE_MAX_PAUSE_MS = 2_000
+/**
+ * A provider that answers "not ready" is there, with the run intact, on a host too busy to answer
+ * its own health check: nine fleet lanes ended as unknown on that answer in minutes of host load
+ * (2026-12-15 to 12-27) while their runners worked on. So Braid asks for up to five minutes.
+ */
+const NOT_READY_WINDOW_MS = 300_000
+
+/** A refused connection or a provider that is not ready yet: neither says anything about the run. */
+function mayAnswerSoon(error: unknown): boolean {
+  return isProviderUnreachable(error) || isProviderNotReady(error)
+}
 
 class ProviderReachability {
   #since: number | undefined
   #pause = UNREACHABLE_FIRST_PAUSE_MS
+  #windowMs = UNREACHABLE_WINDOW_MS
 
   /** Waits before the next attempt; false once the window is spent or the run was aborted. */
-  async wait(signal: AbortSignal | undefined): Promise<boolean> {
+  async wait(signal: AbortSignal | undefined, cause: unknown): Promise<boolean> {
+    if (isProviderNotReady(cause)) this.#windowMs = NOT_READY_WINDOW_MS
     const now = performance.now()
     this.#since ??= now
-    const remaining = this.#since + UNREACHABLE_WINDOW_MS - now
+    const remaining = this.#since + this.#windowMs - now
     if (remaining <= 0 || signal?.aborted === true) return false
     const pause = Math.min(this.#pause, remaining)
     this.#pause = Math.min(this.#pause * 2, UNREACHABLE_MAX_PAUSE_MS)
@@ -354,6 +372,7 @@ class ProviderReachability {
   reset(): void {
     this.#since = undefined
     this.#pause = UNREACHABLE_FIRST_PAUSE_MS
+    this.#windowMs = UNREACHABLE_WINDOW_MS
   }
 }
 
@@ -451,6 +470,18 @@ async function reportSilence(context: ReplayPort, runId: string, detail: string)
   )
 }
 
+/** Recovery sends a message its provider never got, unless the person has withdrawn it since. */
+function recoveryContext(context: ReplayPort, run: BraidRun): RetainedExecutionRecoveryContext {
+  const withdrawn =
+    context.ledger.isExplicitlyCancelled(run.id) ||
+    context.ledger.controlForRun(run.id, 'cancel') !== undefined ||
+    !isLastOnBranch(context, run)
+  return {
+    ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
+    ...(withdrawn ? { withdrawn } : {}),
+  }
+}
+
 /** Ask the provider about the exact run before replaying or giving up on it. */
 async function probeProvider(
   context: ReplayPort,
@@ -469,7 +500,7 @@ async function probeProvider(
           ? {}
           : { providerSessionId: run.providerSessionId }),
         ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
-        ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
+        ...recoveryContext(context, run),
         signal,
         statusOnly: true,
       }),
@@ -479,7 +510,8 @@ async function probeProvider(
     // Provider text is redacted and bounded before it accompanies Braid's own plain reason.
     const failure = runtimeFailure(error, '')
     return {
-      kind: isProviderUnreachable(error) ? 'unreachable' : 'lost',
+      kind: mayAnswerSoon(error) ? 'unreachable' : 'lost',
+      cause: error,
       detail:
         failure.cause !== undefined
           ? `status read failed: ${failure.text}`
@@ -555,7 +587,7 @@ export async function reconcileRun(
       runId: run.id,
       ...(run.providerSessionId === undefined ? {} : { providerSessionId: run.providerSessionId }),
       ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
-      ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
+      ...recoveryContext(context, run),
       ...(input.signal === undefined ? {} : { signal: input.signal }),
       ...(statusOnly ? { statusOnly } : {}),
     })
@@ -576,7 +608,7 @@ export async function reconcileRun(
       }
       break
     } catch (error) {
-      if (isProviderUnreachable(error) && (await reachability.wait(input.signal))) continue
+      if (mayAnswerSoon(error) && (await reachability.wait(input.signal, error))) continue
       await commitWhile(
         context,
         [
