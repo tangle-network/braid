@@ -348,7 +348,9 @@ test('a plan too large to show whole can only be cancelled', async () => {
             interactionId,
             response: { id: interactionId, outcome },
           })
-        await assert.rejects(async () => answer('accepted'), { code: 'INVALID_INTERACTION_RESPONSE' })
+        await assert.rejects(async () => answer('accepted'), {
+          code: 'INVALID_INTERACTION_RESPONSE',
+        })
         await (await answer('cancelled'))?.completion
         assert.deepEqual(delivered, [{ id: 'interaction-long-plan', outcome: 'cancelled' }])
         assert.equal(interaction()?.status, 'cancelled')
