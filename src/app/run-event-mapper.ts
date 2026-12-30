@@ -76,39 +76,36 @@ function safeInteractionRequest(value: unknown, runId: string): SafeInteractionR
     return invalidInteractionRequest(runId)
   const responseBinding = interactionResponseBinding(parsed)
   const interactionId = localInteractionId(runId, parsed.id)
+  const requestBinding = { ...parsed.binding, interactionId }
+  const shown = (material: InteractionRequestMaterial): SafeInteractionRequest => ({
+    request: createInteractionRequest(
+      redactStructuredValue(material, undefined, {
+        ...PROVIDER_VALUE_LIMITS,
+        overflow: 'reject',
+      }) as InteractionRequestMaterial,
+    ),
+    responseBinding,
+  })
   try {
-    const material = redactStructuredValue(
-      {
-        ...interactionRequestMaterial(parsed, { ...parsed.binding, interactionId }),
+    try {
+      return shown({ ...interactionRequestMaterial(parsed, requestBinding), id: interactionId })
+    } catch (error) {
+      if (!(error instanceof StructuredValueLimitError)) throw error
+      // It keeps the provider's identity, so the cancel reaches the request that waits for it.
+      return shown({
         id: interactionId,
-      },
-      undefined,
-      { ...PROVIDER_VALUE_LIMITS, overflow: 'reject' },
-    )
-    const request = createInteractionRequest(material as InteractionRequestMaterial)
-    return { request, responseBinding }
-  } catch (error) {
-    if (!(error instanceof StructuredValueLimitError) || !publicBinding(responseBinding))
-      return invalidInteractionRequest(runId)
-    // It keeps the provider's identity, so the cancel reaches the request that waits for it.
-    const request = createInteractionRequest({
-      id: interactionId,
-      kind: INVALID_INTERACTION_KIND,
-      title: INVALID_INTERACTION_TITLE,
-      body: 'This request is too large to show whole, so it can only be cancelled.',
-      answerSpec: { fields: [] },
-      allowedOutcomes: ['cancelled'],
-      onTimeout: 'fail',
-      binding: { ...parsed.binding, interactionId },
-    })
-    return { request, responseBinding }
+        kind: INVALID_INTERACTION_KIND,
+        title: INVALID_INTERACTION_TITLE,
+        body: 'This request is too large to show whole, so it can only be cancelled.',
+        answerSpec: { fields: [] },
+        allowedOutcomes: ['cancelled'],
+        onTimeout: 'fail',
+        binding: requestBinding,
+      })
+    }
+  } catch {
+    return invalidInteractionRequest(runId)
   }
-}
-
-function publicBinding(binding: InteractionBinding): boolean {
-  return [binding.provider, binding.environmentId, binding.sessionId, binding.executionId].every(
-    (value) => safePublicIdentifier(value) === value,
-  )
 }
 
 /** Stands for a request with no identity Braid can use, so no answer to it can reach the provider. */
