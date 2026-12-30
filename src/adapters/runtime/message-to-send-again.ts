@@ -20,8 +20,7 @@ export function messageToSendAgain(
   exactProfile: boolean,
 ): RecoveredMessage {
   const message = recoveredMessage(receipt.requested, sent)
-  if (message.masked || !exactProfile)
-    throw new RunStartRefusedError(MASKED_COPY_NOT_SENT)
+  if (message.masked || !exactProfile) throw new RunStartRefusedError(MASKED_COPY_NOT_SENT)
   return message
 }
 

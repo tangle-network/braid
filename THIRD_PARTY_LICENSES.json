@@ -1414,7 +1414,7 @@
     {
       "license": "BlueOak-1.0.0",
       "name": "tar",
-      "version": "8.0.4"
+      "version": "8.1.5"
     },
     {
       "license": "MIT",
@@ -1494,7 +1494,7 @@
     {
       "license": "MIT",
       "name": "ws",
-      "version": "8.23.0"
+      "version": "8.23.4"
     },
     {
       "license": "MIT",

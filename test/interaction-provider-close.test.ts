@@ -162,6 +162,11 @@ function closingProvider(
       if (options.expire !== undefined) {
         await options.expire
         yield { type: 'interaction.cancel', id: request.id, reason: 'timeout' }
+        // The runner works on without an answer, so nothing waits on the person any more.
+        await waitUntil(
+          () => app()?.state().runs.at(-1)?.status === 'streaming' || input.signal.aborted,
+          'the run to go on after its request timed out',
+        )
       } else {
         await waitUntil(() => recorded() || input.signal.aborted, 'a recorded response')
         if (input.signal.aborted) return
@@ -277,6 +282,85 @@ function assertSettled(
   assert.equal(result.closes, 1)
   assert.doesNotMatch(result.screen, /storage error/u)
 }
+
+test('a plan too large to show whole can only be cancelled', async () => {
+  const lastStep = '\nLast step: delete the production database.'
+  for (const [body, whole] of [
+    [`${'Copy a table. '.repeat(850)}${lastStep}`, true],
+    // As many characters, three bytes each: past the limit of a stored request.
+    [`${'計'.repeat(12_000)}${lastStep}`, false],
+  ] as const) {
+    let app: BraidApplication | undefined
+    const interaction = () => app?.state().runs.at(-1)?.interactions[0]
+    const shown = () => interaction()?.request
+    const delivered: InteractionResponse[] = []
+    app = createBraidApplication({
+      fixture: 'deterministic',
+      execution: {
+        capabilities: () => interactionResponseRunCapabilities(),
+        async *streamTurn(input): AsyncIterable<BraidRuntimeEvent> {
+          yield {
+            type: 'interaction',
+            request: createInteractionRequest({
+              id: 'interaction-long-plan',
+              kind: 'plan',
+              title: 'Approve the plan?',
+              body,
+              answerSpec: {
+                fields: [{ type: 'boolean', name: 'approve', label: 'Approve', required: true }],
+              },
+              binding: {
+                ...binding('interaction-long-plan'),
+                runId: input.runId,
+                executionId: input.runId,
+              },
+            }),
+          }
+          await waitUntil(
+            () => (whole ? shown() : delivered[0]) !== undefined || input.signal.aborted,
+            whole ? 'the request' : 'the cancel to reach the provider',
+          )
+          yield finalEvent(input.runId)
+        },
+        respondInteraction: async ({ command }) => {
+          delivered.push(command.response)
+          return { operationId: command.operationId, outcome: 'accepted' as const }
+        },
+      },
+    })
+    try {
+      app.initialize('/workspace')
+      const run = app.send({ operationId: 'operation-long-plan', text: 'plan the migration' })
+      await waitUntil(() => shown() !== undefined, 'the request')
+      const request = shown()
+      if (whole) {
+        assert.equal(request?.kind, 'plan')
+        assert.equal(request?.body, body)
+      } else {
+        assert.equal(request?.kind, 'provider.invalid.interaction')
+        assert.deepEqual(request?.allowedOutcomes, ['cancelled'])
+        assert.match(request?.body ?? '', /too large to show whole/u)
+        const interactionId = request?.id ?? ''
+        const answer = (outcome: 'accepted' | 'cancelled') =>
+          app?.respondInteraction({
+            operationId: `operation-long-plan-${outcome}`,
+            runId: run.runId,
+            interactionId,
+            response: { id: interactionId, outcome },
+          })
+        await assert.rejects(async () => answer('accepted'), {
+          code: 'INVALID_INTERACTION_RESPONSE',
+        })
+        await (await answer('cancelled'))?.completion
+        assert.deepEqual(delivered, [{ id: 'interaction-long-plan', outcome: 'cancelled' }])
+        assert.equal(interaction()?.status, 'cancelled')
+      }
+      await run.completion
+    } finally {
+      await app.close()
+    }
+  }
+})
 
 for (const [columns, rows] of SIZES) {
   test(`alt+2 declines an opencode permission and the run finishes at ${columns}x${rows}`, async () => {

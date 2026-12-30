@@ -17,11 +17,15 @@ import {
 } from '../src/app/production-composition.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
 import { createConnectionId } from '../src/domain/ids.js'
+import { runOutcomeDetail } from '../src/domain/provider-values.js'
 import { isRuntimeEventEnvelope } from '../src/domain/runtime-events.js'
 import type { ExecutionPort, RetainedRunAdmissionRecord } from '../src/ports/execution.js'
 import { RandomIds } from '../src/ports/ids.js'
 import { FileCredentialStore } from './support/file-credentials.js'
-import { startRuntimeBridgeServer } from './support/runtime-bridge-server.js'
+import {
+  type RuntimeBridgeServerOptions,
+  startRuntimeBridgeServer,
+} from './support/runtime-bridge-server.js'
 
 const now = '2026-08-11T12:00:00.000Z'
 
@@ -565,8 +569,8 @@ test('a restarted reconnect fails typed within the bound when the provider never
   }
 })
 
-/** Runs one turn in a separate braid process and SIGKILLs it once the provider cursor is durable. */
-async function killClientMidTurn(
+/** Runs one turn in a separate braid process, up to where the provider cursor is durable. */
+async function startClient(
   root: string,
   configuration: ProductionCompositionConfig,
   environment: Readonly<Record<string, string>> = {},
@@ -584,6 +588,7 @@ async function killClientMidTurn(
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   )
+  const exited = new Promise((resolve) => child.once('exit', resolve))
   let stdout = ''
   let stderr = ''
   child.stderr.on('data', (chunk: Buffer) => {
@@ -600,9 +605,18 @@ async function killClientMidTurn(
       reject(new Error(`client exited early: ${String(code ?? signal)} ${stderr}`)),
     )
   })
-  const killed = new Promise((resolve) => child.once('exit', resolve))
-  child.kill('SIGKILL')
-  await killed
+  return {
+    runId,
+    kill: async () => {
+      child.kill('SIGKILL')
+      await exited
+    },
+  }
+}
+
+async function killClientMidTurn(...client: Parameters<typeof startClient>): Promise<string> {
+  const { runId, kill } = await startClient(...client)
+  await kill()
   return runId
 }
 
@@ -758,6 +772,147 @@ for (const left of ['was killed', 'detached the turn and closed'] as const) {
       assert.equal(app.storageFailure(), undefined)
     } finally {
       bridge.complete()
+
+test('a waiting message the runner confirmed before the restart is not sent again when its run ends', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-delivered-queue-'))
+  const bridge = await startRuntimeBridgeServer({ holdStreams: true })
+  const configuration = production(bridge.endpoint)
+  const text = 'Then run the tests.'
+  let restarted: DurableBraidApplication | undefined
+  try {
+    const runId = await killClientMidTurn(root, configuration, {
+      RESTART_QUEUED: JSON.stringify([{ operationId: 'operation-delivered', text }]),
+      RESTART_DELIVERED: 'yes',
+    })
+    const replaysBefore = bridge.replays.length
+    restarted = await restartWithoutReconnect(root, configuration)
+    const app = restarted.app
+    await waitFor(() => bridge.replays.length > replaysBefore)
+    assert.equal(app.state().queuedInputs.length, 1)
+    bridge.complete(runId)
+    await waitFor(() => app.state().queuedInputs.length === 0)
+    assert.equal(app.state().runs.length, 1, 'a message the runner already has was sent again')
+    assert.deepEqual(
+      bridge.steers.map(({ message }) => message),
+      [text],
+    )
+    // The conversation shows it, though its run had ended when Braid took it out of the queue.
+    const shown = app
+      .state()
+      .messages.flatMap(({ parts }) => parts)
+      .filter((part) => part.metadata?.sentByUser === true)
+    assert.deepEqual(
+      shown.map((part) => part.text),
+      [text],
+    )
+    assert.equal(app.storageFailure(), undefined)
+  } finally {
+    bridge.complete()
+    await restarted?.app.close().catch(() => undefined)
+    await bridge.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+for (const holder of ['lives', 'was killed'] as const) {
+  test(`a masked message that outlasts the turn it was queued behind is ${holder === 'lives' ? 'left to the live braid that holds its text' : 'refused in plain view once that braid was killed'}`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'braid-second-queue-'))
+    const bridge = await startRuntimeBridgeServer({ holdStreams: true })
+    const configuration = production(bridge.endpoint)
+    const secret = 'heron-4471'
+    const masked = { operationId: 'operation-masked', text: `Then sign in with key: ${secret}` }
+    const plain = { operationId: 'operation-plain', text: 'First run the tests.' }
+    let client: Awaited<ReturnType<typeof startClient>> | undefined
+    let second: DurableBraidApplication | undefined
+    try {
+      client = await startClient(root, configuration, {
+        RESTART_QUEUED: JSON.stringify([plain, masked]),
+      })
+      // The first turn ends. The plain message is a turn of its own now, and the masked one waits
+      // for that, though it was queued behind the turn that ended.
+      bridge.complete(client.runId)
+      await waitFor(() => bridge.requests.length === 2)
+
+      if (holder === 'was killed') await client.kill()
+      second = await restartWithoutReconnect(root, configuration)
+      if (holder === 'lives') {
+        const { app } = second
+        const waits = () =>
+          app.state().queuedInputs.some(({ operationId }) => operationId === masked.operationId)
+        await waitFor(() => !waits(), 3_000).catch(() => undefined)
+        assert.ok(waits(), 'the second braid refused a message that the first one still holds')
+        await app.close()
+        bridge.complete()
+        await waitFor(() => bridge.requests.length === 3)
+        assert.ok(bridge.requests[2]?.rawBody.includes(masked.text), bridge.requests[2]?.rawBody)
+        return
+      }
+      // Nobody holds the text any more, and the line belongs to a turn that has ended.
+      const controller = createApplicationUiController(second.app)
+      const lines = () =>
+        controller
+          .view()
+          .messages.flatMap((message) => message.parts)
+          .filter((part) => part.kind === 'warning')
+          .map((part) => part.text)
+      await waitFor(() => lines().length > 0, 10_000).catch(() => undefined)
+      assert.equal(lines().length, 1, 'the message left the queue without a word')
+      assert.match(
+        lines()[0] ?? '',
+        /never reached the runner\. .+ Send it again yourself\.\s+Then sign in with \[redacted secret\]/u,
+      )
+      assert.ok(!bridge.requests.some(({ rawBody }) => rawBody.includes('sign in with')))
+      assert.equal(second.app.storageFailure(), undefined)
+    } finally {
+      bridge.complete()
+      await client?.kill()
+      await second?.app.close().catch(() => undefined)
+      await bridge.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
+
+for (const kept of [
+  { length: 600_000, as: 'cut off' },
+  // An earlier Braid cut a text here without a mark, so this copy looks the same as its copy.
+  { length: 512 * 1024, as: 'as an earlier version cut it' },
+]) {
+  test(`after a restart, a lost message that Braid keeps ${kept.as} is not sent, and its run says so`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'braid-cut-message-'))
+    const bridgeOptions: {
+      sessionCreateRefusal?: NonNullable<RuntimeBridgeServerOptions['sessionCreateRefusal']>
+    } = {
+      sessionCreateRefusal: {
+        status: 503,
+        type: 'backend_not_ready',
+        message: 'backend "pi" is not ready: health probe timed out after 15000ms',
+      },
+    }
+    const bridge = await startRuntimeBridgeServer(bridgeOptions)
+    const configuration = production(bridge.endpoint)
+    let restarted: DurableBraidApplication | undefined
+    try {
+      const runId = await killClientMidTurn(root, configuration, {
+        RESTART_LOST_LENGTH: String(kept.length),
+      })
+      assert.equal(bridge.requests.length, 0, 'the first process never got its message through')
+      delete bridgeOptions.sessionCreateRefusal
+      restarted = await restartWithoutReconnect(root, configuration)
+      const app = restarted.app
+      const run = () => app.state().runs[0]
+      assert.equal(run()?.id, runId)
+      await waitFor(
+        () => bridge.requests.length > 0 || ['failed', 'unknown'].includes(run()?.status ?? ''),
+      )
+      assert.equal(bridge.requests.length, 0, 'the beginning of a message was sent as the whole')
+      const refused = run()
+      assert.ok(refused?.status === 'failed', refused?.status)
+      assert.match(
+        runOutcomeDetail(refused) ?? '',
+        /never reached the runner\. .+ Send it again yourself\./u,
+      )
+    } finally {
       await restarted?.app.close().catch(() => undefined)
       await bridge.close()
       await rm(root, { recursive: true, force: true })

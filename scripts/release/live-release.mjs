@@ -12,8 +12,8 @@
 // whether it passes, fails or is stopped (proof-keys.mjs). --keys-from <dir> installs a pair
 // minted by hand instead, and --key-dir <dir> alone uses the pair already on the Beelink.
 //
-// With --pr: full code gate at the PR head on the pinned Beelink; it blocks the merge, and its pnpm test
-// includes the fresh-workspace first-run check on the packed tarball (scripts/first-run). Then --runs
+// With --pr: full code gate at the PR head on the pinned Beelink; it blocks the merge, and so does the
+// fresh-workspace first-run check on the packed tarball, which GitHub runs (first-run.yml). Then --runs
 // LIVE-07 runs (default 1), each started only once the shared Sandbox account has settled. They are
 // advisory: their result goes to the PR as a comment and never stops the merge (owner, 2026-12-14; the
 // post-merge protected evidence is unchanged). With an unchanged head and no unread human review, the PR
@@ -262,7 +262,7 @@ const readJson = (file) => {
 
 function parseArgs(argv) {
   const o = {
-    // Advisory pre-merge LIVE-07 runs; the code gate's first-run check is the blocking pre-merge check.
+    // Advisory pre-merge LIVE-07 runs; GitHub's first-run check is the blocking pre-merge user check.
     runs: 1,
     host: 'beelink1',
     gh: 'gh',
@@ -1035,7 +1035,7 @@ class Driver {
               `code gate: beelink-gate --pin-host ${o.host} ${REPO_URL} ${sha} -- bash -c '<format, lint, typecheck, boundaries, live-required imports, pnpm test, test:property>'`,
               `${o.runs} advisory LIVE-07 run(s), each after a settled account: beelink-gate --pin-host ${o.host} ... ${sha} -- node scripts/release/live-release.mjs live-run <n> --key-dir ${o.keyDir}; stop at the first failure, never block the merge`,
               `comment the gate receipt and LIVE-07 results on PR #${o.pr}`,
-              `head unchanged and no unread human review: ready, wait 5 min, re-check, ${o.gh} pr merge ${o.pr} --squash --match-head-commit ${sha}`,
+              `head unchanged, first-run check passed and no unread human review: ready, wait 5 min, re-check, ${o.gh} pr merge ${o.pr} --squash --match-head-commit ${sha}`,
             ]
           : []),
         `release.yml commit=${pr ? '<merge commit>' : sha} publish=false (candidate); main stays open`,
@@ -1156,7 +1156,26 @@ class Driver {
       this.log(`advisory LIVE-07 ${passes}/${this.o.runs} at ${sha}; merging`)
   }
 
+  /** The code gate does not run the first-run check; GitHub does, so its result is read here. */
+  async waitFirstRun(sha) {
+    for (;;) {
+      const conclusion = await this.gh([
+        'api',
+        `repos/${REPO}/commits/${sha}/check-runs?check_name=first-run&filter=latest`,
+        '--jq',
+        '[.check_runs[]|select(.app.slug=="github-actions")][0].conclusion // "pending"',
+      ])
+      if (conclusion === 'success') return
+      if (conclusion !== 'pending')
+        this.finish(`the first-run check ended ${conclusion} at ${sha}; not merged`)
+      if (Date.now() >= this.deadline)
+        this.finish(`the first-run check has no result at ${sha}; not merged`)
+      await sleep(MINUTE)
+    }
+  }
+
   async merge(number, sha) {
+    await this.waitFirstRun(sha)
     const head = await this.gh([
       'pr',
       'view',
