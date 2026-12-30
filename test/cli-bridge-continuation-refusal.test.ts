@@ -1412,3 +1412,31 @@ test('SKEPTIC cancel: a message cancelled while recovery sends it again never ru
     await chat.close()
   }
 })
+
+test('SKEPTIC reconcile: after the line says the message is not sent again, /reconcile only asks', {
+  timeout: 180_000,
+}, async () => {
+  const { chat } = await answeredConversation()
+  try {
+    chat.relay.beforeNextMessage(async () => {
+      chat.relay.setReachable(false)
+      await NEVER_REACHED()
+    })
+    await dispatchSend(chat.app, 'operation-recall', 'what word did I ask you to keep?')
+    const lost = chat.app.state().runs.at(-1)
+    assert.ok(lost?.status === 'unknown', chat.evidence())
+    console.log(`SKEPTIC-RECONCILE line=${JSON.stringify(runOutcomeDetail(lost))}`)
+    chat.relay.setReachable(true)
+    await createApplicationUiController(chat.app).dispatch({
+      type: 'run-command',
+      operationId: 'operation-reconcile',
+      command: 'reconcile',
+      args: [lost.id],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10_000))
+    console.log(`SKEPTIC-RECONCILE heard=${JSON.stringify(chat.runnerTurns())} status=${chat.app.state().runs.at(-1)?.status}`)
+    assert.deepEqual(chat.runnerTurns(), ['remember the word heron'], chat.evidence())
+  } finally {
+    await chat.close()
+  }
+})
