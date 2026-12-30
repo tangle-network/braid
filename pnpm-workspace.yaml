@@ -18,7 +18,7 @@ overrides:
   '@tangle-network/agent-interface': 5.10.65
   zod@<4.6.7: 4.6.7
   undici@>=8.0.0 <8.12.2: 8.12.3
-  ws@>=8.0.0 <8.23.0: 8.23.0
+  ws@>=8.0.0 <8.23.2: 8.23.4
   tar@>=7.5.22 <8.0.0: 8.1.5
   # The bundle compiles these at the version a fresh unbundled install resolves: 0.3.33 compiled
   # agent-core 1.0.3 and 1.0.5 and harness-sessions 1.0.17 and 1.0.22 where npm resolved 1.0.7 and
