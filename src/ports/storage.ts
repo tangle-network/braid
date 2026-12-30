@@ -297,8 +297,11 @@ const POST_TERMINAL_SIDEBAND_EVENT_KINDS: ReadonlySet<string> = new Set([
   'run.focused',
   'run.interaction.responded',
   'run.interaction.response.requested',
+  // Only Braid's own line about a waiting message; the journal declines the provider's.
+  'run.part.updated',
   'run.queue.removed',
   'run.reconciled',
+  'run.warning',
 ])
 
 /**
