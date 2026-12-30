@@ -9,6 +9,7 @@ import {
 import type { ExecutionRunPort, SendAccess } from './application-ports.js'
 import { freshSessionAfterFailureNotice } from './native-continuation-refusal.js'
 import { runtimeFailure } from './provider-values.js'
+import { queuedMessage, refuseMaskedInput } from './queued-input.js'
 import { continueNative } from './run-admission-continuation.js'
 import {
   continuesFromObservedBoundary,
@@ -430,12 +431,18 @@ export async function drainQueue(context: ExecutionRunPort & SendAccess): Promis
     !context.isTerminal(completed.status)
   )
     return
+  const { text, attachments, masked } = queuedMessage(context, next)
+  if (masked) {
+    // Nobody may send it, and the messages behind it still wait for their turn.
+    await refuseMaskedInput(context, next)
+    return drainQueue(context)
+  }
   if (!context.ledger.claimQueueDrain(next.operationId)) return
   try {
     const message = {
       operationId: next.operationId,
-      text: next.text,
-      ...(next.attachments === undefined ? {} : { attachments: next.attachments }),
+      text,
+      ...(attachments === undefined ? {} : { attachments }),
       conversationId: next.conversationId ?? completed.conversationId,
       branchId: next.branchId ?? completed.branchId,
     }

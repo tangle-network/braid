@@ -10,6 +10,7 @@ import type {
   NativeContextBoundaryProof,
   RunAdmissionReceipt,
 } from '../domain/receipts.js'
+import { QUEUED_NOT_SENT } from '../domain/recovered-message.js'
 import { redactSensitiveText } from '../domain/redaction.js'
 import { replayEvents } from '../domain/reducer.js'
 import { conversationView } from '../domain/reducer-conversation-events.js'
@@ -19,6 +20,7 @@ import {
   type BraidState,
   initialState,
   isLiveRunStatus,
+  type QueuedInput,
 } from '../domain/state.js'
 import type { Clock } from '../ports/clock.js'
 import type { ExecuteTurnInput, ExecutionPort } from '../ports/execution.js'
@@ -71,6 +73,7 @@ import { MemoryJournal } from './journal.js'
 import { JournalFollower } from './journal-follower.js'
 import { legacyCancel } from './legacy-cancel.js'
 import { deliverToHeldRun } from './queued-delivery.js'
+import { isSameQueuedInput, notSentReason, refuseMaskedInputs } from './queued-input.js'
 import {
   admitRun,
   continueNative,
@@ -425,6 +428,11 @@ export class BraidApplication {
       // A run still live in its provider re-attaches as /reconnect would, without waiting for it.
       void this.#restartReconciliation.then(
         () => {
+          if (!this.#lifecycle.isClosed())
+            void refuseMaskedInputs(
+              this.#portViews.queue,
+              (runId) => this.#journal.runOwnership?.owns(runId) ?? true,
+            ).catch(() => undefined)
           for (const run of this.#lifecycle.isClosed() ? [] : this.#state.runs)
             if (replayable.includes(run.id) && isLiveRunStatus(run.status))
               ActiveReconnects.reattach(run.id, (input) => this.reconnectRun(input))
@@ -771,6 +779,8 @@ export class BraidApplication {
     readonly attachments?: NonNullable<SendInput['attachments']>
     readonly runId?: string
   }): QueueReceipt {
+    if (Buffer.byteLength(input.text, 'utf8') > MAX_MESSAGE_BYTES)
+      throw new AppError('MESSAGE_TOO_LARGE', 'Message must not exceed 1 MiB')
     const receipt = queueRunInput(this.#portViews.queue, {
       ...input,
       operationId: operationId(input.operationId, 'queue'),
@@ -780,6 +790,17 @@ export class BraidApplication {
       () => undefined,
     )
     return receipt
+  }
+
+  /** Refuses a queue operation asked again with other input, or whose message was never sent. */
+  assertQueuedInput(queued: QueuedInput, input: Pick<SendInput, 'text' | 'attachments'>): void {
+    if (!isSameQueuedInput(this.#portViews.queue, queued, input))
+      throw new AppError(
+        'OPERATION_CONFLICT',
+        'The queue operation is already bound to different input',
+      )
+    const reason = notSentReason(this.#portViews.queue, queued.operationId)
+    if (reason !== undefined) throw new AppError(QUEUED_NOT_SENT, reason)
   }
 
   /** A message that cannot be handed over now stays queued, and the next heartbeat asks again. */

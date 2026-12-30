@@ -566,7 +566,11 @@ test('a restarted reconnect fails typed within the bound when the provider never
 })
 
 /** Runs one turn in a separate braid process and SIGKILLs it once the provider cursor is durable. */
-async function killClientMidTurn(root: string, configuration: ProductionCompositionConfig) {
+async function killClientMidTurn(
+  root: string,
+  configuration: ProductionCompositionConfig,
+  environment: Readonly<Record<string, string>> = {},
+) {
   const child = spawn(
     process.execPath,
     [new URL('./support/cli-bridge-restart-child.js', import.meta.url).pathname],
@@ -575,6 +579,7 @@ async function killClientMidTurn(root: string, configuration: ProductionComposit
         ...process.env,
         RESTART_ROOT: root,
         RESTART_CONFIGURATION: JSON.stringify(configuration),
+        ...environment,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
@@ -688,6 +693,77 @@ test('a message queued on a run braid followed again after a restart goes to the
     await rm(root, { recursive: true, force: true })
   }
 })
+
+for (const left of ['was killed', 'detached the turn and closed'] as const) {
+  test(`after a restart, a waiting message braid keeps only masked is never sent and says why, when the first braid ${left}`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'braid-masked-queue-'))
+    const bridge = await startRuntimeBridgeServer({ holdStreams: true })
+    const configuration = production(bridge.endpoint)
+    const secret = 'heron-4471'
+    const masked = { operationId: 'operation-masked', text: `Then sign in with key: ${secret}` }
+    const plain = { operationId: 'operation-plain', text: 'And then run the tests.' }
+    let restarted: DurableBraidApplication | undefined
+    try {
+      const runId = await killClientMidTurn(root, configuration, {
+        RESTART_QUEUED: JSON.stringify([masked, plain]),
+        ...(left === 'was killed' ? {} : { RESTART_DETACH: 'yes' }),
+      })
+      restarted = await restartWithoutReconnect(root, configuration)
+      const app = restarted.app
+      const controller = createApplicationUiController(app)
+      // The person reads the message and the reason at once, while the first turn still works.
+      await waitFor(() => app.state().queuedInputs.length === 1, 10_000).catch(() => undefined)
+      assert.deepEqual(
+        controller.view().queue?.map(({ text }) => text),
+        [plain.text],
+        'the masked copy still waits to be sent',
+      )
+      const lines = controller
+        .view()
+        .messages.flatMap((message) => message.parts)
+        .filter((part) => part.kind === 'warning')
+        .map((part) => part.text)
+      assert.equal(lines.length, 1, JSON.stringify(lines))
+      assert.match(
+        lines[0] ?? '',
+        /never reached the runner\. .+ Send it again yourself\.\s+Then sign in with \[redacted secret\]/u,
+      )
+
+      // The same operations asked again: one still waits, and the other is not taken as accepted.
+      const again = await controller.dispatch({ type: 'queue', ...plain, runId })
+      assert.equal(again.kind, 'accepted', JSON.stringify(again))
+      assert.equal(again.kind === 'accepted' && again.replayed, true)
+      const refused = await controller.dispatch({ type: 'queue', ...masked, runId })
+      assert.equal(refused.kind === 'error' && refused.code, 'QUEUED_NOT_SENT')
+
+      // The first turn ends, and the message behind the refused one still goes.
+      const followed = controller.dispatch({
+        type: 'headless-command',
+        command: 'reconnect',
+        operationId: 'operation-masked-queue-reconnect',
+        params: { runId },
+      })
+      bridge.complete(runId)
+      assert.equal((await followed).kind, 'accepted')
+      await waitFor(() => bridge.requests.length === 2)
+      bridge.complete()
+      await waitFor(() => app.state().runs[1]?.status === 'completed')
+      assert.equal(app.state().runs.length, 2)
+      assert.equal(app.state().queuedInputs.length, 0)
+      const sent = bridge.requests.map(({ rawBody }) => rawBody)
+      assert.ok(sent[1]?.includes(plain.text), sent[1])
+      assert.ok(!sent.some((body) => body.includes('sign in with')), sent.join('\n'))
+      // Everything here was read back from the journal the first process wrote.
+      assert.ok(!JSON.stringify([app.events(), app.state()]).includes(secret))
+      assert.equal(app.storageFailure(), undefined)
+    } finally {
+      bridge.complete()
+      await restarted?.app.close().catch(() => undefined)
+      await bridge.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
 
 for (const failure of [
   { name: 'answers the replay with 410', replayFailureStatus: 410 },

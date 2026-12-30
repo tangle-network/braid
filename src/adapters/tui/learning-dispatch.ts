@@ -11,6 +11,7 @@ import type {
   LearningSourceSummary,
   LearningStatus,
 } from '../../app/learning/learning-types.js'
+import { holdsRedactedText } from '../../domain/redaction.js'
 import type { BraidIntent, UiDispatchResult } from '../../views/shared/intents.js'
 import type { EntityBrowserDocument, EntityBrowserRow } from '../../views/tui/entity-browser.js'
 
@@ -71,6 +72,9 @@ function measurementLines(result: CandidateMeasurement): string[] {
   ]
 }
 
+const MASKED_PROMPT =
+  'Braid masked a part of its text, such as a key, so a replay does not ask exactly what the run was asked'
+
 function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`
 }
@@ -123,6 +127,7 @@ export function learningDocument(status: LearningStatus, notice?: string): Entit
       detailLines: [
         `Run: ${task.runId}`,
         `Family: ${task.family}`,
+        ...(holdsRedactedText(task.prompt) ? [`Prompt: ${MASKED_PROMPT}`] : []),
         `Check: ${task.check.argv.join(' ')} (timeout ${Math.round(task.check.timeoutMs / 1000)} s)`,
         task.workspace.kind === 'git'
           ? `Workspace: ${task.workspace.root} at ${task.workspace.commit.slice(0, 12)}`
@@ -247,7 +252,7 @@ export async function dispatchLearningCommand(
       ...(family === undefined ? {} : { family }),
       ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
     })
-    notice = `Task ${task.id} added from run ${task.runId}`
+    notice = `Task ${task.id} added from run ${task.runId}${task.promptMasked ? `. ${MASKED_PROMPT}` : ''}`
   } else if (action === 'propose') {
     const sinceDays = positiveNumber(flag(args, '--since'), '--since')
     if (args.length > 0) throw new AppError('INVALID_PARAMS', USAGE)
@@ -271,6 +276,8 @@ export async function dispatchLearningCommand(
       measurement.selected === null
         ? 'Measured. No candidate passed the gate; the active profile stays.'
         : `Measured. ${measurement.selected} passed the gate: /learn promote`
+    if (measurement.maskedTasks !== undefined)
+      notice = `${plural(measurement.maskedTasks.length, 'task')} ran with masked text in the prompt. ${notice}`
   } else if (action === 'promote') {
     const override = args.includes('--override')
     const positional = args.filter((arg) => arg !== '--override')
