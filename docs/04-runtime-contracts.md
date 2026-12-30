@@ -808,6 +808,8 @@ A run can outlive the model's turn, because a job the runner started in the back
 While a run has a `backgroundWait` and its provider supports steering, Braid delivers the branch's oldest queued input into that run as a steer, one at a time: the next one goes when the runner has answered and waits for the job again. The delivered text is a part of that run, and the queued entry goes only after the provider accepted it.
 A steer that the provider refuses leaves the input in the queue for the next turn. One whose outcome is unknown is asked again with the same operation identifier while the run lives.
 A provider that sends no such heartbeat, such as an older Bridge, changes nothing: its runs keep the queue until they end.
+The runner gets a queued message exactly as the person typed it, with its attachments, whether as a steer or as the next turn: the process that took the message keeps it in memory, and the journal keeps a copy with its secrets masked. After a restart only that copy is left. When it holds a masked part or was cut off, Braid does not send it: right after the start, or at the latest when its turn comes, the entry leaves the queue, a `QUEUED_NOT_SENT` warning on the run it waited behind shows the masked copy and says to send it again, and the messages behind it go on. A message the journal kept whole is sent as before.
+A queue operation asked again is compared in memory with what was typed. After a restart the masked copies are compared, so Braid cannot tell whether a masked part is the same; asking again for a message that was never sent returns `QUEUED_NOT_SENT`, and a new operation sends it.
 
 Duplicate event identifiers produce no duplicate transcript part, tool row, usage total, interaction, or terminal result.
 

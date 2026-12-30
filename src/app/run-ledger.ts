@@ -1,4 +1,5 @@
 import type { BraidControlKind, BraidEventEnvelope } from '../domain/events.js'
+import type { SentMessage } from '../domain/recovered-message.js'
 import { isLiveRunStatus, type BraidState } from '../domain/state.js'
 import type {
   ControlOperationRecord,
@@ -44,6 +45,9 @@ export interface RunLedger {
   /** The refused run whose message Braid sends once more; taking it answers true once. */
   readonly markSendAgain: (runId: string) => void
   readonly takeSendAgain: (runId: string) => boolean
+  /** A message this process queued, as typed. The journal keeps a masked copy of it. */
+  readonly queuedInput: (operationId: string) => SentMessage | undefined
+  readonly keepQueuedInput: (operationId: string, input: SentMessage) => void
   readonly claimQueueDrain: (operationId: string) => boolean
   readonly releaseQueueDrain: (operationId: string) => void
   readonly hasProviderEvent: (key: string) => boolean
@@ -62,6 +66,7 @@ export function createRunLedger(): RunLedger {
   const pendingCancellations = new Set<string>()
   const cancelStatuses = new Map<string, 'cancelled' | 'aborted'>()
   const sendAgain = new Set<string>()
+  const queuedInputs = new Map<string, SentMessage>()
   const queueDrains = new Set<string>()
   const providerEvents = new Set<string>()
 
@@ -97,6 +102,8 @@ export function createRunLedger(): RunLedger {
     clearCancelStatus: (runId) => cancelStatuses.delete(runId),
     markSendAgain: (runId) => sendAgain.add(runId),
     takeSendAgain: (runId) => sendAgain.delete(runId),
+    queuedInput: (operationId) => queuedInputs.get(operationId),
+    keepQueuedInput: (operationId, input) => queuedInputs.set(operationId, input),
     claimQueueDrain: (operationId) => {
       if (queueDrains.has(operationId)) return false
       queueDrains.add(operationId)

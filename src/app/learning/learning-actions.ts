@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { AgentProfile } from '@tangle-network/agent-interface'
+import { holdsRedactedText } from '../../domain/redaction.js'
 import type { BraidState } from '../../domain/state.js'
 import type { BraidApplication } from '../application.js'
 import { AppError } from '../errors.js'
@@ -309,6 +310,7 @@ export function createLearningActions(
         runId: item.id,
         recordedAt: new Date().toISOString(),
         prompt: item.receipt.requested.text,
+        ...(holdsRedactedText(item.receipt.requested.text) ? { promptMasked: true as const } : {}),
         check: {
           argv: [...input.check],
           timeoutMs:
@@ -431,6 +433,7 @@ export function createLearningActions(
         replays: output.replays,
         now: Date.now,
       })
+      const maskedTasks = tasks.filter((task) => holdsRedactedText(task.prompt))
       const measurement: LearningMeasurement = {
         id,
         proposalId: proposal.id,
@@ -448,6 +451,7 @@ export function createLearningActions(
           }
         }),
         tasks: tasks.length,
+        ...(maskedTasks.length === 0 ? {} : { maskedTasks: maskedTasks.map((task) => task.id) }),
         families: [...new Set(tasks.map((task) => task.family))].sort(),
         searchId: id,
         ledgerPath,

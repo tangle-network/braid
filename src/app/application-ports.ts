@@ -153,7 +153,7 @@ export type ControlPort = StateReader &
   ControlDispatchAccess &
   EffectReader
 
-export type QueuePort = StateReader & JournalWriter
+export type QueuePort = StateReader & JournalWriter & LedgerAccess
 
 export type IngestionPort = StateReader &
   JournalWriter &

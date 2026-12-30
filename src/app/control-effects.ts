@@ -5,6 +5,7 @@ import type {
   ExecutionPort,
   ProviderRunSnapshot,
 } from '../ports/execution.js'
+import { redactSensitiveText } from '../domain/redaction.js'
 import type { ControlDispatchOptions, ControlEffectRequest } from './application-ports.js'
 import type { SerializedEffectCoordinator } from './effect-coordinator.js'
 import { safeDiagnostic, runtimeFailureDiagnostic } from './provider-values.js'
@@ -33,7 +34,8 @@ export async function executeControlEffect(input: {
         ...durable,
         providerSessionId: request.providerSessionId ?? null,
         reason: request.reason ?? null,
-        text: request.text ?? null,
+        // The effect's record keeps a digest of this request, which must not give a secret away.
+        text: request.text === undefined ? null : redactSensitiveText(request.text),
         cursor: request.cursor ?? null,
       },
       serializationKey: `run:${request.runId}:control`,

@@ -81,7 +81,7 @@ export function buildPortViews(input: PortBuilderInput): PortViews {
     ...input.journal,
     execution: input.execution,
   }
-  const queue: QueuePort = { ...input.state, ...input.journal }
+  const queue: QueuePort = { ...input.state, ...input.journal, ledger: input.ledger }
   const currentEffect: EffectReader['currentEffect'] = (operationId) =>
     input.effects.current(operationId)
   const control: ControlPort = {

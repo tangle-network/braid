@@ -107,6 +107,9 @@ Secret interaction answers are held only long enough to validate and submit the 
 
 An interaction containing a secret answer field cannot be converted into an automation rule; manual response is the only first-release path.
 
+The exact text of a queued message or a steer stays in the memory of the process that took it, never in the journal.
+The digest of a steer that the journal and its effect record keep covers the masked text, because a plain digest of a short secret gives it away to whoever tries every value.
+
 JavaScript cannot guarantee that a secret has been physically erased from process memory, so Braid minimizes copies and lifetime rather than claiming memory erasure.
 
 Provider clients receive only the credential needed for the selected connection and operation.
