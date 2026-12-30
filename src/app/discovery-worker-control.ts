@@ -84,11 +84,14 @@ export class DiscoveryWorkerControl {
         (
           await this.handles(runId).catch((error: unknown) => {
             // Nothing has been asked of a worker yet.
-            throw new AgentActionDeclined(error instanceof Error ? error.message : String(error))
+            const reason = error instanceof Error ? error.message : String(error)
+            throw new AgentActionDeclined(`${reason.replace(/\.$/u, '')}. Nothing was sent.`)
           })
         ).control
       if (access === undefined)
-        throw new AgentActionDeclined('This Discovery run has not handed over a control handle')
+        throw new AgentActionDeclined(
+          'This Discovery run has not handed over a control handle. Nothing was sent.',
+        )
       if (this.#remoteControl === undefined) {
         const { RemoteSupervisorControlWatcher } = await import(
           '../adapters/runtime/remote-supervisor-control.js'
