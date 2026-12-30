@@ -2,7 +2,7 @@
 
 ## Local merge gate
 
-Automatic PR/main-push verification is retired. Merge the current default branch and qualify source changes through the maintained admitted gate (frozen installation is owned by the gate):
+Automatic PR/main-push verification is retired, except the first-run check below. Merge the current default branch and qualify source changes through the maintained admitted gate (frozen installation is owned by the gate):
 
 ```bash
 beelink-gate auto https://github.com/tangle-network/braid.git <full-sha> -- bash -lc 'export BRAID_RELEASE_ARTIFACT_ROOT="$(mktemp -d -t braid-local-release.XXXXXX)"; pnpm check && pnpm release:prepare && pnpm build && node scripts/proof-cloud-setup-cli.mjs dist/bin/braid.js && node scripts/proof-cloud-setup-cli.mjs dist/bin/braid.js --compact && pnpm capture:frames'
@@ -12,7 +12,7 @@ beelink-gate auto https://github.com/tangle-network/braid.git <full-sha> -- bash
 
 Workflow/docs-only changes use YAML, actionlint, content and exact-source checks. The retired platform checks remain useful separately: on admitted macOS and Windows hosts, use the frozen repository install. On admitted macOS, build before `node scripts/release/storage-smoke-child.mjs "$PWD" "$(mktemp -d -t braid-storage-smoke.XXXXXX)"` and `pnpm run test -- --scope security`. Linux does not establish those platform properties.
 
-The blocking pre-merge user check is the fresh-workspace first-run check, `scripts/first-run/packed-first-run.test.mjs`, which `pnpm test` runs inside this gate. It packs the candidate, installs that tarball with the CLI Bridge package into an empty prefix, starts `braid` in an empty project with a fresh home and no CLI Bridge on `PATH`, and checks that setup reaches its first screen with the Bridge started from the installed package, its log at the absolute path setup names, and each unusable coding agent shown with its fix. Setup reads those agents' sign-in states from the Bridge it started (`GET /v1/seats`, with its catalog), so the check also fails if any `cli-bridge --seats` process ran beside it; a last stranger finds a Bridge without that route (the one Braid 0.3.29 installed) already on the port, and setup reads the states once with `cli-bridge --seats` after its 404 and still names each agent that cannot run. A second fresh home contains only OpenCode configured against a one-process loopback stream. The check observes the request at that stream and requires setup to validate exactly once while the review is open. Confirming must save the selection and open the composer. The package check also tries an absent model and requires a refusal. `pnpm test:first-run` runs it alone. A `--merge-only` run stops after the package gate and merge. It does not touch a release account. For a full operator release, pre-merge `LIVE-07` runs are advisory: `scripts/release/live-release.mjs --pr` runs one by default and reports the result on the PR without holding the merge. The owner approved this switch on 2026-12-14 after 20 failed pre-merge runs and 11 proof PRs on #335 found no user-visible defect; real use and post-merge protected evidence found the defects. Post-merge protected evidence still gates every release.
+The blocking pre-merge user check is the fresh-workspace first-run check, `scripts/first-run/packed-first-run.test.mjs`. The `First run` workflow runs it on every pull request, on a GitHub-hosted machine with no secrets and a read-only token; `pnpm test` leaves it out, and `scripts/release/live-release.mjs --pr` waits for it before it merges. It packs the candidate, installs that tarball with the CLI Bridge package into an empty prefix, starts `braid` in an empty project with a fresh home and no CLI Bridge on `PATH`, and checks that setup reaches its first screen with the Bridge started from the installed package, its log at the absolute path setup names, and each unusable coding agent shown with its fix. Setup reads those agents' sign-in states from the Bridge it started (`GET /v1/seats`, with its catalog), so the check also fails if any `cli-bridge --seats` process ran beside it; a last stranger finds a Bridge without that route (the one Braid 0.3.29 installed) already on the port, and setup reads the states once with `cli-bridge --seats` after its 404 and still names each agent that cannot run. A second fresh home contains only OpenCode configured against a one-process loopback stream. The check observes the request at that stream and requires setup to validate exactly once while the review is open. Confirming must save the selection and open the composer. The package check also tries an absent model and requires a refusal. `pnpm test:first-run` runs it alone. A `--merge-only` run stops after the package gate and merge. It does not touch a release account. For a full operator release, pre-merge `LIVE-07` runs are advisory: `scripts/release/live-release.mjs --pr` runs one by default and reports the result on the PR without holding the merge. The owner approved this switch on 2026-12-14 after 20 failed pre-merge runs and 11 proof PRs on #335 found no user-visible defect; real use and post-merge protected evidence found the defects. Post-merge protected evidence still gates every release.
 
 The existing CLI setup proof exercises the real executable and encrypted storage against loopback responses; it does not prove execution in a live Tangle sandbox. For its separate current-public-package comparison, retain `npm view @tangle-network/braid dist-tags --json` and `npm view @tangle-network/braid@latest version dist.integrity gitHead --json`, install that package under an owned temporary prefix, and run `node scripts/proof-cloud-setup-cli.mjs <prefix>/node_modules/@tangle-network/braid/dist/bin/braid.js --public-probe`; record its observed identity separately from candidate proof and clean up the owned prefix. This comparison does not publish.
 
@@ -915,7 +915,7 @@ The collector executes 25 distinct prerequisite commands and materializes 43 exa
 
 Publication uses a smaller direct acceptance path.
 
-The candidate job runs `pnpm check` once, then `pnpm release:prepare` builds and uses one immutable package.
+The candidate job runs `pnpm check` and the first-run check once each, and `pnpm release:prepare` builds and uses one immutable package.
 
 Publication requires a successful run of the protected `Release Live Evidence` workflow for the same main commit.
 
@@ -1077,7 +1077,7 @@ When cancellation is unavailable, the live driver checks the rejected control ag
 
 Tangle, supervisor, and live-analysis commands return a typed unavailable result until protected credentials, deployments, and evidence stores are supplied.
 
-The release workflow runs `pnpm check` once and uses `pnpm release:prepare` before publication.
+The release workflow runs `pnpm check` and the first-run check once each and uses `pnpm release:prepare` before publication.
 
 It does not require provider, sandbox, supervisor, or analysis credentials.
 
