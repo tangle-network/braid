@@ -49,6 +49,11 @@ export interface RetainedExecutionPlan {
       readonly signal?: AbortSignal
     },
   ) => Promise<RetainedRunHandle | null>
+  /**
+   * `recover` sends a turn that never reached the provider, so a run without a provider record is
+   * still going to run: its status is `reconnecting`, not lost.
+   */
+  readonly resumesUndispatchedTurn?: true
   readonly discover: (
     braidRunId: string,
     signal?: AbortSignal,
