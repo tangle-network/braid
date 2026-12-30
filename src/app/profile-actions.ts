@@ -289,9 +289,7 @@ export class ProfileActionService {
     const opened = existing === undefined ? undefined : this.#lastRegistered(existing)
     const expectedBytesDigest = profileRevision((opened ?? target).source.revision)
     const expectedProfileDigest = profileRevision(
-      opened === undefined
-        ? existing?.digest
-        : `sha256:${opened.executionDigest ?? opened.digest}`,
+      opened === undefined ? existing?.digest : `sha256:${opened.executionDigest ?? opened.digest}`,
     )
     const draftRecord =
       existing === undefined
@@ -403,11 +401,8 @@ export class ProfileActionService {
       .profiles.filter(
         (record) => record.source.kind === 'file' && record.source.reference === source.reference,
       )
-      .reduce<DomainProfileRecord | undefined>(
-        (last, record) =>
-          last === undefined || record.updatedAt >= last.updatedAt ? record : last,
-        undefined,
-      )
+      .sort((left, right) => left.updatedAt.localeCompare(right.updatedAt))
+      .at(-1)
   }
 
   async #find(ref: string): Promise<SourceProfileRecord> {
