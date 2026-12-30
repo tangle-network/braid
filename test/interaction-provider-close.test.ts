@@ -162,6 +162,11 @@ function closingProvider(
       if (options.expire !== undefined) {
         await options.expire
         yield { type: 'interaction.cancel', id: request.id, reason: 'timeout' }
+        // The runner works on without an answer, so nothing waits on the person any more.
+        await waitUntil(
+          () => app()?.state().runs.at(-1)?.status === 'streaming' || input.signal.aborted,
+          'the run to go on after its request timed out',
+        )
       } else {
         await waitUntil(() => recorded() || input.signal.aborted, 'a recorded response')
         if (input.signal.aborted) return
@@ -277,6 +282,61 @@ function assertSettled(
   assert.equal(result.closes, 1)
   assert.doesNotMatch(result.screen, /storage error/u)
 }
+
+test('a plan too large to show whole can only be cancelled', async () => {
+  const lastStep = '\nLast step: delete the production database.'
+  for (const [body, whole] of [
+    [`${'Copy a table. '.repeat(850)}${lastStep}`, true],
+    // As many characters, three bytes each: past the limit of a stored request.
+    [`${'計'.repeat(12_000)}${lastStep}`, false],
+  ] as const) {
+    let app: BraidApplication | undefined
+    const shown = () => app?.state().runs.at(-1)?.interactions[0]?.request
+    app = createBraidApplication({
+      fixture: 'deterministic',
+      execution: {
+        capabilities: () => interactionResponseRunCapabilities(),
+        async *streamTurn(input): AsyncIterable<BraidRuntimeEvent> {
+          yield {
+            type: 'interaction',
+            request: createInteractionRequest({
+              id: 'interaction-long-plan',
+              kind: 'plan',
+              title: 'Approve the plan?',
+              body,
+              answerSpec: {
+                fields: [{ type: 'boolean', name: 'approve', label: 'Approve', required: true }],
+              },
+              binding: {
+                ...binding('interaction-long-plan'),
+                runId: input.runId,
+                executionId: input.runId,
+              },
+            }),
+          }
+          await waitUntil(() => shown() !== undefined || input.signal.aborted, 'the request')
+          yield finalEvent(input.runId)
+        },
+      },
+    })
+    try {
+      app.initialize('/workspace')
+      const run = app.send({ operationId: 'operation-long-plan', text: 'plan the migration' })
+      await run.completion
+      const request = shown()
+      if (whole) {
+        assert.equal(request?.kind, 'plan')
+        assert.equal(request?.body, body)
+      } else {
+        assert.equal(request?.kind, 'provider.invalid.interaction')
+        assert.deepEqual(request?.allowedOutcomes, ['cancelled'])
+        assert.match(request?.body ?? '', /too large to show whole/u)
+      }
+    } finally {
+      await app.close()
+    }
+  }
+})
 
 for (const [columns, rows] of SIZES) {
   test(`alt+2 declines an opencode permission and the run finishes at ${columns}x${rows}`, async () => {

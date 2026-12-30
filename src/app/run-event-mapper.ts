@@ -15,7 +15,7 @@ import type {
 import type { ExecutionEnvironmentObservation } from '../domain/execution-observation.js'
 import { localInteractionId } from '../domain/interaction-identity.js'
 import { nativeChildEvent } from '../domain/native-children.js'
-import { redactToolValue } from '../domain/bounded-structured.js'
+import { redactToolValue, StructuredValueLimitError } from '../domain/bounded-structured.js'
 import { redactSensitiveText, redactStructuredValue } from '../domain/redaction.js'
 import {
   providerHttpFailureDiagnostic,
@@ -46,17 +46,15 @@ function safeText(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? redactSensitiveText(value) : fallback
 }
 
+const PROVIDER_VALUE_LIMITS = { maxDepth: 6, maxItems: 128, maxBytes: 32 * 1024 } as const
+
 function safeValue(value: unknown): unknown {
-  return redactStructuredValue(value, undefined, {
-    maxDepth: 6,
-    maxItems: 128,
-    maxBytes: 32 * 1024,
-  })
+  return redactStructuredValue(value, undefined, PROVIDER_VALUE_LIMITS)
 }
 
 /** A tool's own arguments and results, in a form the journal accepts whatever their names. */
 function safeToolValue(value: unknown): unknown {
-  return redactToolValue(value, { maxDepth: 6, maxItems: 128, maxBytes: 32 * 1024 })
+  return redactToolValue(value, PROVIDER_VALUE_LIMITS)
 }
 
 interface SafeInteractionRequest {
@@ -64,6 +62,7 @@ interface SafeInteractionRequest {
   readonly responseBinding: InteractionBinding
 }
 
+/** A request as Braid shows it: whole, or with cancel as its only outcome. Nobody accepts text they cannot see. */
 function safeInteractionRequest(value: unknown, runId: string): SafeInteractionRequest {
   const parsed = parseInteractionRequest(value)
   if (
@@ -74,27 +73,35 @@ function safeInteractionRequest(value: unknown, runId: string): SafeInteractionR
     return invalidInteractionRequest(runId)
   const responseBinding = interactionResponseBinding(parsed)
   const interactionId = localInteractionId(runId, parsed.id)
-  const material = safeValue({
-    ...interactionRequestMaterial(parsed, { ...parsed.binding, interactionId }),
-    id: interactionId,
-  })
-  if (material === null || typeof material !== 'object' || Array.isArray(material))
-    return invalidInteractionRequest(runId)
   try {
+    const material = redactStructuredValue(
+      {
+        ...interactionRequestMaterial(parsed, { ...parsed.binding, interactionId }),
+        id: interactionId,
+      },
+      undefined,
+      { ...PROVIDER_VALUE_LIMITS, overflow: 'reject' },
+    )
     const request = createInteractionRequest(material as InteractionRequestMaterial)
     return { request, responseBinding }
-  } catch {
-    return invalidInteractionRequest(runId)
+  } catch (error) {
+    return invalidInteractionRequest(
+      runId,
+      error instanceof StructuredValueLimitError
+        ? 'This request is too large to show whole, so it can only be cancelled.'
+        : undefined,
+    )
   }
 }
 
-function invalidInteractionRequest(runId: string): SafeInteractionRequest {
+function invalidInteractionRequest(runId: string, body?: string): SafeInteractionRequest {
   const exactRunId = safePublicIdentifier(runId) ?? 'run-invalid'
   const interactionId = localInteractionId(exactRunId, 'invalid')
   const request = createInteractionRequest({
     id: interactionId,
     kind: 'provider.invalid.interaction',
     title: 'Provider interaction unavailable',
+    ...(body === undefined ? {} : { body }),
     answerSpec: { fields: [] },
     allowedOutcomes: ['cancelled'],
     onTimeout: 'fail',
