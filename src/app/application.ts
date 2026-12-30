@@ -244,6 +244,7 @@ export class BraidApplication {
       execution: this.#execution,
       ledger: this.#ledger,
       effects: this.#effects,
+      fingerprint,
       owner: this.#controlOwner,
       ports: () => this.#portViews,
       whenDurable: () => this.whenDurable(),
