@@ -472,6 +472,13 @@ export function redactSensitiveText(input: string, maxBytes = MAX_SANITIZED_TEXT
   return `${sanitizer.push(input)}${sanitizer.finish()}`
 }
 
+const REDACTION_MARK = /\[redacted (?:secret|bearer|credential|link)\]/u
+
+/** True when `redactSensitiveText` may have replaced part of this text, or cut it off. */
+export function holdsRedactedText(text: string): boolean {
+  return REDACTION_MARK.test(text) || text.endsWith(SECRET_TRUNCATION_MARKER)
+}
+
 export function sanitizeTextChunks(
   chunks: Iterable<string>,
   maxBytes = MAX_SANITIZED_TEXT_BYTES,

@@ -68,6 +68,10 @@ export class InteractiveEnvironmentFixture {
   readonly stopEnvironmentIds: string[] = []
   readonly destroyedIds: string[] = []
   creates = 0
+  /** The idempotency key of each create, in order. */
+  readonly createKeys: Array<string | undefined> = []
+  /** Each request to start the runner, in order. */
+  readonly starts: AgentInteractiveSessionStart[] = []
   attaches = 0
   /** First attach closes with code 1001; a later attach stays open until the caller stops it. */
   attachPlan: Array<'shutdown' | 'live'> = []
@@ -161,8 +165,9 @@ export class InteractiveEnvironmentFixture {
     return {
       name: 'tangle-sandbox',
       capabilities: async () => capabilities,
-      create: async () => {
+      create: async (input) => {
         this.creates += 1
+        this.createKeys.push(input.idempotencyKey)
         return environment
       },
       get: async (id) =>
@@ -192,6 +197,7 @@ export class InteractiveEnvironmentFixture {
         throw new Error('an interactive run never dispatches a headless turn')
       },
       startInteractive: async (request: AgentInteractiveSessionStart) => {
+        this.starts.push(request)
         this.#ref ??= AgentInteractiveSessionRefSchema.parse({
           run: request.run,
           preparationReceipt: preparationReceipt(request),

@@ -45,7 +45,7 @@ export function retainedExecutionKey(
 /** Process-local coordination around one Braid retained run. */
 export class RetainedExecutionState {
   readonly #prepared = new Map<string, string>()
-  readonly #startingHandles = new Map<string, Promise<RetainedRunHandle>>()
+  readonly #startingHandles = new Map<string, Promise<RetainedRunHandle | null>>()
   readonly #handles = new Map<string, RetainedRunHandle>()
   readonly #plans = new Map<string, RetainedExecutionPlan>()
   readonly #readers = new Map<string, AbortController>()
@@ -91,7 +91,7 @@ export class RetainedExecutionState {
     return this.#handles.get(runId)
   }
 
-  rememberStartingHandle(runId: string, starting: Promise<RetainedRunHandle>): void {
+  rememberStartingHandle(runId: string, starting: Promise<RetainedRunHandle | null>): void {
     const existing = this.#startingHandles.get(runId)
     if (existing !== undefined && existing !== starting) {
       throw new Error('retained run already has an in-flight start')
@@ -103,11 +103,11 @@ export class RetainedExecutionState {
     this.#touch(runId)
   }
 
-  startingHandle(runId: string): Promise<RetainedRunHandle> | undefined {
+  startingHandle(runId: string): Promise<RetainedRunHandle | null> | undefined {
     return this.#startingHandles.get(runId)
   }
 
-  clearStartingHandle(runId: string, starting: Promise<RetainedRunHandle>): void {
+  clearStartingHandle(runId: string, starting: Promise<RetainedRunHandle | null>): void {
     if (this.#startingHandles.get(runId) === starting) this.#startingHandles.delete(runId)
   }
 
