@@ -90,6 +90,8 @@ export async function startBraidRpc(options: {
     config,
     JSON.stringify({
       connectionId: id,
+      // `braid agents` takes no profile option, so it reads the one named here.
+      profile: 'profile.json',
       databaseKeyFile: join(run, 'db.key'),
       connections: [
         {

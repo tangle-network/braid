@@ -38,6 +38,8 @@ export interface AgentRow {
   readonly ownerRepliedAt?: string
   readonly summary: string
   readonly answerEffect?: AgentAnswerEffect
+  /** The asker marked the answer secret: it is typed into the agent's own prompt, never sent as a message. */
+  readonly answerSecret?: true
   readonly actions: readonly AgentAction[]
 }
 
