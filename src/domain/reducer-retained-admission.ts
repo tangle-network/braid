@@ -16,7 +16,8 @@ function changedFields(left: Admission, right: Admission): readonly string[] {
   const before = new Map(Object.entries(left))
   const after = new Map(Object.entries(right))
   return [...new Set([...before.keys(), ...after.keys()])].filter(
-    (name) => canonicalDigest(before.get(name) ?? null) !== canonicalDigest(after.get(name) ?? null),
+    (name) =>
+      canonicalDigest(before.get(name) ?? null) !== canonicalDigest(after.get(name) ?? null),
   )
 }
 
