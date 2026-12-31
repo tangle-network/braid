@@ -270,6 +270,7 @@ export class AgentQueueController {
       ]),
     }
     const replaced: AgentOperation[] = []
+    let repeated: AgentOperation | undefined
     for (const known of await operations.list()) {
       if (
         known.accepted ||
@@ -284,17 +285,13 @@ export class AgentQueueController {
       if (receipt.state === 'absent') {
         // An attempt can still be late. Under the same ID it is this request's one effect; any other
         // request needs its own ID, or the late one would answer for it.
-        if (known.digest === operation.digest) operation = { ...operation, id: known.id }
-        else replaced.push(known)
+        if (known.digest === operation.digest) {
+          repeated = known
+          operation = { ...operation, id: known.id }
+        } else replaced.push(known)
         continue
       }
-      if (receipt.state === 'accepted') await operations.save({ ...known, accepted: true })
-      else await operations.remove(known.id)
-      // The agent may ask something else by now, so the operator decides whether this one goes too.
-      if (receipt.state === 'settled' || receipt.state === 'accepted')
-        throw new AgentActionDeclined(
-          `Your earlier ${intent.kind}: ${receipt.message}. This one was not sent · ${known.id}`,
-        )
+      await this.#resolveEarlier(known, receipt, operations)
     }
     try {
       await operations.save(operation)
@@ -322,9 +319,33 @@ export class AgentQueueController {
         },
       }
     } catch (error) {
-      if (error instanceof AgentActionDeclined) await operations.remove(operation.id)
+      if (!(error instanceof AgentActionDeclined)) throw error
+      if (repeated === undefined) {
+        await operations.remove(operation.id)
+        throw error
+      }
+      // The decline speaks for this attempt. The first one has the same ID, and it can have arrived
+      // meanwhile or still arrive.
+      const receipt = await this.#lookup(source, repeated).catch(() => undefined)
+      if (receipt === undefined || receipt.state === 'absent') await operations.save(repeated)
+      else await this.#resolveEarlier(repeated, receipt, operations)
       throw error
     }
+  }
+
+  /** Keeps or forgets an earlier action as its receipt says, and names one that had its effect. */
+  async #resolveEarlier(
+    known: AgentOperation,
+    receipt: AgentReceipt,
+    operations: AgentOperationStore,
+  ): Promise<void> {
+    if (receipt.state === 'accepted') await operations.save({ ...known, accepted: true })
+    else await operations.remove(known.id)
+    // The agent may ask something else by now, so the operator decides whether this one goes too.
+    if (receipt.state === 'settled' || receipt.state === 'accepted')
+      throw new AgentActionDeclined(
+        `Your earlier ${known.kind}: ${receipt.message}. This one was not sent · ${known.id}`,
+      )
   }
 
   async #lookup(source: AgentSource, operation: AgentOperation): Promise<AgentReceipt> {

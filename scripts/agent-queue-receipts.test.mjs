@@ -48,6 +48,13 @@ const act = (kind, body) => {
   // As Fleet: an ID it knows never takes another text.
   if (known && known.body !== body) return process.exit(78)
   if (!known) {
+    // Fleet ends with an error of its own before it stores anything.
+    if (mode === 'busy') return process.exit(75)
+    // The first attempt lands while Fleet still compares the revision of its repeat.
+    if (mode === 'raced') {
+      keep(JSON.parse(readFileSync(file('late.json'), 'utf8')))
+      return print({ id, accepted: false, state: 'DECLINED' }, 76)
+    }
     const { revision } = lanes.find((lane) => lane.project === args[0])
     if (option('--if-revision') !== (mode === 'moved' ? revision + '-moved' : revision))
       return print({ id, accepted: false, state: 'DECLINED' }, 76)
@@ -453,6 +460,74 @@ test('an accepted answer is kept until it is delivered', { timeout: 120_000 }, a
     await view.until('the outcome', /alpha · earlier answer: Fleet withdrew the answer/u)
     await at.nothingSaved()
     assert.equal((await effects()).length, 1)
+  } finally {
+    await at.close()
+  }
+})
+
+/** The first console died before its answer arrived, and a new one is about to repeat it. */
+async function lostAnswer(at, text) {
+  await at.lanes(lane('beta', 'b1'))
+  await at.mode('lost-before')
+  let view = at.open()
+  await view.until('the lane', /beta/u)
+  await view.find('beta')
+  await view.answer(text)
+  await at.reached()
+  const [first] = await at.saved()
+  await view.kill()
+  await at.mode('')
+  view = at.open()
+  await view.until('the missing message', /beta · earlier answer: it never arrived/u)
+  await view.find('beta')
+  return { first, view }
+}
+
+test('a declined repeat keeps the record of the first attempt', { timeout: 120_000 }, async () => {
+  const at = await workspace()
+  try {
+    const { first, view } = await lostAnswer(at, 'Rebase first.')
+    await at.mode('busy')
+    await view.answer('Rebase first.')
+    await view.until('the decline', /Fleet did not accept the message/u)
+    assert.deepEqual(
+      (await at.saved()).map(({ id }) => id),
+      [first.id],
+      'the first attempt was forgotten while it could still arrive',
+    )
+
+    // It arrives now, and the operator sends the draft again.
+    const late = await readFile(join(at.directory, 'late.json'), 'utf8')
+    await writeFile(join(at.directory, 'effects.jsonl'), `${late}\n`)
+    await at.mode('')
+    view.write('\r')
+    await view.until('the first receipt', /Your earlier answer: Fleet receipt READ\. This one/u)
+    assert.equal((await at.effects()).length, 1, 'the agent got the answer twice')
+    await at.nothingSaved()
+  } finally {
+    await at.close()
+  }
+})
+
+test('a first attempt that lands while its repeat is declined is reported', {
+  timeout: 120_000,
+}, async () => {
+  const at = await workspace()
+  try {
+    const { first, view } = await lostAnswer(at, 'Rebase first.')
+    await at.mode('raced')
+    await view.answer('Rebase first.')
+    await view.until('the outcome', /This one was not sent|Nothing was sent|agent changed/u)
+    assert.match(
+      view.screen(),
+      /Your earlier answer: Fleet receipt READ\. This one/u,
+      'the console denied an answer that the agent has',
+    )
+    assert.deepEqual(
+      (await at.effects()).map(({ id }) => id),
+      [first.id],
+    )
+    await at.nothingSaved()
   } finally {
     await at.close()
   }
