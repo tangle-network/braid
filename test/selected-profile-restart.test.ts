@@ -144,3 +144,41 @@ test('saving a profile that the journal keeps masked never overwrites an edit ma
     await home.remove()
   }
 })
+
+test('a profile that the journal keeps masked can be saved again and again without choosing it', {
+  timeout: 120_000,
+}, async () => {
+  const home = await createBraidRpcHome('masked-profile-saves')
+  const bearer = randomBytes(24).toString('hex')
+  const path = join(home.workspace, 'reviewer.json')
+  const bridge = await startRuntimeBridgeServer({
+    expectedBearer: bearer,
+    advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
+    nativeRetainedBackends: [harness],
+  })
+  const start = () => startBraidRpc({ home, harness, model, endpoint: bridge.endpoint, bearer })
+  let rpc: BraidRpcProcess | undefined
+  const save = async (operationId: string, profile: typeof first) => {
+    const saved = await rpc?.request('save_profile', {
+      operationId,
+      params: { ref: path, profile },
+    })
+    assert.equal(saved?.type, 'ack', JSON.stringify(saved))
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), profile)
+  }
+  try {
+    rpc = await start()
+    await save('op-save-first', first)
+    await save('op-save-second', changed)
+    await rpc.shutdown()
+
+    // The same after a restart, when Braid knows its own last save from the journal alone.
+    rpc = await start()
+    await save('op-save-third', first)
+    await rpc.shutdown()
+  } finally {
+    await rpc?.kill()
+    await bridge.close()
+    await home.remove()
+  }
+})
