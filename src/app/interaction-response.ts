@@ -11,7 +11,7 @@ import {
   interactionResponseCommandDigest,
   validateInteractionResponse,
 } from '@tangle-network/agent-interface/interaction'
-import { isSensitiveFieldName } from '../domain/bounded-structured.js'
+import { interactionHasSecretField, isSensitiveFieldName } from '../domain/bounded-structured.js'
 import { canonicalDigest } from '../domain/canonical.js'
 import type {
   NonSecretInteractionData,
@@ -34,12 +34,6 @@ export interface CheckedInteractionResponse {
 export function parseInteractionResponse(value: unknown): InteractionResponse | undefined {
   const parsed = InteractionResponseSchema.safeParse(value)
   return parsed.success ? parsed.data : undefined
-}
-
-export function interactionHasSecretField(request: InteractionRequest): boolean {
-  return request.answerSpec.fields.some(
-    (field) => field.type === 'secret' || isSensitiveFieldName(field.name),
-  )
 }
 
 export function checkInteractionResponse(

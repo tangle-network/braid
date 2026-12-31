@@ -42,6 +42,8 @@ function runView(run: RunAttention): ConversationAttentionView {
   return {
     state: run.state,
     ...(run.need === undefined ? {} : { need: run.need }),
+    ...(run.interactionId === undefined ? {} : { interactionId: run.interactionId }),
+    ...(run.secret === undefined ? {} : { secret: run.secret }),
     runId: run.runId,
     branchId: run.branchId,
     terminal: run.terminal,

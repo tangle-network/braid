@@ -1,4 +1,5 @@
 import type { DiscoveryRunHandles } from '../adapters/runtime/discovery-run-handles.js'
+import { AgentActionDeclined } from '../ports/agent-attention.js'
 import type { RemoteSupervisorControlWatcher } from '../adapters/runtime/remote-supervisor-control.js'
 
 /** Shared #376 control path for the conversation graph and the operator queue. */
@@ -79,9 +80,18 @@ export class DiscoveryWorkerControl {
     if (prior !== undefined) return prior
     const result = (async () => {
       const access =
-        this.#discoveryHandles.get(runId)?.control ?? (await this.handles(runId)).control
+        this.#discoveryHandles.get(runId)?.control ??
+        (
+          await this.handles(runId).catch((error: unknown) => {
+            // Nothing has been asked of a worker yet.
+            const reason = error instanceof Error ? error.message : String(error)
+            throw new AgentActionDeclined(`${reason.replace(/\.$/u, '')}. Nothing was sent.`)
+          })
+        ).control
       if (access === undefined)
-        throw new Error('This Discovery run has not handed over a control handle')
+        throw new AgentActionDeclined(
+          'This Discovery run has not handed over a control handle. Nothing was sent.',
+        )
       if (this.#remoteControl === undefined) {
         const { RemoteSupervisorControlWatcher } = await import(
           '../adapters/runtime/remote-supervisor-control.js'
