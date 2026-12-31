@@ -134,7 +134,10 @@ export function safeProviderDiagnostic(value: unknown, fallback: string): string
 /** What a failed run's outcome says when its provider gave a code or an outcome and no cause. */
 export const NO_RECORDED_PROVIDER_CAUSE = 'no cause was recorded'
 
-/** What a person can do about a run whose outcome is unknown; Braid itself never sends it again. */
+/**
+ * What a person can do about a run whose outcome is unknown. Braid never sends it again by itself,
+ * and `/reconcile` only asks; `/reconnect` is the person's own order to go on with it.
+ */
 export const UNKNOWN_OUTCOME_STEP =
   "Braid can't tell whether this turn finished, and does not send it again. Check what it changed before you repeat it. /reconcile asks the connection how it ended; /new starts a new conversation."
 

@@ -731,8 +731,12 @@ test('retained intent recovery replays a subscription turn with the same profile
         },
       }),
     )
-    const intent = admissions[0]
-    assert.ok(intent?.phase === 'intent')
+    const [recorded] = admissions
+    assert.ok(recorded?.phase === 'intent')
+    // Recovery reads the admission as the journal stored it.
+    const stored = redactBraidEvent({ kind: 'run.retained.admitted', admission: recorded })
+    const intent = stored.admission
+    assert.notEqual(intent.idempotencyKey, recorded.idempotencyKey)
     assert.equal(sandbox.createCalls.length, 0)
     const receipt = createAdmissionReceipt({
       runId: input.runId,

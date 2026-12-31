@@ -244,7 +244,7 @@ const DEFINITIONS: readonly CommandDefinition[] = [
   [
     'reconnect',
     [],
-    'Resume a detached retained run',
+    'Follow a detached or lost run again, and send a message its connection never got',
     '/reconnect [run-id]',
     'run.reconnect',
     'explicit',
