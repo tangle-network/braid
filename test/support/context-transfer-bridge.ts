@@ -41,11 +41,15 @@ function capabilities(): RunCapabilities {
   } as unknown as RunCapabilities
 }
 
-function control(input: ExecuteTurnInput, sessionId: string): AgentExactRunControlRef {
+function control(
+  input: ExecuteTurnInput,
+  sessionId: string,
+  environmentId: string,
+): AgentExactRunControlRef {
   return {
     runId: input.runId,
     provider: PROVIDER,
-    environmentId: SOURCE_ENVIRONMENT,
+    environmentId,
     sessionId,
     executionId: `execution-${input.runId}`,
     requestDigest: `sha256:${'2'.repeat(64)}`,
@@ -97,6 +101,7 @@ function messageText(parts: readonly unknown[]): string {
  */
 export function contextTransferBridge(
   reply: (input: ExecuteTurnInput) => TurnEvents | undefined = () => undefined,
+  sourceEnvironment = SOURCE_ENVIRONMENT,
 ): ContextTransferBridge {
   const turns: BridgeTurn[] = []
   const transfers: ContextTransferRequest[] = []
@@ -116,7 +121,7 @@ export function contextTransferBridge(
         capabilities: capabilities(),
         provider: PROVIDER,
         environmentId:
-          transferred?.status === 'accepted' ? transferred.environmentId : SOURCE_ENVIRONMENT,
+          transferred?.status === 'accepted' ? transferred.environmentId : sourceEnvironment,
         providerSessionId: sessionFor(input),
         materializationReceipt: {
           provider: PROVIDER,
@@ -145,7 +150,7 @@ export function contextTransferBridge(
           observation: {
             kind: 'sandbox',
             provider: PROVIDER,
-            providerEnvironmentId: SOURCE_ENVIRONMENT,
+            providerEnvironmentId: sourceEnvironment,
             lifecycle: 'ready',
             lifecycleMode: 'retained',
             cleanup: 'explicit',
@@ -157,7 +162,7 @@ export function contextTransferBridge(
             observedAt: AT,
             unavailable: [],
           },
-          controlRef: control(input, sessionId),
+          controlRef: control(input, sessionId, sourceEnvironment),
           timestamp: AT,
         } as BraidRuntimeEvent
       }

@@ -5,14 +5,17 @@ type Change = (value: unknown) => unknown
  * A run's digests name the exact profile and request, of which an export shows a masked copy.
  * Only the places where Braid or a provider writes a digest are listed here. What a person, an
  * agent or a tool wrote stays as it is, digests and all: a prompt, a finding, an answer, a reason.
+ * Import reads nothing that is left out.
  */
 export function exportedRun(run: Fields): unknown {
   // The references to a provider's run serve nothing after import and hold its request's digest.
   const { controlRef: _run, retainedAdmission: _start, ...kept } = run
   return changed({
     receipt: exportedReceipt,
+    error: withoutQuotedDigests,
+    terminalReason: withoutQuotedDigests,
     nativeContinuationRefusal: withoutDigests,
-    activity: each((item) => (item.type === 'admission' ? without(item, ['detail']) : item)),
+    activity: each(exportedActivity),
     interactions: each(
       changed({
         request: changed({ binding: withoutDigests }),
@@ -23,8 +26,22 @@ export function exportedRun(run: Fields): unknown {
         ),
       }),
     ),
-  })(kept)
+  })(withoutOwnDigests(kept))
 }
+
+export const exportedBranch = withoutOwnDigests
+
+export const exportedMessage = changed({ parts: each(exportedPart) })
+
+/** An error is a provider's or Braid's own text, as every other part is somebody's words. */
+export function exportedPart(part: Fields): unknown {
+  return part.kind === 'error'
+    ? changed({ text: withoutQuotedDigests, message: withoutQuotedDigests })(part)
+    : part
+}
+
+/** The source digest of a handoff is the digest of the context it carried. */
+export const exportedGraphEdge = changed({ provenance: withoutOwnDigests })
 
 /** An analysis keeps its source with the source's digest, and its findings as they were found. */
 export const exportedAnalysis = changed(
@@ -32,25 +49,39 @@ export const exportedAnalysis = changed(
     request: withoutOwnDigests,
     provenance: withoutOwnDigests,
     comparison: changed({ fields: exportedComparisonFields }),
+    error: withoutQuotedDigests,
   },
   withoutOwnDigests,
 )
 
-export const exportedFeedbackDecision = changed({
-  taskTrajectory: changed({
-    tags: withoutOwnDigests,
-    metadata: withoutOwnDigests,
-    attempts: each(changed({ artifact: withoutOwnDigests })),
-  }),
-})
+/** Braid writes this whole text itself for an answered question. */
+const ANSWER_DIGEST = /^answer-digest:(?:sha256:)?[0-9a-f]{64}$/u
 
-const exportedRequest = changed(
-  {
-    portableContextTransferRequest: changed({ plan: withoutOwnDigests }, withoutOwnDigests),
-    portableContextTransferReceipt: withoutOwnDigests,
-  },
-  withoutOwnDigests,
-)
+export function exportedFeedbackDecision(decision: Fields): unknown {
+  const answered = typeof decision.feedback === 'string' && ANSWER_DIGEST.test(decision.feedback)
+  return changed({
+    taskTrajectory: changed({
+      tags: withoutOwnDigests,
+      metadata: withoutOwnDigests,
+      attempts: each(changed({ artifact: withoutOwnDigests })),
+    }),
+  })(answered ? without(decision, ['feedback']) : decision)
+}
+
+/** A handoff's transfer holds digests at every depth beside a copy of messages the export has. */
+function exportedRequest(value: unknown): unknown {
+  return isFields(value)
+    ? withoutOwnDigests(
+        without(value, ['portableContextTransferRequest', 'portableContextTransferReceipt']),
+      )
+    : value
+}
+
+function exportedActivity(item: Fields): unknown {
+  if (item.type === 'admission') return without(item, ['detail'])
+  // The detail of a control is what a person asked for.
+  return item.type === 'control' ? item : changed({ detail: withoutQuotedDigests })(item)
+}
 
 function exportedReceipt(value: unknown): unknown {
   if (!isFields(value)) return value
@@ -61,11 +92,17 @@ function exportedReceipt(value: unknown): unknown {
   }
 }
 
+const LEFT_OUT_OF_COMPARISONS = new Set<unknown>([
+  'receipt.environment_id',
+  'receipt.profile_digest',
+  'run.environment_id',
+])
+
 /** A comparison names each value of the two receipts in a field of its own. */
 function exportedComparisonFields(value: unknown): unknown {
   if (!Array.isArray(value)) return value
   return value
-    .filter((field) => !isFields(field) || field.name !== 'receipt.profile_digest')
+    .filter((field) => !isFields(field) || !LEFT_OUT_OF_COMPARISONS.has(field.name))
     .map((field) =>
       isFields(field) && field.name === 'receipt.requested'
         ? changed({ baseline: exportedRequest, candidate: exportedRequest })(field)
@@ -77,8 +114,20 @@ function isFields(value: unknown): value is Fields {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/**
+ * A CLI Bridge environment ID counts as a digest: its text encodes the digest of the exact
+ * environment request, profile included. Braid's own environment ID is made from it.
+ */
 function isDigest([name, value]: readonly [string, unknown]): boolean {
-  return typeof value === 'string' && /digest$/iu.test(name)
+  return typeof value === 'string' && /(?:digest|environmentId)$/iu.test(name)
+}
+
+const QUOTED_DIGEST =
+  /(?<=\bchanged request digest for run "[^"\n]*" from "(?:sha256:[0-9a-f]{64}" to ")?)sha256:[0-9a-f]{64}(?=")/gu
+
+/** The CLI Bridge client names two request digests in one error, when a run's digest changed. */
+function withoutQuotedDigests(value: unknown): unknown {
+  return typeof value === 'string' ? value.replace(QUOTED_DIGEST, '[digest]') : value
 }
 
 /** Applies `first` to a record, then each change to the field it is named for. */

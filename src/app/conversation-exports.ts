@@ -11,7 +11,11 @@ import type { BraidState } from '../domain/state.js'
 import { messagesVisibleOnBranch } from './conversation-context.js'
 import {
   exportedAnalysis,
+  exportedBranch,
   exportedFeedbackDecision,
+  exportedGraphEdge,
+  exportedMessage,
+  exportedPart,
   exportedRun,
 } from './conversation-export-digests.js'
 import {
@@ -197,8 +201,12 @@ function conversationDocument(
   const records = (name: string) => redacted[name] as readonly Readonly<Record<string, unknown>>[]
   const content = {
     ...redacted,
+    branches: records('branches').map(exportedBranch),
+    messages: records('messages').map(exportedMessage),
+    messageParts: records('messageParts').map(exportedPart),
     runs: records('runs').map(exportedRun),
     analyses: records('analyses').map(exportedAnalysis),
+    graphEdges: records('graphEdges').map(exportedGraphEdge),
     feedbackDecisions: records('feedbackDecisions').map(exportedFeedbackDecision),
   }
   return {
