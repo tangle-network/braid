@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
@@ -93,6 +93,50 @@ test('after a restart a selected profile runs exactly from its file, or not at a
     await accepted('send', 'op-send-selected', { text: 'Review it again.' })
     await completedRuns(2)
     assert.deepEqual(instructionsReceived(), changed.prompt.instructions)
+    await rpc.shutdown()
+  } finally {
+    await rpc?.kill()
+    await bridge.close()
+    await home.remove()
+  }
+})
+
+test('saving a profile that the journal keeps masked never overwrites an edit made outside Braid', {
+  timeout: 120_000,
+}, async () => {
+  const home = await createBraidRpcHome('masked-profile-save')
+  const bearer = randomBytes(24).toString('hex')
+  const path = join(home.workspace, 'reviewer.json')
+  const bridge = await startRuntimeBridgeServer({
+    expectedBearer: bearer,
+    advertisedModels: [{ id: `${harness}/${model}`, backend: harness }],
+    nativeRetainedBackends: [harness],
+  })
+  let rpc: BraidRpcProcess | undefined
+  const profileCommand = async (command: string, operationId: string, profile?: typeof first) =>
+    rpc?.request(command, {
+      operationId,
+      params: { ref: path, ...(profile === undefined ? {} : { profile }) },
+    })
+  const mine = reviewer('Write each finding as key: value, and nothing else.')
+  try {
+    rpc = await startBraidRpc({ home, harness, model, endpoint: bridge.endpoint, bearer })
+    const saved = await profileCommand('save_profile', 'op-save', first)
+    assert.equal(saved?.type, 'ack', JSON.stringify(saved))
+
+    const edited = JSON.stringify(changed)
+    await writeFile(path, edited)
+    const refused = await profileCommand('save_profile', 'op-save-over-edit', mine)
+    assert.equal(await readFile(path, 'utf8'), edited, 'the edit made outside Braid is lost')
+    assert.ok(refused?.type === 'error', JSON.stringify(refused))
+    assert.equal(refused.code, 'PROFILE_SOURCE_CHANGED')
+
+    // Choosing the file as it is now is how the person says that the edit was seen.
+    const chosen = await profileCommand('select_profile', 'op-select-edit')
+    assert.equal(chosen?.type, 'ack', JSON.stringify(chosen))
+    const replaced = await profileCommand('save_profile', 'op-save-after-select', mine)
+    assert.equal(replaced?.type, 'ack', JSON.stringify(replaced))
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), mine)
     await rpc.shutdown()
   } finally {
     await rpc?.kill()
