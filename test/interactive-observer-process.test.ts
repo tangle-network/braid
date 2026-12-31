@@ -1457,7 +1457,8 @@ test(
       assert.equal(fixture.starts.length, 1)
       assert.deepEqual(fixture.destroyedIds, [])
       const { state } = await owner.request('state')
-      assert.ok(!['unknown', 'failed'].includes(state.runs[0]?.status ?? ''), state.runs[0]?.status)
+      const status = String(state.runs[0]?.status)
+      assert.ok(!['undefined', 'unknown', 'failed'].includes(status), status)
       await owner.request('cancel', { runId: state.runs[0]?.id })
     }),
 )
