@@ -319,7 +319,7 @@ test(
       assert.match(document.content.analyses[0]?.source.digest ?? '', /^[0-9a-f]{64}$/u)
       const imported = await app.conversations.imports.import({
         operationId: 'operation-import',
-        content: document,
+        content,
       })
       assert.equal(imported.replayed, false)
     }),
