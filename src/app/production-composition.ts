@@ -492,8 +492,8 @@ function retainedRecoveryInput(
     operationId: recovery.receipt?.operationId ?? `recover-${runId}`,
     runId,
     turnId,
-    text: requested?.text ?? '',
-    profile: requested?.profile ?? defaults.profile,
+    text: recovery.sent?.text ?? requested?.text ?? '',
+    profile: recovery.sent?.profile ?? requested?.profile ?? defaults.profile,
     ...(requested?.portableContextTransferRequest === undefined
       ? {}
       : { contextTransfer: requested.portableContextTransferRequest }),

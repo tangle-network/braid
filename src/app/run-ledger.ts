@@ -41,6 +41,9 @@ export interface RunLedger {
   readonly getCancelStatus: (runId: string) => 'cancelled' | 'aborted' | undefined
   readonly setCancelStatus: (runId: string, status: 'cancelled' | 'aborted') => void
   readonly clearCancelStatus: (runId: string) => void
+  /** The refused run whose message Braid sends once more; taking it answers true once. */
+  readonly markSendAgain: (runId: string) => void
+  readonly takeSendAgain: (runId: string) => boolean
   readonly claimQueueDrain: (operationId: string) => boolean
   readonly releaseQueueDrain: (operationId: string) => void
   readonly hasProviderEvent: (key: string) => boolean
@@ -58,6 +61,7 @@ export function createRunLedger(): RunLedger {
   const explicitCancellations = new Set<string>()
   const pendingCancellations = new Set<string>()
   const cancelStatuses = new Map<string, 'cancelled' | 'aborted'>()
+  const sendAgain = new Set<string>()
   const queueDrains = new Set<string>()
   const providerEvents = new Set<string>()
 
@@ -91,6 +95,8 @@ export function createRunLedger(): RunLedger {
     getCancelStatus: (runId) => cancelStatuses.get(runId),
     setCancelStatus: (runId, status) => cancelStatuses.set(runId, status),
     clearCancelStatus: (runId) => cancelStatuses.delete(runId),
+    markSendAgain: (runId) => sendAgain.add(runId),
+    takeSendAgain: (runId) => sendAgain.delete(runId),
     claimQueueDrain: (operationId) => {
       if (queueDrains.has(operationId)) return false
       queueDrains.add(operationId)
