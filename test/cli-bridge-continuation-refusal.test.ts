@@ -1127,16 +1127,19 @@ test('a message cancelled while Braid sends it again is stopped, and never runs 
     })
     await dispatchSend(chat.app, 'operation-slow', 'slow: spell it backwards')
     await cancelled
-    await until(() => chat.app.state().runs.at(-1)?.status === 'cancelled', 'the stop').catch(
-      (error: unknown) => {
-        throw new Error(`${String(error)}; ${chat.evidence()}`)
-      },
-    )
+    // A person's cancel ends the run as aborted; a status read that comes first says cancelled.
+    const stoppedStatuses = ['aborted', 'cancelled']
+    await until(
+      () => stoppedStatuses.includes(chat.app.state().runs.at(-1)?.status ?? 'no run'),
+      'the stop',
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}; ${chat.evidence()}`)
+    })
     // Released now, a runner that still held the message would answer it.
     chat.releaseRunner()
     await dispatchSend(chat.app, 'operation-next', 'what word did I ask you to keep?')
     const [, stopped, next] = chat.app.state().runs
-    assert.equal(stopped?.status, 'cancelled', chat.evidence())
+    assert.ok(stoppedStatuses.includes(stopped?.status ?? 'no run'), chat.evidence())
     assert.equal(next?.status, 'completed', chat.evidence())
     assert.doesNotMatch(JSON.stringify(chat.app.state().messages), /The slow work is done/u)
   } finally {
@@ -1196,7 +1199,12 @@ test('/reconcile of a lost message only asks, and /reconnect finds that the runn
       chat.evidence(),
     )
     assert.equal(again?.providerSessionId, answered.providerSessionId, chat.evidence())
-    assert.equal(again?.harnessSessionId, nativeSession, chat.evidence())
+    // A continued run does not report its native session, so the runner says which one it was.
+    assert.deepEqual(
+      chat.runnerSessions().map((line) => line.split(' ')[0]),
+      [nativeSession, nativeSession],
+      chat.evidence(),
+    )
     assert.deepEqual(chat.runnerTurns(), ['remember the word heron', text], chat.evidence())
     // A restart sends nothing more: the refused run had already ended.
     const settled = chat.relay.requests.length
