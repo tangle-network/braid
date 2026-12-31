@@ -173,7 +173,7 @@ export async function createProductionSetupEditor(
     }
     if (openedBytes !== undefined) workspaceRequest = savedWorkspace(openedBytes)
     const app = options.active.current.app
-    const activeProfile = productionActiveProfile(app.runtimeSelection.profile())
+    const activeProfile = productionActiveProfile(app.runtimeSelection.loadedProfile())
     const seen = new Set([activeProfile.digest])
     const catalog = options.currentCatalog()
     const choices = new ConnectionRegistry(defaults)
