@@ -1,13 +1,11 @@
 import { isLiveRunStatus, type QueuedInput } from '../domain/state.js'
 import { turnTranscriptText } from '../domain/turn-input.js'
 import type { ControlPort, ExecutionRunPort } from './application-ports.js'
-import { askDelivery } from './queued-delivery-outcome.js'
 import {
   deliveryOperationId,
   isDelivered,
-  isUnconfirmed,
   queuedMessage,
-  refuseQueuedInput,
+  refuseMaskedInput,
   settleDelivered,
 } from './queued-input.js'
 import { steerRun } from './run-controls.js'
@@ -25,8 +23,8 @@ import { drainQueue } from './run-execution.js'
  * The runner gets what the person typed. When only a masked copy of that is left, the message is
  * not sent and the run says so, unless another live Braid follows the run: it may hold the text.
  *
- * A message the provider refuses or does not confirm stays queued. An unconfirmed one is asked for
- * again under the same identifier, which cannot run it twice.
+ * A message the provider refuses or does not confirm stays queued. The operation keeps its
+ * identifier, so asking again about an unconfirmed one cannot run it twice.
  */
 export async function deliverToHeldRun(
   context: ExecutionRunPort,
@@ -39,11 +37,8 @@ export async function deliverToHeldRun(
   const { input } = next
   try {
     if (isDelivered(context, input)) await settleDelivered(context, input, next.toolName)
-    else if (queuedMessage(context, input).masked) {
-      if (followed) await refuseQueuedInput(context, input)
-    } else if (!isUnconfirmed(context, input)) await handOver(context, control, next)
-    else if ((await askDelivery(context, input)) === 'delivered')
-      await settleDelivered(context, input, next.toolName)
+    else if (!queuedMessage(context, input).masked) await handOver(context, control, next)
+    else if (followed) await refuseMaskedInput(context, input)
   } finally {
     context.ledger.releaseQueueDrain(input.operationId)
   }

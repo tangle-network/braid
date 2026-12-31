@@ -1,6 +1,5 @@
 import type { OperationStatus } from '../domain/entities.js'
 import {
-  DELIVERY_UNCONFIRMED,
   MASKED_COPY_NOT_SENT,
   MASKED_COPY_UNCONFIRMED,
   QUEUED_NOT_SENT,
@@ -57,15 +56,6 @@ export function isDelivered(context: StateReader, input: QueuedInput): boolean {
   return status === 'acknowledged' || status === 'terminal'
 }
 
-/**
- * The message was handed to a running agent and nobody knows whether it arrived: the answer was
- * lost, or Braid stopped before it came. A refused delivery is known to have done nothing.
- */
-export function isUnconfirmed(context: StateReader, input: QueuedInput): boolean {
-  const status = deliveryStatus(context, input)
-  return status !== undefined && status !== 'failed' && !isDelivered(context, input)
-}
-
 /** Takes a message the runner has out of the queue, and shows it in the run that took it. */
 export async function settleDelivered(
   context: QueuedInputPort,
@@ -110,21 +100,19 @@ function notSentEventId(operationId: string): string {
 }
 
 /**
- * Takes a message nobody may send any more out of the queue: only a masked copy of it is left, or
- * the runner may already have it. The line on the run it waited behind shows the text as the
- * journal keeps it and says why, so the person can decide whether to send it again.
+ * Takes a message nobody may send any more out of the queue. The line on the run it waited behind
+ * keeps the masked copy in view and says why, so the person can send it again.
  */
-export async function refuseQueuedInput(
+export async function refuseMaskedInput(
   context: QueuedInputPort,
   input: QueuedInput,
 ): Promise<void> {
   const { operationId, runId } = input
-  const doubt = queuedMessage(context, input).masked
-    ? MASKED_COPY_UNCONFIRMED
-    : DELIVERY_UNCONFIRMED
-  const reason = isUnconfirmed(context, input)
-    ? `${doubt}. Check what the runner did before you send it again yourself.`
-    : MASKED_COPY_NOT_SENT
+  const delivery = deliveryStatus(context, input)
+  const reason =
+    delivery === undefined || delivery === 'failed'
+      ? MASKED_COPY_NOT_SENT
+      : `${MASKED_COPY_UNCONFIRMED}. Check what the runner did before you send it again yourself.`
   // Its own run was recorded before the process died, and that run says what became of it.
   const sent = context.currentState().runs.some((run) => run.operationId === operationId)
   await commitWhile(
@@ -173,6 +161,6 @@ export async function refuseMaskedInputs(
       ) ?? queuedOn
     if (status === 'unknown' || (isLiveRunStatus(status) && !owns(id))) continue
     if (queuedMessage(context, input).masked && !isDelivered(context, input))
-      await refuseQueuedInput(context, input)
+      await refuseMaskedInput(context, input)
   }
 }

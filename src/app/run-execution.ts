@@ -11,14 +11,7 @@ import type { ExecutionRunPort, SendAccess } from './application-ports.js'
 import { AppError } from './errors.js'
 import { freshSessionAfterFailureNotice } from './native-continuation-refusal.js'
 import { runtimeFailure } from './provider-values.js'
-import { askDelivery } from './queued-delivery-outcome.js'
-import {
-  isDelivered,
-  isUnconfirmed,
-  queuedMessage,
-  refuseQueuedInput,
-  settleDelivered,
-} from './queued-input.js'
+import { isDelivered, queuedMessage, refuseMaskedInput, settleDelivered } from './queued-input.js'
 import { continueNative } from './run-admission-continuation.js'
 import {
   continuesFromObservedBoundary,
@@ -461,14 +454,8 @@ async function sendQueued(
     return false
   }
   const { text, attachments, masked } = queuedMessage(context, next)
-  // A message the runner may already have must not start a second turn with the same words.
-  const outcome = isUnconfirmed(context, next) ? await askDelivery(context, next) : 'never-arrived'
-  if (outcome === 'delivered') {
-    await settleDelivered(context, next)
-    return false
-  }
-  if (masked || outcome === 'unknown') {
-    await refuseQueuedInput(context, next)
+  if (masked) {
+    await refuseMaskedInput(context, next)
     return false
   }
   const message = {
