@@ -482,8 +482,11 @@ test('learning reads Claude Code and Codex sessions with their change ledger, me
       "process.exit(require('fs').readFileSync(process.env.BRAID_REPLAY_ANSWER,'utf8').startsWith('tidied')?0:1)",
     ]
     const anyAnswer = [node, '-e', "require('fs').statSync('README.md');process.exit(0)"]
+    // The journal masks what follows `key:` in one prompt, and the task must say so.
+    const maskedTasks: string[] = []
     for (let index = 0; index < 12; index++) {
-      const runId = await finishRun(app, `Invented task ${index}`, `op-learning-run-${index}`)
+      const prompt = `Invented task ${index}${index === 1 ? ' key: heron' : ''}`
+      const runId = await finishRun(app, prompt, `op-learning-run-${index}`)
       const task = (await call(
         session,
         'learn',
@@ -496,6 +499,8 @@ test('learning reads Claude Code and Codex sessions with their change ledger, me
         `op-learning-task-${index}`,
       )) as LearningTask
       assert.equal(task.workspace.kind, 'git', 'a run in a repository replays at its commit')
+      if (task.promptMasked) maskedTasks.push(task.id)
+      assert.equal(task.promptMasked, index === 1 ? true : undefined)
     }
 
     const proposal = (await call(
@@ -553,9 +558,16 @@ test('learning reads Claude Code and Codex sessions with their change ledger, me
       null,
       'a removal no session suggested has no session outcomes',
     )
-    const sourcesRow = learningDocument(
+    const learned = learningDocument(
       (await call(session, 'learn', { action: 'status' }, 'op-learning-sources')) as LearningStatus,
-    ).rows.find((row) => row.id === 'sources')
+    )
+    const sourcesRow = learned.rows.find((row) => row.id === 'sources')
+    assert.deepEqual(
+      learned.rows
+        .filter((row) => row.detailLines.some((line) => /does not ask exactly/u.test(line)))
+        .map((row) => row.id),
+      maskedTasks,
+    )
     assert.deepEqual(sourcesRow?.detailLines.slice(1, 6), [
       'Claude Code: 3 sessions, 6 skill invocations, 0 unreadable files',
       'Claude Code changes: 1 made a change, 1 made none, 1 unknown',
@@ -571,6 +583,7 @@ test('learning reads Claude Code and Codex sessions with their change ledger, me
       { action: 'measure' },
       'op-learning-measure',
     )) as LearningMeasurement
+    assert.deepEqual(measurement.maskedTasks, maskedTasks, 'the trial names its altered prompt')
     const result = (id: string) => {
       const found = measurement.results.find((item) => item.candidateId === id)
       assert(found !== undefined, id)
