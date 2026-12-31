@@ -44,6 +44,11 @@ const act = (kind, body) => {
     writeFileSync(file('late.json'), JSON.stringify({ id, kind, lane: args[0], body }))
     return hang()
   }
+  // Fleet declines, and from then on nobody can ask it what it received.
+  if (mode === 'silent') {
+    writeFileSync(file('silent'), '')
+    return print({ id, accepted: false, state: 'DECLINED' }, 76)
+  }
   const known = effects().find((effect) => effect.id === id)
   // As Fleet: an ID it knows never takes another text.
   if (known && known.body !== body) return process.exit(78)
@@ -69,6 +74,7 @@ if (command === 'attention') print(lanes)
 else if (command === 'send') act('send', readFileSync(0, 'utf8'))
 else if (command === 'stop') act('stop')
 else if (command === 'messages') {
+  if (existsSync(file('silent'))) process.exit(70)
   const found = effects().filter((effect) => effect.id === option('--id'))
   const receipt =
     mode === 'accepted'
@@ -527,6 +533,40 @@ test('a first attempt that lands while its repeat is declined is reported', {
       (await at.effects()).map(({ id }) => id),
       [first.id],
     )
+    await at.nothingSaved()
+  } finally {
+    await at.close()
+  }
+})
+
+test('a declined repeat says unknown when nobody can look up the first attempt', {
+  timeout: 120_000,
+}, async () => {
+  const at = await workspace()
+  try {
+    const { first, view } = await lostAnswer(at, 'Rebase first.')
+    await at.mode('silent')
+    await view.answer('Rebase first.')
+    await view.until('the outcome', /This one was not sent|Nothing was sent|agent changed/u)
+    assert.match(
+      view.screen(),
+      /Unknown whether your earlier answer arrived/u,
+      'the console ruled out an answer that it could not look up',
+    )
+    assert.deepEqual(
+      (await at.saved()).map(({ id }) => id),
+      [first.id],
+    )
+    await view.until('the kept draft', /Enter steers/u)
+
+    // It did arrive. Once the lookup works again, the same draft finds it.
+    const late = await readFile(join(at.directory, 'late.json'), 'utf8')
+    await writeFile(join(at.directory, 'effects.jsonl'), `${late}\n`)
+    await rm(join(at.directory, 'silent'))
+    await at.mode('')
+    view.write('\r')
+    await view.until('the first receipt', /Your earlier answer: Fleet receipt READ\. This one/u)
+    assert.equal((await at.effects()).length, 1, 'the agent got the answer twice')
     await at.nothingSaved()
   } finally {
     await at.close()

@@ -30,7 +30,7 @@ If the console closes or loses the source's answer, delivery is unknown and noth
 - The source already has the earlier one: Braid shows that receipt and sends nothing. Your new answer stays in the composer, because the agent may ask something else by now. Enter sends it as a new action.
 - The source accepted the earlier one but has not confirmed delivery: Braid says so, sends nothing and keeps the file. The next console reports the outcome once the source has one.
 - The source never received it, and you repeat the same request: Braid sends under the same ID, so a late first attempt still has one effect.
-- The source never received it, and it declines the repeat too: Braid keeps the first file, because the first attempt can still arrive. If it arrived meanwhile, Braid shows that receipt instead.
+- The source never received it, and it declines the repeat too: Braid keeps the first file, because the first attempt can still arrive. If it arrived meanwhile, Braid shows that receipt instead. If the source cannot be asked again, Braid says that it does not know whether the first attempt arrived.
 - The source never received it, and your text or the source's revision differs: Braid sends the new request under its own ID and keeps the earlier file. If the first attempt arrives late after all, Braid reports it.
 - The source cannot tell what became of a stop: Braid sends the new one.
 - The source cannot be reached: nothing is sent, and your answer stays in the composer.
@@ -42,6 +42,8 @@ If the console closes or loses the source's answer, delivery is unknown and noth
 | Discovery workers | No | Within one console | No, so Braid saves no ID and says when delivery is unknown |
 
 An outdated view means the agent changed after you looked: the action is declined, nothing happens, and the next refresh shows the current row. Fleet compares when it accepts the message. A follow-up that it queues behind a running turn or an open prompt is delivered later, whatever the agent does in between.
+
+For a run Braid hosts, `attention.since` in `braid-state.json` tells one request from the next: it changes when the run starts to wait for another question, permission or plan, also when several are open at once and one is answered. Fleet makes it part of the `revision` of a Braid lane. Two cases stay open. While a run streams, Braid updates the file at most once a second. A prompt inside a runner's own terminal has no ID, so two such prompts within one update look the same.
 
 ## Secret answers
 

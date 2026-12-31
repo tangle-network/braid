@@ -98,7 +98,8 @@ function failureReason(run: RunView | undefined): string | null {
 
 /**
  * The state file's content. `since` is when the caller first saw the reported run wait for this
- * need; the file carries it so a reader can tell a fresh request from an old one.
+ * interaction. A reader tells one request from the next by it: a run can ask a second question of
+ * the same kind without working in between.
  */
 export function laneStateFor(
   view: BraidViewModel,
@@ -125,7 +126,9 @@ export function laneStateFor(
         ? null
         : {
             kind: waiting.need ?? 'input',
-            since: since(`${waiting.runId}:${waiting.need}`),
+            since: since(
+              JSON.stringify([waiting.runId, waiting.need, waiting.interactionId ?? null]),
+            ),
             ...(waiting.secret ? { secret: true as const } : {}),
           },
   }
@@ -137,6 +140,7 @@ export function laneStateKey(state: LaneState): string {
     state.conversation,
     state.run,
     state.attention?.kind ?? null,
+    state.attention?.since ?? null,
     state.attention?.secret ?? false,
   ])
 }

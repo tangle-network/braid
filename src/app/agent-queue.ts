@@ -326,9 +326,15 @@ export class AgentQueueController {
       }
       // The decline speaks for this attempt. The first one has the same ID, and it can have arrived
       // meanwhile or still arrive.
+      const { id, kind } = repeated
       const receipt = await this.#lookup(source, repeated).catch(() => undefined)
-      if (receipt === undefined || receipt.state === 'absent') await operations.save(repeated)
-      else await this.#resolveEarlier(repeated, receipt, operations)
+      if (receipt !== undefined && receipt.state !== 'absent')
+        await this.#resolveEarlier(repeated, receipt, operations)
+      else await operations.save(repeated)
+      if (receipt === undefined)
+        throw new AgentActionDeclined(
+          `Unknown whether your earlier ${kind} arrived. This one was not sent; repeat it to check first · ${id}`,
+        )
       throw error
     }
   }

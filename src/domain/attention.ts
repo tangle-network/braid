@@ -26,6 +26,8 @@ export interface RunAttention {
   readonly state: AttentionState
   /** Present only while the run waits. */
   readonly need?: AttentionNeed
+  /** The pending interaction `need` speaks of. A runner at its own prompt has none. */
+  readonly interactionId?: string
   /** An answer the run waits for is secret, so only its own prompt may take it. */
   readonly secret?: true
   /** The runner's own terminal owns this run, so its prompt is answered there, after /attach. */
@@ -81,12 +83,14 @@ export function attentionSummary(runs: readonly RunAttention[]): AttentionSummar
   return { waiting: count('waiting'), working: count('working'), detached: count('detached') }
 }
 
-function attentionOf(run: BraidRun): Pick<RunAttention, 'state' | 'need' | 'secret'> | undefined {
+function attentionOf(
+  run: BraidRun,
+): Pick<RunAttention, 'state' | 'need' | 'interactionId' | 'secret'> | undefined {
   switch (run.status) {
     case 'waiting':
       return {
         state: 'waiting',
-        need: needOf(run),
+        ...needOf(run),
         ...(run.interactions.some(
           ({ status, request }) => status === 'pending' && interactionHasSecretField(request),
         )
@@ -123,14 +127,11 @@ function leftAtPrompt(run: BraidRun): boolean {
   return terminalDetailWaits(observed?.detail, true)
 }
 
-function needOf(run: BraidRun): AttentionNeed {
-  const pending = run.interactions.find((interaction) => interaction.status === 'pending')
-  switch (pending?.request.kind) {
-    case 'permission':
-    case 'question':
-    case 'plan':
-      return pending.request.kind
-    default:
-      return 'input'
-  }
+/** Need and ID come from one interaction, so whoever answers it knows which one was shown. */
+function needOf(run: BraidRun): Pick<RunAttention, 'need' | 'interactionId'> {
+  const request = run.interactions.find(({ status }) => status === 'pending')?.request
+  if (request === undefined) return { need: 'input' }
+  const { id: interactionId, kind } = request
+  const named = kind === 'permission' || kind === 'question' || kind === 'plan'
+  return { need: named ? kind : 'input', interactionId }
 }
