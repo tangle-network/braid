@@ -109,6 +109,7 @@ A run uses the profile exactly as the person selected it.
 The journal keeps a masked copy, together with the digests of the copy and of the exact profile.
 After a restart Braid uses the copy only when the two digests are equal; otherwise it reads the profile's file again and uses it only when the exact digest still matches.
 When it does not match, or the profile has no file, Braid refuses to send, names the profile and says how to select it again; it never runs a masked profile.
+A message lost before a restart is the one case where Braid does not read the file: it is [sent again](04-runtime-contracts.md) only when the journal's copy of its profile is exact.
 
 Provider normalization is visible as a diff against the selected snapshot.
 
