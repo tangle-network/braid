@@ -5,6 +5,7 @@ import type { AutomationRuleRecord } from '../domain/entities-runtime.js'
 import type { BraidEventEnvelope } from '../domain/events.js'
 import { createFeedbackDecisionId } from '../domain/ids.js'
 import { interactionRemainingMs, interactionRequestedAt } from '../domain/interaction-timeout.js'
+import type { BraidInteraction } from '../domain/runtime-projection.js'
 import { type ExecutionPort, supportsInteractionResponse } from '../ports/execution.js'
 import type { JournalWriter, StateReader } from './application-ports.js'
 import type { InteractionReceipt } from './application-types.js'
@@ -23,6 +24,7 @@ import {
   recordedInteractionOperation,
   recordedInteractionOwner,
 } from './interaction-response-replay.js'
+import type { OperationFingerprintPort } from './operation-fingerprint.js'
 import type { RunLedger } from './run-ledger.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
 import { findRun } from './run-status.js'
@@ -37,6 +39,7 @@ export interface InteractionControllerInput {
   readonly commitAndWait: JournalWriter['commitAndWait']
   readonly ledger: RunLedger
   readonly effects: SerializedEffectCoordinator
+  readonly fingerprint: OperationFingerprintPort['fingerprint']
   readonly execution: ExecutionPort
   readonly owner: string
   readonly responseTimeoutMs: number
@@ -55,9 +58,9 @@ export async function respondInteraction(
   )
   if (!interaction)
     throw new AppError('UNKNOWN_INTERACTION', 'The interaction is no longer available')
-  const checked = checkInteractionResponse(interaction.request, input.response)
+  const answer = checkInteractionResponse(interaction.request, input.response)
   const providerResponse = {
-    ...checked.response,
+    ...answer.response,
     id: interaction.responseBinding.interactionId,
   }
   const request: InteractionEffectRequest = createInteractionResponseCommand(
@@ -65,7 +68,7 @@ export async function respondInteraction(
     input.operationId,
     providerResponse,
   )
-  const digest = effectRequestDigest({ effectKind: 'interaction.respond', request })
+  const digest = responseDigest(input, request)
   assertBinding(input, run, interaction.responseBinding)
   let recorded = recordedInteractionOperation(input.events(), input.operationId)
   if (recorded.conflict) throw new AppError('OPERATION_CONFLICT', recorded.conflict)
@@ -84,6 +87,13 @@ export async function respondInteraction(
       input.operationId,
     )
   let durableRequest = interaction.responseOperation
+  const checked = withKeyedDigest(
+    input,
+    answer,
+    recorded.requested?.dataDigest ??
+      recorded.responded?.dataDigest ??
+      (durableRequest?.operationId === input.operationId ? durableRequest.dataDigest : undefined),
+  )
   let retryUnknown = durableRequest?.outcome === 'unknown'
   const previous = input.ledger.getInteraction(input.operationId)
   if (previous) {
@@ -158,6 +168,23 @@ export async function respondInteraction(
       allowUnknownOutcome: retryUnknown,
       ...(requestedOutcome === undefined ? {} : { requestedOutcome }),
     })
+  // After a restart a snapshot can stand for the events that recorded the answer. The state still
+  // names the operation that settled the question, and the effect record holds the digest of
+  // exactly what it sent; a different answer was refused above.
+  if (
+    durableRequest?.operationId === input.operationId &&
+    existing?.requestDigest === digest &&
+    durableRequest.outcome === checked.response.outcome &&
+    isAnswered(interaction.status)
+  )
+    return {
+      operationId: input.operationId,
+      runId: input.runId,
+      interactionId: input.interactionId,
+      replayed: true,
+      acknowledgement: { operationId: input.operationId, outcome: 'already-applied' },
+      completion: Promise.resolve(input.state.currentState()),
+    }
   if (!supportsInteractionResponse(run.receipt.capabilities))
     throw new AppError(
       'CAPABILITY_UNAVAILABLE',
@@ -197,6 +224,7 @@ export async function respondInteraction(
     effects: input.effects,
     execution: input.execution,
     request,
+    requestDigest: digest,
     owner: input.owner,
     timeoutMs: input.responseTimeoutMs,
     whenDurable: input.whenDurable,
@@ -239,6 +267,38 @@ export async function respondInteraction(
   }
 }
 
+/**
+ * The stored digest of a response, keyed by the store: it covers the answer, and a plain digest of
+ * a short secret can be guessed by trying. A record written before the key keeps its plain digest,
+ * so its repeat is still recognized.
+ */
+function responseDigest(
+  input: InteractionControllerInput,
+  request: InteractionEffectRequest,
+): string {
+  const effect = { effectKind: 'interaction.respond', request }
+  const plain = effectRequestDigest(effect)
+  return input.effects.current(input.operationId)?.requestDigest === plain
+    ? plain
+    : input.fingerprint(effect)
+}
+
+/** The same for an answer's own digest: a person can type a secret into any text field. */
+function withKeyedDigest(
+  input: InteractionControllerInput,
+  answer: ReturnType<typeof checkInteractionResponse>,
+  recorded: string | undefined,
+): ReturnType<typeof checkInteractionResponse> {
+  if (answer.dataDigest === undefined || answer.dataDigest === recorded) return answer
+  return {
+    ...answer,
+    dataDigest: input.fingerprint({
+      effectKind: 'interaction.answer',
+      request: answer.publicData,
+    }),
+  }
+}
+
 function assertBinding(
   input: InteractionControllerInput,
   run: ReturnType<typeof findRun>,
@@ -265,6 +325,11 @@ function assertBinding(
       'The response belongs to a different run, provider session, or environment',
     )
   }
+}
+
+/** The provider took an answer to it, whichever outcome the answer named. */
+function isAnswered(status: BraidInteraction['status']): boolean {
+  return status === 'resolved' || status === 'declined' || status === 'cancelled'
 }
 
 function assertInteractionIsOpen(
