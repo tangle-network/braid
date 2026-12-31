@@ -29,7 +29,9 @@ import {
 import { canonicalDigest } from '../src/domain/canonical.js'
 import type { ConnectionRecord } from '../src/domain/entities.js'
 import { createConnectionId, createOperationId } from '../src/domain/ids.js'
+import { redactSensitiveText } from '../src/domain/redaction.js'
 import { isLiveRunStatus } from '../src/domain/state.js'
+import { turnTranscriptText } from '../src/domain/turn-input.js'
 import type { ExecutionPort } from '../src/ports/execution.js'
 import { RandomIds } from '../src/ports/ids.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
@@ -353,6 +355,73 @@ test('a message sent while only a background job holds the run open is answered 
       view.stop()
       await done
     }
+  })
+})
+
+test('the runner gets a waiting message exactly as it was typed, now or in the next turn, and the journal keeps it masked', {
+  timeout: 60_000,
+}, async () => {
+  const runner = new RunnerWithJob()
+  await withConversation({ nativeRunner: runner.play }, async (conversation) => {
+    const { app, bridge } = conversation
+    const evidence = evidenceOf(conversation)
+    const runId = await startJob(conversation)
+    const controller = createApplicationUiController(app)
+    const secret = 'heron-4471'
+    const attachments = [{ type: 'file' as const, path: `/tmp/notes token=${secret}.md` }]
+    const typed = `Use key: ${secret} at https://user:${secret}@example.test/login`
+    const first = {
+      type: 'queue' as const,
+      operationId: 'operation-exact',
+      text: typed,
+      attachments,
+      runId,
+    }
+    const queued = await controller.dispatch(first)
+    assert.equal(queued.kind, 'accepted', JSON.stringify(queued))
+    await waitUntil('the message at the runner', () => runner.taken.length === 1, evidence)
+    const exact = turnTranscriptText(typed, attachments)
+    assert.deepEqual(runner.taken, [exact])
+    await waitUntil('the empty queue', () => app.state().queuedInputs.length === 0, evidence)
+
+    // The same operation is recognized. Another secret in it is other input, though both read the
+    // same once they are masked.
+    const again = await controller.dispatch(first)
+    assert.equal(again.kind === 'accepted' && again.replayed, true, JSON.stringify(again))
+    const other = await controller.dispatch({ ...first, text: typed.replace(secret, 'crane-9032') })
+    assert.equal(other.kind === 'error' && other.code, 'OPERATION_CONFLICT', JSON.stringify(other))
+    assert.equal(runner.taken.length, 1)
+
+    // The runner still answers the first message when it ends, so the next one starts a turn.
+    app.queueInput({ operationId: 'operation-exact-next', text: `Now key: ${secret}`, runId })
+    runner.say('Signed in.')
+    runner.turn.settle()
+    await waitUntil(
+      'the answer in the next turn',
+      () => app.state().runs[1]?.status === 'completed' && app.state().queuedInputs.length === 0,
+      evidence,
+    )
+    assert.equal(runner.taken.length, 1)
+    assert.ok(bridge.requests[1]?.rawBody.includes(`Now key: ${secret}`), evidence())
+
+    assert.ok(!JSON.stringify([app.events(), app.state()]).includes(secret))
+    // A digest of a short secret gives it away, so the journaled one covers the masked text.
+    const steer = app
+      .events()
+      .map(({ event }) => event)
+      .find((event) => event.kind === 'run.control.requested')
+    assert.ok(steer?.kind === 'run.control.requested')
+    assert.equal(
+      steer.digest,
+      canonicalDigest({
+        control: 'steer',
+        runId,
+        providerSessionId: steer.binding?.providerSessionId ?? null,
+        reason: null,
+        text: redactSensitiveText(exact),
+        cursor: null,
+      }),
+    )
   })
 })
 

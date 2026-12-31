@@ -1,10 +1,15 @@
-import { sentMessagePart } from '../domain/sent-message.js'
 import { isLiveRunStatus, type QueuedInput } from '../domain/state.js'
 import { turnTranscriptText } from '../domain/turn-input.js'
 import type { ControlPort, ExecutionRunPort } from './application-ports.js'
+import {
+  deliveryOperationId,
+  isDelivered,
+  queuedMessage,
+  refuseMaskedInput,
+  settleDelivered,
+} from './queued-input.js'
 import { steerRun } from './run-controls.js'
 import { drainQueue } from './run-execution.js'
-import { commitWhile } from './run-guarded-commit.js'
 
 /**
  * Hands the oldest waiting message to a run whose model is idle and which only background work
@@ -15,6 +20,9 @@ import { commitWhile } from './run-guarded-commit.js'
  * model works waits for the end of its turn, as before. One message goes at a time: the answer to
  * it ends the wait, so the next message goes when the model is idle again, in the order sent.
  *
+ * The runner gets what the person typed. When only a masked copy of that is left, the message is
+ * not sent and the run says so, unless another live Braid follows the run: it may hold the text.
+ *
  * A message the provider refuses or does not confirm stays queued. The operation keeps its
  * identifier, so asking again about an unconfirmed one cannot run it twice.
  */
@@ -22,34 +30,15 @@ export async function deliverToHeldRun(
   context: ExecutionRunPort,
   control: ControlPort,
   runId: string,
+  followed: boolean,
 ): Promise<void> {
   const next = deliverable(context, runId)
   if (next === undefined || !context.ledger.claimQueueDrain(next.input.operationId)) return
-  const { input, toolName } = next
+  const { input } = next
   try {
-    const text = turnTranscriptText(input.text, input.attachments)
-    const { acknowledgement } = await steerRun(control, {
-      operationId: `${input.operationId}:deliver`,
-      runId,
-      text,
-    })
-    if (acknowledgement.outcome === 'accepted' || acknowledgement.outcome === 'already-applied')
-      await commitWhile(
-        context,
-        [
-          {
-            kind: 'run.part.updated',
-            runId,
-            part: sentMessagePart(`${input.operationId}:sent`, text, toolName),
-            provider: {
-              eventId: `${input.operationId}:sent`,
-              providerSequence: context.findRun(runId).lastProviderSequence,
-            },
-          },
-          { kind: 'run.queue.removed', runId, operationId: input.operationId },
-        ],
-        (state) => state.queuedInputs.some((entry) => entry.operationId === input.operationId),
-      )
+    if (isDelivered(context, input)) await settleDelivered(context, input, next.toolName)
+    else if (!queuedMessage(context, input).masked) await handOver(context, control, next)
+    else if (followed) await refuseMaskedInput(context, input)
   } finally {
     context.ledger.releaseQueueDrain(input.operationId)
   }
@@ -58,10 +47,28 @@ export async function deliverToHeldRun(
   if (context.isTerminal(context.findRun(runId).status)) await drainQueue(context)
 }
 
-function deliverable(
+async function handOver(
   context: ExecutionRunPort,
-  runId: string,
-): { readonly input: QueuedInput; readonly toolName: string } | undefined {
+  control: ControlPort,
+  { input, toolName }: Deliverable,
+): Promise<void> {
+  const { text, attachments } = queuedMessage(context, input)
+  const { acknowledgement } = await steerRun(control, {
+    operationId: deliveryOperationId(input),
+    runId: input.runId,
+    text: turnTranscriptText(text, attachments),
+  })
+  if (acknowledgement.outcome !== 'accepted' && acknowledgement.outcome !== 'already-applied')
+    return
+  await settleDelivered(context, input, toolName)
+}
+
+interface Deliverable {
+  readonly input: QueuedInput
+  readonly toolName: string
+}
+
+function deliverable(context: ExecutionRunPort, runId: string): Deliverable | undefined {
   const state = context.currentState()
   const run = state.runs.find((candidate) => candidate.id === runId)
   if (run?.backgroundWait === undefined || !isLiveRunStatus(run.status)) return undefined

@@ -1,4 +1,6 @@
+import type { BraidEvent } from '../domain/events.js'
 import type { ContextTransferReceipt } from '../domain/receipts.js'
+import { QUEUED_NOT_SENT } from '../domain/recovered-message.js'
 import { activeRunForBranch } from '../domain/state.js'
 import type { AdmissionPort, AsyncAdmissionPort } from './application-ports.js'
 import type { SendReceipt } from './application-types.js'
@@ -8,6 +10,7 @@ import { RUN_EFFECT_KIND, runEffectRequest } from './run-admission-request.js'
 import { validateContextPlan, validateNativeProof } from './run-admission-validation.js'
 import { continuesFromObservedBoundary, sessionEnvironmentInput } from './run-continuation.js'
 import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
+import { commitWhile } from './run-guarded-commit.js'
 
 export function sendRun(context: AdmissionPort, input: RunExecutionSnapshot): SendReceipt {
   const state = context.currentState()
@@ -195,20 +198,34 @@ export async function sendRunAsync(
     input.contextPlan,
   )
   assertAdmissionActive(signal)
+  const events: BraidEvent[] = [
+    {
+      kind: 'run.requested',
+      operationId: input.operationId,
+      runId: ids.runId,
+      turnId: ids.turnId,
+      userMessageId: context.ids.next('message'),
+      assistantMessageId: context.ids.next('message'),
+      text: input.text,
+      requestDigest: digest,
+      receipt: admission,
+    },
+  ]
   if (state.branchId === branchId && state.draft !== input.text)
-    await context.commitAndWait({ kind: 'draft.changed', text: input.text })
-  assertAdmissionActive(signal)
-  await context.commitAndWait({
-    kind: 'run.requested',
-    operationId: input.operationId,
-    runId: ids.runId,
-    turnId: ids.turnId,
-    userMessageId: context.ids.next('message'),
-    assistantMessageId: context.ids.next('message'),
-    text: input.text,
-    requestDigest: digest,
-    receipt: admission,
-  })
+    events.unshift({ kind: 'draft.changed', text: input.text })
+  if (context.ledger.isQueueDraining(input.operationId)) {
+    // Another Braid may have taken the message out of the queue since, and told the person to send
+    // it again. Then it must not go as well.
+    const sent = await commitWhile(context, events, ({ queuedInputs }) =>
+      queuedInputs.some(({ operationId }) => operationId === input.operationId),
+    )
+    if (!sent) throw new AppError(QUEUED_NOT_SENT, 'The message is not in the queue any more')
+  } else {
+    for (const event of events) {
+      assertAdmissionActive(signal)
+      await context.commitAndWait(event)
+    }
+  }
   assertAdmissionActive(signal)
   const abort = new AbortController()
   const operation = {
