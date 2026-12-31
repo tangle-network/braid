@@ -156,6 +156,17 @@ export function isSensitiveFieldName(value: string): boolean {
   return sensitiveNamePattern.test(value) || normalized === 'key' || normalized.endsWith('key')
 }
 
+/** An answer to this request can be a secret, by the asker's own field type or the field's name. */
+export function interactionHasSecretField(request: {
+  readonly answerSpec: {
+    readonly fields: readonly { readonly type: string; readonly name: string }[]
+  }
+}): boolean {
+  return request.answerSpec.fields.some(
+    (field) => field.type === 'secret' || isSensitiveFieldName(field.name),
+  )
+}
+
 export interface StructuredRedactionLimits {
   readonly maxDepth?: number
   readonly maxItems?: number

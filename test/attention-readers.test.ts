@@ -17,6 +17,7 @@ import {
 } from '../src/app/interaction-request.js'
 import type { ExecutionPort } from '../src/ports/execution.js'
 import { runRpc } from '../src/views/headless/rpc.js'
+import type { LaneState } from '../src/views/shared/attention-reports.js'
 import { BraidTerminalApp } from '../src/views/tui/terminal-app.js'
 import { createBraidTheme } from '../src/views/tui/theme.js'
 import { heldFixtureExecution } from './support/held-fixture.js'
@@ -315,5 +316,96 @@ test('a run that waits in another conversation is marked in the work strip, the 
     }
     await attention.dispose()
     await rm(lane, { recursive: true, force: true })
+  }
+})
+
+// A supervisor reads the state file, and its answer must not reach another question than the one
+// it read. The run waits for a question before and after, so only `since` tells them apart.
+test('the state file tells the next question of a run from the one just answered', async () => {
+  const held = heldFixtureExecution()
+  const execution: ExecutionPort = {
+    ...held.execution,
+    capabilities: () => interactionResponseRunCapabilities(),
+    async *streamTurn(input) {
+      for (const id of ['interaction-first', 'interaction-second'])
+        yield {
+          type: 'interaction',
+          request: createInteractionRequest({
+            id,
+            kind: 'question',
+            title: 'Go on?',
+            answerSpec: { fields: [{ type: 'boolean', name: 'go', label: 'Go', required: true }] },
+            responseScopes: ['interaction'],
+            binding: {
+              runId: input.runId,
+              provider: 'test-provider',
+              environmentId: 'environment-questions',
+              sessionId: 'session-questions',
+              executionId: input.runId,
+              interactionId: id,
+            },
+          }),
+        }
+      yield* held.execution.streamTurn(input)
+    },
+    respondInteraction: async ({ command }) => ({
+      operationId: command.operationId,
+      outcome: 'accepted' as const,
+    }),
+  }
+  const app = createBraidApplication({ fixture: 'deterministic', execution })
+  app.initialize('/workspace')
+  const directory = await mkdtemp(join(tmpdir(), 'braid-two-questions-'))
+  const statePath = laneStatePath(join(directory, 'braid.json'))
+  let seconds = 0
+  const attention = reportAttention({
+    controller: createApplicationUiController(app),
+    statePath,
+    now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, ++seconds)),
+  })
+  const waiting = async (): Promise<{ kind: string; since: string } | undefined> => {
+    const written = await readFile(statePath, 'utf8').catch(() => 'null')
+    return (JSON.parse(written) as LaneState | null)?.attention ?? undefined
+  }
+  try {
+    const sent = app.send({ operationId: 'operation-questions', text: 'Ask me twice.' })
+    sent.completion.catch(() => undefined)
+    const statuses = () => app.state().runs[0]?.interactions.map(({ status }) => status) ?? []
+    await waitUntil(
+      'both questions',
+      () => statuses().join() === 'pending,pending',
+      () => statuses(),
+    )
+    const deadline = Date.now() + 15_000
+    let first = await waiting()
+    while (first === undefined) {
+      assert.ok(Date.now() < deadline, 'the state file never said that the run waits')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      first = await waiting()
+    }
+    // Braid gives a question its own ID, and an answer names that one.
+    const interactionId = app.state().runs[0]?.interactions[0]?.request.id ?? ''
+    const answered = await app.respondInteraction({
+      operationId: 'operation-first-answer',
+      runId: sent.runId,
+      interactionId,
+      response: { id: interactionId, outcome: 'accepted', data: { go: true } },
+    })
+    await answered.completion
+    assert.deepEqual(statuses(), ['resolved', 'pending'])
+    let second = await waiting()
+    while (second?.since === first.since) {
+      assert.ok(
+        Date.now() < deadline,
+        'the second question kept the time of the first, so an answer to the first passes for it',
+      )
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      second = await waiting()
+    }
+    assert.deepEqual([first.kind, second?.kind], ['question', 'question'])
+  } finally {
+    held.release()
+    await attention.dispose()
+    await rm(directory, { recursive: true, force: true })
   }
 })
