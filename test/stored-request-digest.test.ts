@@ -159,7 +159,7 @@ test(
         runId: createRunId(send.runId),
       }
       const first = await braid.app.intelligence.analysis.run(request)
-      assert.equal(first.status, 'completed', first.analysis.error)
+      assert.equal(first.status, 'completed', String(first.analysis.error))
       assert.deepEqual(braid.analyst.questions, [question])
 
       braid = await open()
@@ -321,7 +321,7 @@ test(
         question,
         runId: createRunId(send.runId),
       })
-      assert.equal(analysis.status, 'completed', analysis.analysis.error)
+      assert.equal(analysis.status, 'completed', String(analysis.analysis.error))
       const receipt = app.state().runs[0]?.receipt
       assert.ok(receipt)
       const { content } = await app.conversations.exports.export({
