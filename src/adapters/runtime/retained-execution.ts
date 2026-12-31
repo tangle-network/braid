@@ -20,7 +20,7 @@ import type {
   RetainedRunAdmissionRecord,
   RetainedRunAdmissionRecorder,
 } from '../../ports/execution.js'
-import { runSupportsNativeContinuation } from '../../ports/execution.js'
+import { runSupportsNativeContinuation, STEER_NOT_LIVE } from '../../ports/execution.js'
 import { canonicalAgentProfileDigestHex } from '../agent-interface/profile-runtime.js'
 import { DispatchLimit } from './dispatch-limit.js'
 import { maskedCopyError } from './message-to-send-again.js'
@@ -920,6 +920,7 @@ function steerAcknowledgement(
     case 'replayed':
       return { operationId, outcome: 'already-applied', detail: 'STEER_REPLAYED' }
     case 'not_live':
+      return { operationId, outcome: 'rejected', detail: STEER_NOT_LIVE }
     case 'unsupported':
     case 'conflict':
       return { operationId, outcome: 'rejected', detail: `STEER_${status.toUpperCase()}` }

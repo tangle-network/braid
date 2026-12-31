@@ -17,6 +17,9 @@ export const MASKED_COPY_NOT_SENT =
   'This message never reached the runner. Braid keeps only a copy with its secrets masked or its end cut off, so it does not send it again. Send it again yourself.'
 export const MASKED_COPY_UNCONFIRMED =
   'Braid cannot tell whether this message reached the runner. It keeps only a copy with its secrets masked or its end cut off, so it does not send it again'
+/** The same doubt about a message Braid still holds whole: a second copy could run twice. */
+export const DELIVERY_UNCONFIRMED =
+  'Braid cannot tell whether this message reached the runner, so it does not send it again'
 
 /** The warning code on a run whose waiting message nobody may send any more. */
 export const QUEUED_NOT_SENT = 'QUEUED_NOT_SENT'

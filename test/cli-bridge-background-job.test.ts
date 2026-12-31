@@ -161,7 +161,7 @@ function withHungLimit(execution: ExecutionPort, limitMs: number): ExecutionPort
 }
 
 async function withConversation(
-  bridgeOptions: Pick<RuntimeBridgeServerOptions, 'nativeRunner' | 'refuseSteers'>,
+  bridgeOptions: Pick<RuntimeBridgeServerOptions, 'nativeRunner' | 'refuseSteers' | 'steerFault'>,
   run: (conversation: Conversation) => Promise<void>,
   hungLimitMs?: number,
 ): Promise<void> {
@@ -556,6 +556,90 @@ test('a message the runner refuses while its job runs stays queued, says why, an
     },
   )
 })
+
+for (const { fault, title, taken, turns } of [
+  {
+    fault: 'first-answer',
+    title: 'a message whose answer was lost is found at the runner and not sent again',
+    taken: ['Stop at the first failure.'],
+    turns: [/Then read the log\./u],
+  },
+  {
+    fault: 'never-arrives',
+    title:
+      'a message that never reached the Bridge is sent when the run ends, without asking the person',
+    taken: [],
+    turns: [/Stop at the first failure\./u, /Then read the log\./u],
+  },
+  {
+    fault: 'every-answer',
+    title: 'a message nobody can say anything about is not sent again, and the person reads why',
+    taken: ['Stop at the first failure.'],
+    turns: [/Then read the log\./u],
+  },
+] as const)
+  test(title, { timeout: 60_000 }, async () => {
+    const runner = new RunnerWithJob()
+    await withConversation(
+      { nativeRunner: runner.play, steerFault: fault },
+      async (conversation) => {
+        const { app, bridge } = conversation
+        const evidence = evidenceOf(conversation)
+        const runId = await startJob(conversation)
+        const first = { operationId: 'operation-first', text: 'Stop at the first failure.', runId }
+        app.queueInput(first)
+        await waitUntil(
+          'the lost answer at Braid',
+          () =>
+            app
+              .events()
+              .some(
+                ({ event }) =>
+                  event.kind === 'run.control.acknowledged' && event.outcome === 'unknown',
+              ),
+          evidence,
+        )
+        runner.say('The suite passed.')
+        runner.turn.settle()
+        app.queueInput({ operationId: 'operation-behind', text: 'Then read the log.', runId })
+        await waitUntil(
+          'the answer to the message behind it',
+          () =>
+            app.state().runs.length === turns.length + 1 &&
+            app.state().runs.every(({ status }) => status === 'completed') &&
+            app.state().queuedInputs.length === 0,
+          evidence,
+        )
+
+        assert.deepEqual(runner.taken, taken, evidence())
+        const sent = bridge.requests.slice(1).map(({ rawBody }) => rawBody)
+        assert.equal(sent.length, turns.length, evidence())
+        for (const [index, text] of turns.entries()) assert.match(sent[index] ?? 'no request', text)
+        const parts = createApplicationUiController(app)
+          .view()
+          .messages.flatMap((message) => message.parts)
+        const warnings = parts.filter((part) => part.kind === 'warning').map((part) => part.text)
+        if (fault !== 'every-answer') assert.deepEqual(warnings, [])
+        else {
+          assert.equal(warnings.length, 1, JSON.stringify(warnings))
+          assert.match(
+            warnings[0] ?? 'no warning',
+            /cannot tell whether this message reached the runner.+Check what the runner did.+\s+Stop at the first failure\./u,
+          )
+          const again = await createApplicationUiController(app).dispatch({
+            type: 'queue',
+            ...first,
+          })
+          assert.equal(
+            again.kind === 'error' && again.code,
+            'QUEUED_NOT_SENT',
+            JSON.stringify(again),
+          )
+          assert.equal(bridge.requests.length, turns.length + 1, evidence())
+        }
+      },
+    )
+  })
 
 test('a message that waits behind a background job never ends the run, not even when the job goes quiet', {
   timeout: 60_000,
