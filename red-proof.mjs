@@ -20,32 +20,10 @@ const must = (command, args, env) => {
 }
 const phases = [
   {
-    name: '#516 receipts on f7809518 joined with main',
+    name: '#516 receipts on 515bfd22, the parent of 6e06db6c',
     patch: 'red-proof-516.patch',
     built: true,
     files: [['scripts/agent-queue-receipts.test.mjs', '.']],
-  },
-  {
-    name: "#518 on #515's head e8e15c02",
-    patch: 'red-proof-518.patch',
-    files: [
-      ['cli-bridge-background-job', 'exactly as it was typed'],
-      ['cli-bridge-retained-restart', 'a waiting message braid keeps only masked|a waiting message the runner confirmed|a masked message that outlasts|a second braid called never sent'],
-      ['failure-cause-after-long-run', 'a waiting message was never sent'],
-    ],
-  },
-  {
-    name: '#515, #516 and #520 on main b375b639',
-    files: [
-      ['attention-readers', 'the next question of a run'],
-      ['attention-secret-designation', '.'],
-      ['interaction-answer-digest', '.'],
-      ['selected-profile-restart', '.'],
-      ['cli-bridge-native-resume', 'reconciles an admission error'],
-      ['cli-bridge-retained-restart', 'a lost message that Braid keeps'],
-      ['interactive-observer-process', 'recovers with the keys of the first start|that Braid keeps only masked is not repeated'],
-      ['cli-bridge-continuation-refusal', 'when the reply to a message is lost|a message lost before the Bridge got it|a lost message that Braid keeps only masked|never answers a message|a message cancelled while Braid|only asks, and|a message steered into a running'],
-    ],
   },
 ]
 const table = []

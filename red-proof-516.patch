@@ -1,5 +1,5 @@
 diff --git a/src/adapters/attention/command-source.ts b/src/adapters/attention/command-source.ts
-index 972e1935..afbc9cdc 100644
+index 972e1935..d6a71d0e 100644
 --- a/src/adapters/attention/command-source.ts
 +++ b/src/adapters/attention/command-source.ts
 @@ -9,13 +9,25 @@ import {
@@ -101,7 +101,7 @@ index 972e1935..afbc9cdc 100644
          ]),
        )
        .digest('hex'),
-@@ -205,6 +268,7 @@ function entry(
+@@ -205,38 +268,60 @@ function entry(
      ...(ownerRepliedAt ? { ownerRepliedAt } : {}),
      summary: attentionText(v.summary, 200),
      ...(answerEffect ? { answerEffect } : {}),
@@ -109,7 +109,10 @@ index 972e1935..afbc9cdc 100644
      actions: commands.map((c) => c.kind),
    }
    return {
-@@ -214,29 +278,49 @@ function entry(
+     ...(nativeSessionKey ? { nativeSessionKey } : {}),
++    ...(revision ? { revision } : {}),
+     row,
+     async act(intent, signal) {
        const command = commands.find((c) => c.kind === intent.kind)
        if (!command) throw new Error('Action is unavailable')
        if (intent.kind === 'open') return openTerminal(host, command.program, command.args, signal)
@@ -170,7 +173,7 @@ index 972e1935..afbc9cdc 100644
        const state = attentionText(receipt.state, 32)
        const verified =
          ['IN_TRANSCRIPT', 'READ', 'ACTED'].includes(state) ||
-@@ -250,27 +334,9 @@ function entry(
+@@ -250,27 +335,9 @@ function entry(
            // A read-only lookup follows the one accepted send. Never enqueue or retry its body.
            for (const seconds of [2, 4, 8, 16, 30, 30, 30]) {
              await delay(seconds * 1000, undefined, { signal })
@@ -201,7 +204,7 @@ index 972e1935..afbc9cdc 100644
            }
            return undefined
          },
-@@ -292,5 +358,11 @@ export function commandSource(host: AgentHost, source: Source, readOnly: boolean
+@@ -292,5 +359,11 @@ export function commandSource(host: AgentHost, source: Source, readOnly: boolean
          return item ? [item] : []
        })
      },
@@ -293,11 +296,12 @@ index 00000000..e912a14a
 +  }
 +}
 diff --git a/src/app/agent-queue.ts b/src/app/agent-queue.ts
-index 1f9b8bb4..9aecb2e2 100644
+index 1f9b8bb4..b4a5f333 100644
 --- a/src/app/agent-queue.ts
 +++ b/src/app/agent-queue.ts
-@@ -1,8 +1,14 @@
+@@ -1,8 +1,15 @@
  import { createHash } from 'node:crypto'
++import { canonicalDigest } from '../domain/canonical.js'
  import { redactSensitiveText } from '../domain/secret-sanitizer.js'
  import type { AgentIntent, AgentQueue, AgentSourceIssue } from '../domain/agent-attention.js'
 -import { AgentSourceUnavailable } from '../ports/agent-attention.js'
@@ -313,7 +317,15 @@ index 1f9b8bb4..9aecb2e2 100644
  
  interface QueueItem {
    readonly entry: AgentEntry
-@@ -106,17 +112,24 @@ export class AgentQueueController {
+@@ -24,6 +31,7 @@ function joinSession(lane: AgentEntry, session: AgentEntry): AgentEntry {
+     .update(JSON.stringify([lane.nativeSessionKey, lane.row.binding, session.row.binding]))
+     .digest('hex')
+   return {
++    ...(lane.revision ? { revision: lane.revision } : {}),
+     row: {
+       ...lane.row,
+       binding,
+@@ -106,17 +114,24 @@ export class AgentQueueController {
    readonly #loading = new Set<AgentSource>()
    readonly #failed = new Map<AgentSource, AgentSourceIssue>()
    readonly #abort = new AbortController()
@@ -338,7 +350,7 @@ index 1f9b8bb4..9aecb2e2 100644
      this.#sources = sources
      this.#changed = changed
      this.#onReceipt = onReceipt
-@@ -139,6 +152,7 @@ export class AgentQueueController {
+@@ -139,6 +154,7 @@ export class AgentQueueController {
        const rows = await Promise.resolve().then(() => source.read(this.#abort.signal))
        this.#entries.set(source, rows)
        this.#failed.delete(source)
@@ -346,7 +358,7 @@ index 1f9b8bb4..9aecb2e2 100644
      } catch (error) {
        const issue = error instanceof AgentSourceUnavailable ? error : undefined
        this.#failed.set(source, {
-@@ -212,25 +226,158 @@ export class AgentQueueController {
+@@ -212,25 +228,201 @@ export class AgentQueueController {
        !current.entry.row.actions.includes(intent.kind)
      )
        throw new Error('This action is no longer available')
@@ -385,26 +397,36 @@ index 1f9b8bb4..9aecb2e2 100644
 +      title: entry.row.title,
 +      kind: intent.kind,
 +      at: new Date().toISOString(),
++      digest: canonicalDigest([
++        intent.kind,
++        intent.id,
++        entry.revision ?? null,
++        intent.kind === 'answer' ? intent.text : null,
++      ]),
 +    }
-+    const uncertain = (await operations.list()).find(
-+      (known) =>
-+        !known.accepted &&
-+        known.source === source.name &&
-+        known.row === intent.id &&
-+        known.kind === intent.kind,
-+    )
-+    if (uncertain) {
-+      const receipt = await this.#lookup(source, uncertain).catch(() => {
-+        throw new AgentActionDeclined('Delivery still unknown. Nothing was sent · ' + uncertain.id)
++    const replaced: AgentOperation[] = []
++    let repeated: AgentOperation | undefined
++    for (const known of await operations.list()) {
++      if (
++        known.accepted ||
++        known.source !== source.name ||
++        known.row !== intent.id ||
++        known.kind !== intent.kind
++      )
++        continue
++      const receipt = await this.#lookup(source, known).catch(() => {
++        throw new AgentActionDeclined('Delivery still unknown. Nothing was sent · ' + known.id)
 +      })
-+      // The producer never admitted it. The same ID still means one effect if that attempt is late.
-+      if (receipt.state === 'absent') operation = uncertain
-+      else await operations.remove(uncertain.id)
-+      // The agent may ask something else by now, so the operator decides whether this one goes too.
-+      if (receipt.state === 'settled' || receipt.state === 'accepted')
-+        throw new AgentActionDeclined(
-+          `Your earlier ${intent.kind}: ${receipt.message}. This one was not sent · ${uncertain.id}`,
-+        )
++      if (receipt.state === 'absent') {
++        // An attempt can still be late. Under the same ID it is this request's one effect; any other
++        // request needs its own ID, or the late one would answer for it.
++        if (known.digest === operation.digest) {
++          repeated = known
++          operation = { ...operation, id: known.id }
++        } else replaced.push(known)
++        continue
++      }
++      await this.#resolveEarlier(known, receipt, operations)
 +    }
 +    try {
 +      await operations.save(operation)
@@ -417,6 +439,7 @@ index 1f9b8bb4..9aecb2e2 100644
 +        entry,
 +        'Repeat it to check first',
 +      )
++      for (const known of replaced) await operations.save({ ...known, replaced: true })
 +      if (typeof result === 'string') {
 +        await operations.remove(operation.id)
 +        return result
@@ -431,9 +454,39 @@ index 1f9b8bb4..9aecb2e2 100644
 +        },
 +      }
 +    } catch (error) {
-+      if (error instanceof AgentActionDeclined) await operations.remove(operation.id)
++      if (!(error instanceof AgentActionDeclined)) throw error
++      if (repeated === undefined) {
++        await operations.remove(operation.id)
++        throw error
++      }
++      // The decline speaks for this attempt. The first one has the same ID, and it can have arrived
++      // meanwhile or still arrive.
++      const { id, kind } = repeated
++      const receipt = await this.#lookup(source, repeated).catch(() => undefined)
++      if (receipt !== undefined && receipt.state !== 'absent')
++        await this.#resolveEarlier(repeated, receipt, operations)
++      else await operations.save(repeated)
++      if (receipt === undefined)
++        throw new AgentActionDeclined(
++          `Unknown whether your earlier ${kind} arrived. This one was not sent; repeat it to check first · ${id}`,
++        )
 +      throw error
 +    }
++  }
++
++  /** Keeps or forgets an earlier action as its receipt says, and names one that had its effect. */
++  async #resolveEarlier(
++    known: AgentOperation,
++    receipt: AgentReceipt,
++    operations: AgentOperationStore,
++  ): Promise<void> {
++    if (receipt.state === 'accepted') await operations.save({ ...known, accepted: true })
++    else await operations.remove(known.id)
++    // The agent may ask something else by now, so the operator decides whether this one goes too.
++    if (receipt.state === 'settled' || receipt.state === 'accepted')
++      throw new AgentActionDeclined(
++        `Your earlier ${known.kind}: ${receipt.message}. This one was not sent · ${known.id}`,
++      )
 +  }
 +
 +  async #lookup(source: AgentSource, operation: AgentOperation): Promise<AgentReceipt> {
@@ -464,6 +517,8 @@ index 1f9b8bb4..9aecb2e2 100644
 +      if (this.#abort.signal.aborted) return
 +      // Its delivery was reported open when the producer took it; the next news is the outcome.
 +      if (receipt?.state === 'accepted' && operation.accepted) continue
++      // The operator sent another request instead; only its late arrival is news.
++      if (receipt?.state === 'absent' && operation.replaced) continue
 +      this.#onReceipt(
 +        what +
 +          (receipt === undefined
@@ -641,6 +696,18 @@ index 11da17a7..dec3c1e8 100644
      if (!detectHome) void queue.refresh()
      tui.renderNow(true)
      await done
+diff --git a/src/bin/attention-journal.ts b/src/bin/attention-journal.ts
+index c2650637..96ed4795 100644
+--- a/src/bin/attention-journal.ts
++++ b/src/bin/attention-journal.ts
+@@ -51,6 +51,7 @@ export function journalSource(options: CliOptions, host: AgentHost): AgentSource
+                 reason: active?.need ?? '',
+                 since: run?.updatedAt ?? c.updatedAt,
+                 summary: '',
++                ...(active?.secret ? { answerSecret: true as const } : {}),
+                 actions: ['open'],
+               },
+               act: (_intent, signal) =>
 diff --git a/src/domain/agent-attention.ts b/src/domain/agent-attention.ts
 index ea87659a..3885f2a4 100644
 --- a/src/domain/agent-attention.ts
@@ -655,7 +722,7 @@ index ea87659a..3885f2a4 100644
  }
  
 diff --git a/src/domain/attention.ts b/src/domain/attention.ts
-index ebb8cec9..98ccd65c 100644
+index ebb8cec9..032d99e7 100644
 --- a/src/domain/attention.ts
 +++ b/src/domain/attention.ts
 @@ -1,3 +1,4 @@
@@ -663,29 +730,29 @@ index ebb8cec9..98ccd65c 100644
  import type { BraidRun } from './entities-messages.js'
  import type { BraidState } from './state.js'
  import { terminalDetailWaits } from './terminal-attention.js'
-@@ -25,6 +26,8 @@ export interface RunAttention {
+@@ -25,6 +26,10 @@ export interface RunAttention {
    readonly state: AttentionState
    /** Present only while the run waits. */
    readonly need?: AttentionNeed
++  /** The pending interaction `need` speaks of. A runner at its own prompt has none. */
++  readonly interactionId?: string
 +  /** An answer the run waits for is secret, so only its own prompt may take it. */
 +  readonly secret?: true
    /** The runner's own terminal owns this run, so its prompt is answered there, after /attach. */
    readonly terminal: boolean
  }
-@@ -78,12 +81,18 @@ export function attentionSummary(runs: readonly RunAttention[]): AttentionSummar
-   return { waiting: count('waiting'), working: count('working'), detached: count('detached') }
- }
+@@ -80,10 +85,18 @@ export function attentionSummary(runs: readonly RunAttention[]): AttentionSummar
  
--function attentionOf(
--  run: BraidRun,
+ function attentionOf(
+   run: BraidRun,
 -): { readonly state: AttentionState; readonly need?: AttentionNeed } | undefined {
-+function attentionOf(run: BraidRun): Pick<RunAttention, 'state' | 'need' | 'secret'> | undefined {
++): Pick<RunAttention, 'state' | 'need' | 'interactionId' | 'secret'> | undefined {
    switch (run.status) {
      case 'waiting':
 -      return { state: 'waiting', need: needOf(run) }
 +      return {
 +        state: 'waiting',
-+        need: needOf(run),
++        ...needOf(run),
 +        ...(run.interactions.some(
 +          ({ status, request }) => status === 'pending' && interactionHasSecretField(request),
 +        )
@@ -695,6 +762,28 @@ index ebb8cec9..98ccd65c 100644
      case 'detached':
        return leftAtPrompt(run) ? { state: 'waiting', need: 'input' } : { state: 'detached' }
      case 'reconnecting':
+@@ -114,14 +127,11 @@ function leftAtPrompt(run: BraidRun): boolean {
+   return terminalDetailWaits(observed?.detail, true)
+ }
+ 
+-function needOf(run: BraidRun): AttentionNeed {
+-  const pending = run.interactions.find((interaction) => interaction.status === 'pending')
+-  switch (pending?.request.kind) {
+-    case 'permission':
+-    case 'question':
+-    case 'plan':
+-      return pending.request.kind
+-    default:
+-      return 'input'
+-  }
++/** Need and ID come from one interaction, so whoever answers it knows which one was shown. */
++function needOf(run: BraidRun): Pick<RunAttention, 'need' | 'interactionId'> {
++  const request = run.interactions.find(({ status }) => status === 'pending')?.request
++  if (request === undefined) return { need: 'input' }
++  const { id: interactionId, kind } = request
++  const named = kind === 'permission' || kind === 'question' || kind === 'plan'
++  return { need: named ? kind : 'input', interactionId }
+ }
 diff --git a/src/domain/bounded-structured.ts b/src/domain/bounded-structured.ts
 index b8bd9eee..c4a19950 100644
 --- a/src/domain/bounded-structured.ts
@@ -718,7 +807,7 @@ index b8bd9eee..c4a19950 100644
    readonly maxDepth?: number
    readonly maxItems?: number
 diff --git a/src/ports/agent-attention.ts b/src/ports/agent-attention.ts
-index 91c0dc04..22390f05 100644
+index 91c0dc04..d51b4032 100644
 --- a/src/ports/agent-attention.ts
 +++ b/src/ports/agent-attention.ts
 @@ -1,4 +1,5 @@
@@ -746,7 +835,16 @@ index 91c0dc04..22390f05 100644
  export interface PendingAgentReceipt {
    readonly message: string
    readonly verify: (signal: AbortSignal) => Promise<string | undefined>
-@@ -26,5 +39,7 @@ export interface AgentEntry {
+@@ -19,6 +32,8 @@ export interface PendingAgentReceipt {
+ export interface AgentEntry {
+   /** Exact transport, source-reported place and native session id. Absent if any identity is missing. */
+   readonly nativeSessionKey?: string
++  /** What the producer compares before it acts, if it reports one. */
++  readonly revision?: string
+   readonly row: AgentRow
+   readonly act: (intent: AgentIntent, signal: AbortSignal) => Promise<string | PendingAgentReceipt>
+ }
+@@ -26,5 +41,7 @@ export interface AgentEntry {
  export interface AgentSource {
    readonly name: string
    read(signal: AbortSignal): Promise<readonly AgentEntry[]>
@@ -756,10 +854,10 @@ index 91c0dc04..22390f05 100644
  }
 diff --git a/src/ports/agent-operations.ts b/src/ports/agent-operations.ts
 new file mode 100644
-index 00000000..05aeb6f5
+index 00000000..5b068591
 --- /dev/null
 +++ b/src/ports/agent-operations.ts
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,25 @@
 +import type { AgentAction } from '../domain/agent-attention.js'
 +
 +/** One submitted action whose outcome Braid has not finished reading. It never holds the message. */
@@ -770,8 +868,12 @@ index 00000000..05aeb6f5
 +  readonly title: string
 +  readonly kind: Exclude<AgentAction, 'open'>
 +  readonly at: string
++  /** SHA-256 of the kind, row, revision and text. Only an equal request may reuse the ID. */
++  readonly digest?: string
 +  /** The producer took it; only its delivery is still open. */
 +  readonly accepted?: true
++  /** It had not arrived when another request was sent in its place; it can still arrive late. */
++  readonly replaced?: true
 +}
 +
 +/** Outlives the console, so an uncertain action keeps the ID its producer knows it by. */
@@ -782,19 +884,20 @@ index 00000000..05aeb6f5
 +  remove(id: string): Promise<void>
 +}
 diff --git a/src/views/shared/attention-projection.ts b/src/views/shared/attention-projection.ts
-index b18d8f6b..1a5e1462 100644
+index b18d8f6b..f99f7905 100644
 --- a/src/views/shared/attention-projection.ts
 +++ b/src/views/shared/attention-projection.ts
-@@ -42,6 +42,7 @@ function runView(run: RunAttention): ConversationAttentionView {
+@@ -42,6 +42,8 @@ function runView(run: RunAttention): ConversationAttentionView {
    return {
      state: run.state,
      ...(run.need === undefined ? {} : { need: run.need }),
++    ...(run.interactionId === undefined ? {} : { interactionId: run.interactionId }),
 +    ...(run.secret === undefined ? {} : { secret: run.secret }),
      runId: run.runId,
      branchId: run.branchId,
      terminal: run.terminal,
 diff --git a/src/views/shared/attention-reports.ts b/src/views/shared/attention-reports.ts
-index 9bd77188..07a5d73f 100644
+index 9bd77188..1814a54c 100644
 --- a/src/views/shared/attention-reports.ts
 +++ b/src/views/shared/attention-reports.ts
 @@ -33,6 +33,8 @@ export interface LaneState {
@@ -806,14 +909,26 @@ index 9bd77188..07a5d73f 100644
    } | null
  }
  
-@@ -121,13 +123,22 @@ export function laneStateFor(
+@@ -96,7 +98,8 @@ function failureReason(run: RunView | undefined): string | null {
+ 
+ /**
+  * The state file's content. `since` is when the caller first saw the reported run wait for this
+- * need; the file carries it so a reader can tell a fresh request from an old one.
++ * interaction. A reader tells one request from the next by it: a run can ask a second question of
++ * the same kind without working in between.
+  */
+ export function laneStateFor(
+   view: BraidViewModel,
+@@ -121,13 +124,25 @@ export function laneStateFor(
      attention:
        waiting === undefined
          ? null
 -        : { kind: waiting.need ?? 'input', since: since(`${waiting.runId}:${waiting.need}`) },
 +        : {
 +            kind: waiting.need ?? 'input',
-+            since: since(`${waiting.runId}:${waiting.need}`),
++            since: since(
++              JSON.stringify([waiting.runId, waiting.need, waiting.interactionId ?? null]),
++            ),
 +            ...(waiting.secret ? { secret: true as const } : {}),
 +          },
    }
@@ -826,19 +941,22 @@ index 9bd77188..07a5d73f 100644
 +    state.conversation,
 +    state.run,
 +    state.attention?.kind ?? null,
++    state.attention?.since ?? null,
 +    state.attention?.secret ?? false,
 +  ])
  }
  
  /**
 diff --git a/src/views/shared/models.ts b/src/views/shared/models.ts
-index bcc23a70..2f5b7bba 100644
+index bcc23a70..3f20fcd7 100644
 --- a/src/views/shared/models.ts
 +++ b/src/views/shared/models.ts
-@@ -276,6 +276,8 @@ export interface ConversationAttentionView {
+@@ -276,6 +276,10 @@ export interface ConversationAttentionView {
    readonly state: 'waiting' | 'working' | 'detached'
    /** Why a waiting run waits; `input` is a runner at its own prompt. */
    readonly need?: 'permission' | 'question' | 'plan' | 'input'
++  /** The pending interaction `need` speaks of; a runner at its own prompt has none. */
++  readonly interactionId?: string
 +  /** An answer the run waits for is secret; only its own prompt may take it. */
 +  readonly secret?: true
    readonly runId: string
