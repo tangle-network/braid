@@ -766,7 +766,7 @@ for (const left of ['was killed', 'detached the turn and closed'] as const) {
       assert.equal(app.state().runs.length, 2)
       assert.equal(app.state().queuedInputs.length, 0)
       const sent = bridge.requests.map(({ rawBody }) => rawBody)
-      assert.ok(sent[1]?.includes(plain.text), sent[1])
+      assert.ok(sent[1]?.includes(plain.text), sent[1] ?? 'no second request')
       assert.ok(!sent.some((body) => body.includes('sign in with')), sent.join('\n'))
       // Everything here was read back from the journal the first process wrote.
       assert.ok(!JSON.stringify([app.events(), app.state()]).includes(secret))
@@ -851,7 +851,10 @@ for (const holder of ['lives', 'was killed'] as const) {
         await app.close()
         bridge.complete()
         await waitFor(() => bridge.requests.length === 3)
-        assert.ok(bridge.requests[2]?.rawBody.includes(masked.text), bridge.requests[2]?.rawBody)
+        assert.ok(
+          bridge.requests[2]?.rawBody.includes(masked.text),
+          bridge.requests[2]?.rawBody ?? 'no third request',
+        )
         return
       }
       // Nobody holds the text any more, and the line belongs to a turn that has ended.
@@ -909,7 +912,10 @@ test('a message that a second braid called never sent is not sent by the first o
       !bridge.requests[1]?.rawBody.includes(masked.text),
       'the runner got a message that the person was told to send again',
     )
-    assert.ok(bridge.requests[1]?.rawBody.includes(plain.text), bridge.requests[1]?.rawBody)
+    assert.ok(
+      bridge.requests[1]?.rawBody.includes(plain.text),
+      bridge.requests[1]?.rawBody ?? 'no second request',
+    )
     assert.equal(app.storageFailure(), undefined)
   } finally {
     bridge.complete()
