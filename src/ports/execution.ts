@@ -164,6 +164,9 @@ export interface WorkspaceBranchingExecutionProvider extends AgentWorkspaceBranc
   ): Promise<AgentWorkspaceBranching | null>
 }
 
+/** The detail of a refused steer whose run takes no input any more: the runner never got it. */
+export const STEER_NOT_LIVE = 'STEER_NOT_LIVE'
+
 export interface ControlAcknowledgement {
   readonly operationId: string
   readonly outcome: 'accepted' | 'already-applied' | 'rejected' | 'unknown'

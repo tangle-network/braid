@@ -94,6 +94,11 @@ export interface RuntimeBridgeServerOptions {
   /** Refuse every steer as cli-bridge refuses one the session cannot take now (409). */
   readonly refuseSteers?: boolean
   /**
+   * What goes wrong with a steer, always by a dropped connection: the first answer to an operation
+   * is lost, every answer is lost, or nothing reaches the Bridge while the run lives.
+   */
+  readonly steerFault?: 'first-answer' | 'every-answer' | 'never-arrives'
+  /**
    * As cli-bridge does: a session a context transfer creates belongs to the API of one process
    * per turn, so the live session API refuses its id (409). Off, a transferred session may run
    * on either API.
@@ -1325,10 +1330,15 @@ export async function startRuntimeBridgeServer(
         writeJson(response, 409, acknowledgement('conflict'))
         return
       }
+      if (options.steerFault === 'never-arrives' && !run.terminal) {
+        response.destroy()
+        return
+      }
       const digest = sha256(rawBody)
       const previous = steerOperations.get(operationId)
       if (previous !== undefined) {
-        if (previous.digest !== digest) writeJson(response, 409, acknowledgement('conflict'))
+        if (options.steerFault === 'every-answer') response.destroy()
+        else if (previous.digest !== digest) writeJson(response, 409, acknowledgement('conflict'))
         else
           writeJson(
             response,
@@ -1347,7 +1357,8 @@ export async function startRuntimeBridgeServer(
       // The running native session takes the input; its later output shows the use.
       if (run.canonical?.take === undefined) progressRun(run, message)
       else run.canonical.take(message)
-      writeJson(response, 200, acknowledgement('accepted'))
+      if (options.steerFault !== undefined) response.destroy()
+      else writeJson(response, 200, acknowledgement('accepted'))
       return
     }
     const turnMatch = /^\/v1\/sessions\/([^/]+)\/turns$/u.exec(path)

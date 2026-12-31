@@ -8,7 +8,7 @@ import type {
 import { redactSensitiveText } from '../domain/redaction.js'
 import type { ControlDispatchOptions, ControlEffectRequest } from './application-ports.js'
 import type { SerializedEffectCoordinator } from './effect-coordinator.js'
-import { safeDiagnostic, runtimeFailureDiagnostic } from './provider-values.js'
+import { isConnectionRefused, safeDiagnostic, runtimeFailureDiagnostic } from './provider-values.js'
 
 export async function executeControlEffect(input: {
   readonly effects: SerializedEffectCoordinator
@@ -112,6 +112,9 @@ async function dispatchControl(
     if (!execution.detachRun) return unknown(request.operationId, 'CONTROL_DETACH_UNCONFIRMED')
     return await execution.detachRun(command)
   } catch (error) {
+    // A steer is one request, sent once for its operation. A refused connection never carried it.
+    if (request.control === 'steer' && isConnectionRefused(error))
+      return { operationId: request.operationId, outcome: 'rejected', detail: 'STEER_NOT_SENT' }
     return unknown(request.operationId, runtimeFailureDiagnostic(error, 'CONTROL_DISPATCH_UNKNOWN'))
   }
 }

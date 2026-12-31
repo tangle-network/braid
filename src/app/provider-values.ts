@@ -121,15 +121,28 @@ const UNREACHABLE_CODES = new Set([
   'UND_ERR_SOCKET',
   'UND_ERR_CONNECT_TIMEOUT',
 ])
+const REFUSED_CODES = new Set(['ECONNREFUSED'])
 
 /** True when a thrown error, or one it wraps, says the provider could not be reached at all. */
 export function isProviderUnreachable(error: unknown): boolean {
+  return namesCode(error, UNREACHABLE_CODES)
+}
+
+/**
+ * True when nothing listened at the provider's address, so the request was never written. Every
+ * other lost connection can have carried it.
+ */
+export function isConnectionRefused(error: unknown): boolean {
+  return namesCode(error, REFUSED_CODES)
+}
+
+function namesCode(error: unknown, codes: ReadonlySet<string>): boolean {
   const queue: unknown[] = [error]
   for (let steps = 0; queue.length > 0 && steps < 12; steps += 1) {
     const value = queue.shift()
     if (typeof value !== 'object' || value === null) continue
     const code = safeProperty(value, 'code')
-    if (typeof code === 'string' && UNREACHABLE_CODES.has(code)) return true
+    if (typeof code === 'string' && codes.has(code)) return true
     const errors = safeProperty(value, 'errors')
     if (Array.isArray(errors)) queue.push(...errors.slice(0, 4))
     queue.push(safeProperty(value, 'cause'))

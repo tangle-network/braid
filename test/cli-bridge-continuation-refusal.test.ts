@@ -381,9 +381,13 @@ async function startBridge(
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
   child.kill('SIGKILL')
-  throw new Error(
-    `CLI Bridge did not become healthy: ${readFileSync(logPath, 'utf8').slice(-2000)}`,
-  )
+  const said = readFileSync(logPath, 'utf8')
+  if (port === undefined && said.includes('EADDRINUSE')) {
+    // Another process on this host took the free port first.
+    await writeFile(logPath, '')
+    return startBridge(root, claudeBin, undefined, unattended)
+  }
+  throw new Error(`CLI Bridge did not become healthy: ${said.slice(-2000)}`)
 }
 
 /** The production execution with a shorter wait for the answer to a message. */
