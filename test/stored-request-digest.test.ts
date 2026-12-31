@@ -17,6 +17,7 @@ import type { AnalysisRequest } from '../src/app/analysis-types.js'
 import type { ControlEffectRequest } from '../src/app/application-ports.js'
 import { createBraidApplication, DETERMINISTIC_PROFILE } from '../src/app/composition.js'
 import { executeControlEffect } from '../src/app/control-effects.js'
+import { exportedRun } from '../src/app/conversation-export-digests.js'
 import { effectRequestDigest, SerializedEffectCoordinator } from '../src/app/effect-coordinator.js'
 import { cancelRequestDigest } from '../src/app/operation-ledger.js'
 import { StorageJournal } from '../src/app/storage-journal.js'
@@ -365,6 +366,23 @@ test(
         canonicalAgentProfileDigestHex(profile),
       ])
         assert.ok(!content.includes(digest))
+      // Whatever else looks like a digest must be named here, so that a new place fails this test.
+      const named = JSON.stringify([
+        image,
+        (JSON.parse(content) as { contentDigest: string }).contentDigest,
+        receipts.map(({ capabilitiesDigest }) => capabilitiesDigest),
+        before.analyses.map(({ source, comparison }) => [
+          source,
+          comparison?.baseline,
+          comparison?.candidate,
+          // The key of a pair is made from its two run IDs and source digests.
+          comparison?.rows,
+        ]),
+      ])
+      const unnamed = [...content.matchAll(/[0-9a-f]{64}/gu)]
+        .filter(([digest]) => !named.includes(digest))
+        .map(({ 0: digest, index }) => content.slice(Math.max(0, index - 80), index) + digest)
+      assert.deepEqual(unnamed, [])
       assert.ok(!content.includes('4821'))
       const document = JSON.parse(content) as {
         content: { analyses: { source: { digest?: string } }[]; runs: unknown[] }
@@ -400,3 +418,60 @@ test(
       )
     }),
 )
+
+test('an exported run drops the digests of an answer, a handoff and a refusal, and keeps every word', () => {
+  const own = 'a'.repeat(64)
+  const words = { text: image, imageDigest: image }
+  const plan = { digest: own, messages: [words] }
+  const exported = exportedRun({
+    error: image,
+    receipt: {
+      digest: own,
+      materializationReceipt: { portableContext: { requestDigest: own } },
+      requested: {
+        contextPlanDigest: own,
+        portableContextTransferRequest: { profileDigest: own, plan },
+        profile: words,
+        text: image,
+      },
+    },
+    nativeContinuationRefusal: { next: 'retry', expectedBoundary: { requestDigest: own } },
+    activity: [
+      { type: 'admission', label: 'admitted', detail: `profile ${own}` },
+      { type: 'tool', label: 'pull', detail: image },
+    ],
+    interactions: [
+      {
+        request: { title: image, binding: { requestDigest: own } },
+        responseBinding: { requestDigest: own },
+        responseOperation: {
+          dataDigest: own,
+          automationRule: { answer: words, matcher: { profileDigest: own, subjectValue: image } },
+        },
+      },
+    ],
+  })
+  assert.deepEqual(exported, {
+    error: image,
+    receipt: {
+      materializationReceipt: { portableContext: {} },
+      requested: {
+        portableContextTransferRequest: { plan: { messages: [words] } },
+        profile: words,
+        text: image,
+      },
+    },
+    nativeContinuationRefusal: { next: 'retry', expectedBoundary: {} },
+    activity: [
+      { type: 'admission', label: 'admitted' },
+      { type: 'tool', label: 'pull', detail: image },
+    ],
+    interactions: [
+      {
+        request: { title: image, binding: {} },
+        responseBinding: {},
+        responseOperation: { automationRule: { answer: words, matcher: { subjectValue: image } } },
+      },
+    ],
+  })
+})
