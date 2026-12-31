@@ -1,6 +1,6 @@
 import type { BraidApplication } from '../../app/application.js'
 import { ConversationOperationCoordinator } from '../../app/conversation-operation-coordinator.js'
-import { AppError } from '../../app/errors.js'
+import { queueConflict } from '../../app/run-controls.js'
 import { resolveConversationTarget, resolveRunTarget } from '../../app/run-targets.js'
 import { canonicalDigest } from '../../domain/canonical.js'
 import type { BraidIntent, UiDispatchResult } from '../../views/shared/intents.js'
@@ -93,10 +93,7 @@ async function queueResolved(
       original.text !== intent.text ||
       canonicalDigest(original.attachments ?? []) !== canonicalDigest(intent.attachments ?? [])
     )
-      throw new AppError(
-        'OPERATION_CONFLICT',
-        'The queue operation is already bound to different input',
-      )
+      throw queueConflict(intent.operationId)
     await app.whenDurable()
     return {
       kind: 'accepted',
