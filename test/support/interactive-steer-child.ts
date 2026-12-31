@@ -35,6 +35,8 @@ const profile = defineAgentProfile({
 const provider = networkInteractiveProvider(process.env.STEER_TEST_ENDPOINT ?? '')
 /** A short stream idle bound, so a quiet terminal takes milliseconds; zero keeps production's. */
 const idleMs = Number(process.env.STEER_TEST_STREAM_IDLE ?? 0)
+/** How long one step of a start may wait for the provider; zero keeps production's limit. */
+const dispatchLimitMs = Number(process.env.STEER_TEST_DISPATCH_LIMIT ?? 0)
 const broker = new NativeInteractiveRunBroker()
 const execution = new TangleRetainedInteractiveExecutionPort({
   resolve: async () =>
@@ -65,12 +67,13 @@ const execution = new TangleRetainedInteractiveExecutionPort({
   // The same share of the idle bound that production keeps between 10 s and 45 s.
   ...(idleMs > 0 ? { livenessMs: Math.floor(idleMs / 4.5) } : {}),
 })
-/** The production port with the short stream idle bound the application reads from it. */
+/** The production port with the short bounds the application reads from it. */
 const bounded =
-  idleMs > 0
+  idleMs > 0 || dispatchLimitMs > 0
     ? new Proxy(execution, {
         get(target, property) {
-          if (property === 'streamIdleMs') return idleMs
+          if (property === 'streamIdleMs' && idleMs > 0) return idleMs
+          if (property === 'dispatchLimitMs' && dispatchLimitMs > 0) return dispatchLimitMs
           const value = Reflect.get(target, property, target)
           return typeof value === 'function' ? value.bind(target) : value
         },

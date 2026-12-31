@@ -240,7 +240,7 @@ export function awaitsDispatch(run: RunRecord): boolean {
   const admission = run.retainedAdmission
   return admission === undefined
     ? run.receipt.nativeContextBoundaryProof !== undefined
-    : admission.phase === 'intent' || admission.phase === 'environment'
+    : admission.phase !== 'dispatched' && admission.phase !== 'interactive_started'
 }
 
 export function stallDetail(execution: ExecutionPort): string {
