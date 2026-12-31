@@ -139,6 +139,7 @@ export interface ControlOperationRecord {
   readonly lateSettlement?: Promise<void>
   readonly providerSessionId?: string
   readonly reason?: string
+  /** The exact text of a steer this process took; a restored record has none. */
   readonly text?: string
   readonly cursor?: string
 }

@@ -12,6 +12,8 @@ import {
   type RunId,
   type WorkspaceId,
 } from '../domain/ids.js'
+import { QUEUED_NOT_SENT } from '../domain/recovered-message.js'
+import { isSentMessagePart } from '../domain/sent-message.js'
 import type { BraidState } from '../domain/state.js'
 import type { Clock } from '../ports/clock.js'
 import type { EffectRecord, EffectStoragePort, JournalPort } from '../ports/effect-storage.js'
@@ -39,6 +41,12 @@ import {
   toJson,
   workspaceIdForRoot,
 } from './storage-journal-support.js'
+
+/** The runner's output. Braid's own line on a message that waited behind the run may come later. */
+function closesWithRun(event: BraidEvent): boolean {
+  if (event.kind === 'run.part.updated') return !isSentMessagePart(event.part)
+  return event.kind === 'run.warning' && event.code !== QUEUED_NOT_SENT
+}
 
 interface EnvelopeContext {
   readonly workspaceId: WorkspaceId
@@ -181,7 +189,8 @@ export class StorageJournal implements JournalPort, EffectStoragePort {
     return (
       runId !== undefined &&
       this.#terminalRuns.has(runId) &&
-      !canAppendAfterTerminal({ kind: event.kind, terminal: event.kind === 'run.finished' })
+      (closesWithRun(event) ||
+        !canAppendAfterTerminal({ kind: event.kind, terminal: event.kind === 'run.finished' }))
     )
   }
 

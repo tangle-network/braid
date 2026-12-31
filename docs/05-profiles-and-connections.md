@@ -153,7 +153,7 @@ The [feedback contract](06-conversations-forks-and-analysis.md#feedback-trajecto
 `/learn` proposes changes to the active AgentProfile from what you and your agents did, replays your own finished tasks under each change, and promotes a change only when the replays show it helps.
 Every promotion is a new profile version you can roll back.
 
-1. **Mark held-out tasks.** After a run finishes, `/learn task [--family name] [--timeout seconds] -- <check...>` keeps its request and the check that decides whether an answer passed.
+1. **Mark held-out tasks.** After a run finishes, `/learn task [--family name] [--timeout seconds] -- <check...>` keeps its request and the check that decides whether an answer passed. The request comes from the journal, which masks secrets, so a task whose request lost a part says so, and a measurement names it in `maskedTasks`.
    The check is a command you write; it runs without a shell in a fresh copy of the workspace at the last commit before the run started, with the answer's path in `BRAID_REPLAY_ANSWER`.
    Exit 0 is a pass, any other exit is a fail, and a check that cannot run or times out has no result.
    The candidate never sees or changes the check.

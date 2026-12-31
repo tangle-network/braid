@@ -9,6 +9,8 @@ export interface LearningTask {
   readonly runId: string
   readonly recordedAt: string
   readonly prompt: string
+  /** The journal masked a part of the prompt, so a replay asks something else than the run did. */
+  readonly promptMasked?: true
   /** Run in the replay directory after the agent finishes; exit 0 passes. */
   readonly check: { readonly argv: readonly string[]; readonly timeoutMs: number }
   /** Worst-family success is computed over these groups. */
@@ -164,6 +166,8 @@ export interface LearningMeasurement {
   /** The learner's digest: the procedure revision the ledger names. */
   readonly procedureDigest: string
   readonly tasks: number
+  /** Tasks replayed with a masked prompt. Absent when every replay asked what its run was asked. */
+  readonly maskedTasks?: readonly string[]
   readonly families: readonly string[]
   readonly searchId: string
   readonly ledgerPath: string

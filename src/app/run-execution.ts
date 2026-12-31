@@ -1,14 +1,17 @@
+import { QUEUED_NOT_SENT } from '../domain/recovered-message.js'
 import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
 import { type BraidRuntimeEvent, isRuntimeEventEnvelope } from '../domain/runtime-events.js'
-import { activeRunForBranch } from '../domain/state.js'
+import { activeRunForBranch, type BraidRun, type QueuedInput } from '../domain/state.js'
 import {
   type ExecuteTurnInput,
   isNativeContinuationRefusal,
   RunStartRefusedError,
 } from '../ports/execution.js'
 import type { ExecutionRunPort, SendAccess } from './application-ports.js'
+import { AppError } from './errors.js'
 import { freshSessionAfterFailureNotice } from './native-continuation-refusal.js'
 import { runtimeFailure } from './provider-values.js'
+import { isDelivered, queuedMessage, refuseMaskedInput, settleDelivered } from './queued-input.js'
 import { continueNative } from './run-admission-continuation.js'
 import {
   continuesFromObservedBoundary,
@@ -432,33 +435,59 @@ export async function drainQueue(context: ExecutionRunPort & SendAccess): Promis
     return
   if (!context.ledger.claimQueueDrain(next.operationId)) return
   try {
-    const message = {
-      operationId: next.operationId,
-      text: next.text,
-      ...(next.attachments === undefined ? {} : { attachments: next.attachments }),
-      conversationId: next.conversationId ?? completed.conversationId,
-      branchId: next.branchId ?? completed.branchId,
-    }
-    // After a refused continuation the branch continues only from the observed boundary, and after
-    // a failed run only from the boundary the provider proves for it.
-    const selected = selectedConfiguration(context, message)
-    const source = nativeContinuationSource({
-      state: context.currentState(),
-      ...message,
-      ...selected,
-    })
-    const receipt =
-      source === undefined || (source.proof === undefined && source.run.status === 'completed')
-        ? context.send(message)
-        : await continueNative(context, { ...selected, ...message })
-    if (receipt.admissionReady !== undefined) await receipt.admissionReady
-    const removed = context.commitAndWait({
-      kind: 'run.queue.removed',
-      runId: next.runId,
-      operationId: next.operationId,
-    })
-    if (removed !== undefined) await removed
+    if (await sendQueued(context, next, completed)) return
   } finally {
     context.ledger.releaseQueueDrain(next.operationId)
   }
+  await drainQueue(context)
+}
+
+/** Answers false for a message that starts no run, so the ones behind it still get their turn. */
+async function sendQueued(
+  context: ExecutionRunPort & SendAccess,
+  next: QueuedInput,
+  completed: BraidRun,
+): Promise<boolean> {
+  // The runner took it before its run ended, and only the journal does not say so yet.
+  if (isDelivered(context, next)) {
+    await settleDelivered(context, next)
+    return false
+  }
+  const { text, attachments, masked } = queuedMessage(context, next)
+  if (masked) {
+    await refuseMaskedInput(context, next)
+    return false
+  }
+  const message = {
+    operationId: next.operationId,
+    text,
+    ...(attachments === undefined ? {} : { attachments }),
+    conversationId: next.conversationId ?? completed.conversationId,
+    branchId: next.branchId ?? completed.branchId,
+  }
+  // After a refused continuation the branch continues only from the observed boundary, and after
+  // a failed run only from the boundary the provider proves for it.
+  const selected = selectedConfiguration(context, message)
+  const source = nativeContinuationSource({
+    state: context.currentState(),
+    ...message,
+    ...selected,
+  })
+  const receipt =
+    source === undefined || (source.proof === undefined && source.run.status === 'completed')
+      ? context.send(message)
+      : await continueNative(context, { ...selected, ...message })
+  try {
+    await receipt.admissionReady
+  } catch (error) {
+    if (error instanceof AppError && error.code === QUEUED_NOT_SENT) return false
+    throw error
+  }
+  const removed = context.commitAndWait({
+    kind: 'run.queue.removed',
+    runId: next.runId,
+    operationId: next.operationId,
+  })
+  if (removed !== undefined) await removed
+  return true
 }
