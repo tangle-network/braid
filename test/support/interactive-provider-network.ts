@@ -26,6 +26,7 @@ export async function interactiveProviderServer() {
   /** Methods whose next request never arrives, or whose next reply is lost on its way. */
   const lostRequests = new Set<string>()
   const lostReplies = new Set<string>()
+  const silent = new Set<string>()
   const calls: string[] = []
   const callsByClient = new Map<string, string[]>()
   /** Every call one Braid process made, by its process id. */
@@ -42,7 +43,9 @@ export async function interactiveProviderServer() {
       if (method !== 'observedAfter') calls.push(method)
       const client = request.headers[CLIENT_HEADER]
       if (typeof client === 'string') callsByClient.set(client, [...callsFrom(client), method])
-      if (lostRequests.delete(method)) return
+      if (lostRequests.delete(method) || silent.has(method)) return
+      const delay = delays.get(method)
+      if (delay !== undefined) await new Promise((resolve) => setTimeout(resolve, delay))
       let result: unknown
       if (method === 'capabilities') result = await provider.capabilities()
       else if (method === 'create') {
@@ -84,8 +87,6 @@ export async function interactiveProviderServer() {
         } else {
           const session = environment.interactive?.(args[0] as never)
           if (session === undefined) throw new Error('No interactive session')
-          const delay = delays.get(method)
-          if (delay !== undefined) await new Promise((resolve) => setTimeout(resolve, delay))
           const action = session[method as keyof typeof session]
           if (typeof action !== 'function') throw new Error(`No action: ${method}`)
           result = await (action as (argument: unknown) => Promise<unknown>)(args[1])
@@ -112,8 +113,13 @@ export async function interactiveProviderServer() {
     loseReply: (method: 'create' | 'startInteractive') => lostReplies.add(method),
     /** The next request never reaches the provider, and its caller waits for an answer. */
     loseRequest: (method: 'create' | 'startInteractive') => lostRequests.add(method),
-    /** Holds each call of one session method for `ms`; zero answers at once again. */
-    delay: (method: 'sendPrompt' | 'stop' | 'status', ms: number) => {
+    /** No request of this kind is ever answered, and its connection stays open. */
+    neverAnswer: (method: 'create' | 'startInteractive') => silent.add(method),
+    /** Holds each call of one method for `ms`; zero answers at once again. */
+    delay: (
+      method: 'create' | 'startInteractive' | 'sendPrompt' | 'stop' | 'status',
+      ms: number,
+    ) => {
       if (ms > 0) delays.set(method, ms)
       else delays.delete(method)
     },

@@ -1344,6 +1344,124 @@ for (const lost of ['create', 'startInteractive'] as const)
       }
     })
 
+/** A native terminal start with a short limit for each answer of its provider. */
+async function startWithin(
+  limitMs: number,
+  run: (start: {
+    readonly server: Awaited<ReturnType<typeof interactiveProviderServer>>
+    readonly owner: Awaited<ReturnType<typeof braid>>
+    /** Sends the message and waits until its runner is followed or Braid gave up on it. */
+    readonly settle: () => Promise<Reply>
+  }) => Promise<void>,
+): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-start-limit-'))
+  const server = await interactiveProviderServer()
+  const owner = await braid(root, server.endpoint, { STEER_TEST_DISPATCH_LIMIT: String(limitMs) })
+  try {
+    await run({
+      server,
+      owner,
+      settle: () => {
+        void owner.request('send', { text: 'Inspect the workspace.' }).catch(() => undefined)
+        return owner.journal(
+          'the start was neither followed nor given up',
+          (reply) =>
+            (reply.state.runs[0]?.lastProviderSequence ?? 0) > 0 || givenUp(reply) !== undefined,
+        )
+      },
+    })
+    await owner.request('shutdown')
+  } finally {
+    await owner.kill()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+for (const step of ['create', 'startInteractive'] as const) {
+  test(
+    `a native terminal start whose ${step} is not answered is asked for once more, and leaving it keeps its runner`,
+    {
+      timeout: 60_000,
+    },
+    () =>
+      startWithin(2_000, async ({ server, owner, settle }) => {
+        const { fixture } = server
+        server.loseRequest(step)
+        const started = await settle()
+        assert.equal(givenUp(started), undefined)
+        assert.equal(server.calls.filter((call) => call === step).length, 2)
+        assert.equal(fixture.creates, 1)
+        assert.equal(fixture.starts.length, 1)
+
+        // The first request is still open. Leaving the run must not end what the second one started.
+        const run = started.state.runs[0]
+        const detached = await owner.request('detach', { runId: run?.id })
+        assert.equal(detached.state.runs[0]?.status, 'detached')
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        assert.deepEqual(fixture.destroyedIds, [])
+        await owner.request('reconnect', { runId: run?.id })
+        await owner.request('cancel', { runId: run?.id })
+      }),
+  )
+
+  test(
+    `a native terminal start whose ${step} is never answered ends, and its run says why`,
+    {
+      timeout: 60_000,
+    },
+    () =>
+      startWithin(2_000, async ({ server, settle }) => {
+        server.neverAnswer(step)
+        const ended = await settle()
+        assert.match(givenUp(ended) ?? '', /did not answer this message in 2 seconds/u)
+        assert.equal(server.fixture.starts.length, 0)
+      }),
+  )
+}
+
+test(
+  'a native terminal start that answers late, but within the limit for each step, is not asked for again',
+  {
+    timeout: 60_000,
+  },
+  () =>
+    startWithin(6_000, async ({ server, owner, settle }) => {
+      // Together the two steps take longer than one limit.
+      server.delay('create', 3_500)
+      server.delay('startInteractive', 3_500)
+      const started = await settle()
+      assert.equal(givenUp(started), undefined)
+      assert.equal(server.calls.filter((call) => call === 'create').length, 1)
+      assert.equal(server.calls.filter((call) => call === 'startInteractive').length, 1)
+      await owner.request('cancel', { runId: started.state.runs[0]?.id })
+    }),
+)
+
+test(
+  'an environment that answers after Braid asked again starts no second runner and is kept',
+  {
+    timeout: 60_000,
+  },
+  () =>
+    startWithin(2_000, async ({ server, owner, settle }) => {
+      const { fixture } = server
+      server.delay('create', 4_000)
+      const settling = settle()
+      await settled(() => server.calls.includes('create'), 'Braid never asked for an environment')
+      server.delay('create', 0)
+      const started = await settling
+      assert.equal(givenUp(started), undefined)
+      await settled(() => fixture.creates === 2, 'the first request was never answered')
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      assert.equal(fixture.starts.length, 1)
+      assert.deepEqual(fixture.destroyedIds, [])
+      const { state } = await owner.request('state')
+      assert.ok(!['unknown', 'failed'].includes(state.runs[0]?.status ?? ''), state.runs[0]?.status)
+      await owner.request('cancel', { runId: state.runs[0]?.id })
+    }),
+)
+
 test('after a restart, a native terminal start that Braid keeps only masked is not repeated, and its run says so', {
   timeout: 60_000,
 }, async () => {
