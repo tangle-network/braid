@@ -1,7 +1,10 @@
-import type {
-  AgentExactRunControlRef,
-  AgentProfile,
-  WorkspaceRequest,
+import {
+  type AgentExactRunControlRef,
+  type AgentInteractiveSessionStart,
+  AgentInteractiveSessionStartSchema,
+  type AgentProfile,
+  exactAgentInteractiveSessionStart,
+  type WorkspaceRequest,
 } from '@tangle-network/agent-interface'
 import type {
   AgentEnvironmentCapabilities,
@@ -23,6 +26,7 @@ import type {
   RetainedRunAdmissionRecorder,
   RunCapabilities,
 } from '../../ports/execution.js'
+import { maskedCopyError } from './message-to-send-again.js'
 import type { ExecutionObservationSource } from './prepared-execution.js'
 import { stableProviderId } from './production-backend-common.js'
 import { BRAID_SANDBOX_OWNER } from './tangle-sandbox-retention.js'
@@ -122,14 +126,10 @@ export function interactiveMaterializationReceipt(
   })
 }
 
-export function interactiveEnvironment(
-  prepared: PreparedTerminalConnection,
-  runId: string,
-  idempotencyKey = interactiveEnvironmentIdempotencyKey(runId),
-  profile = prepared.profile,
-) {
+export function interactiveEnvironment(prepared: PreparedTerminalConnection, runId: string) {
+  const { profile, startProfile } = prepared
   return {
-    profile: prepared.startProfile === undefined ? profile : prepared.startProfile(profile),
+    profile: startProfile === undefined ? profile : startProfile(profile),
     backend: prepared.runner,
     name: stableProviderId('braid-interactive-', runId),
     metadata: {
@@ -140,7 +140,7 @@ export function interactiveEnvironment(
     ...(prepared.workspaceRequest === undefined ? {} : { workspace: prepared.workspaceRequest }),
     ...(prepared.resourceRequest === undefined ? {} : { resources: prepared.resourceRequest }),
     ...(prepared.secretNames === undefined ? {} : { secrets: [...prepared.secretNames] }),
-    idempotencyKey,
+    idempotencyKey: interactiveEnvironmentIdempotencyKey(runId),
   }
 }
 
@@ -150,6 +150,43 @@ export function interactiveIdempotencyKey(runId: string): string {
 
 function interactiveEnvironmentIdempotencyKey(runId: string): string {
   return stableProviderId('env-braid-interactive-', runId)
+}
+
+/**
+ * The admission with the two keys of the first start. The journal masks every field named like a
+ * key, so a saved admission holds a marker there, and Runtime refuses to recover from it.
+ */
+export function withInteractiveKeys<
+  Admission extends Exclude<RetainedInteractiveAdmission, RetainedInteractiveStartedAdmission>,
+>(admission: Admission, runId: string): Admission {
+  return {
+    ...admission,
+    idempotencyKey: interactiveEnvironmentIdempotencyKey(runId),
+    interactiveIdempotencyKey: interactiveIdempotencyKey(runId),
+  }
+}
+
+/**
+ * The start request to repeat for an environment that already exists. The journal masks the prompt
+ * and the profile of the saved request, so both come from what this process sent. After a restart
+ * the saved request counts only while it still has its own digests.
+ */
+export function startRequestToRepeat(
+  saved: AgentInteractiveSessionStart,
+  sent: TangleInteractiveRecoveryInput['sent'],
+  profile: Readonly<AgentProfile>,
+): AgentInteractiveSessionStart {
+  if (sent !== undefined)
+    return AgentInteractiveSessionStartSchema.parse({
+      ...saved,
+      profile,
+      ...(sent.text.trim() === '' ? {} : { initialPrompt: sent.text }),
+    })
+  try {
+    return exactAgentInteractiveSessionStart(saved)
+  } catch {
+    throw maskedCopyError()
+  }
 }
 
 export function requireAdmissionRecorder(

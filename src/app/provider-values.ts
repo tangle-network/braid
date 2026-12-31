@@ -1,5 +1,6 @@
 import { providerCause, safeDiagnostic, safeProviderDiagnostic } from '../domain/provider-values.js'
 import { providerHttpFailureDiagnostic } from '../domain/runtime-diagnostics.js'
+import { ProviderNotReadyError } from '../ports/execution.js'
 
 export {
   finiteNonNegativeNumber,
@@ -132,6 +133,23 @@ export function isProviderUnreachable(error: unknown): boolean {
     const errors = safeProperty(value, 'errors')
     if (Array.isArray(errors)) queue.push(...errors.slice(0, 4))
     queue.push(safeProperty(value, 'cause'))
+  }
+  return false
+}
+
+/**
+ * True when CLI Bridge answered that the runner's backend is not ready (HTTP 503,
+ * `backend_not_ready`), as when its health check timed out on a loaded host. The answer to a send
+ * is typed; the provider package throws the one to a capability read as text.
+ */
+export function isProviderNotReady(error: unknown): boolean {
+  let current = error
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH && typeof current === 'object'; depth += 1) {
+    if (current === null) return false
+    if (current instanceof ProviderNotReadyError) return true
+    const message = safeProperty(current, 'message')
+    if (typeof message === 'string' && /"type":\s*"backend_not_ready"/u.test(message)) return true
+    current = safeProperty(current, 'cause')
   }
   return false
 }

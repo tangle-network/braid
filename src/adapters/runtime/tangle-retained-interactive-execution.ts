@@ -7,6 +7,7 @@ import type {
 import {
   agentInteractiveSessionPromptRequestDigest,
   agentInteractiveSessionStopRequestDigest,
+  canonicalAgentProfileDigest,
   canonicalCandidateDigest,
 } from '@tangle-network/agent-interface'
 import type {
@@ -35,6 +36,7 @@ import type {
   DetachedReadFrom,
   NativeInteractiveRunOutcome,
 } from '../../ports/native-interactive-execution.js'
+import { messageToSendAgain } from './message-to-send-again.js'
 import type {
   NativeInteractiveRunBroker,
   NativeInteractiveRunLease,
@@ -55,7 +57,9 @@ import {
   requireAdmissionRecorder,
   requireInteractiveAdmission,
   requireRecoveryReceipt,
+  startRequestToRepeat,
   type TangleInteractiveRecoveryInput,
+  withInteractiveKeys,
 } from './tangle-retained-interactive-contract.js'
 import {
   DETACHED_READ_CLOSE_MS,
@@ -676,35 +680,38 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
         ...this.#journal(),
       })
     }
+    // Only a caller that records admissions may start the runner, and none starts it for a run
+    // that its user cancelled or was told Braid does not start again.
     const onAdmission = requireAdmissionRecorder(input.onRetainedAdmission)
-    if (admission.phase === 'interactive_environment') {
-      return recoverRetainedInteractiveRun({
-        provider: prepared.provider,
-        admission,
-        onAdmission,
-        ...(input.signal === undefined ? {} : { signal: input.signal }),
-        ...this.#journal(),
-      })
-    }
-    const receipt = requireRecoveryReceipt(input.receipt)
-    const profile = receipt.requested.profile
-    return recoverRetainedInteractiveRun({
+    if (input.withdrawn === true) return null
+    const environment = interactiveEnvironment(prepared, input.runId)
+    const recovery = {
       provider: prepared.provider,
-      admission,
-      replay: {
-        environment: interactiveEnvironment(
-          prepared,
-          input.runId,
-          admission.idempotencyKey,
-          profile,
-        ),
-        interactiveIdempotencyKey: admission.interactiveIdempotencyKey,
-        ...(receipt.requested.text.trim() === '' ? {} : { initialPrompt: receipt.requested.text }),
-        ...(prepared.cwd === undefined ? {} : { cwd: prepared.cwd }),
-      },
       onAdmission,
       ...(input.signal === undefined ? {} : { signal: input.signal }),
       ...this.#journal(),
+    }
+    if (admission.phase === 'interactive_environment') {
+      const request = startRequestToRepeat(admission.request, input.sent, environment.profile)
+      return recoverRetainedInteractiveRun({
+        ...recovery,
+        admission: withInteractiveKeys({ ...admission, request }, input.runId),
+      })
+    }
+    const { text } = messageToSendAgain(
+      requireRecoveryReceipt(input.receipt),
+      input.sent,
+      canonicalAgentProfileDigest(environment.profile) === admission.requestedProfileDigest,
+    )
+    return recoverRetainedInteractiveRun({
+      ...recovery,
+      admission: withInteractiveKeys(admission, input.runId),
+      replay: {
+        environment,
+        interactiveIdempotencyKey: interactiveIdempotencyKey(input.runId),
+        ...(text.trim() === '' ? {} : { initialPrompt: text }),
+        ...(prepared.cwd === undefined ? {} : { cwd: prepared.cwd }),
+      },
     })
   }
 
@@ -745,23 +752,20 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
     admission: RetainedInteractiveAdmission,
   ): Promise<PreparedTerminalConnection> {
     const receipt = input.receipt
-    const profile = (
+    const saved =
       admission.phase === 'interactive_environment'
-        ? admission.request.profile
-        : receipt?.requested.profile
-    ) as Readonly<AgentProfile> | undefined
+        ? { profile: admission.request.profile, text: admission.request.initialPrompt }
+        : receipt?.requested
+    const message = input.sent ?? saved
+    const profile = message?.profile as Readonly<AgentProfile> | undefined
     if (profile === undefined) {
       throw new Error('Interactive recovery requires the original run receipt')
     }
-    const text =
-      admission.phase === 'interactive_environment'
-        ? (admission.request.initialPrompt ?? '')
-        : (receipt?.requested.text ?? '')
     const recoveredInput: ExecuteTurnInput = {
       operationId: `recover-${safeExecutionId(input.runId)}`,
       runId: input.runId,
       ...(receipt?.turnId === undefined ? {} : { turnId: receipt.turnId }),
-      text,
+      text: message?.text ?? '',
       profile,
       mode: 'interactive',
       ...(receipt?.requested.connectionId === undefined
