@@ -19,6 +19,17 @@ import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
 import { isStoppableRun, isTerminal } from './run-status.js'
 import { resolveRunTarget } from './run-targets.js'
 
+/**
+ * A queue operation asked again does not match its record. That record can be of the same message:
+ * an earlier Braid masked and cut texts in its own way, so the copies differ after an upgrade.
+ */
+export function queueConflict(operationId: string): AppError {
+  return new AppError(
+    'OPERATION_CONFLICT',
+    `Operation ${operationId} has different input or was recorded by an earlier Braid; check the run before you send it again under a new ID`,
+  )
+}
+
 export function queueRunInput(
   context: QueuePort,
   input: {
@@ -42,7 +53,7 @@ export function queueRunInput(
       existing.runId !== runId ||
       canonicalDigest(existing.attachments ?? []) !== canonicalDigest(input.attachments ?? [])
     )
-      throw new AppError('OPERATION_CONFLICT', `Operation ${input.operationId} has different input`)
+      throw queueConflict(input.operationId)
     return {
       operationId: input.operationId,
       runId,

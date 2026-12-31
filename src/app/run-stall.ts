@@ -1,4 +1,6 @@
-import type { ExecutionPort } from '../ports/execution.js'
+import { durationText } from '../domain/duration-text.js'
+import type { RunRecord } from '../domain/entities.js'
+import { DEFAULT_DISPATCH_LIMIT_MS, type ExecutionPort } from '../ports/execution.js'
 
 /**
  * Silence that makes Braid ask the provider whether the stream is still alive.
@@ -56,6 +58,10 @@ export function statusTimeoutMs(execution: ExecutionPort): number {
   return execution.statusTimeoutMs ?? DEFAULT_STATUS_TIMEOUT_MS
 }
 
+export function dispatchLimitMs(execution: ExecutionPort): number {
+  return execution.dispatchLimitMs ?? DEFAULT_DISPATCH_LIMIT_MS
+}
+
 export function resultIdleMs(execution: ExecutionPort): number {
   return Math.max(execution.resultIdleMs ?? DEFAULT_RESULT_IDLE_MS, streamIdleMs(execution))
 }
@@ -101,15 +107,6 @@ export function hungRunnerReason(
   return confirmed
     ? `${silence}, so Braid stopped it${at}`
     : `${silence}; Braid asked its provider to stop it${at}, and the provider has not confirmed that it stopped`
-}
-
-function durationText(ms: number): string {
-  if (ms >= 60_000 && ms % 60_000 === 0) {
-    const minutes = ms / 60_000
-    return minutes === 1 ? '1 minute' : `${minutes} minutes`
-  }
-  const seconds = Math.max(1, Math.round(ms / 1_000))
-  return seconds === 1 ? '1 second' : `${seconds} seconds`
 }
 
 /** Settles with the promise, or with `STALLED` once `ms` pass; the timer never outlives either. */
@@ -231,6 +228,19 @@ const ENDING_STATUSES: ReadonlySet<unknown> = new Set(['completed', 'failed', 'c
 /** A provider status that ends its run: the stream's next item is the run's exact result. */
 export function endsProviderRun(event: { readonly type: string }): boolean {
   return event.type === 'status' && ENDING_STATUSES.has((event as { status?: unknown }).status)
+}
+
+/**
+ * The provider has not confirmed that it has this message: Braid recorded that it was about to
+ * send it, and no run of the provider's. Recovery looks for that run and may send the message
+ * again, which the adapter bounds itself, so the stream idle bound starts only after it.
+ */
+export function awaitsDispatch(run: RunRecord): boolean {
+  if (run.controlRef !== undefined) return false
+  const admission = run.retainedAdmission
+  return admission === undefined
+    ? run.receipt.nativeContextBoundaryProof !== undefined
+    : admission.phase === 'intent' || admission.phase === 'environment'
 }
 
 export function stallDetail(execution: ExecutionPort): string {

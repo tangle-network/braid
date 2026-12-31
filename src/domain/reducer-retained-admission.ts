@@ -11,6 +11,16 @@ function sameAdmission(left: Admission, right: Admission): boolean {
   return canonicalDigest(left) === canonicalDigest(right)
 }
 
+/** The names of the fields that differ, never their values. */
+function changedFields(left: Admission, right: Admission): readonly string[] {
+  const before = new Map(Object.entries(left))
+  const after = new Map(Object.entries(right))
+  return [...new Set([...before.keys(), ...after.keys()])].filter(
+    (name) =>
+      canonicalDigest(before.get(name) ?? null) !== canonicalDigest(after.get(name) ?? null),
+  )
+}
+
 function admissionFamily(admission: Admission): 'headless' | 'interactive' {
   return admission.phase.startsWith('interactive_') ? 'interactive' : 'headless'
 }
@@ -140,7 +150,9 @@ function assertTransition(current: Admission, next: Admission): 'advance' | 'rep
   const nextRank = admissionRank(next)
   if (currentRank === nextRank) {
     if (!sameAdmission(current, next)) {
-      throw new DomainInvariantError('Retained admission changed after persistence')
+      throw new DomainInvariantError(
+        `Retained admission changed after persistence: ${changedFields(current, next).join(', ')}`,
+      )
     }
     return 'replay'
   }
