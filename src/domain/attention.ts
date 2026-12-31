@@ -1,3 +1,4 @@
+import { interactionHasSecretField } from './bounded-structured.js'
 import type { BraidRun } from './entities-messages.js'
 import type { BraidState } from './state.js'
 import { terminalDetailWaits } from './terminal-attention.js'
@@ -25,6 +26,10 @@ export interface RunAttention {
   readonly state: AttentionState
   /** Present only while the run waits. */
   readonly need?: AttentionNeed
+  /** The pending interaction `need` speaks of. A runner at its own prompt has none. */
+  readonly interactionId?: string
+  /** An answer the run waits for is secret, so only its own prompt may take it. */
+  readonly secret?: true
   /** The runner's own terminal owns this run, so its prompt is answered there, after /attach. */
   readonly terminal: boolean
 }
@@ -80,10 +85,18 @@ export function attentionSummary(runs: readonly RunAttention[]): AttentionSummar
 
 function attentionOf(
   run: BraidRun,
-): { readonly state: AttentionState; readonly need?: AttentionNeed } | undefined {
+): Pick<RunAttention, 'state' | 'need' | 'interactionId' | 'secret'> | undefined {
   switch (run.status) {
     case 'waiting':
-      return { state: 'waiting', need: needOf(run) }
+      return {
+        state: 'waiting',
+        ...needOf(run),
+        ...(run.interactions.some(
+          ({ status, request }) => status === 'pending' && interactionHasSecretField(request),
+        )
+          ? { secret: true as const }
+          : {}),
+      }
     case 'detached':
       return leftAtPrompt(run) ? { state: 'waiting', need: 'input' } : { state: 'detached' }
     case 'reconnecting':
@@ -114,14 +127,11 @@ function leftAtPrompt(run: BraidRun): boolean {
   return terminalDetailWaits(observed?.detail, true)
 }
 
-function needOf(run: BraidRun): AttentionNeed {
-  const pending = run.interactions.find((interaction) => interaction.status === 'pending')
-  switch (pending?.request.kind) {
-    case 'permission':
-    case 'question':
-    case 'plan':
-      return pending.request.kind
-    default:
-      return 'input'
-  }
+/** Need and ID come from one interaction, so whoever answers it knows which one was shown. */
+function needOf(run: BraidRun): Pick<RunAttention, 'need' | 'interactionId'> {
+  const request = run.interactions.find(({ status }) => status === 'pending')?.request
+  if (request === undefined) return { need: 'input' }
+  const { id: interactionId, kind } = request
+  const named = kind === 'permission' || kind === 'question' || kind === 'plan'
+  return { need: named ? kind : 'input', interactionId }
 }
