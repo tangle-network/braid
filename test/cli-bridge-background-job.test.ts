@@ -229,7 +229,9 @@ async function withConversation(
     await run({ app, bridge })
   } finally {
     bridge.complete()
+    const closing = performance.now()
     await Promise.race([app.close().catch(() => undefined), sleep(5_000)])
+    console.log(`CLOSE ${Math.round(performance.now() - closing)} ms`)
     await bridge.close()
     await rm(root, { recursive: true, force: true })
   }
@@ -241,12 +243,14 @@ async function waitUntil(
   evidence: () => string,
   timeoutMs = 10_000,
 ): Promise<void> {
+  const began = performance.now()
   const deadline = performance.now() + timeoutMs
   while (!predicate()) {
     if (performance.now() >= deadline)
       throw new Error(`Timed out waiting for ${what}\n${evidence()}`)
     await sleep(10)
   }
+  console.log(`WAIT ${Math.round(performance.now() - began)} ms ${what}`)
 }
 
 /** What a failed wait shows: every run's status, the queue, and what the Bridge received. */

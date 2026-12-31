@@ -24,6 +24,7 @@ export async function askDelivery(
   if (masked || run.controlRef === undefined || context.execution.steerRun === undefined)
     return 'unknown'
   const operationId = deliveryOperationId(input)
+  const began = performance.now()
   const answer = await withinDeadline(
     context.execution
       .steerRun({
@@ -39,6 +40,7 @@ export async function askDelivery(
       .catch(() => undefined),
     statusTimeoutMs(context.execution),
   )
+  console.log(`ASKED ${Math.round(performance.now() - began)} ms ${String(answer === STALLED ? 'STALLED' : answer?.outcome)} run ${run.status}`)
   if (answer === undefined || answer === STALLED || answer.operationId !== operationId)
     return 'unknown'
   if (answer.outcome === 'accepted' || answer.outcome === 'already-applied') return 'delivered'
