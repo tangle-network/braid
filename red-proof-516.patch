@@ -1,0 +1,1020 @@
+diff --git a/src/adapters/attention/command-source.ts b/src/adapters/attention/command-source.ts
+index 972e1935..afbc9cdc 100644
+--- a/src/adapters/attention/command-source.ts
++++ b/src/adapters/attention/command-source.ts
+@@ -9,13 +9,25 @@ import {
+   type AgentAttentionState,
+ } from '../../domain/agent-attention.js'
+ import { redactSensitiveText } from '../../domain/secret-sanitizer.js'
+-import type { AgentEntry, AgentSource } from '../../ports/agent-attention.js'
++import {
++  AgentActionDeclined,
++  type AgentEntry,
++  type AgentReceipt,
++  type AgentSource,
++} from '../../ports/agent-attention.js'
++import type { AgentOperation } from '../../ports/agent-operations.js'
+ import { readAttentionProgram } from './reader.js'
+ import { runSourceCommand, openTerminal, type AgentHost } from './commands.js'
+ 
+ // Bound the synchronous projection and subsequent sorting work before visiting any source rows.
+ const MAX_ATTENTION_ITEMS_PER_SOURCE = 2048
+ 
++/** `fleet send` and `fleet stop`: the lane is no longer what the operator saw, and nothing happened. */
++const CHANGED = 76
++const changed = 'The agent changed after you looked. Nothing was sent; read it again.'
++/** ssh's own exit status when the connection fails. */
++const SSH_LOST = 255
++
+ type Source = 'native-session' | 'fleet-lane'
+ type Command = {
+   readonly kind: AgentAction
+@@ -81,6 +93,50 @@ function action(source: Source, value: unknown, readOnly: boolean): Command | un
+   return
+ }
+ 
++function record(output: string): Record<string, unknown> {
++  try {
++    return object(JSON.parse(output))
++  } catch {
++    return {}
++  }
++}
++
++/** What Fleet's journal says about one send or stop. It reads; it never sends or stops anything. */
++async function fleetReceipt(
++  host: AgentHost,
++  { id, kind }: Pick<AgentOperation, 'id' | 'kind'>,
++  signal: AbortSignal,
++): Promise<AgentReceipt> {
++  const args = kind === 'answer' ? ['messages', '--id', id, '--json'] : ['operation', id, '--json']
++  const { code, output } = await runSourceCommand(host, 'fleet', args, { signal })
++  if (code === 4) return { state: 'absent', message: 'Fleet never received it' }
++  // An older Fleet has no operation command, and its stop took no ID.
++  if (code === 2 && kind === 'cancel')
++    return { state: 'untracked', message: 'This Fleet keeps no stop receipts' }
++  if (code !== 0) throw new Error('Fleet could not look up ' + id)
++  if (kind === 'cancel') {
++    const { id: known, state } = record(output)
++    if (known !== id) throw new Error('Fleet returned another receipt for ' + id)
++    if (state === 'stopped') return { state: 'settled', message: 'Fleet confirmed the stop' }
++    if (state === 'refused') return { state: 'declined', message: 'Fleet refused the stop' }
++    return { state: 'untracked', message: 'Fleet cannot tell whether the stop finished' }
++  }
++  const rows: unknown = JSON.parse(output)
++  const found = (Array.isArray(rows) ? rows : []).map(object).find((row) => row.id === id)
++  if (!found) throw new Error('Fleet returned no receipt for ' + id)
++  if (found.withdrawn_ns) return { state: 'declined', message: 'Fleet withdrew the answer' }
++  const confirmed = found.acted_ns
++    ? 'ACTED'
++    : found.read_ns
++      ? 'READ'
++      : found.confirmed_ns && found.state === 'confirmed'
++        ? 'CONFIRMED'
++        : undefined
++  return confirmed
++    ? { state: 'settled', message: 'Fleet receipt ' + confirmed }
++    : { state: 'accepted', message: 'Fleet accepted it; delivery is unconfirmed' }
++}
++
+ function waitRecipient(
+   v: Record<string, unknown>,
+   source: Source,
+@@ -134,6 +190,11 @@ function entry(
+   const commands = (Array.isArray(v.actions) ? v.actions : [])
+     .map((a) => action(source, a, readOnly))
+     .filter((a) => a !== undefined)
++    // The mark wins over an offered answer: a message would store the secret on the way.
++    .filter((a) => a.kind !== 'answer' || v.answerSecret !== true)
++  // A Fleet that reports revisions also checks them, and answers a stop by its operation ID.
++  const revision =
++    typeof v.revision === 'string' && /^[\w-]{1,128}$/u.test(v.revision) ? v.revision : undefined
+   const answerEffect = commands.find((command) => command.kind === 'answer')?.effect
+   const since =
+     typeof v.since === 'string' && Number.isFinite(Date.parse(v.since))
+@@ -188,6 +249,8 @@ function entry(
+           object(v.evidence).path,
+           waitsOn,
+           commands,
++          revision ?? null,
++          v.answerSecret === true,
+         ]),
+       )
+       .digest('hex'),
+@@ -205,6 +268,7 @@ function entry(
+     ...(ownerRepliedAt ? { ownerRepliedAt } : {}),
+     summary: attentionText(v.summary, 200),
+     ...(answerEffect ? { answerEffect } : {}),
++    ...(v.answerSecret === true ? { answerSecret: true as const } : {}),
+     actions: commands.map((c) => c.kind),
+   }
+   return {
+@@ -214,29 +278,49 @@ function entry(
+       const command = commands.find((c) => c.kind === intent.kind)
+       if (!command) throw new Error('Action is unavailable')
+       if (intent.kind === 'open') return openTerminal(host, command.program, command.args, signal)
++      const operation = { id: intent.operationId, kind: intent.kind }
++      const observed = revision ? ['--if-revision', revision] : []
+       if (intent.kind === 'cancel') {
+         const result = await runSourceCommand(
+           host,
+           'fleet',
+-          [...command.args, '--reason', 'Cancelled from Braid'],
++          [
++            ...command.args,
++            '--reason',
++            'Cancelled from Braid',
++            ...(revision ? ['--id', intent.operationId, ...observed] : []),
++          ],
+           { timeout: 120_000, signal },
+         )
+-        if (result.code !== 0) throw new Error('Fleet declined or could not confirm the stop')
+-        return 'Fleet confirmed the stop'
++        if (result.code === CHANGED) throw new AgentActionDeclined(changed)
++        if (!revision) {
++          if (result.code !== 0) throw new Error('Fleet declined or could not confirm the stop')
++          return 'Fleet confirmed the stop'
++        }
++        if (result.code === SSH_LOST) throw new Error('The connection ended before Fleet answered')
++        const { state, message } = await fleetReceipt(host, operation, signal)
++        if (state === 'settled') return message + ' · ' + intent.operationId
++        if (state === 'untracked') throw new Error(message)
++        throw new AgentActionDeclined(state === 'absent' ? 'Fleet did not take the stop' : message)
+       }
+       if (intent.kind !== 'answer') throw new Error('Unsupported action')
+-      const { output } = await runSourceCommand(
++      const { code, output } = await runSourceCommand(
+         host,
+         'fleet',
+-        [...command.args, '--id', intent.operationId, '--json'],
++        [...command.args, '--id', intent.operationId, ...observed, '--json'],
+         { input: intent.text, timeout: 120_000, signal },
+       )
+-      let receipt: Record<string, unknown> = {}
+-      try {
+-        receipt = object(JSON.parse(output))
+-      } catch {}
+-      if (receipt.id !== intent.operationId || receipt.accepted !== true)
+-        throw new Error('Fleet returned no matching receipt for ' + intent.operationId)
++      if (code === CHANGED) throw new AgentActionDeclined(changed)
++      const receipt = record(output)
++      if (receipt.id !== intent.operationId || receipt.accepted !== true) {
++        // Fleet itself ended, so an ID it does not know was never sent. A lost connection proves nothing.
++        if (code !== 0 && code !== SSH_LOST) {
++          const { state, message } = await fleetReceipt(host, operation, signal)
++          if (state === 'absent') throw new AgentActionDeclined('Fleet did not accept the message')
++          if (state === 'settled') return message + ' · ' + intent.operationId
++        }
++        throw new Error('Fleet returned no matching receipt')
++      }
+       const state = attentionText(receipt.state, 32)
+       const verified =
+         ['IN_TRANSCRIPT', 'READ', 'ACTED'].includes(state) ||
+@@ -250,27 +334,9 @@ function entry(
+           // A read-only lookup follows the one accepted send. Never enqueue or retry its body.
+           for (const seconds of [2, 4, 8, 16, 30, 30, 30]) {
+             await delay(seconds * 1000, undefined, { signal })
+-            const result = await runSourceCommand(
+-              host,
+-              'fleet',
+-              ['messages', '--id', intent.operationId, '--json'],
+-              { signal },
+-            )
+-            if (result.code !== 0) continue
+-            const rows: unknown = JSON.parse(result.output)
+-            if (!Array.isArray(rows)) continue
+-            const receipt = rows.map(object).find((record) => record.id === intent.operationId)
+-            if (!receipt) continue
+-            if (receipt.withdrawn_ns) return 'Fleet withdrew the answer · ' + intent.operationId
+-            const confirmed = receipt.acted_ns
+-              ? 'ACTED'
+-              : receipt.read_ns
+-                ? 'READ'
+-                : receipt.confirmed_ns && receipt.state === 'confirmed'
+-                  ? 'CONFIRMED'
+-                  : undefined
+-            if (confirmed)
+-              return row.title + ' · Fleet receipt ' + confirmed + ' · ' + intent.operationId
++            const found = await fleetReceipt(host, operation, signal).catch(() => undefined)
++            if (found?.state === 'settled' || found?.state === 'declined')
++              return row.title + ' · ' + found.message + ' · ' + intent.operationId
+           }
+           return undefined
+         },
+@@ -292,5 +358,11 @@ export function commandSource(host: AgentHost, source: Source, readOnly: boolean
+         return item ? [item] : []
+       })
+     },
++    ...(fleet
++      ? {
++          receipt: (operation: AgentOperation, signal: AbortSignal) =>
++            fleetReceipt(host, operation, signal),
++        }
++      : {}),
+   }
+ }
+diff --git a/src/adapters/attention/operation-store.ts b/src/adapters/attention/operation-store.ts
+new file mode 100644
+index 00000000..e912a14a
+--- /dev/null
++++ b/src/adapters/attention/operation-store.ts
+@@ -0,0 +1,73 @@
++import { chmod, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
++import { homedir } from 'node:os'
++import { join } from 'node:path'
++import type { AgentOperation, AgentOperationStore } from '../../ports/agent-operations.js'
++
++const ID = /^braid-[\w-]{1,120}$/u
++/** Fleet keeps a message's receipt for longer than this; an older record can no longer be settled. */
++const KEEP_MS = 7 * 86_400_000
++
++function operation(value: unknown): AgentOperation | undefined {
++  const v = value as Partial<AgentOperation> | null
++  return typeof v?.id === 'string' &&
++    ID.test(v.id) &&
++    typeof v.source === 'string' &&
++    typeof v.row === 'string' &&
++    typeof v.title === 'string' &&
++    (v.kind === 'answer' || v.kind === 'cancel') &&
++    typeof v.at === 'string' &&
++    Date.now() - Date.parse(v.at) < KEEP_MS
++    ? (v as AgentOperation)
++    : undefined
++}
++
++/** One owner-only file for each operation, so two open consoles never overwrite each other's. */
++export function operationStore(
++  directory = join(homedir(), '.local', 'state', 'braid', 'agent-operations'),
++): AgentOperationStore {
++  const path = (id: string): string => {
++    if (!ID.test(id)) throw new Error('Invalid operation ID')
++    return join(directory, `${id}.json`)
++  }
++  return {
++    async list() {
++      const names = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
++        if (error.code === 'ENOENT') return []
++        throw error
++      })
++      const found = await Promise.all(
++        names
++          .filter((name) => name.endsWith('.json'))
++          .map(async (name) => {
++            try {
++              const known = operation(JSON.parse(await readFile(join(directory, name), 'utf8')))
++              if (known === undefined) await rm(join(directory, name), { force: true })
++              return known
++            } catch {
++              return undefined
++            }
++          }),
++      )
++      return found
++        .filter((item) => item !== undefined)
++        .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
++    },
++    async save(item) {
++      const target = path(item.id)
++      await mkdir(directory, { recursive: true, mode: 0o700 })
++      await chmod(directory, 0o700)
++      const temporary = `${target}.${process.pid}.tmp`
++      const file = await open(temporary, 'w', 0o600)
++      try {
++        await file.writeFile(JSON.stringify(item))
++        await file.sync()
++      } finally {
++        await file.close()
++      }
++      await rename(temporary, target)
++    },
++    async remove(id) {
++      await rm(path(id), { force: true })
++    },
++  }
++}
+diff --git a/src/app/agent-queue.ts b/src/app/agent-queue.ts
+index 1f9b8bb4..9aecb2e2 100644
+--- a/src/app/agent-queue.ts
++++ b/src/app/agent-queue.ts
+@@ -1,8 +1,14 @@
+ import { createHash } from 'node:crypto'
+ import { redactSensitiveText } from '../domain/secret-sanitizer.js'
+ import type { AgentIntent, AgentQueue, AgentSourceIssue } from '../domain/agent-attention.js'
+-import { AgentSourceUnavailable } from '../ports/agent-attention.js'
+-import type { AgentEntry, AgentSource, PendingAgentReceipt } from '../ports/agent-attention.js'
++import { AgentActionDeclined, AgentSourceUnavailable } from '../ports/agent-attention.js'
++import type {
++  AgentEntry,
++  AgentReceipt,
++  AgentSource,
++  PendingAgentReceipt,
++} from '../ports/agent-attention.js'
++import type { AgentOperation, AgentOperationStore } from '../ports/agent-operations.js'
+ 
+ interface QueueItem {
+   readonly entry: AgentEntry
+@@ -106,17 +112,24 @@ export class AgentQueueController {
+   readonly #loading = new Set<AgentSource>()
+   readonly #failed = new Map<AgentSource, AgentSourceIssue>()
+   readonly #abort = new AbortController()
++  readonly #startedAt = Date.now()
+   #items = new Map<string, QueueItem>()
+   readonly #pending = new Map<AgentSource, Promise<void>>()
+   #acting: Promise<string | PendingAgentReceipt> | undefined
+   readonly #verifications = new Set<Promise<void>>()
+   readonly #onReceipt: (message: string) => void
++  readonly #operations: AgentOperationStore | undefined
++  /** Sources asked about the operations an earlier console left behind. */
++  readonly #recovered = new Set<AgentSource>()
++  #recovering = false
+ 
+   constructor(
+     sources: readonly AgentSource[],
+     changed: () => void,
+     onReceipt: (message: string) => void = () => {},
++    operations?: AgentOperationStore,
+   ) {
++    this.#operations = operations
+     this.#sources = sources
+     this.#changed = changed
+     this.#onReceipt = onReceipt
+@@ -139,6 +152,7 @@ export class AgentQueueController {
+       const rows = await Promise.resolve().then(() => source.read(this.#abort.signal))
+       this.#entries.set(source, rows)
+       this.#failed.delete(source)
++      if (this.#recovering) this.#recoverOnce(source)
+     } catch (error) {
+       const issue = error instanceof AgentSourceUnavailable ? error : undefined
+       this.#failed.set(source, {
+@@ -212,25 +226,158 @@ export class AgentQueueController {
+       !current.entry.row.actions.includes(intent.kind)
+     )
+       throw new Error('This action is no longer available')
+-    return current.entry.act(intent, this.#abort.signal)
++    if (intent.kind === 'open') return current.entry.act(intent, this.#abort.signal)
++    // Without a receipt to read back, a saved ID could never settle.
++    if (!this.#operations || !current.source.receipt) return this.#send(intent, current.entry)
++    return this.#submit(intent, current, this.#operations)
++  }
++
++  async #send(
++    intent: AgentIntent,
++    entry: AgentEntry,
++    next = 'Read the agent before you repeat it',
++  ): Promise<string | PendingAgentReceipt> {
++    try {
++      return await entry.act(intent, this.#abort.signal)
++    } catch (error) {
++      if (error instanceof AgentActionDeclined) throw error
++      const reason = error instanceof Error ? error.message : 'The source did not answer'
++      throw new Error(`Delivery unknown: ${reason}. ${next} · ${intent.operationId}`)
++    }
++  }
++
++  /** Saves the ID first, so an action that loses its answer is looked up later and never repeated. */
++  async #submit(
++    intent: AgentIntent,
++    { entry, source }: QueueItem,
++    operations: AgentOperationStore,
++  ): Promise<string | PendingAgentReceipt> {
++    if (intent.kind === 'open') throw new Error('Opening needs no receipt')
++    let operation: AgentOperation = {
++      id: intent.operationId,
++      source: source.name,
++      row: intent.id,
++      title: entry.row.title,
++      kind: intent.kind,
++      at: new Date().toISOString(),
++    }
++    const uncertain = (await operations.list()).find(
++      (known) =>
++        !known.accepted &&
++        known.source === source.name &&
++        known.row === intent.id &&
++        known.kind === intent.kind,
++    )
++    if (uncertain) {
++      const receipt = await this.#lookup(source, uncertain).catch(() => {
++        throw new AgentActionDeclined('Delivery still unknown. Nothing was sent · ' + uncertain.id)
++      })
++      // The producer never admitted it. The same ID still means one effect if that attempt is late.
++      if (receipt.state === 'absent') operation = uncertain
++      else await operations.remove(uncertain.id)
++      // The agent may ask something else by now, so the operator decides whether this one goes too.
++      if (receipt.state === 'settled' || receipt.state === 'accepted')
++        throw new AgentActionDeclined(
++          `Your earlier ${intent.kind}: ${receipt.message}. This one was not sent · ${uncertain.id}`,
++        )
++    }
++    try {
++      await operations.save(operation)
++    } catch {
++      throw new AgentActionDeclined("Could not save this action's ID. Nothing was sent.")
++    }
++    try {
++      const result = await this.#send(
++        { ...intent, operationId: operation.id },
++        entry,
++        'Repeat it to check first',
++      )
++      if (typeof result === 'string') {
++        await operations.remove(operation.id)
++        return result
++      }
++      await operations.save({ ...operation, accepted: true })
++      return {
++        message: result.message,
++        verify: async (signal) => {
++          const receipt = await result.verify(signal)
++          if (receipt) await operations.remove(operation.id)
++          return receipt
++        },
++      }
++    } catch (error) {
++      if (error instanceof AgentActionDeclined) await operations.remove(operation.id)
++      throw error
++    }
++  }
++
++  async #lookup(source: AgentSource, operation: AgentOperation): Promise<AgentReceipt> {
++    if (!source.receipt) throw new Error('This source keeps no receipts')
++    return source.receipt(operation, this.#abort.signal)
++  }
++
++  /**
++   * Reports what became of the actions an earlier console submitted. It never sends one again. Call
++   * it once receipts can be shown: a record is deleted only after its outcome was reported.
++   */
++  recover(): void {
++    this.#recovering = true
++    for (const source of this.#entries.keys()) this.#recoverOnce(source)
++  }
++
++  #recoverOnce(source: AgentSource): void {
++    if (!this.#operations || !source.receipt || this.#recovered.has(source)) return
++    this.#recovered.add(source)
++    this.#follow(this.#recover(source, this.#operations))
++  }
++
++  async #recover(source: AgentSource, operations: AgentOperationStore): Promise<void> {
++    for (const operation of await operations.list()) {
++      if (operation.source !== source.name || Date.parse(operation.at) >= this.#startedAt) continue
++      const what = `${operation.title} · earlier ${operation.kind}: `
++      const receipt = await this.#lookup(source, operation).catch(() => undefined)
++      if (this.#abort.signal.aborted) return
++      // Its delivery was reported open when the producer took it; the next news is the outcome.
++      if (receipt?.state === 'accepted' && operation.accepted) continue
++      this.#onReceipt(
++        what +
++          (receipt === undefined
++            ? 'delivery unknown, its source did not answer'
++            : receipt.state === 'absent'
++              ? 'it never arrived. Repeat it to send'
++              : receipt.message) +
++          ' · ' +
++          operation.id,
++      )
++      if (receipt?.state === 'accepted') await operations.save({ ...operation, accepted: true })
++      else if (receipt && receipt.state !== 'absent') await operations.remove(operation.id)
++    }
++  }
++
++  #follow(work: Promise<void>): void {
++    const followed = work
++      .catch(() => {})
++      .finally(() => {
++        this.#verifications.delete(followed)
++      })
++    this.#verifications.add(followed)
+   }
+ 
+   async dispatch(intent: AgentIntent): Promise<string> {
+     if (intent.kind === 'answer' && redactSensitiveText(intent.text) !== intent.text)
+       throw new Error('Message withheld. Use a credential reference or the protected interaction.')
++    if (intent.kind === 'answer' && this.#items.get(intent.id)?.entry.row.answerSecret)
++      throw new Error('This answer is secret. Open the agent and type it there.')
+     if (this.#acting) throw new Error('An action is already in progress')
+     this.#acting = this.#currentAction(intent)
+     try {
+       const result = await this.#acting
+       if (typeof result === 'string') return result
+-      const confirmation = result
+-        .verify(this.#abort.signal)
+-        .then((receipt) => {
++      this.#follow(
++        result.verify(this.#abort.signal).then((receipt) => {
+           if (receipt && !this.#abort.signal.aborted) this.#onReceipt(receipt)
+-        })
+-        .catch(() => {})
+-        .finally(() => this.#verifications.delete(confirmation))
+-      this.#verifications.add(confirmation)
++        }),
++      )
+       return result.message
+     } finally {
+       this.#acting = undefined
+diff --git a/src/app/automation-matching.ts b/src/app/automation-matching.ts
+index ecc3ad12..bd3281a9 100644
+--- a/src/app/automation-matching.ts
++++ b/src/app/automation-matching.ts
+@@ -3,7 +3,7 @@ import { canonicalDigest } from '../domain/canonical.js'
+ import type { AutomationRuleScope } from '../domain/entities-interactions.js'
+ import type { AutomationRuleMatcher, AutomationRuleRecord } from '../domain/entities-runtime.js'
+ import type { BraidInteraction } from '../domain/runtime-projection.js'
+-import { interactionHasSecretField } from './interaction-response.js'
++import { interactionHasSecretField } from '../domain/bounded-structured.js'
+ 
+ /**
+  * Optional metadata that is stored with an existing Braid rule record without
+diff --git a/src/app/automation-rule-validation.ts b/src/app/automation-rule-validation.ts
+index 81e8331f..e7333b84 100644
+--- a/src/app/automation-rule-validation.ts
++++ b/src/app/automation-rule-validation.ts
+@@ -12,7 +12,8 @@ import {
+ import type { AutomationContext, CreateAutomationRuleInput } from './automation-rule-types.js'
+ import { AppError } from './errors.js'
+ import { parseInteractionRequest } from './interaction-request.js'
+-import { checkInteractionResponse, interactionHasSecretField } from './interaction-response.js'
++import { interactionHasSecretField } from '../domain/bounded-structured.js'
++import { checkInteractionResponse } from './interaction-response.js'
+ 
+ export interface NormalizedAutomationRule {
+   readonly operationId: string
+diff --git a/src/app/discovery-worker-control.ts b/src/app/discovery-worker-control.ts
+index d5a8303f..1f818906 100644
+--- a/src/app/discovery-worker-control.ts
++++ b/src/app/discovery-worker-control.ts
+@@ -1,4 +1,5 @@
+ import type { DiscoveryRunHandles } from '../adapters/runtime/discovery-run-handles.js'
++import { AgentActionDeclined } from '../ports/agent-attention.js'
+ import type { RemoteSupervisorControlWatcher } from '../adapters/runtime/remote-supervisor-control.js'
+ 
+ /** Shared #376 control path for the conversation graph and the operator queue. */
+@@ -79,9 +80,18 @@ export class DiscoveryWorkerControl {
+     if (prior !== undefined) return prior
+     const result = (async () => {
+       const access =
+-        this.#discoveryHandles.get(runId)?.control ?? (await this.handles(runId)).control
++        this.#discoveryHandles.get(runId)?.control ??
++        (
++          await this.handles(runId).catch((error: unknown) => {
++            // Nothing has been asked of a worker yet.
++            const reason = error instanceof Error ? error.message : String(error)
++            throw new AgentActionDeclined(`${reason.replace(/\.$/u, '')}. Nothing was sent.`)
++          })
++        ).control
+       if (access === undefined)
+-        throw new Error('This Discovery run has not handed over a control handle')
++        throw new AgentActionDeclined(
++          'This Discovery run has not handed over a control handle. Nothing was sent.',
++        )
+       if (this.#remoteControl === undefined) {
+         const { RemoteSupervisorControlWatcher } = await import(
+           '../adapters/runtime/remote-supervisor-control.js'
+diff --git a/src/app/interaction-response.ts b/src/app/interaction-response.ts
+index a2c5b24b..25d59279 100644
+--- a/src/app/interaction-response.ts
++++ b/src/app/interaction-response.ts
+@@ -11,7 +11,7 @@ import {
+   interactionResponseCommandDigest,
+   validateInteractionResponse,
+ } from '@tangle-network/agent-interface/interaction'
+-import { isSensitiveFieldName } from '../domain/bounded-structured.js'
++import { interactionHasSecretField, isSensitiveFieldName } from '../domain/bounded-structured.js'
+ import { canonicalDigest } from '../domain/canonical.js'
+ import type {
+   NonSecretInteractionData,
+@@ -36,12 +36,6 @@ export function parseInteractionResponse(value: unknown): InteractionResponse |
+   return parsed.success ? parsed.data : undefined
+ }
+ 
+-export function interactionHasSecretField(request: InteractionRequest): boolean {
+-  return request.answerSpec.fields.some(
+-    (field) => field.type === 'secret' || isSensitiveFieldName(field.name),
+-  )
+-}
+-
+ export function checkInteractionResponse(
+   request: InteractionRequest,
+   response: unknown,
+diff --git a/src/bin/agents.ts b/src/bin/agents.ts
+index 11da17a7..dec3c1e8 100644
+--- a/src/bin/agents.ts
++++ b/src/bin/agents.ts
+@@ -1,8 +1,9 @@
+ import { randomUUID } from 'node:crypto'
+ import type { AgentHost } from '../adapters/attention/commands.js'
+ import { configuredHost, localAgentHost, openTerminal } from '../adapters/attention/commands.js'
+-import { AgentSourceUnavailable } from '../ports/agent-attention.js'
++import { AgentActionDeclined, AgentSourceUnavailable } from '../ports/agent-attention.js'
+ import { commandSource } from '../adapters/attention/command-source.js'
++import { operationStore } from '../adapters/attention/operation-store.js'
+ import { AgentQueueController } from '../app/agent-queue.js'
+ import type { AgentSource } from '../ports/agent-attention.js'
+ import { journalSource } from './attention-journal.js'
+@@ -71,6 +72,8 @@ export async function runAgents(
+     providers,
+     () => changed(),
+     (message) => receipt(message),
++    // A snapshot or read-only console submits nothing, so it leaves the records alone.
++    json || options.readOnly ? undefined : operationStore(),
+   )
+   if (json) {
+     try {
+@@ -141,7 +144,10 @@ export async function runAgents(
+     try {
+       screen.notice(await effect())
+     } catch (error) {
+-      screen.notice(error instanceof Error ? error.message : 'Action unavailable')
++      screen.notice(
++        error instanceof Error ? error.message : 'Action unavailable',
++        error instanceof AgentActionDeclined,
++      )
+     } finally {
+       if (!closed && terminalAction) {
+         suspended = false
+@@ -211,6 +217,7 @@ export async function runAgents(
+     receipt = (message) => screen.receipt(message)
+     changed = () => screen.setQueue(queue.view())
+     changed()
++    queue.recover()
+     if (!detectHome) void queue.refresh()
+     tui.renderNow(true)
+     await done
+diff --git a/src/domain/agent-attention.ts b/src/domain/agent-attention.ts
+index ea87659a..3885f2a4 100644
+--- a/src/domain/agent-attention.ts
++++ b/src/domain/agent-attention.ts
+@@ -38,6 +38,8 @@ export interface AgentRow {
+   readonly ownerRepliedAt?: string
+   readonly summary: string
+   readonly answerEffect?: AgentAnswerEffect
++  /** The asker marked the answer secret: it is typed into the agent's own prompt, never sent as a message. */
++  readonly answerSecret?: true
+   readonly actions: readonly AgentAction[]
+ }
+ 
+diff --git a/src/domain/attention.ts b/src/domain/attention.ts
+index ebb8cec9..98ccd65c 100644
+--- a/src/domain/attention.ts
++++ b/src/domain/attention.ts
+@@ -1,3 +1,4 @@
++import { interactionHasSecretField } from './bounded-structured.js'
+ import type { BraidRun } from './entities-messages.js'
+ import type { BraidState } from './state.js'
+ import { terminalDetailWaits } from './terminal-attention.js'
+@@ -25,6 +26,8 @@ export interface RunAttention {
+   readonly state: AttentionState
+   /** Present only while the run waits. */
+   readonly need?: AttentionNeed
++  /** An answer the run waits for is secret, so only its own prompt may take it. */
++  readonly secret?: true
+   /** The runner's own terminal owns this run, so its prompt is answered there, after /attach. */
+   readonly terminal: boolean
+ }
+@@ -78,12 +81,18 @@ export function attentionSummary(runs: readonly RunAttention[]): AttentionSummar
+   return { waiting: count('waiting'), working: count('working'), detached: count('detached') }
+ }
+ 
+-function attentionOf(
+-  run: BraidRun,
+-): { readonly state: AttentionState; readonly need?: AttentionNeed } | undefined {
++function attentionOf(run: BraidRun): Pick<RunAttention, 'state' | 'need' | 'secret'> | undefined {
+   switch (run.status) {
+     case 'waiting':
+-      return { state: 'waiting', need: needOf(run) }
++      return {
++        state: 'waiting',
++        need: needOf(run),
++        ...(run.interactions.some(
++          ({ status, request }) => status === 'pending' && interactionHasSecretField(request),
++        )
++          ? { secret: true as const }
++          : {}),
++      }
+     case 'detached':
+       return leftAtPrompt(run) ? { state: 'waiting', need: 'input' } : { state: 'detached' }
+     case 'reconnecting':
+diff --git a/src/domain/bounded-structured.ts b/src/domain/bounded-structured.ts
+index b8bd9eee..c4a19950 100644
+--- a/src/domain/bounded-structured.ts
++++ b/src/domain/bounded-structured.ts
+@@ -156,6 +156,17 @@ export function isSensitiveFieldName(value: string): boolean {
+   return sensitiveNamePattern.test(value) || normalized === 'key' || normalized.endsWith('key')
+ }
+ 
++/** An answer to this request can be a secret, by the asker's own field type or the field's name. */
++export function interactionHasSecretField(request: {
++  readonly answerSpec: {
++    readonly fields: readonly { readonly type: string; readonly name: string }[]
++  }
++}): boolean {
++  return request.answerSpec.fields.some(
++    (field) => field.type === 'secret' || isSensitiveFieldName(field.name),
++  )
++}
++
+ export interface StructuredRedactionLimits {
+   readonly maxDepth?: number
+   readonly maxItems?: number
+diff --git a/src/ports/agent-attention.ts b/src/ports/agent-attention.ts
+index 91c0dc04..22390f05 100644
+--- a/src/ports/agent-attention.ts
++++ b/src/ports/agent-attention.ts
+@@ -1,4 +1,5 @@
+ import type { AgentIntent, AgentRow } from '../domain/agent-attention.js'
++import type { AgentOperation } from './agent-operations.js'
+ 
+ /** Only operator-safe reasons and repair commands belong in the queue. */
+ export class AgentSourceUnavailable extends Error {
+@@ -10,6 +11,18 @@ export class AgentSourceUnavailable extends Error {
+   }
+ }
+ 
++/** The action was not sent, or the producer proved it had no effect, so the operator can decide again. */
++export class AgentActionDeclined extends Error {}
++
++/**
++ * What a producer says became of one operation. `absent`: it never admitted that ID, so the same ID
++ * is safe to send. `untracked`: it keeps no receipt, or its own receipt cannot say.
++ */
++export interface AgentReceipt {
++  readonly state: 'settled' | 'accepted' | 'declined' | 'absent' | 'untracked'
++  readonly message: string
++}
++
+ export interface PendingAgentReceipt {
+   readonly message: string
+   readonly verify: (signal: AbortSignal) => Promise<string | undefined>
+@@ -26,5 +39,7 @@ export interface AgentEntry {
+ export interface AgentSource {
+   readonly name: string
+   read(signal: AbortSignal): Promise<readonly AgentEntry[]>
++  /** Looks an operation up without acting. Rejects while the producer cannot be reached. */
++  receipt?(operation: AgentOperation, signal: AbortSignal): Promise<AgentReceipt>
+   close?(): Promise<void>
+ }
+diff --git a/src/ports/agent-operations.ts b/src/ports/agent-operations.ts
+new file mode 100644
+index 00000000..05aeb6f5
+--- /dev/null
++++ b/src/ports/agent-operations.ts
+@@ -0,0 +1,21 @@
++import type { AgentAction } from '../domain/agent-attention.js'
++
++/** One submitted action whose outcome Braid has not finished reading. It never holds the message. */
++export interface AgentOperation {
++  readonly id: string
++  readonly source: string
++  readonly row: string
++  readonly title: string
++  readonly kind: Exclude<AgentAction, 'open'>
++  readonly at: string
++  /** The producer took it; only its delivery is still open. */
++  readonly accepted?: true
++}
++
++/** Outlives the console, so an uncertain action keeps the ID its producer knows it by. */
++export interface AgentOperationStore {
++  list(): Promise<readonly AgentOperation[]>
++  /** Resolves only once the operation would survive this process. */
++  save(operation: AgentOperation): Promise<void>
++  remove(id: string): Promise<void>
++}
+diff --git a/src/views/shared/attention-projection.ts b/src/views/shared/attention-projection.ts
+index b18d8f6b..1a5e1462 100644
+--- a/src/views/shared/attention-projection.ts
++++ b/src/views/shared/attention-projection.ts
+@@ -42,6 +42,7 @@ function runView(run: RunAttention): ConversationAttentionView {
+   return {
+     state: run.state,
+     ...(run.need === undefined ? {} : { need: run.need }),
++    ...(run.secret === undefined ? {} : { secret: run.secret }),
+     runId: run.runId,
+     branchId: run.branchId,
+     terminal: run.terminal,
+diff --git a/src/views/shared/attention-reports.ts b/src/views/shared/attention-reports.ts
+index 9bd77188..07a5d73f 100644
+--- a/src/views/shared/attention-reports.ts
++++ b/src/views/shared/attention-reports.ts
+@@ -33,6 +33,8 @@ export interface LaneState {
+   readonly attention: {
+     readonly kind: 'permission' | 'question' | 'plan' | 'input'
+     readonly since: string
++    /** The answer is secret: a supervisor opens Braid for it and never sends it as a message. */
++    readonly secret?: true
+   } | null
+ }
+ 
+@@ -121,13 +123,22 @@ export function laneStateFor(
+     attention:
+       waiting === undefined
+         ? null
+-        : { kind: waiting.need ?? 'input', since: since(`${waiting.runId}:${waiting.need}`) },
++        : {
++            kind: waiting.need ?? 'input',
++            since: since(`${waiting.runId}:${waiting.need}`),
++            ...(waiting.secret ? { secret: true as const } : {}),
++          },
+   }
+ }
+ 
+ /** What changes in a lane state; `at` alone is no change. */
+ export function laneStateKey(state: LaneState): string {
+-  return JSON.stringify([state.conversation, state.run, state.attention?.kind ?? null])
++  return JSON.stringify([
++    state.conversation,
++    state.run,
++    state.attention?.kind ?? null,
++    state.attention?.secret ?? false,
++  ])
+ }
+ 
+ /**
+diff --git a/src/views/shared/models.ts b/src/views/shared/models.ts
+index bcc23a70..2f5b7bba 100644
+--- a/src/views/shared/models.ts
++++ b/src/views/shared/models.ts
+@@ -276,6 +276,8 @@ export interface ConversationAttentionView {
+   readonly state: 'waiting' | 'working' | 'detached'
+   /** Why a waiting run waits; `input` is a runner at its own prompt. */
+   readonly need?: 'permission' | 'question' | 'plan' | 'input'
++  /** An answer the run waits for is secret; only its own prompt may take it. */
++  readonly secret?: true
+   readonly runId: string
+   readonly branchId: string
+   /** The runner's own terminal owns the run; /attach opens it. */
+diff --git a/src/views/tui/agent-queue.ts b/src/views/tui/agent-queue.ts
+index e665b9af..d2a81fdd 100644
+--- a/src/views/tui/agent-queue.ts
++++ b/src/views/tui/agent-queue.ts
+@@ -51,6 +51,8 @@ interface QueueLine {
+ 
+ type Prompt = { kind: 'answer' | 'cancel'; row: AgentRow } | { kind: 'search' }
+ 
++const SECRET_ANSWER = 'This answer is secret. Open the agent and type it there.'
++
+ const answerCopy = {
+   'answers-question': { label: 'Answer question', hint: 'Enter answers the pending question' },
+   'follow-up': { label: 'Send follow-up', hint: 'Enter queues text for after this turn' },
+@@ -87,6 +89,10 @@ export class AgentQueueScreen {
+   #input = new Input()
+   #answer: MaskedSecretInput | undefined
+   #notice = ''
++  /** What earlier actions came to, each on its own line until the operator acts again. */
++  #receipts: string[] = []
++  /** The answer in flight, kept so one that was not sent goes back into the composer. */
++  #sending = ''
+   #sourceOffset: number | undefined
+   #busy = false
+   focused = false
+@@ -106,16 +112,47 @@ export class AgentQueueScreen {
+     this.actions.redraw()
+   }
+ 
+-  notice(message: string): void {
++  /** `unsent`: the action had no effect, so a typed answer is still the operator's to send. */
++  notice(message: string, unsent = false): void {
+     this.#busy = false
+-    this.receipt(message)
++    const row = this.#queue.rows.find(({ id }) => id === this.#selected)
++    if (unsent && this.#sending && row?.actions.includes('answer'))
++      this.#compose(row, this.#sending)
++    this.#sending = ''
++    this.#notice = this.#line(message)
++    this.actions.redraw()
+   }
+ 
+   receipt(message: string): void {
+-    this.#notice = oneLine(redactSensitiveText(message), 200) ?? ''
++    this.#receipts.push(this.#line(message))
+     this.actions.redraw()
+   }
+ 
++  #line(message: string): string {
++    return oneLine(redactSensitiveText(message), 200) ?? ''
++  }
++
++  #notices(): string[] {
++    return this.#notice ? [...this.#receipts, this.#notice] : this.#receipts
++  }
++
++  #compose(row: AgentRow, draft = ''): void {
++    this.#prompt = { kind: 'answer', row }
++    this.#answer = new MaskedSecretInput({
++      onSubmit: (bytes) => {
++        this.#answer = undefined
++        this.#prompt = undefined
++        try {
++          const text = new TextDecoder().decode(bytes).trim()
++          if (text) this.#act(row, 'answer', text)
++        } finally {
++          bytes.fill(0)
++        }
++      },
++    })
++    if (draft) this.#answer.handleInput(draft)
++  }
++
+   #sourceIssues(): readonly AgentSourceIssue[] {
+     const issues = new Map(this.#queue.sourceIssues?.map((issue) => [issue.name, issue]))
+     return this.#queue.unavailable.map(
+@@ -132,14 +169,15 @@ export class AgentQueueScreen {
+       ...sourceFix(issue).flatMap((line) => wrapTextWithAnsi(line, w)),
+     ])
+     if (!body.length) body.push('All sources are available')
+-    const count = Math.max(1, this.height() - 2 - Number(Boolean(this.#notice)))
++    const notices = this.#notices()
++    const count = Math.max(1, this.height() - 2 - notices.length)
+     const offset = Math.max(0, Math.min(this.#sourceOffset ?? 0, body.length - count))
+     this.#sourceOffset = offset
+     const scroll = body.length > count ? '↑↓ scroll · ' : ''
+     return [
+       header,
+       ...body.slice(offset, offset + count),
+-      ...(this.#notice ? [this.#notice] : []),
++      ...notices,
+       this.theme.muted(scroll + 'Esc back · r refresh'),
+     ].map((line) => truncateToWidth(line, w, '…'))
+   }
+@@ -216,6 +254,8 @@ export class AgentQueueScreen {
+     this.#selected = row.id
+     const operationId = this.actions.operationId()
+     this.#busy = true
++    this.#receipts = []
++    this.#sending = text
+     this.#notice =
+       kind === 'answer'
+         ? 'Waiting for delivery receipt…'
+@@ -288,6 +328,7 @@ export class AgentQueueScreen {
+         this.#input = new Input()
+         this.#input.setValue(this.#query)
+       } else if (matchesKey(data, 'escape')) {
++        this.#receipts = []
+         this.#query = ''
+         this.#group = undefined
+       } else if (matchesKey(data, 'down') || data === 'j')
+@@ -301,22 +342,10 @@ export class AgentQueueScreen {
+       else if (row && (data === 'a' || data === 'x')) {
+         const kind = data === 'a' ? 'answer' : 'cancel'
+         if (row.actions.includes(kind)) {
+-          this.#prompt = { kind, row }
+-          if (kind === 'answer') {
+-            this.#answer = new MaskedSecretInput({
+-              onSubmit: (bytes) => {
+-                this.#answer = undefined
+-                this.#prompt = undefined
+-                try {
+-                  const text = new TextDecoder().decode(bytes).trim()
+-                  if (text) this.#act(row, 'answer', text)
+-                } finally {
+-                  bytes.fill(0)
+-                }
+-              },
+-            })
+-          }
+-        } else this.notice('This source offers no ' + kind + ' action')
++          if (kind === 'answer') this.#compose(row)
++          else this.#prompt = { kind, row }
++        } else if (kind === 'answer' && row.answerSecret) this.notice(SECRET_ANSWER)
++        else this.notice('This source offers no ' + kind + ' action')
+       }
+     }
+     this.actions.redraw()
+@@ -366,7 +395,7 @@ export class AgentQueueScreen {
+         6 -
+         Number(Boolean(row?.nativeSession)) -
+         Number(this.#prompt?.kind === 'answer') -
+-        Number(Boolean(this.#notice)) -
++        this.#notices().length -
+         sourceLines.length,
+     )
+     // Keep the selected section's heading with its rows. Jumping to the first waiting turn
+@@ -449,7 +478,9 @@ export class AgentQueueScreen {
+             r.place +
+               (r.actions.includes('answer')
+                 ? ' · ' + answerCopy[r.answerEffect ?? 'unknown'].label
+-                : ''),
++                : r.answerSecret
++                  ? ' · Secret answer'
++                  : ''),
+           ),
+       )
+     }
+@@ -480,6 +511,7 @@ export class AgentQueueScreen {
+                 : ''),
+         ),
+         row.summary || row.title,
++        ...(row.answerSecret ? [theme.warning(SECRET_ANSWER)] : []),
+         ...(row.ownerRepliedAt && (row.state === 'needs-you' || ownerSection(row) === 'Your turn')
+           ? [
+               answeredSince(row)
+@@ -498,7 +530,7 @@ export class AgentQueueScreen {
+           : []),
+       )
+     lines.push(...sourceLines)
+-    if (this.#notice) lines.push(this.#notice)
++    lines.push(...this.#notices())
+     const prompt = this.#prompt
+     if (prompt?.kind === 'cancel')
+       lines.push(theme.warning('Cancel ' + prompt.row.title + '?  y / n'))

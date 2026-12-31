@@ -1,0 +1,2321 @@
+diff --git a/src/adapters/runtime/cli-bridge-retained-run.ts b/src/adapters/runtime/cli-bridge-retained-run.ts
+index c0697fa7..2d6b7a2a 100644
+--- a/src/adapters/runtime/cli-bridge-retained-run.ts
++++ b/src/adapters/runtime/cli-bridge-retained-run.ts
+@@ -7,7 +7,6 @@ import type { CliBridgeProvider } from '@tangle-network/agent-provider-cli-bridg
+ import {
+   type RetainedRunHandle,
+   reconnectRetainedRun,
+-  recoverRetainedRun,
+   startRetainedRun,
+ } from '@tangle-network/agent-runtime/kernel'
+ import { canonicalDigest } from '../../domain/canonical.js'
+@@ -22,7 +21,9 @@ import {
+   type RetainedRunAdmissionRecorder,
+   withObservedBoundaryAdmission,
+ } from '../../ports/execution.js'
++import { canonicalAgentProfileDigestHex } from '../agent-interface/profile-runtime.js'
+ import { bridgeStartFailure } from './cli-bridge-start-failure.js'
++import { messageToSendAgain } from './message-to-send-again.js'
+ import { exactTurnId, safeExecutionId, stableProviderId } from './production-backend-common.js'
+ import type { PreparedCliBridgeConnection } from './production-cli-bridge-backend.js'
+ import type {
+@@ -91,8 +92,9 @@ export async function createCliBridgeRetainedPlan(
+     (admission?.phase === 'intent' || admission?.phase === 'environment'
+       ? admission.sessionId
+       : prepared.providerSessionId)
+-  const environmentIdempotencyKey =
+-    admission?.idempotencyKey ?? retainedEnvironmentIdempotencyKey(providerSessionId)
++  // Never the admission's own key: the journal masks every field named like a key, and a create
++  // with the masked one names another environment than the first send did.
++  const environmentIdempotencyKey = retainedEnvironmentIdempotencyKey(providerSessionId)
+   const providerName = provider.name
+   // The provider projects its own document: no runner name decides what a route can do.
+   const { cliBridgeControls } = await import('@tangle-network/agent-provider-cli-bridge')
+@@ -123,6 +125,7 @@ export async function createCliBridgeRetainedPlan(
+     start: (input) => startCliBridgeRetainedRun(plan, input),
+     reconnect: (controlRef) => reconnectCliBridgeRetainedRun(plan, controlRef),
+     recover: (input) => recoverCliBridgeRetainedRun(plan, input),
++    resumesUndispatchedTurn: true,
+     discover: (braidRunId, signal) => discoverCliBridgeControlRef(plan, braidRunId, signal),
+     observe: () => prepared.observation.snapshot(),
+     runnerCommands: runnerCommandReader(provider, providerSessionId),
+@@ -180,32 +183,72 @@ export async function startCliBridgeRetainedRun(
+   if (input.onRetainedAdmission === undefined) {
+     throw new Error('Retained CLI Bridge execution requires a durable admission recorder')
+   }
++  return dispatchCliBridgeTurn(plan, {
++    text: input.text,
++    attachments: input.attachments,
++    interactions: input.interactions,
++    contextTransfer: input.contextTransfer,
++    contextTransferReceipt: input.contextTransferReceipt,
++    turnId: exactTurnId(input),
++    idempotencyKey: plan.environmentIdempotencyKey,
++    sessionId: plan.prepared.providerSessionId,
++    executionId: plan.executionId,
++    signal: input.signal,
++    onAdmission: input.onRetainedAdmission,
++  })
++}
++
++interface CliBridgeTurn {
++  readonly text: string
++  readonly attachments: ExecuteTurnInput['attachments']
++  readonly interactions: ExecuteTurnInput['interactions']
++  readonly contextTransfer: ExecuteTurnInput['contextTransfer']
++  readonly contextTransferReceipt: ExecuteTurnInput['contextTransferReceipt']
++  readonly turnId: string
++  readonly idempotencyKey: string
++  readonly sessionId: string
++  readonly executionId: string
++  readonly signal: AbortSignal | undefined
++  readonly onAdmission: RetainedRunAdmissionRecorder
++  /** The persisted intent a recovery replays; Runtime refuses material that differs from it. */
++  readonly intent?: Extract<RetainedRunAdmissionRecord, { readonly phase: 'intent' }>
++}
++
++/**
++ * Sends one turn. The Bridge keys a turn by its execution, so sending the same turn again after
++ * its reply was lost returns the run the first request started.
++ */
++async function dispatchCliBridgeTurn(
++  plan: CliBridgeRetainedPlan,
++  turn: CliBridgeTurn,
++): Promise<RetainedRunHandle> {
+   try {
+     return await startRetainedRun({
+       provider: plan.provider,
+-      ...(input.contextTransferReceipt === undefined
++      ...(turn.intent === undefined ? {} : { intent: turn.intent }),
++      ...(turn.contextTransferReceipt === undefined
+         ? {}
+-        : { contextTransferReceipt: input.contextTransferReceipt }),
++        : { contextTransferReceipt: turn.contextTransferReceipt }),
+       environment: {
+         profile: plan.prepared.profile,
+         backend: plan.prepared.runner,
+         workspace: cliBridgeWorkspace(plan),
+-        idempotencyKey: plan.environmentIdempotencyKey,
++        idempotencyKey: turn.idempotencyKey,
+         ...nativeSessionOptions(plan),
+       },
+       turn: {
+-        ...providerTurnContent(input.text, input.attachments),
+-        turnId: exactTurnId(input),
+-        interactions: input.interactions ?? {},
+-        ...turnProviderOptions(input.interactions),
+-        signal: input.signal,
+-        ...(input.contextTransfer === undefined ? {} : { contextTransfer: input.contextTransfer }),
+-      },
+-      identity: {
+-        sessionId: plan.prepared.providerSessionId,
+-        executionId: plan.executionId,
++        ...providerTurnContent(turn.text, turn.attachments),
++        turnId: turn.turnId,
++        interactions: turn.interactions ?? {},
++        ...turnProviderOptions(turn.interactions),
++        ...(turn.signal === undefined ? {} : { signal: turn.signal }),
++        ...(turn.contextTransfer === undefined ? {} : { contextTransfer: turn.contextTransfer }),
+       },
+-      onAdmission: input.onRetainedAdmission,
++      identity: { sessionId: turn.sessionId, executionId: turn.executionId },
++      // The environment is this process's handle on a session that every turn shares. Without this,
++      // Runtime stops the handle and its runs when a reply is lost, and no later turn can use it.
++      preserveEnvironment: true,
++      onAdmission: turn.onAdmission,
+     })
+   } catch (error) {
+     const refusal = bridgeStartFailure(error, plan.prepared.runner)
+@@ -248,6 +291,10 @@ export async function reconnectCliBridgeRetainedRun(
+   return reconnectRetainedRun({ provider: plan.provider, controlRef })
+ }
+ 
++/**
++ * Follow a turn whose dispatch Braid never saw confirmed: the run it started, when the Bridge
++ * holds one, and otherwise the same turn sent again.
++ */
+ async function recoverCliBridgeRetainedRun(
+   plan: CliBridgeRetainedPlan,
+   input: RetainedExecutionRecoveryContext & {
+@@ -257,50 +304,36 @@ async function recoverCliBridgeRetainedRun(
+   },
+ ): Promise<RetainedRunHandle | null> {
+   const admission = headlessRetainedAdmission(input.admission)
+-  if (admission === undefined) return null
+-  if (admission.phase === 'intent') {
+-    if (input.receipt === undefined || input.onRetainedAdmission === undefined) return null
+-    const result = await recoverRetainedRun({
+-      provider: plan.provider,
+-      admission,
+-      replay: {
+-        ...(input.receipt.requested.portableContextTransferReceipt === undefined
+-          ? {}
+-          : { contextTransferReceipt: input.receipt.requested.portableContextTransferReceipt }),
+-        environment: {
+-          profile: plan.prepared.profile,
+-          backend: plan.prepared.runner,
+-          workspace: cliBridgeWorkspace(plan),
+-          idempotencyKey: admission.idempotencyKey,
+-          ...nativeSessionOptions(plan),
+-        },
+-        turn: {
+-          ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
+-          turnId: admission.turnId,
+-          interactions: input.receipt.requested.interactions ?? {},
+-          ...turnProviderOptions(input.receipt.requested.interactions),
+-          ...(input.signal === undefined ? {} : { signal: input.signal }),
+-          ...(plan.prepared.contextTransfer === undefined
+-            ? {}
+-            : { contextTransfer: plan.prepared.contextTransfer }),
+-        },
+-        identity: {
+-          sessionId: admission.sessionId,
+-          executionId: admission.executionId,
+-        },
+-      },
+-      onAdmission: input.onRetainedAdmission,
+-    })
+-    return result.outcome === 'recovered' ? result.handle : null
++  if (admission === undefined || admission.phase === 'dispatched') return null
++  // Only a caller that records admissions may send the turn; a status read just looks it up.
++  if (input.receipt === undefined || input.onRetainedAdmission === undefined) return null
++  if (admission.phase === 'environment') {
++    const controlRef = await discoverCliBridgeControlRef(plan, input.receipt.runId, input.signal)
++    if (controlRef !== null) return reconnectCliBridgeRetainedRun(plan, controlRef)
+   }
+-  if (admission.phase !== 'environment') return null
+-  const result = await recoverRetainedRun({
+-    provider: plan.provider,
+-    environmentId: admission.environmentId,
++  if (input.withdrawn === true) return null
++  const { requested } = input.receipt
++  const message = messageToSendAgain(
++    input.receipt,
++    input.sent,
++    canonicalAgentProfileDigestHex(plan.prepared.profile) === input.receipt.profileDigest,
++  )
++  return dispatchCliBridgeTurn(plan, {
++    text: message.text,
++    attachments: message.attachments,
++    interactions: requested.interactions,
++    contextTransfer: plan.prepared.contextTransfer,
++    contextTransferReceipt: requested.portableContextTransferReceipt,
++    turnId: admission.turnId,
++    idempotencyKey: plan.environmentIdempotencyKey,
+     sessionId: admission.sessionId,
+     executionId: admission.executionId,
++    signal: input.signal,
++    onAdmission: input.onRetainedAdmission,
++    ...(admission.phase === 'intent'
++      ? { intent: { ...admission, idempotencyKey: plan.environmentIdempotencyKey } }
++      : {}),
+   })
+-  return result.outcome === 'recovered' ? result.handle : null
+ }
+ 
+ /** Recover the exact server-issued digest after a client crashed during dispatch. */
+diff --git a/src/adapters/runtime/cli-bridge-start-failure.ts b/src/adapters/runtime/cli-bridge-start-failure.ts
+index ccb8a7a0..64ffaff5 100644
+--- a/src/adapters/runtime/cli-bridge-start-failure.ts
++++ b/src/adapters/runtime/cli-bridge-start-failure.ts
+@@ -1,7 +1,11 @@
+ import { NativeContextBoundaryProofSchema } from '@tangle-network/agent-interface'
+ import { harnessDisplayName } from '@tangle-network/agent-interface/harness'
+ import { providerCause } from '../../domain/provider-values.js'
+-import { NativeContinuationRefusedError, RunStartRefusedError } from '../../ports/execution.js'
++import {
++  NativeContinuationRefusedError,
++  ProviderNotReadyError,
++  RunStartRefusedError,
++} from '../../ports/execution.js'
+ 
+ /** The provider carries the Bridge's HTTP response in the rejected-request error's message. */
+ export function bridgeStartFailure(error: unknown, runner: string): unknown {
+@@ -21,6 +25,7 @@ export function bridgeStartFailure(error: unknown, runner: string): unknown {
+       // An explicit, uncertain dispatch outcome takes precedence over an admission-looking error.
+       const dispatch = body?.provider_dispatch
+       if (dispatch !== undefined && dispatch !== 'not_started') return new Error(reason)
++      if (body?.type === 'backend_not_ready') return new ProviderNotReadyError(reason)
+       if (status === 404 && body?.type === 'unknown_session') {
+         return new NativeContinuationRefusedError({
+           status: 'unknown_session',
+diff --git a/src/adapters/runtime/dispatch-limit.ts b/src/adapters/runtime/dispatch-limit.ts
+new file mode 100644
+index 00000000..ac876054
+--- /dev/null
++++ b/src/adapters/runtime/dispatch-limit.ts
+@@ -0,0 +1,45 @@
++import { durationText } from '../../domain/duration-text.js'
++import {
++  DEFAULT_DISPATCH_LIMIT_MS,
++  type RetainedRunAdmissionRecorder,
++} from '../../ports/execution.js'
++
++/**
++ * Bounds one attempt to give a provider a message, because the provider's own requests carry no
++ * limit: a connection can stay open and never answer. The attempt is left, not aborted. A provider
++ * takes an aborted dispatch for a cancel and stops the run it may have started, while recovery
++ * means to find that run.
++ */
++export class DispatchLimit {
++  readonly #ms: number
++  readonly #expired = Promise.withResolvers<never>()
++  #timer: ReturnType<typeof setTimeout> | undefined
++
++  constructor(ms = DEFAULT_DISPATCH_LIMIT_MS) {
++    this.#ms = ms
++    this.#expired.promise.catch(() => undefined)
++  }
++
++  start(): void {
++    this.#timer ??= setTimeout(() => {
++      const limit = durationText(this.#ms)
++      this.#expired.reject(new Error(`the connection did not answer this message in ${limit}`))
++    }, this.#ms)
++  }
++
++  /** Starts once the environment is recorded: creating it has its own bounds, the send has none. */
++  onAdmission(record: RetainedRunAdmissionRecorder): RetainedRunAdmissionRecorder {
++    return async (admission) => {
++      await record(admission)
++      if (admission.phase === 'environment') this.start()
++    }
++  }
++
++  wait<T>(work: Promise<T>): Promise<T> {
++    return Promise.race([work, this.#expired.promise])
++  }
++
++  stop(): void {
++    clearTimeout(this.#timer)
++  }
++}
+diff --git a/src/adapters/runtime/message-to-send-again.ts b/src/adapters/runtime/message-to-send-again.ts
+new file mode 100644
+index 00000000..bd2cff14
+--- /dev/null
++++ b/src/adapters/runtime/message-to-send-again.ts
+@@ -0,0 +1,30 @@
++import type { RunAdmissionReceipt } from '../../domain/receipts.js'
++import { type RecoveredMessage, recoveredMessage } from '../../domain/recovered-message.js'
++import {
++  type RetainedExecutionRecoveryContext,
++  RunStartRefusedError,
++} from '../../ports/execution.js'
++
++/**
++ * The message of a run its runner never got, for one more send. Only what this process sent is
++ * exact. After a restart the masked copy is left, and a copy that lost anything is not sent.
++ */
++export function messageToSendAgain(
++  receipt: RunAdmissionReceipt,
++  sent: RetainedExecutionRecoveryContext['sent'],
++  exactProfile: boolean,
++): RecoveredMessage {
++  const message = recoveredMessage(receipt.requested, sent)
++  if (message.masked || !exactProfile)
++    throw new RunStartRefusedError(
++      'This message never reached the runner. Braid keeps only a copy with its secrets masked or its end cut off, so it does not send it again. Send it again yourself.',
++    )
++  return message
++}
++
++/** For a message its runner may have got: nothing is known about its run, and nothing is sent. */
++export function maskedCopyError(): Error {
++  return new Error(
++    'Braid cannot tell whether this message reached the runner. It keeps only a copy with its secrets masked or its end cut off, so it does not send it again',
++  )
++}
+diff --git a/src/adapters/runtime/provider-retained-run.ts b/src/adapters/runtime/provider-retained-run.ts
+index 72b1be19..a670e090 100644
+--- a/src/adapters/runtime/provider-retained-run.ts
++++ b/src/adapters/runtime/provider-retained-run.ts
+@@ -20,6 +20,8 @@ import type {
+   RetainedRunAdmissionRecord,
+   RetainedRunAdmissionRecorder,
+ } from '../../ports/execution.js'
++import { canonicalAgentProfileDigestHex } from '../agent-interface/profile-runtime.js'
++import { messageToSendAgain } from './message-to-send-again.js'
+ import { exactTurnId, safeExecutionId } from './production-backend-common.js'
+ import type { ConnectionResourceRequest } from '../../domain/entities.js'
+ import type { ExecutionObservationSource } from './prepared-execution.js'
+@@ -106,7 +108,8 @@ export function createProviderRetainedPlan(
+     (admission?.phase === 'intent' || admission?.phase === 'environment'
+       ? admission.executionId
+       : (prepared.executionId ?? safeExecutionId(runId)))
+-  const environmentIdempotencyKey = admission?.idempotencyKey ?? prepared.environmentIdempotencyKey
++  // Never the admission's own key: the journal masks every field named like a key.
++  const { environmentIdempotencyKey } = prepared
+   const plan: ProviderRetainedPlan = {
+     runId,
+     prepared,
+@@ -233,9 +236,14 @@ async function recoverProviderRetainedRun(
+   }
+   if (admission.phase === 'intent') {
+     if (input.receipt === undefined || input.onRetainedAdmission === undefined) return null
++    const message = messageToSendAgain(
++      input.receipt,
++      input.sent,
++      canonicalAgentProfileDigestHex(plan.prepared.profile) === input.receipt.profileDigest,
++    )
+     const result = await recoverRetainedRun({
+       provider: plan.provider,
+-      admission,
++      admission: { ...admission, idempotencyKey: plan.environmentIdempotencyKey },
+       replay: {
+         ...(input.receipt.requested.portableContextTransferReceipt === undefined
+           ? {}
+@@ -254,14 +262,14 @@ async function recoverProviderRetainedRun(
+             : { secrets: [...plan.prepared.secretNames] }),
+           name: plan.prepared.environmentName,
+           metadata: plan.prepared.environmentMetadata,
+-          idempotencyKey: admission.idempotencyKey,
++          idempotencyKey: plan.environmentIdempotencyKey,
+         },
+         turn: {
+           ...(input.receipt.requested.portableContextTransferRequest === undefined
+             ? {}
+             : { contextTransfer: input.receipt.requested.portableContextTransferRequest }),
+           ...subscriptionTurnProfile(plan.prepared.profile),
+-          ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
++          ...providerTurnContent(message.text, message.attachments),
+           turnId: admission.turnId,
+           interactions: input.receipt.requested.interactions ?? {},
+           ...(input.signal === undefined ? {} : { signal: input.signal }),
+diff --git a/src/adapters/runtime/retained-execution-contract.ts b/src/adapters/runtime/retained-execution-contract.ts
+index 67e1efab..d76ef92b 100644
+--- a/src/adapters/runtime/retained-execution-contract.ts
++++ b/src/adapters/runtime/retained-execution-contract.ts
+@@ -49,6 +49,11 @@ export interface RetainedExecutionPlan {
+       readonly signal?: AbortSignal
+     },
+   ) => Promise<RetainedRunHandle | null>
++  /**
++   * `recover` sends a turn that never reached the provider, so a run without a provider record is
++   * still going to run: its status is `reconnecting`, not lost.
++   */
++  readonly resumesUndispatchedTurn?: true
+   readonly discover: (
+     braidRunId: string,
+     signal?: AbortSignal,
+diff --git a/src/adapters/runtime/retained-execution-state.ts b/src/adapters/runtime/retained-execution-state.ts
+index 680df89d..f0016587 100644
+--- a/src/adapters/runtime/retained-execution-state.ts
++++ b/src/adapters/runtime/retained-execution-state.ts
+@@ -45,7 +45,7 @@ export function retainedExecutionKey(
+ /** Process-local coordination around one Braid retained run. */
+ export class RetainedExecutionState {
+   readonly #prepared = new Map<string, string>()
+-  readonly #startingHandles = new Map<string, Promise<RetainedRunHandle>>()
++  readonly #startingHandles = new Map<string, Promise<RetainedRunHandle | null>>()
+   readonly #handles = new Map<string, RetainedRunHandle>()
+   readonly #plans = new Map<string, RetainedExecutionPlan>()
+   readonly #readers = new Map<string, AbortController>()
+@@ -91,7 +91,7 @@ export class RetainedExecutionState {
+     return this.#handles.get(runId)
+   }
+ 
+-  rememberStartingHandle(runId: string, starting: Promise<RetainedRunHandle>): void {
++  rememberStartingHandle(runId: string, starting: Promise<RetainedRunHandle | null>): void {
+     const existing = this.#startingHandles.get(runId)
+     if (existing !== undefined && existing !== starting) {
+       throw new Error('retained run already has an in-flight start')
+@@ -103,11 +103,11 @@ export class RetainedExecutionState {
+     this.#touch(runId)
+   }
+ 
+-  startingHandle(runId: string): Promise<RetainedRunHandle> | undefined {
++  startingHandle(runId: string): Promise<RetainedRunHandle | null> | undefined {
+     return this.#startingHandles.get(runId)
+   }
+ 
+-  clearStartingHandle(runId: string, starting: Promise<RetainedRunHandle>): void {
++  clearStartingHandle(runId: string, starting: Promise<RetainedRunHandle | null>): void {
+     if (this.#startingHandles.get(runId) === starting) this.#startingHandles.delete(runId)
+   }
+ 
+diff --git a/src/adapters/runtime/retained-execution.ts b/src/adapters/runtime/retained-execution.ts
+index c98c238c..a7f7b512 100644
+--- a/src/adapters/runtime/retained-execution.ts
++++ b/src/adapters/runtime/retained-execution.ts
+@@ -6,6 +6,7 @@ import type {
+ } from '@tangle-network/agent-interface'
+ import type { RetainedRunHandle } from '@tangle-network/agent-runtime/kernel'
+ import { canonicalDigest } from '../../domain/canonical.js'
++import { recoveredMessage } from '../../domain/recovered-message.js'
+ import type { RunnerCommand } from '../../domain/runner-commands.js'
+ import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
+ import type {
+@@ -21,6 +22,8 @@ import type {
+ } from '../../ports/execution.js'
+ import { runSupportsNativeContinuation } from '../../ports/execution.js'
+ import { canonicalAgentProfileDigestHex } from '../agent-interface/profile-runtime.js'
++import { DispatchLimit } from './dispatch-limit.js'
++import { maskedCopyError } from './message-to-send-again.js'
+ import type {
+   RetainedExecutionDriver,
+   RetainedExecutionPlan,
+@@ -28,7 +31,6 @@ import type {
+ } from './retained-execution-contract.js'
+ import { RetainedExecutionState, retainedExecutionKey } from './retained-execution-state.js'
+ import { streamRetainedExecution } from './retained-execution-stream.js'
+-import type { RetainedNativeContinuation } from './retained-native-continuation.js'
+ import {
+   continueRetainedNative,
+   controlRefFromBoundaryProof,
+@@ -54,6 +56,10 @@ interface RetainedRunStart {
+   readonly terminalResult?: Promise<RetainedTurnResult>
+ }
+ 
++interface AttachedRun extends RetainedRunStart {
++  readonly plan: RetainedExecutionPlan
++}
++
+ /** Provider-neutral durable execution lifecycle used by Braid adapters. */
+ export class RetainedExecutionPort implements ExecutionPort {
+   readonly admissionMode = 'async' as const
+@@ -109,22 +115,26 @@ export class RetainedExecutionPort implements ExecutionPort {
+     if (plan === undefined) {
+       throw new Error('Retained run was not admitted with this exact request')
+     }
+-    const starting = Promise.resolve().then(async (): Promise<RetainedRunStart> => {
+-      if (input.nativeContextBoundaryProof === undefined) return { handle: await plan.start(input) }
+-      return continueRetainedNative(plan, input)
+-    })
+-    const startingHandle = starting.then(({ handle }) => handle)
+-    this.#state.rememberStartingHandle(input.runId, startingHandle)
+-    let handle: RetainedRunHandle
+-    let terminalResult: Promise<RetainedTurnResult> | undefined
++    const limit = new DispatchLimit(input.dispatchLimitMs)
++    let started: RetainedRunStart
+     try {
+-      const started = await starting
+-      handle = started.handle
+-      terminalResult = started.terminalResult
+-      this.#state.rememberHandle(input.runId, plan, handle)
++      started = await this.#start(input.runId, plan, limit, async () => {
++        if (input.nativeContextBoundaryProof === undefined)
++          return {
++            handle: await plan.start({
++              ...input,
++              ...(input.onRetainedAdmission === undefined
++                ? {}
++                : { onRetainedAdmission: limit.onAdmission(input.onRetainedAdmission) }),
++            }),
++          }
++        limit.start()
++        return continueRetainedNative(plan, input)
++      })
+     } finally {
+-      this.#state.clearStartingHandle(input.runId, startingHandle)
++      limit.stop()
+     }
++    const { handle, terminalResult } = started
+     if (this.#state.isDetached(input.runId)) return
+     this.#state.markDetached(input.runId, false)
+     yield* streamRetainedExecution({
+@@ -150,98 +160,115 @@ export class RetainedExecutionPort implements ExecutionPort {
+       readonly afterTerminalStatus?: boolean
+     } & RetainedExecutionRecoveryContext & {
+         readonly onRetainedAdmission?: RetainedRunAdmissionRecorder
++        readonly dispatchLimitMs?: number
+       },
+   ): AsyncGenerator<RuntimeEventEnvelope> {
++    const limit = new DispatchLimit(input.dispatchLimitMs)
++    limit.start()
++    let attached: AttachedRun | null
++    try {
++      attached = await this.#attach(input, limit)
++    } finally {
++      limit.stop()
++    }
++    if (attached === null) return
++    const { plan, handle, terminalResult } = attached
++    this.#state.rememberHandle(input.runId, plan, handle)
++    this.#state.markDetached(input.runId, false)
++    // A continuation is a new run, so its events are read from the first one.
++    const read = terminalResult === undefined ? (input.afterSequence ?? 0) : 0
++    yield* streamRetainedExecution({
++      runId: input.runId,
++      handle,
++      plan,
++      state: this.#state,
++      signal: input.signal,
++      includeObservation: read === 0,
++      afterSequence: read,
++      ...(terminalResult === undefined
++        ? {
++            ...(input.after === undefined ? {} : { after: input.after }),
++            ...(input.afterTerminalStatus === true ? { afterTerminalStatus: true } : {}),
++          }
++        : { terminalResult }),
++    })
++  }
++
++  /**
++   * The provider's run of this message: the one it holds, or the one that asking again starts.
++   * A cancel that arrives meanwhile waits for it.
++   */
++  async #attach(
++    input: Parameters<RetainedExecutionPort['reconnect']>[0],
++    limit: DispatchLimit,
++  ): Promise<AttachedRun | null> {
+     if (input.after !== undefined && input.afterSequence === undefined) {
+       throw new Error('Retained reconnect requires the saved event sequence')
+     }
+     assertRecoveryIdentity(input.retainedAdmission, input.providerSessionId, input.controlRef)
+     const persistedControlRef = controlRefFromAdmission(input.retainedAdmission)
+     const suppliedControlRef = input.controlRef ?? persistedControlRef
+-    const continuationInput =
+-      suppliedControlRef === undefined
+-        ? nativeContinuationInputFromRecovery(input.runId, input, input.signal)
+-        : undefined
++    const continuationInput = continuationToRecover(
++      input.runId,
++      input,
++      suppliedControlRef,
++      input.signal,
++    )
++    if (
++      continuationInput !== undefined &&
++      input.receipt !== undefined &&
++      recoveredMessage(input.receipt.requested, input.sent).masked
++    )
++      throw maskedCopyError()
+     const recoveryControlRef =
+       continuationInput === undefined
+         ? suppliedControlRef
+         : controlRefFromBoundaryProof(continuationInput.nativeContextBoundaryProof)
+     const providerSessionId = this.#recoverySessionId(input.providerSessionId, recoveryControlRef)
+-    const plan = await this.#planFor(
+-      input.runId,
+-      providerSessionId,
+-      recoveryControlRef,
+-      input,
+-      input.signal,
++    const plan = await limit.wait(
++      this.#planFor(input.runId, providerSessionId, recoveryControlRef, input, input.signal),
+     )
+     if (continuationInput !== undefined) {
+       if (!runSupportsNativeContinuation(plan.capabilities)) {
+         throw new Error('Provider does not support verified same-session continuation')
+       }
+-      const starting = continueRetainedNative(plan, continuationInput)
+-      const startingHandle = starting.then(({ handle }) => handle)
+-      this.#state.rememberStartingHandle(input.runId, startingHandle)
+-      let continued: RetainedNativeContinuation
+-      try {
+-        continued = await starting
+-      } finally {
+-        this.#state.clearStartingHandle(input.runId, startingHandle)
+-      }
+-      this.#state.rememberHandle(input.runId, plan, continued.handle)
+-      this.#state.markDetached(input.runId, false)
+-      yield* streamRetainedExecution({
+-        runId: input.runId,
+-        handle: continued.handle,
+-        plan,
+-        state: this.#state,
+-        signal: input.signal,
+-        includeObservation: true,
+-        afterSequence: 0,
+-        terminalResult: continued.terminalResult,
+-      })
+-      return
++      const started = await this.#start(input.runId, plan, limit, () =>
++        continueRetainedNative(plan, continuationInput),
++      )
++      return { plan, ...started }
+     }
+-    const recovered = await this.#recoverHandle(plan, input, input.onRetainedAdmission)
+-    if (recovered !== undefined) {
+-      if (recovered === null) return
+-      assertRecoveredControlRef(this.#state, plan, suppliedControlRef, recovered)
+-      this.#state.rememberHandle(input.runId, plan, recovered)
+-      this.#state.markDetached(input.runId, false)
+-      yield* streamRetainedExecution({
+-        runId: input.runId,
+-        handle: recovered,
+-        plan,
+-        state: this.#state,
+-        signal: input.signal,
+-        includeObservation: (input.afterSequence ?? 0) === 0,
+-        afterSequence: input.afterSequence ?? 0,
+-        ...(input.after === undefined ? {} : { after: input.after }),
+-        ...(input.afterTerminalStatus === true ? { afterTerminalStatus: true } : {}),
+-      })
+-      return
++    if (isUndispatched(input.retainedAdmission)) {
++      const { handle } = await this.#start(input.runId, plan, limit, async () => ({
++        handle: await this.#recoverHandle(plan, input, input.onRetainedAdmission),
++      }))
++      if (handle === null) return null
++      if (handle !== undefined) return { plan, handle }
+     }
+-    const controlRef = await this.#controlRefFor(
+-      input.runId,
+-      plan,
+-      suppliedControlRef,
+-      input.signal,
++    const controlRef = await limit.wait(
++      this.#controlRefFor(input.runId, plan, suppliedControlRef, input.signal),
+     )
+-    if (!controlRef) return
+-    const handle = await plan.reconnect(controlRef, input.signal)
+-    if (!handle) return
+-    this.#state.rememberHandle(input.runId, plan, handle)
+-    this.#state.markDetached(input.runId, false)
+-    yield* streamRetainedExecution({
+-      runId: input.runId,
+-      handle,
+-      plan,
+-      state: this.#state,
+-      signal: input.signal,
+-      includeObservation: (input.afterSequence ?? 0) === 0,
+-      afterSequence: input.afterSequence ?? 0,
+-      ...(input.after === undefined ? {} : { after: input.after }),
+-      ...(input.afterTerminalStatus === true ? { afterTerminalStatus: true } : {}),
+-    })
++    if (!controlRef) return null
++    const held = await limit.wait(plan.reconnect(controlRef, input.signal))
++    return held ? { plan, handle: held } : null
++  }
++
++  /** One attempt to start or find the run; the controls of the run wait for it, within `limit`. */
++  async #start<Started extends { readonly handle: RetainedRunHandle | null | undefined }>(
++    runId: string,
++    plan: RetainedExecutionPlan,
++    limit: DispatchLimit,
++    attempt: () => Promise<Started>,
++  ): Promise<Started> {
++    const starting = limit.wait(Promise.resolve().then(attempt))
++    const handle = starting.then((started) => started.handle ?? null)
++    this.#state.rememberStartingHandle(runId, handle)
++    try {
++      const started = await starting
++      if (started.handle) this.#state.rememberHandle(runId, plan, started.handle)
++      return started
++    } finally {
++      this.#state.clearStartingHandle(runId, handle)
++    }
+   }
+ 
+   async detachRun(
+@@ -451,21 +478,17 @@ export class RetainedExecutionPort implements ExecutionPort {
+       readonly statusOnly?: boolean
+     } & RetainedExecutionRecoveryContext,
+   ): Promise<ProviderRunSnapshot | null> {
+-    if (
+-      input.controlRef === undefined &&
+-      controlRefFromAdmission(input.retainedAdmission) === undefined
+-    ) {
+-      const continuation = nativeContinuationInputFromRecovery(
+-        input.runId,
+-        input,
+-        input.signal ?? new AbortController().signal,
+-      )
+-      if (continuation !== undefined) {
+-        return {
+-          runId: input.runId,
+-          status: 'reconnecting',
+-          sessionId: continuation.nativeContextBoundaryProof.sessionId,
+-        }
++    const continuation = continuationToRecover(
++      input.runId,
++      input,
++      input.controlRef ?? controlRefFromAdmission(input.retainedAdmission),
++      input.signal ?? new AbortController().signal,
++    )
++    if (continuation !== undefined) {
++      return {
++        runId: input.runId,
++        status: 'reconnecting',
++        sessionId: continuation.nativeContextBoundaryProof.sessionId,
+       }
+     }
+     const resolved = await this.#handleFor(
+@@ -475,7 +498,7 @@ export class RetainedExecutionPort implements ExecutionPort {
+       input.signal,
+       input,
+     )
+-    if (!resolved) return null
++    if (!resolved) return this.#undispatchedTurn(input)
+     const snapshot = await resolved.handle.status({
+       ...(input.signal === undefined ? {} : { signal: input.signal }),
+     })
+@@ -508,6 +531,22 @@ export class RetainedExecutionPort implements ExecutionPort {
+     }
+   }
+ 
++  /** The provider holds no run for a turn that recovery will send: it waits for that, not lost. */
++  #undispatchedTurn(
++    input: { readonly runId: string } & RetainedExecutionRecoveryContext,
++  ): ProviderRunSnapshot | null {
++    const admission = input.retainedAdmission
++    if (
++      input.receipt === undefined ||
++      input.withdrawn === true ||
++      !isUndispatched(admission) ||
++      this.#state.isCancellationRequested(input.runId) ||
++      this.#state.plan(input.runId)?.resumesUndispatchedTurn !== true
++    )
++      return null
++    return { runId: input.runId, status: 'reconnecting', sessionId: admission.sessionId }
++  }
++
+   async respondInteraction(input: {
+     readonly command: InteractionResponseCommand
+     readonly signal?: AbortSignal
+@@ -589,11 +628,10 @@ export class RetainedExecutionPort implements ExecutionPort {
+     if (active !== undefined || starting !== undefined) {
+       if (activePlan === undefined) throw new Error('Retained run state is incomplete')
+       this.#state.assertProviderSession(activePlan, providerSessionId)
+-      let handle = active
+-      if (handle === undefined) {
+-        if (starting === undefined) throw new Error('Retained run state is incomplete')
+-        handle = await starting
+-      }
++      const handle = active ?? (await starting?.catch(() => null))
++      // Nothing started, or its answer was lost: the provider says whether it holds the run.
++      if (handle === null || handle === undefined)
++        return this.#handleFor(runId, providerSessionId, supplied, signal, recovery)
+       if (providerSessionId !== undefined && handle.controlRef.sessionId !== providerSessionId) {
+         throw new Error('retained provider session conflicts with the active run')
+       }
+@@ -741,6 +779,29 @@ export class RetainedExecutionPort implements ExecutionPort {
+   }
+ }
+ 
++/**
++ * The native continuation to ask for again: a run that has neither a provider run nor an admission
++ * of its own. A receipt can carry a boundary proof while the message itself went as an ordinary
++ * turn; that turn recorded its admission, and only that admission finds or resends it. Asking for a
++ * continuation instead would be a second request, which the provider refuses while the first runs.
++ */
++function continuationToRecover(
++  runId: string,
++  recovery: RetainedExecutionRecoveryContext,
++  controlRef: AgentExactRunControlRef | undefined,
++  signal: AbortSignal,
++): ReturnType<typeof nativeContinuationInputFromRecovery> {
++  if (controlRef !== undefined || recovery.retainedAdmission !== undefined) return undefined
++  return nativeContinuationInputFromRecovery(runId, recovery, signal)
++}
++
++/** Braid recorded that it was about to send the message, and no run of the provider's. */
++function isUndispatched(
++  admission: RetainedRunAdmissionRecord | undefined,
++): admission is Extract<RetainedRunAdmissionRecord, { readonly phase: 'intent' | 'environment' }> {
++  return admission?.phase === 'intent' || admission?.phase === 'environment'
++}
++
+ function controlRefFromAdmission(
+   admission: RetainedRunAdmissionRecord | undefined,
+ ): AgentExactRunControlRef | undefined {
+diff --git a/src/adapters/runtime/retained-native-continuation.ts b/src/adapters/runtime/retained-native-continuation.ts
+index f3025de6..6612a58a 100644
+--- a/src/adapters/runtime/retained-native-continuation.ts
++++ b/src/adapters/runtime/retained-native-continuation.ts
+@@ -8,6 +8,7 @@ import {
+ } from '@tangle-network/agent-interface'
+ import type { RetainedRunHandle } from '@tangle-network/agent-runtime/kernel'
+ import { canonicalDigest } from '../../domain/canonical.js'
++import { recoveredMessage } from '../../domain/recovered-message.js'
+ import {
+   type ExecuteTurnInput,
+   type NativeContinuationRefusalStatus,
+@@ -188,15 +189,14 @@ export function nativeContinuationInputFromRecovery(
+   const parsed = NativeContextBoundaryProofSchema.safeParse(receipt?.nativeContextBoundaryProof)
+   if (receipt === undefined || !parsed.success) return undefined
+   const proof = parsed.data
++  const { text, attachments } = recoveredMessage(receipt.requested, recovery.sent)
+   return {
+     operationId: receipt.operationId,
+     runId,
+     turnId: receipt.turnId,
+-    text: receipt.requested.text,
+-    ...(receipt.requested.attachments === undefined
+-      ? {}
+-      : { attachments: receipt.requested.attachments }),
+-    profile: receipt.requested.profile,
++    text,
++    ...(attachments === undefined ? {} : { attachments }),
++    profile: recovery.sent?.profile ?? receipt.requested.profile,
+     ...(receipt.requested.mode === undefined ? {} : { mode: receipt.requested.mode }),
+     ...(receipt.requested.interactions === undefined
+       ? {}
+diff --git a/src/adapters/runtime/tangle-retained-interactive-contract.ts b/src/adapters/runtime/tangle-retained-interactive-contract.ts
+index b87a7af6..ca69cf37 100644
+--- a/src/adapters/runtime/tangle-retained-interactive-contract.ts
++++ b/src/adapters/runtime/tangle-retained-interactive-contract.ts
+@@ -1,7 +1,10 @@
+-import type {
+-  AgentExactRunControlRef,
+-  AgentProfile,
+-  WorkspaceRequest,
++import {
++  type AgentExactRunControlRef,
++  type AgentInteractiveSessionStart,
++  AgentInteractiveSessionStartSchema,
++  type AgentProfile,
++  exactAgentInteractiveSessionStart,
++  type WorkspaceRequest,
+ } from '@tangle-network/agent-interface'
+ import type {
+   AgentEnvironmentCapabilities,
+@@ -23,6 +26,7 @@ import type {
+   RetainedRunAdmissionRecorder,
+   RunCapabilities,
+ } from '../../ports/execution.js'
++import { maskedCopyError } from './message-to-send-again.js'
+ import type { ExecutionObservationSource } from './prepared-execution.js'
+ import { stableProviderId } from './production-backend-common.js'
+ import { BRAID_SANDBOX_OWNER } from './tangle-sandbox-retention.js'
+@@ -122,14 +126,10 @@ export function interactiveMaterializationReceipt(
+   })
+ }
+ 
+-export function interactiveEnvironment(
+-  prepared: PreparedTerminalConnection,
+-  runId: string,
+-  idempotencyKey = interactiveEnvironmentIdempotencyKey(runId),
+-  profile = prepared.profile,
+-) {
++export function interactiveEnvironment(prepared: PreparedTerminalConnection, runId: string) {
++  const { profile, startProfile } = prepared
+   return {
+-    profile: prepared.startProfile === undefined ? profile : prepared.startProfile(profile),
++    profile: startProfile === undefined ? profile : startProfile(profile),
+     backend: prepared.runner,
+     name: stableProviderId('braid-interactive-', runId),
+     metadata: {
+@@ -140,7 +140,7 @@ export function interactiveEnvironment(
+     ...(prepared.workspaceRequest === undefined ? {} : { workspace: prepared.workspaceRequest }),
+     ...(prepared.resourceRequest === undefined ? {} : { resources: prepared.resourceRequest }),
+     ...(prepared.secretNames === undefined ? {} : { secrets: [...prepared.secretNames] }),
+-    idempotencyKey,
++    idempotencyKey: interactiveEnvironmentIdempotencyKey(runId),
+   }
+ }
+ 
+@@ -152,6 +152,43 @@ function interactiveEnvironmentIdempotencyKey(runId: string): string {
+   return stableProviderId('env-braid-interactive-', runId)
+ }
+ 
++/**
++ * The admission with the two keys of the first start. The journal masks every field named like a
++ * key, so a saved admission holds a marker there, and Runtime refuses to recover from it.
++ */
++export function withInteractiveKeys<
++  Admission extends Exclude<RetainedInteractiveAdmission, RetainedInteractiveStartedAdmission>,
++>(admission: Admission, runId: string): Admission {
++  return {
++    ...admission,
++    idempotencyKey: interactiveEnvironmentIdempotencyKey(runId),
++    interactiveIdempotencyKey: interactiveIdempotencyKey(runId),
++  }
++}
++
++/**
++ * The start request to repeat for an environment that already exists. The journal masks the prompt
++ * and the profile of the saved request, so both come from what this process sent. After a restart
++ * the saved request counts only while it still has its own digests.
++ */
++export function startRequestToRepeat(
++  saved: AgentInteractiveSessionStart,
++  sent: TangleInteractiveRecoveryInput['sent'],
++  profile: Readonly<AgentProfile>,
++): AgentInteractiveSessionStart {
++  if (sent !== undefined)
++    return AgentInteractiveSessionStartSchema.parse({
++      ...saved,
++      profile,
++      ...(sent.text.trim() === '' ? {} : { initialPrompt: sent.text }),
++    })
++  try {
++    return exactAgentInteractiveSessionStart(saved)
++  } catch {
++    throw maskedCopyError()
++  }
++}
++
+ export function requireAdmissionRecorder(
+   recorder: RetainedRunAdmissionRecorder | undefined,
+ ): RetainedInteractiveAdmissionHook {
+diff --git a/src/adapters/runtime/tangle-retained-interactive-execution.ts b/src/adapters/runtime/tangle-retained-interactive-execution.ts
+index e0e49173..f41a6d60 100644
+--- a/src/adapters/runtime/tangle-retained-interactive-execution.ts
++++ b/src/adapters/runtime/tangle-retained-interactive-execution.ts
+@@ -7,6 +7,7 @@ import type {
+ import {
+   agentInteractiveSessionPromptRequestDigest,
+   agentInteractiveSessionStopRequestDigest,
++  canonicalAgentProfileDigest,
+   canonicalCandidateDigest,
+ } from '@tangle-network/agent-interface'
+ import type {
+@@ -35,6 +36,7 @@ import type {
+   DetachedReadFrom,
+   NativeInteractiveRunOutcome,
+ } from '../../ports/native-interactive-execution.js'
++import { messageToSendAgain } from './message-to-send-again.js'
+ import type {
+   NativeInteractiveRunBroker,
+   NativeInteractiveRunLease,
+@@ -55,7 +57,9 @@ import {
+   requireAdmissionRecorder,
+   requireInteractiveAdmission,
+   requireRecoveryReceipt,
++  startRequestToRepeat,
+   type TangleInteractiveRecoveryInput,
++  withInteractiveKeys,
+ } from './tangle-retained-interactive-contract.js'
+ import {
+   DETACHED_READ_CLOSE_MS,
+@@ -676,35 +680,38 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
+         ...this.#journal(),
+       })
+     }
++    // Only a caller that records admissions may start the runner, and none starts it for a run
++    // that its user cancelled or was told Braid does not start again.
+     const onAdmission = requireAdmissionRecorder(input.onRetainedAdmission)
++    if (input.withdrawn === true) return null
++    const environment = interactiveEnvironment(prepared, input.runId)
++    const recovery = {
++      provider: prepared.provider,
++      onAdmission,
++      ...(input.signal === undefined ? {} : { signal: input.signal }),
++      ...this.#journal(),
++    }
+     if (admission.phase === 'interactive_environment') {
++      const request = startRequestToRepeat(admission.request, input.sent, environment.profile)
+       return recoverRetainedInteractiveRun({
+-        provider: prepared.provider,
+-        admission,
+-        onAdmission,
+-        ...(input.signal === undefined ? {} : { signal: input.signal }),
+-        ...this.#journal(),
++        ...recovery,
++        admission: withInteractiveKeys({ ...admission, request }, input.runId),
+       })
+     }
+-    const receipt = requireRecoveryReceipt(input.receipt)
+-    const profile = receipt.requested.profile
++    const { text } = messageToSendAgain(
++      requireRecoveryReceipt(input.receipt),
++      input.sent,
++      canonicalAgentProfileDigest(environment.profile) === admission.requestedProfileDigest,
++    )
+     return recoverRetainedInteractiveRun({
+-      provider: prepared.provider,
+-      admission,
++      ...recovery,
++      admission: withInteractiveKeys(admission, input.runId),
+       replay: {
+-        environment: interactiveEnvironment(
+-          prepared,
+-          input.runId,
+-          admission.idempotencyKey,
+-          profile,
+-        ),
+-        interactiveIdempotencyKey: admission.interactiveIdempotencyKey,
+-        ...(receipt.requested.text.trim() === '' ? {} : { initialPrompt: receipt.requested.text }),
++        environment,
++        interactiveIdempotencyKey: interactiveIdempotencyKey(input.runId),
++        ...(text.trim() === '' ? {} : { initialPrompt: text }),
+         ...(prepared.cwd === undefined ? {} : { cwd: prepared.cwd }),
+       },
+-      onAdmission,
+-      ...(input.signal === undefined ? {} : { signal: input.signal }),
+-      ...this.#journal(),
+     })
+   }
+ 
+@@ -745,23 +752,20 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
+     admission: RetainedInteractiveAdmission,
+   ): Promise<PreparedTerminalConnection> {
+     const receipt = input.receipt
+-    const profile = (
++    const saved =
+       admission.phase === 'interactive_environment'
+-        ? admission.request.profile
+-        : receipt?.requested.profile
+-    ) as Readonly<AgentProfile> | undefined
++        ? { profile: admission.request.profile, text: admission.request.initialPrompt }
++        : receipt?.requested
++    const message = input.sent ?? saved
++    const profile = message?.profile as Readonly<AgentProfile> | undefined
+     if (profile === undefined) {
+       throw new Error('Interactive recovery requires the original run receipt')
+     }
+-    const text =
+-      admission.phase === 'interactive_environment'
+-        ? (admission.request.initialPrompt ?? '')
+-        : (receipt?.requested.text ?? '')
+     const recoveredInput: ExecuteTurnInput = {
+       operationId: `recover-${safeExecutionId(input.runId)}`,
+       runId: input.runId,
+       ...(receipt?.turnId === undefined ? {} : { turnId: receipt.turnId }),
+-      text,
++      text: message?.text ?? '',
+       profile,
+       mode: 'interactive',
+       ...(receipt?.requested.connectionId === undefined
+diff --git a/src/adapters/tui/ui-send-dispatch.ts b/src/adapters/tui/ui-send-dispatch.ts
+index e1dbf588..5293e793 100644
+--- a/src/adapters/tui/ui-send-dispatch.ts
++++ b/src/adapters/tui/ui-send-dispatch.ts
+@@ -1,6 +1,6 @@
+ import type { BraidApplication } from '../../app/application.js'
+ import { ConversationOperationCoordinator } from '../../app/conversation-operation-coordinator.js'
+-import { AppError } from '../../app/errors.js'
++import { queueConflict } from '../../app/run-controls.js'
+ import { resolveConversationTarget, resolveRunTarget } from '../../app/run-targets.js'
+ import { canonicalDigest } from '../../domain/canonical.js'
+ import type { BraidIntent, UiDispatchResult } from '../../views/shared/intents.js'
+@@ -93,10 +93,7 @@ async function queueResolved(
+       original.text !== intent.text ||
+       canonicalDigest(original.attachments ?? []) !== canonicalDigest(intent.attachments ?? [])
+     )
+-      throw new AppError(
+-        'OPERATION_CONFLICT',
+-        'The queue operation is already bound to different input',
+-      )
++      throw queueConflict(intent.operationId)
+     await app.whenDurable()
+     return {
+       kind: 'accepted',
+diff --git a/src/app/application.ts b/src/app/application.ts
+index 1fd1e619..63d87e8a 100644
+--- a/src/app/application.ts
++++ b/src/app/application.ts
+@@ -88,7 +88,7 @@ import {
+   snapshotRunnerRefusal,
+   snapshotSendRefusal,
+ } from './run-execution-snapshot.js'
+-import { drainQueue } from './run-execution.js'
++import { continueAfterRun } from './run-execution.js'
+ import { recoverPendingFinalResults } from './run-final-recovery.js'
+ import { createRunLedger } from './run-ledger.js'
+ import { reconcileRun, reconnectRun } from './run-replay.js'
+@@ -926,8 +926,8 @@ export class BraidApplication {
+       if (this.#journal.runOwnership?.claim(input.runId) === false)
+         throw new AppError('RUN_OWNED', 'Another live Braid process owns this run')
+       return reconnectRun(this.#portViews.replay, attempt).then((state) => {
+-        // The turn's own end empties the queue; a run followed again after a restart ends here.
+-        void drainQueue(this.#portViews.executionRun).catch(() => undefined)
++        // The turn's own end goes on itself; a run followed again after a restart ends here.
++        void continueAfterRun(this.#portViews.executionRun, input.runId).catch(() => undefined)
+         return state
+       })
+     })
+diff --git a/src/app/production-composition.ts b/src/app/production-composition.ts
+index 233fe5c5..31342a8f 100644
+--- a/src/app/production-composition.ts
++++ b/src/app/production-composition.ts
+@@ -492,8 +492,8 @@ function retainedRecoveryInput(
+     operationId: recovery.receipt?.operationId ?? `recover-${runId}`,
+     runId,
+     turnId,
+-    text: requested?.text ?? '',
+-    profile: requested?.profile ?? defaults.profile,
++    text: recovery.sent?.text ?? requested?.text ?? '',
++    profile: recovery.sent?.profile ?? requested?.profile ?? defaults.profile,
+     ...(requested?.portableContextTransferRequest === undefined
+       ? {}
+       : { contextTransfer: requested.portableContextTransferRequest }),
+diff --git a/src/app/provider-values.ts b/src/app/provider-values.ts
+index 92e6242d..bce43917 100644
+--- a/src/app/provider-values.ts
++++ b/src/app/provider-values.ts
+@@ -1,5 +1,6 @@
+ import { providerCause, safeDiagnostic, safeProviderDiagnostic } from '../domain/provider-values.js'
+ import { providerHttpFailureDiagnostic } from '../domain/runtime-diagnostics.js'
++import { ProviderNotReadyError } from '../ports/execution.js'
+ 
+ export {
+   finiteNonNegativeNumber,
+@@ -136,6 +137,23 @@ export function isProviderUnreachable(error: unknown): boolean {
+   return false
+ }
+ 
++/**
++ * True when CLI Bridge answered that the runner's backend is not ready (HTTP 503,
++ * `backend_not_ready`), as when its health check timed out on a loaded host. The answer to a send
++ * is typed; the provider package throws the one to a capability read as text.
++ */
++export function isProviderNotReady(error: unknown): boolean {
++  let current = error
++  for (let depth = 0; depth < MAX_CAUSE_DEPTH && typeof current === 'object'; depth += 1) {
++    if (current === null) return false
++    if (current instanceof ProviderNotReadyError) return true
++    const message = safeProperty(current, 'message')
++    if (typeof message === 'string' && /"type":\s*"backend_not_ready"/u.test(message)) return true
++    current = safeProperty(current, 'cause')
++  }
++  return false
++}
++
+ /** A thrown runtime failure: its stable code and, when the provider said why, its redacted cause. */
+ export interface RuntimeFailure {
+   readonly code: string
+diff --git a/src/app/run-controls.ts b/src/app/run-controls.ts
+index b644358e..63d23220 100644
+--- a/src/app/run-controls.ts
++++ b/src/app/run-controls.ts
+@@ -19,6 +19,17 @@ import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
+ import { isStoppableRun, isTerminal } from './run-status.js'
+ import { resolveRunTarget } from './run-targets.js'
+ 
++/**
++ * A queue operation asked again does not match its record. That record can be of the same message:
++ * an earlier Braid masked and cut texts in its own way, so the copies differ after an upgrade.
++ */
++export function queueConflict(operationId: string): AppError {
++  return new AppError(
++    'OPERATION_CONFLICT',
++    `Operation ${operationId} has different input or was recorded by an earlier Braid; check the run before you send it again under a new ID`,
++  )
++}
++
+ export function queueRunInput(
+   context: QueuePort,
+   input: {
+@@ -42,7 +53,7 @@ export function queueRunInput(
+       existing.runId !== runId ||
+       canonicalDigest(existing.attachments ?? []) !== canonicalDigest(input.attachments ?? [])
+     )
+-      throw new AppError('OPERATION_CONFLICT', `Operation ${input.operationId} has different input`)
++      throw queueConflict(input.operationId)
+     return {
+       operationId: input.operationId,
+       runId,
+diff --git a/src/app/run-execution.ts b/src/app/run-execution.ts
+index de649450..00003a55 100644
+--- a/src/app/run-execution.ts
++++ b/src/app/run-execution.ts
+@@ -1,21 +1,13 @@
+-import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/profile-runtime.js'
+-import { canonicalDigest } from '../domain/canonical.js'
+ import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
+ import { type BraidRuntimeEvent, isRuntimeEventEnvelope } from '../domain/runtime-events.js'
+ import { activeRunForBranch } from '../domain/state.js'
+ import {
+   type ExecuteTurnInput,
+   isNativeContinuationRefusal,
+-  type NativeContinuationRefusedError,
+   RunStartRefusedError,
+ } from '../ports/execution.js'
+ import type { ExecutionRunPort, SendAccess } from './application-ports.js'
+-import { effectiveRunConfiguration } from './effective-run-configuration.js'
+-import {
+-  freshSessionAfterFailureNotice,
+-  nativeContinuationRefusalRecord,
+-  refusedContinuationReason,
+-} from './native-continuation-refusal.js'
++import { freshSessionAfterFailureNotice } from './native-continuation-refusal.js'
+ import { runtimeFailure } from './provider-values.js'
+ import { continueNative } from './run-admission-continuation.js'
+ import {
+@@ -28,9 +20,16 @@ import { eventIdFor, providerMeta } from './run-event-mapper.js'
+ import type { RunExecutionSnapshot } from './run-execution-snapshot.js'
+ import { continuesTerminal, recoverPendingFinal } from './run-final-recovery.js'
+ import { coalesceReadyEvents } from './run-stream-coalescing.js'
++import {
++  continueAfterOwnTurn,
++  finishRefusedContinuation,
++  selectedConfiguration,
++} from './run-refused-continuation.js'
+ import { reconnectRun } from './run-replay.js'
++import { commitRequiredRecovery } from './run-required-commit.js'
+ import { recordRunnerCommands } from './run-runner-commands.js'
+ import {
++  dispatchLimitMs,
+   endsProviderRun,
+   IdleArm,
+   pumpWithIdleBound,
+@@ -49,8 +48,6 @@ export async function executeRun(
+   // Set when a provider status frame made the run terminal before the stream's final event.
+   let awaitingFinal = false
+   let eventSequence = 0
+-  // Set when Braid sends a refused message once more itself, ahead of the queue.
+-  let sendAgain = false
+   const idle = new IdleArm()
+   // When the provider last showed the run alive: its admission, then each event it sent.
+   let providerActiveAt: number | undefined
+@@ -76,6 +73,7 @@ export async function executeRun(
+         ? {}
+         : { workspaceRoot: admission.requested.workspaceRoot }),
+       signal: abort.signal,
++      dispatchLimitMs: dispatchLimitMs(context.execution),
+       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+       ...sessionEnvironmentInput(context.currentState(), input.sessionId),
+       ...(admission.requested.nativeSessionId === undefined
+@@ -106,7 +104,13 @@ export async function executeRun(
+           admission: retainedAdmission,
+         })
+         if (committed !== undefined) await committed
+-        // The provider run exists now, so silence from here on is a stall.
++        // An intent or an environment precedes the dispatch, which the adapter bounds itself. The
++        // provider run exists once its reference is recorded, so silence from here on is a stall.
++        if (
++          retainedAdmission.phase !== 'dispatched' &&
++          retainedAdmission.phase !== 'interactive_started'
++        )
++          return
+         providerActiveAt = performance.now()
+         idle.arm()
+       },
+@@ -187,7 +191,7 @@ export async function executeRun(
+     // The run is already terminal, so reconnection refuses it; read its final result once here.
+     if (awaitingFinal && !abort.signal.aborted) await recoverPendingFinal(context, admission.runId)
+     if (isNativeContinuationRefusal(error) && !abort.signal.aborted) {
+-      sendAgain = await finishRefusedContinuation(context, input, admission, error)
++      await finishRefusedContinuation(context, admission.runId, error)
+       return
+     }
+     await finishAfterError(context, input, admission, abort, error)
+@@ -200,15 +204,13 @@ export async function executeRun(
+       context.isTerminal(finalRun.status) && finalRun.status !== 'unknown'
+         ? recordRunnerCommands(context, finalRun).catch(() => undefined)
+         : undefined
+-    if (sendAgain && (await continueAfterOwnTurn(context, input, admission.runId))) {
+-      // The run of the message sent again drains the queue when it ends.
+-    } else if (
++    if (
+       context.isTerminal(finalRun.status) &&
+       (finalRun.status !== 'unknown' ||
+         (finalRun.capabilities.controls.cancel && context.execution.cancelRun === undefined)) &&
+       !context.currentState().missingHistory.some((range) => range.runId === finalRun.id)
+     )
+-      await drainQueue(context)
++      await continueAfterRun(context, admission.runId)
+     await listing
+   }
+ }
+@@ -401,121 +403,13 @@ function startsFreshAfterFailure(
+   })
+ }
+ 
+-/** Marks the one send Braid makes itself, so its refusal is never sent again. */
+-const OWN_TURN_SEND = 'operation-own-turn-'
+-
+-/**
+- * The provider refused the continuation and keeps that answer for the operation, so reconnecting
+- * would send the same refused operation again. The run ends failed with the plain reason.
+- * Returns whether Braid sends the message once more as a new operation: only when the runner
+- * moved its own session on, so the session and its memory continue, and the person still has the
+- * same agent selected.
+- */
+-async function finishRefusedContinuation(
+-  context: ExecutionRunPort,
+-  input: RunExecutionSnapshot,
+-  admission: import('../domain/receipts.js').RunAdmissionReceipt,
+-  refusal: NativeContinuationRefusedError,
+-): Promise<boolean> {
+-  const { runId } = admission
+-  if (context.isTerminal(context.findRun(runId).status)) return false
+-  const record = nativeContinuationRefusalRecord(refusal)
+-  const selected = selectedConfiguration(context, input)
+-  const sendAgain =
+-    record.next === 'continue-from-actual' &&
+-    !input.operationId.startsWith(OWN_TURN_SEND) &&
+-    context.ledger.controlForRun(runId, 'cancel') === undefined &&
+-    !context.ledger.isExplicitlyCancelled(runId) &&
+-    selected.connectionId === input.connectionId &&
+-    canonicalAgentProfileDigestHex(selected.profile) === admission.profileDigest
+-  await commitRequiredRecovery(context, {
+-    kind: 'run.finished',
+-    runId,
+-    status: 'failed',
+-    finalText: '',
+-    usage: UNKNOWN_TURN_USAGE,
+-    error: refusal.code,
+-    reason: refusedContinuationReason(refusal, record, admission, sendAgain),
+-    nativeContinuationRefusal: record,
+-  })
+-  return sendAgain
+-}
+-
+ /**
+- * Sends the refused message from the boundary the provider observed. Only the live execution of
+- * the refused run calls this, so restart and replay never do. When the send fails, the refused
+- * run says so, because its line already announced it.
++ * What follows a run that ended: the message its provider refused, sent once more, or the branch's
++ * queue. The run of the message sent again empties the queue when it ends.
+  */
+-async function continueAfterOwnTurn(
+-  context: ExecutionRunPort,
+-  input: RunExecutionSnapshot,
+-  refusedRunId: string,
+-): Promise<boolean> {
+-  const operationId = `${OWN_TURN_SEND}${canonicalDigest(input.operationId).slice(0, 40)}`
+-  try {
+-    const receipt = await continueNative(context, {
+-      ...selectedConfiguration(context, input),
+-      operationId,
+-      text: input.text,
+-      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
+-      ...(input.mode === undefined ? {} : { mode: input.mode }),
+-      conversationId: input.conversationId,
+-      branchId: input.branchId,
+-    })
+-    if (receipt.admissionReady !== undefined) await receipt.admissionReady
+-    return true
+-  } catch (error) {
+-    if (context.currentState().runs.some((run) => run.operationId === operationId)) return true
+-    const committed = context.commitAndWait({
+-      kind: 'run.warning',
+-      runId: refusedRunId,
+-      code: 'NOT_SENT_AGAIN',
+-      message: `Braid could not send this message again, so it has not run. Send it again yourself. ${runtimeFailure(error, 'RUNTIME_EXECUTION_ERROR').text}`,
+-      provider: {
+-        eventId: `${refusedRunId}:not-sent-again`,
+-        providerSequence: context.findRun(refusedRunId).lastProviderSequence,
+-      },
+-    })
+-    if (committed !== undefined) await committed
+-    return false
+-  }
+-}
+-
+-/** The profile and connection a send on the run's branch would use now. */
+-function selectedConfiguration(
+-  context: ExecutionRunPort,
+-  input: Pick<RunExecutionSnapshot, 'conversationId' | 'branchId' | 'mode'>,
+-) {
+-  const { conversationId, branchId, mode } = input
+-  return effectiveRunConfiguration(context.currentState(), context.profile(), {
+-    conversationId,
+-    branchId,
+-    ...(mode === undefined ? {} : { mode }),
+-  })
+-}
+-
+-async function commitRequiredRecovery(
+-  context: ExecutionRunPort,
+-  event: import('../domain/events.js').BraidEvent,
+-): Promise<void> {
+-  let durableEvent = event
+-  if (event.kind === 'run.finished' && event.finalText.length === 0) {
+-    const pending = finishPendingText(context, event.runId)
+-    if (pending.length > 0) durableEvent = { ...event, finalText: pending, finalTextMode: 'append' }
+-  } else if (event.kind === 'run.unknown') {
+-    const pending = finishPendingText(context, event.runId)
+-    if (pending.length > 0) durableEvent = { ...event, pendingText: pending }
+-  }
+-  const commit = context.commitAndWaitRecovery ?? context.commitAndWait
+-  const result = commit(durableEvent)
+-  if (result !== undefined) await result
+-  if (event.kind === 'run.finished' || event.kind === 'run.unknown')
+-    context.streamSanitizer.reset(event.runId)
+-}
+-
+-function finishPendingText(context: ExecutionRunPort, runId: string): string {
+-  const pending = context.streamSanitizer.finish(runId, 'text')
+-  return pending
++export async function continueAfterRun(context: ExecutionRunPort, runId: string): Promise<void> {
++  if (context.ledger.takeSendAgain(runId) && (await continueAfterOwnTurn(context, runId))) return
++  await drainQueue(context)
+ }
+ 
+ export async function drainQueue(context: ExecutionRunPort & SendAccess): Promise<void> {
+diff --git a/src/app/run-ledger.ts b/src/app/run-ledger.ts
+index 6a4a3d97..7579e5e2 100644
+--- a/src/app/run-ledger.ts
++++ b/src/app/run-ledger.ts
+@@ -41,6 +41,9 @@ export interface RunLedger {
+   readonly getCancelStatus: (runId: string) => 'cancelled' | 'aborted' | undefined
+   readonly setCancelStatus: (runId: string, status: 'cancelled' | 'aborted') => void
+   readonly clearCancelStatus: (runId: string) => void
++  /** The refused run whose message Braid sends once more; taking it answers true once. */
++  readonly markSendAgain: (runId: string) => void
++  readonly takeSendAgain: (runId: string) => boolean
+   readonly claimQueueDrain: (operationId: string) => boolean
+   readonly releaseQueueDrain: (operationId: string) => void
+   readonly hasProviderEvent: (key: string) => boolean
+@@ -58,6 +61,7 @@ export function createRunLedger(): RunLedger {
+   const explicitCancellations = new Set<string>()
+   const pendingCancellations = new Set<string>()
+   const cancelStatuses = new Map<string, 'cancelled' | 'aborted'>()
++  const sendAgain = new Set<string>()
+   const queueDrains = new Set<string>()
+   const providerEvents = new Set<string>()
+ 
+@@ -91,6 +95,8 @@ export function createRunLedger(): RunLedger {
+     getCancelStatus: (runId) => cancelStatuses.get(runId),
+     setCancelStatus: (runId, status) => cancelStatuses.set(runId, status),
+     clearCancelStatus: (runId) => cancelStatuses.delete(runId),
++    markSendAgain: (runId) => sendAgain.add(runId),
++    takeSendAgain: (runId) => sendAgain.delete(runId),
+     claimQueueDrain: (operationId) => {
+       if (queueDrains.has(operationId)) return false
+       queueDrains.add(operationId)
+diff --git a/src/app/run-refused-continuation.ts b/src/app/run-refused-continuation.ts
+new file mode 100644
+index 00000000..255abedb
+--- /dev/null
++++ b/src/app/run-refused-continuation.ts
+@@ -0,0 +1,139 @@
++import { canonicalAgentProfileDigestHex } from '../adapters/agent-interface/profile-runtime.js'
++import { canonicalDigest } from '../domain/canonical.js'
++import { type RecoveredMessage, recoveredMessage } from '../domain/recovered-message.js'
++import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
++import type { BraidRun } from '../domain/state.js'
++import type { NativeContinuationRefusedError } from '../ports/execution.js'
++import type {
++  ExecutionRunPort,
++  LedgerAccess,
++  ReplayPort,
++  StateReader,
++} from './application-ports.js'
++import { effectiveRunConfiguration } from './effective-run-configuration.js'
++import {
++  nativeContinuationRefusalRecord,
++  refusedContinuationReason,
++} from './native-continuation-refusal.js'
++import { runtimeFailure } from './provider-values.js'
++import { continueNative } from './run-admission-continuation.js'
++import { commitRequiredRecovery } from './run-required-commit.js'
++
++/** Marks the one send Braid makes itself, so its refusal is never sent again. */
++const OWN_TURN_SEND = 'operation-own-turn-'
++
++/**
++ * The provider refused the continuation and keeps that answer for the operation, so reconnecting
++ * would send the same refused operation again. The run ends failed with the plain reason, and the
++ * ledger says when Braid sends the message once more as a new operation: only when the runner
++ * moved its own session on, so the session and its memory continue, and the person still has the
++ * same agent selected. The refusal can answer the message itself or, after its reply was lost,
++ * the recovery that asked again; the message has not run either way.
++ */
++export async function finishRefusedContinuation(
++  context: ReplayPort,
++  runId: string,
++  refusal: NativeContinuationRefusedError,
++): Promise<void> {
++  const run = context.findRun(runId)
++  if (context.isTerminal(run.status)) return
++  const record = nativeContinuationRefusalRecord(refusal)
++  const selected = selectedConfiguration(context, { ...run, mode: run.receipt.requested.mode })
++  const sendAgain =
++    record.next === 'continue-from-actual' &&
++    !run.operationId.startsWith(OWN_TURN_SEND) &&
++    !messageOf(context, run).masked &&
++    !context.ledger.isDetached(runId) &&
++    isLastOnBranch(context, run) &&
++    context.ledger.controlForRun(runId, 'cancel') === undefined &&
++    !context.ledger.isExplicitlyCancelled(runId) &&
++    selected.connectionId === run.receipt.requested.connectionId &&
++    canonicalAgentProfileDigestHex(selected.profile) === run.receipt.profileDigest
++  await commitRequiredRecovery(context, {
++    kind: 'run.finished',
++    runId,
++    status: 'failed',
++    finalText: '',
++    usage: UNKNOWN_TURN_USAGE,
++    error: refusal.code,
++    reason: refusedContinuationReason(refusal, record, run.receipt, sendAgain),
++    nativeContinuationRefusal: record,
++  })
++  if (sendAgain) context.ledger.markSendAgain(runId)
++}
++
++/** The run's message as this process sent it, or the masked copy a restart leaves. */
++function messageOf(context: LedgerAccess, run: BraidRun): RecoveredMessage {
++  return recoveredMessage(run.receipt.requested, context.ledger.operationForRun(run.id)?.request)
++}
++
++/** A message sent after later ones ran would land behind them, so Braid never sends it then. */
++export function isLastOnBranch(context: StateReader, run: BraidRun): boolean {
++  const branch = context
++    .currentState()
++    .runs.filter(
++      (candidate) =>
++        candidate.conversationId === run.conversationId && candidate.branchId === run.branchId,
++    )
++  return branch.at(-1)?.id === run.id
++}
++
++/**
++ * Sends the refused message from the boundary the provider observed. Only the process that
++ * recorded the refusal calls this, so a run that had already ended is never sent again. When the
++ * send fails, the refused run says so, because its line already announced it.
++ */
++export async function continueAfterOwnTurn(
++  context: ExecutionRunPort,
++  refusedRunId: string,
++): Promise<boolean> {
++  const refused = context.findRun(refusedRunId)
++  const { text, attachments } = messageOf(context, refused)
++  const { mode } = refused.receipt.requested
++  const { conversationId, branchId } = refused
++  const operationId = `${OWN_TURN_SEND}${canonicalDigest(refused.operationId).slice(0, 40)}`
++  try {
++    const receipt = await continueNative(context, {
++      ...selectedConfiguration(context, { conversationId, branchId, mode }),
++      operationId,
++      text,
++      ...(attachments === undefined ? {} : { attachments }),
++      ...(mode === undefined ? {} : { mode }),
++      conversationId,
++      branchId,
++    })
++    if (receipt.admissionReady !== undefined) await receipt.admissionReady
++    return true
++  } catch (error) {
++    if (context.currentState().runs.some((run) => run.operationId === operationId)) return true
++    const committed = context.commitAndWait({
++      kind: 'run.warning',
++      runId: refusedRunId,
++      code: 'NOT_SENT_AGAIN',
++      message: `Braid could not send this message again, so it has not run. Send it again yourself. ${runtimeFailure(error, 'RUNTIME_EXECUTION_ERROR').text}`,
++      provider: {
++        eventId: `${refusedRunId}:not-sent-again`,
++        providerSequence: context.findRun(refusedRunId).lastProviderSequence,
++      },
++    })
++    if (committed !== undefined) await committed
++    return false
++  }
++}
++
++/** The profile and connection a send on the run's branch would use now. */
++export function selectedConfiguration(
++  context: StateReader,
++  input: {
++    readonly conversationId?: string
++    readonly branchId?: string
++    readonly mode?: string | undefined
++  },
++) {
++  const { conversationId, branchId, mode } = input
++  return effectiveRunConfiguration(context.currentState(), context.profile(), {
++    ...(conversationId === undefined ? {} : { conversationId }),
++    ...(branchId === undefined ? {} : { branchId }),
++    ...(mode === undefined ? {} : { mode }),
++  })
++}
+diff --git a/src/app/run-replay.ts b/src/app/run-replay.ts
+index bc24de0f..dc56210c 100644
+--- a/src/app/run-replay.ts
++++ b/src/app/run-replay.ts
+@@ -2,25 +2,29 @@ import { setTimeout as sleep } from 'node:timers/promises'
+ import { canonicalDigest } from '../domain/canonical.js'
+ import type { BraidEvent } from '../domain/events.js'
+ import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
+-import type { BraidState } from '../domain/state.js'
+-import { isNativeContinuationRefusal, type ProviderRunSnapshot } from '../ports/execution.js'
++import type { BraidRun, BraidState } from '../domain/state.js'
++import {
++  isNativeContinuationRefusal,
++  type ProviderRunSnapshot,
++  type RetainedExecutionRecoveryContext,
++  RunStartRefusedError,
++} from '../ports/execution.js'
+ import type { ReconcileInput, ReconnectInput, ReplayPort } from './application-ports.js'
+ import { AppError } from './errors.js'
+-import {
+-  nativeContinuationRefusalRecord,
+-  refusedContinuationReason,
+-} from './native-continuation-refusal.js'
+ import {
+   safeSnapshotDetail,
+   safeSnapshotText,
+   safeSnapshotUsage,
+   snapshotFailure,
+ } from './provider-snapshot.js'
+-import { isProviderUnreachable, runtimeFailure } from './provider-values.js'
++import { isProviderNotReady, isProviderUnreachable, runtimeFailure } from './provider-values.js'
+ import { commitWhile, whileRunStatus } from './run-guarded-commit.js'
+ import { stopHungRun } from './run-hung-stop.js'
+ import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
++import { finishRefusedContinuation, isLastOnBranch } from './run-refused-continuation.js'
+ import {
++  awaitsDispatch,
++  dispatchLimitMs,
+   endsProviderRun,
+   hungLimitMs,
+   IdleArm,
+@@ -75,7 +79,7 @@ export async function reconnectRun(
+     })
+   }
+   let attachedNotified = false
+-  const reachability = new ProviderReachability()
++  const reachability = new ProviderReachability(dispatchLimitMs(context.execution))
+   const attached = () => {
+     if (attachedNotified) return
+     attachedNotified = true
+@@ -125,13 +129,24 @@ export async function reconnectRun(
+     const silence = new ProviderSilence(input.silentSince)
+     const stopped = () => abort.signal.aborted || context.ledger.isDetached(run.id)
+     for (;;) {
++      // A cancel that came in while Braid waited to send the message again decides: the message
++      // is not sent, and the run ends as that cancel is answered.
++      const waiting = context.findRun(run.id)
++      if (
++        awaitsDispatch(waiting) &&
++        (waiting.status === 'unknown' || context.ledger.isExplicitlyCancelled(run.id))
++      ) {
++        await context.ledger.controlForRun(run.id, 'cancel')?.completion.catch(() => undefined)
++        break
++      }
+       if (probeFirst) {
+         const verdict = await probeProvider(context, run.id, abort.signal)
+-        // Right after a refused connection, `unknown` is the same restart seen through the status
+-        // read, so it is asked again too; otherwise the provider's `unknown` stands.
++        // Right after a refused connection, `unknown` or no answer is the same restart or load seen
++        // through the status read, so it is asked again too; otherwise the answer stands.
+         const retry =
+-          verdict.kind === 'unreachable' || (verdict.kind === 'unknown' && reachability.active)
+-        if (retry && !stopped() && (await reachability.wait(abort.signal))) continue
++          verdict.kind === 'unreachable' ||
++          ((verdict.kind === 'unknown' || verdict.kind === 'unanswered') && reachability.active)
++        if (retry && !stopped() && (await reachability.wait(abort.signal, verdict.cause))) continue
+         if (verdict.kind === 'unanswered' && !stopped() && patience.again()) continue
+         if (verdict.kind !== 'live' && verdict.kind !== 'terminal') {
+           await commitUnknownIfLive(
+@@ -179,7 +194,7 @@ export async function reconnectRun(
+           attached()
+         })
+       } catch (error) {
+-        if (!isProviderUnreachable(error) || stopped() || !(await reachability.wait(abort.signal)))
++        if (!mayAnswerSoon(error) || stopped() || !(await reachability.wait(abort.signal, error)))
+           throw error
+         probeFirst = true
+         continue
+@@ -205,17 +220,18 @@ export async function reconnectRun(
+   } catch (error) {
+     const current = context.findRun(run.id)
+     if (isNativeContinuationRefusal(error) && !context.isTerminal(current.status)) {
+-      // A continuation recovery asked for again was refused; asking once more repeats it.
+-      const record = nativeContinuationRefusalRecord(error)
++      // The message recovery asked for again was refused; asking once more repeats the answer.
++      await finishRefusedContinuation(context, run.id, error)
++    } else if (error instanceof RunStartRefusedError && !context.isTerminal(current.status)) {
++      const failure = runtimeFailure(error, 'RUNTIME_EXECUTION_ERROR')
+       await context.commitAndWait({
+         kind: 'run.finished',
+         runId: run.id,
+         status: 'failed',
+         finalText: '',
+         usage: UNKNOWN_TURN_USAGE,
+-        error: error.code,
+-        reason: refusedContinuationReason(error, record, current.receipt),
+-        nativeContinuationRefusal: record,
++        error: failure.code,
++        ...(failure.cause === undefined ? {} : { reason: failure.cause }),
+       })
+     } else if (!context.isTerminal(current.status))
+       await context.commitAndWait({
+@@ -256,7 +272,7 @@ async function replayFromCursor(
+   let sawTerminal = false
+   const idle = new IdleArm()
+   if (providerEnded) idle.settle(resultIdleMs(context.execution))
+-  else idle.arm()
++  else if (!awaitsDispatch(run)) idle.arm()
+   // A replay re-sends the backlog of a long reasoning stream at once. Merged and read with a
+   // turn of the event loop between groups, as the live stream is, it cannot hold requests,
+   // output drains and timers behind its commits.
+@@ -266,7 +282,7 @@ async function replayFromCursor(
+     afterSequence: run.lastProviderSequence,
+     ...(run.providerSessionId === undefined ? {} : { providerSessionId: run.providerSessionId }),
+     ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
+-    ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
++    ...recoveryContext(context, run),
+     onRetainedAdmission: async (admission) => {
+       const committed = context.commitAndWait({
+         kind: 'run.retained.admitted',
+@@ -274,7 +290,9 @@ async function replayFromCursor(
+         admission,
+       })
+       if (committed !== undefined) await committed
++      if (!awaitsDispatch(context.findRun(runId))) idle.arm()
+     },
++    dispatchLimitMs: dispatchLimitMs(context.execution),
+     signal: abort.signal,
+   })
+   const outcome = await pumpWithIdleBound(
+@@ -282,6 +300,7 @@ async function replayFromCursor(
+     streamIdleMs(context.execution),
+     idle,
+     async (envelope) => {
++      idle.arm()
+       if (endsProviderRun(envelope.event)) idle.settle(resultIdleMs(context.execution))
+       const result = await context.ingestRuntimeEvent(envelope)
+       // A newly committed event proves the stream re-attached; a re-sent duplicate proves less.
+@@ -310,10 +329,11 @@ async function resumeLiveStatus(context: ReplayPort, runId: string): Promise<voi
+ type ProviderVerdict =
+   | { readonly kind: 'live'; readonly status: string }
+   | { readonly kind: 'terminal' }
+-  | { readonly kind: 'lost'; readonly detail: string }
+-  | { readonly kind: 'unreachable'; readonly detail: string }
+-  | { readonly kind: 'unanswered'; readonly detail: string }
+-  | { readonly kind: 'unknown'; readonly detail: string }
++  | {
++      readonly kind: 'lost' | 'unreachable' | 'unanswered' | 'unknown'
++      readonly detail: string
++      readonly cause?: unknown
++    }
+ 
+ /**
+  * A provider that refuses connections may be restarting with the run intact: CLI Bridge
+@@ -326,15 +346,36 @@ const UNREACHABLE_WINDOW_MS = 30_000
+ const UNREACHABLE_FIRST_PAUSE_MS = 250
+ const UNREACHABLE_MAX_PAUSE_MS = 2_000
+ 
++/** A refused connection or a provider that is not ready yet: neither says anything about the run. */
++function mayAnswerSoon(error: unknown): boolean {
++  return isProviderUnreachable(error) || isProviderNotReady(error)
++}
++
++/**
++ * How long Braid asks a provider again. One that answers "not ready" is there, on a host too busy
++ * to answer its own health check, so it gets the dispatch limit from the first such failure. A
++ * refused connection keeps its own window, counted from the last time the provider answered.
++ */
+ class ProviderReachability {
+   #since: number | undefined
++  #refusedSince: number | undefined
++  #notReady = false
+   #pause = UNREACHABLE_FIRST_PAUSE_MS
+ 
++  constructor(readonly notReadyMs: number) {}
++
+   /** Waits before the next attempt; false once the window is spent or the run was aborted. */
+-  async wait(signal: AbortSignal | undefined): Promise<boolean> {
++  async wait(signal: AbortSignal | undefined, cause: unknown): Promise<boolean> {
+     const now = performance.now()
+     this.#since ??= now
+-    const remaining = this.#since + UNREACHABLE_WINDOW_MS - now
++    if (isProviderNotReady(cause)) {
++      this.#notReady = true
++      this.#refusedSince = undefined
++    } else if (isProviderUnreachable(cause)) this.#refusedSince ??= now
++    const remaining = Math.min(
++      this.#since + (this.#notReady ? this.notReadyMs : UNREACHABLE_WINDOW_MS) - now,
++      (this.#refusedSince ?? now) + UNREACHABLE_WINDOW_MS - now,
++    )
+     if (remaining <= 0 || signal?.aborted === true) return false
+     const pause = Math.min(this.#pause, remaining)
+     this.#pause = Math.min(this.#pause * 2, UNREACHABLE_MAX_PAUSE_MS)
+@@ -353,6 +394,8 @@ class ProviderReachability {
+ 
+   reset(): void {
+     this.#since = undefined
++    this.#refusedSince = undefined
++    this.#notReady = false
+     this.#pause = UNREACHABLE_FIRST_PAUSE_MS
+   }
+ }
+@@ -451,6 +494,25 @@ async function reportSilence(context: ReplayPort, runId: string, detail: string)
+   )
+ }
+ 
++/**
++ * Recovery sends a message its provider never got, unless the person has withdrawn it since, or
++ * the run already ended as unknown: its line says that Braid does not send the message again, so
++ * `/reconcile` only asks. `/reconnect` puts the run back to `reconnecting`, and then it may.
++ */
++function recoveryContext(context: ReplayPort, run: BraidRun): RetainedExecutionRecoveryContext {
++  const withdrawn =
++    run.status === 'unknown' ||
++    context.ledger.isExplicitlyCancelled(run.id) ||
++    context.ledger.controlForRun(run.id, 'cancel') !== undefined ||
++    !isLastOnBranch(context, run)
++  const sent = context.ledger.operationForRun(run.id)?.request
++  return {
++    ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
++    ...(sent === undefined ? {} : { sent }),
++    ...(withdrawn ? { withdrawn } : {}),
++  }
++}
++
+ /** Ask the provider about the exact run before replaying or giving up on it. */
+ async function probeProvider(
+   context: ReplayPort,
+@@ -469,7 +531,7 @@ async function probeProvider(
+           ? {}
+           : { providerSessionId: run.providerSessionId }),
+         ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
+-        ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
++        ...recoveryContext(context, run),
+         signal,
+         statusOnly: true,
+       }),
+@@ -479,7 +541,8 @@ async function probeProvider(
+     // Provider text is redacted and bounded before it accompanies Braid's own plain reason.
+     const failure = runtimeFailure(error, '')
+     return {
+-      kind: isProviderUnreachable(error) ? 'unreachable' : 'lost',
++      kind: mayAnswerSoon(error) ? 'unreachable' : 'lost',
++      cause: error,
+       detail:
+         failure.cause !== undefined
+           ? `status read failed: ${failure.text}`
+@@ -555,11 +618,11 @@ export async function reconcileRun(
+       runId: run.id,
+       ...(run.providerSessionId === undefined ? {} : { providerSessionId: run.providerSessionId }),
+       ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
+-      ...retainedExecutionRecoveryContext(run, context.currentState().workspace),
++      ...recoveryContext(context, run),
+       ...(input.signal === undefined ? {} : { signal: input.signal }),
+       ...(statusOnly ? { statusOnly } : {}),
+     })
+-  const reachability = new ProviderReachability()
++  const reachability = new ProviderReachability(dispatchLimitMs(context.execution))
+   let snapshot: ProviderRunSnapshot | null | typeof STALLED
+   let stalledRead = 'the provider status read timed out'
+   for (;;) {
+@@ -576,7 +639,7 @@ export async function reconcileRun(
+       }
+       break
+     } catch (error) {
+-      if (isProviderUnreachable(error) && (await reachability.wait(input.signal))) continue
++      if (mayAnswerSoon(error) && (await reachability.wait(input.signal, error))) continue
+       await commitWhile(
+         context,
+         [
+diff --git a/src/app/run-required-commit.ts b/src/app/run-required-commit.ts
+new file mode 100644
+index 00000000..9069d583
+--- /dev/null
++++ b/src/app/run-required-commit.ts
+@@ -0,0 +1,22 @@
++import type { BraidEvent } from '../domain/events.js'
++import type { JournalWriter, RuntimeStreamSanitizerAccess } from './application-ports.js'
++
++/** Commits how a run ended, with the text its stream had not shown yet. */
++export async function commitRequiredRecovery(
++  context: JournalWriter & RuntimeStreamSanitizerAccess,
++  event: BraidEvent,
++): Promise<void> {
++  let durableEvent = event
++  if (event.kind === 'run.finished' && event.finalText.length === 0) {
++    const pending = context.streamSanitizer.finish(event.runId, 'text')
++    if (pending.length > 0) durableEvent = { ...event, finalText: pending, finalTextMode: 'append' }
++  } else if (event.kind === 'run.unknown') {
++    const pending = context.streamSanitizer.finish(event.runId, 'text')
++    if (pending.length > 0) durableEvent = { ...event, pendingText: pending }
++  }
++  const commit = context.commitAndWaitRecovery ?? context.commitAndWait
++  const result = commit(durableEvent)
++  if (result !== undefined) await result
++  if (event.kind === 'run.finished' || event.kind === 'run.unknown')
++    context.streamSanitizer.reset(event.runId)
++}
+diff --git a/src/app/run-stall.ts b/src/app/run-stall.ts
+index 47d692f3..3f2e8005 100644
+--- a/src/app/run-stall.ts
++++ b/src/app/run-stall.ts
+@@ -1,4 +1,6 @@
+-import type { ExecutionPort } from '../ports/execution.js'
++import { durationText } from '../domain/duration-text.js'
++import type { RunRecord } from '../domain/entities.js'
++import { DEFAULT_DISPATCH_LIMIT_MS, type ExecutionPort } from '../ports/execution.js'
+ 
+ /**
+  * Silence that makes Braid ask the provider whether the stream is still alive.
+@@ -56,6 +58,10 @@ export function statusTimeoutMs(execution: ExecutionPort): number {
+   return execution.statusTimeoutMs ?? DEFAULT_STATUS_TIMEOUT_MS
+ }
+ 
++export function dispatchLimitMs(execution: ExecutionPort): number {
++  return execution.dispatchLimitMs ?? DEFAULT_DISPATCH_LIMIT_MS
++}
++
+ export function resultIdleMs(execution: ExecutionPort): number {
+   return Math.max(execution.resultIdleMs ?? DEFAULT_RESULT_IDLE_MS, streamIdleMs(execution))
+ }
+@@ -103,15 +109,6 @@ export function hungRunnerReason(
+     : `${silence}; Braid asked its provider to stop it${at}, and the provider has not confirmed that it stopped`
+ }
+ 
+-function durationText(ms: number): string {
+-  if (ms >= 60_000 && ms % 60_000 === 0) {
+-    const minutes = ms / 60_000
+-    return minutes === 1 ? '1 minute' : `${minutes} minutes`
+-  }
+-  const seconds = Math.max(1, Math.round(ms / 1_000))
+-  return seconds === 1 ? '1 second' : `${seconds} seconds`
+-}
+-
+ /** Settles with the promise, or with `STALLED` once `ms` pass; the timer never outlives either. */
+ export async function withinDeadline<T>(
+   promise: PromiseLike<T> | T,
+@@ -233,6 +230,19 @@ export function endsProviderRun(event: { readonly type: string }): boolean {
+   return event.type === 'status' && ENDING_STATUSES.has((event as { status?: unknown }).status)
+ }
+ 
++/**
++ * The provider has not confirmed that it has this message: Braid recorded that it was about to
++ * send it, and no run of the provider's. Recovery looks for that run and may send the message
++ * again, which the adapter bounds itself, so the stream idle bound starts only after it.
++ */
++export function awaitsDispatch(run: RunRecord): boolean {
++  if (run.controlRef !== undefined) return false
++  const admission = run.retainedAdmission
++  return admission === undefined
++    ? run.receipt.nativeContextBoundaryProof !== undefined
++    : admission.phase === 'intent' || admission.phase === 'environment'
++}
++
+ export function stallDetail(execution: ExecutionPort): string {
+   return `no provider events for ${Math.round(streamIdleMs(execution) / 1000)} seconds`
+ }
+diff --git a/src/domain/bounded-structured.ts b/src/domain/bounded-structured.ts
+index b8bd9eee..d3a2ca99 100644
+--- a/src/domain/bounded-structured.ts
++++ b/src/domain/bounded-structured.ts
+@@ -1,5 +1,5 @@
+ import { isCredentialRefId } from './ids.js'
+-import { redactSensitiveText } from './secret-sanitizer.js'
++import { redactSensitiveText, TRUNCATION_MARKER } from './secret-sanitizer.js'
+ 
+ export const STRUCTURED_REDACTION_MARKER = '[redacted]'
+ const MAX_DEPTH = 8
+@@ -11,7 +11,6 @@ const MAX_ALLOWED_BYTES = 16 * 1024 * 1024
+ const MAX_KEY_BYTES = 128
+ /** Bytes a long text leaves every other string of the value: more than any public identifier. */
+ const MIN_FAIR_BYTES = 128
+-const TRUNCATION_MARKER = '… [truncated]'
+ const OPAQUE_REFERENCE = /^(?:cred:v1:|sha(?:256|512):)[A-Za-z0-9._:/-]{1,512}$/u
+ const SAFE_NUMERIC_FIELDS = new Set([
+   'inputtokens',
+diff --git a/src/domain/content-budget.ts b/src/domain/content-budget.ts
+index 7d08204b..9735ede7 100644
+--- a/src/domain/content-budget.ts
++++ b/src/domain/content-budget.ts
+@@ -1,10 +1,10 @@
+ import { canonicalJson } from './canonical.js'
+ import { MAX_RUN_CONTENT_BYTES } from './redaction.js'
++import { TRUNCATION_MARKER } from './secret-sanitizer.js'
+ import type { BraidRun } from './state.js'
+ 
+ // Tool content stops here, so a run full of tool output still has room for its answer.
+ const MAX_RUN_TOOL_BYTES = 384 * 1024
+-const TRUNCATION_MARKER = '… [truncated]'
+ 
+ export interface ContentReservation {
+   readonly run: BraidRun
+diff --git a/src/domain/duration-text.ts b/src/domain/duration-text.ts
+new file mode 100644
+index 00000000..6d215918
+--- /dev/null
++++ b/src/domain/duration-text.ts
+@@ -0,0 +1,9 @@
++/** A length of time in the words a person reads: whole minutes as minutes, else seconds. */
++export function durationText(ms: number): string {
++  if (ms >= 60_000 && ms % 60_000 === 0) {
++    const minutes = ms / 60_000
++    return minutes === 1 ? '1 minute' : `${minutes} minutes`
++  }
++  const seconds = Math.max(1, Math.round(ms / 1_000))
++  return seconds === 1 ? '1 second' : `${seconds} seconds`
++}
+diff --git a/src/domain/provider-values.ts b/src/domain/provider-values.ts
+index 2c5f0493..c64f8415 100644
+--- a/src/domain/provider-values.ts
++++ b/src/domain/provider-values.ts
+@@ -134,7 +134,10 @@ export function safeProviderDiagnostic(value: unknown, fallback: string): string
+ /** What a failed run's outcome says when its provider gave a code or an outcome and no cause. */
+ export const NO_RECORDED_PROVIDER_CAUSE = 'no cause was recorded'
+ 
+-/** What a person can do about a run whose outcome is unknown; Braid itself never sends it again. */
++/**
++ * What a person can do about a run whose outcome is unknown. Braid never sends it again by itself,
++ * and `/reconcile` only asks; `/reconnect` is the person's own order to go on with it.
++ */
+ export const UNKNOWN_OUTCOME_STEP =
+   "Braid can't tell whether this turn finished, and does not send it again. Check what it changed before you repeat it. /reconcile asks the connection how it ended; /new starts a new conversation."
+ 
+diff --git a/src/domain/recovered-message.ts b/src/domain/recovered-message.ts
+new file mode 100644
+index 00000000..dacf928a
+--- /dev/null
++++ b/src/domain/recovered-message.ts
+@@ -0,0 +1,24 @@
++import { holdsRedactedText } from './redaction.js'
++import type { TurnAttachment } from './turn-input.js'
++
++interface SentMessage {
++  readonly text: string
++  readonly attachments?: readonly TurnAttachment[]
++}
++
++export interface RecoveredMessage {
++  readonly text: string
++  readonly attachments: readonly TurnAttachment[] | undefined
++  /** The journal masked or cut off a part of the only copy that is left: nobody may send it. */
++  readonly masked: boolean
++}
++
++/** A message for one more send: what this process sent, or else the copy its receipt keeps. */
++export function recoveredMessage(
++  requested: SentMessage,
++  sent: SentMessage | undefined,
++): RecoveredMessage {
++  const { text, attachments } = sent ?? requested
++  const kept = [text, ...(attachments ?? []).flatMap((part) => Object.values(part).map(String))]
++  return { text, attachments, masked: sent === undefined && kept.some(holdsRedactedText) }
++}
+diff --git a/src/domain/redaction.ts b/src/domain/redaction.ts
+index da93ca1e..204c796a 100644
+--- a/src/domain/redaction.ts
++++ b/src/domain/redaction.ts
+@@ -54,7 +54,7 @@ export {
+   redactStructuredValue,
+   redactStructuredValueWithNumericTelemetry,
+ } from './bounded-structured.js'
+-export { redactSensitiveText, redactSensitiveUrls } from './secret-sanitizer.js'
++export { holdsRedactedText, redactSensitiveText, redactSensitiveUrls } from './secret-sanitizer.js'
+ 
+ /**
+  * State and receipts keep this projection, and both must still be a canonical AgentProfile, so a
+diff --git a/src/domain/reducer-retained-admission.ts b/src/domain/reducer-retained-admission.ts
+index d98d0cf5..8be2b06e 100644
+--- a/src/domain/reducer-retained-admission.ts
++++ b/src/domain/reducer-retained-admission.ts
+@@ -11,6 +11,16 @@ function sameAdmission(left: Admission, right: Admission): boolean {
+   return canonicalDigest(left) === canonicalDigest(right)
+ }
+ 
++/** The names of the fields that differ, never their values. */
++function changedFields(left: Admission, right: Admission): readonly string[] {
++  const before = new Map(Object.entries(left))
++  const after = new Map(Object.entries(right))
++  return [...new Set([...before.keys(), ...after.keys()])].filter(
++    (name) =>
++      canonicalDigest(before.get(name) ?? null) !== canonicalDigest(after.get(name) ?? null),
++  )
++}
++
+ function admissionFamily(admission: Admission): 'headless' | 'interactive' {
+   return admission.phase.startsWith('interactive_') ? 'interactive' : 'headless'
+ }
+@@ -140,7 +150,9 @@ function assertTransition(current: Admission, next: Admission): 'advance' | 'rep
+   const nextRank = admissionRank(next)
+   if (currentRank === nextRank) {
+     if (!sameAdmission(current, next)) {
+-      throw new DomainInvariantError('Retained admission changed after persistence')
++      throw new DomainInvariantError(
++        `Retained admission changed after persistence: ${changedFields(current, next).join(', ')}`,
++      )
+     }
+     return 'replay'
+   }
+diff --git a/src/domain/secret-sanitizer.ts b/src/domain/secret-sanitizer.ts
+index f21fa682..41480f85 100644
+--- a/src/domain/secret-sanitizer.ts
++++ b/src/domain/secret-sanitizer.ts
+@@ -1,7 +1,9 @@
+ import { TerminalControlSanitizer } from './terminal-sanitizer.js'
+ 
+ export const MAX_SANITIZED_TEXT_BYTES = 512 * 1024
+-export const SECRET_TRUNCATION_MARKER = '… [truncated]'
++/** Ends every text Braid cut off. */
++export const TRUNCATION_MARKER = '… [truncated]'
++const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, 'utf8')
+ const MAX_PENDING_BYTES = 4096
+ const MAX_LOOKBEHIND_CHARS = 1024
+ const BIDI_CONTROLS = /\p{Bidi_Control}/gu
+@@ -144,9 +146,15 @@ function splitTail(value: string, bytes: number): [string, string] {
+   return [prefix, value.slice(prefix.length)]
+ }
+ 
++/**
++ * A text past the limit always ends in the whole truncation marker: the last bytes before the limit
++ * are held until it is known whether the text goes on.
++ */
+ export class SecretTextSanitizer {
+   readonly #terminal = new TerminalControlSanitizer()
+   readonly #maxOutputBytes: number
++  readonly #releasedBytes: number
++  #held = ''
+   #pending = ''
+   #pendingSecret: PendingSecret | undefined
+   #outputBytes = 0
+@@ -154,6 +162,11 @@ export class SecretTextSanitizer {
+ 
+   constructor(maxOutputBytes = MAX_SANITIZED_TEXT_BYTES) {
+     this.#maxOutputBytes = maxOutputBytes
++    // A limit too small for the marker keeps as much of the text as fits.
++    this.#releasedBytes =
++      maxOutputBytes > TRUNCATION_MARKER_BYTES
++        ? maxOutputBytes - TRUNCATION_MARKER_BYTES
++        : maxOutputBytes
+   }
+ 
+   push(input: string): string {
+@@ -172,7 +185,8 @@ export class SecretTextSanitizer {
+ 
+   /** A replaceable, sanitized preview; incomplete credentials never become committed text. */
+   preview(additional = ''): string {
+-    if (this.#pendingSecret !== undefined) return ''
++    if (this.#truncated) return ''
++    if (this.#pendingSecret !== undefined) return this.#held
+     const pending = this.#pending + this.#terminal.preview(additional)
+     const secret = incompleteSecret(pending, 'x')
+     const bare = incompleteBareCredential(pending, 'x')
+@@ -183,7 +197,7 @@ export class SecretTextSanitizer {
+         ? pending
+         : `${pending.slice(0, unsafe.start)}${'boundary' in unsafe ? unsafe.boundary : ''}[redacted incomplete value]`
+     return takeUtf8Prefix(
+-      redactStable(visible),
++      this.#held + redactStable(visible),
+       Math.max(0, this.#maxOutputBytes - this.#outputBytes),
+     )
+   }
+@@ -191,13 +205,12 @@ export class SecretTextSanitizer {
+   finish(): string {
+     this.#pending += this.#terminal.finish()
+     const result = this.#drain(true)
+-    if (this.#truncated && this.#outputBytes < this.#maxOutputBytes) {
+-      const marker = SECRET_TRUNCATION_MARKER
+-      const boundedMarker = takeUtf8Prefix(marker, this.#maxOutputBytes - this.#outputBytes)
+-      this.#outputBytes += Buffer.byteLength(boundedMarker, 'utf8')
+-      return result + boundedMarker
+-    }
+-    return result
++    const end = this.#truncated
++      ? takeUtf8Prefix(TRUNCATION_MARKER, this.#maxOutputBytes - this.#outputBytes)
++      : this.#held
++    this.#held = ''
++    this.#outputBytes += Buffer.byteLength(end, 'utf8')
++    return result + end
+   }
+ 
+   #drain(final: boolean): string {
+@@ -250,15 +263,16 @@ export class SecretTextSanitizer {
+   }
+ 
+   #append(value: string): string {
+-    const remaining = this.#maxOutputBytes - this.#outputBytes
+-    if (remaining <= 0) {
+-      if (value.length > 0) this.#truncated = true
+-      return ''
++    if (this.#truncated) return ''
++    const text = this.#held + value
++    const released = takeUtf8Prefix(text, this.#releasedBytes - this.#outputBytes)
++    this.#outputBytes += Buffer.byteLength(released, 'utf8')
++    this.#held = text.slice(released.length)
++    if (this.#outputBytes + Buffer.byteLength(this.#held, 'utf8') > this.#maxOutputBytes) {
++      this.#truncated = true
++      this.#held = ''
+     }
+-    const bounded = takeUtf8Prefix(value, remaining)
+-    this.#outputBytes += Buffer.byteLength(bounded, 'utf8')
+-    if (bounded.length !== value.length) this.#truncated = true
+-    return bounded
++    return released
+   }
+ 
+   #consumePendingSecret(final: boolean): void {
+@@ -472,6 +486,21 @@ export function redactSensitiveText(input: string, maxBytes = MAX_SANITIZED_TEXT
+   return `${sanitizer.push(input)}${sanitizer.finish()}`
+ }
+ 
++const REDACTION_MARK = /\[redacted (?:secret|bearer|credential|link)\]/u
++
++/**
++ * True when `redactSensitiveText` may have replaced part of this text, or cut it off. Earlier Braid
++ * versions cut a text at the limit without the marker, which left it at most three bytes short of
++ * the limit, so a text of that size counts as cut.
++ */
++export function holdsRedactedText(text: string): boolean {
++  return (
++    REDACTION_MARK.test(text) ||
++    text.endsWith(TRUNCATION_MARKER) ||
++    Buffer.byteLength(text, 'utf8') >= MAX_SANITIZED_TEXT_BYTES - 3
++  )
++}
++
+ export function sanitizeTextChunks(
+   chunks: Iterable<string>,
+   maxBytes = MAX_SANITIZED_TEXT_BYTES,
+diff --git a/src/ports/execution.ts b/src/ports/execution.ts
+index 69a1c348..576a05ef 100644
+--- a/src/ports/execution.ts
++++ b/src/ports/execution.ts
+@@ -71,6 +71,8 @@ export interface ExecuteTurnInput {
+   readonly contextTransferReceipt?: ContextTransferReceipt
+   readonly contextTransfer?: ContextTransferRequest
+   readonly onRetainedAdmission?: RetainedRunAdmissionRecorder
++  /** A retained adapter gives up on an unanswered message after this; see `ExecutionPort`. */
++  readonly dispatchLimitMs?: number
+ }
+ 
+ export type { RetainedRunAdmissionRecord, RetainedRunAdmissionRecorder }
+@@ -135,6 +137,16 @@ export interface ProviderRunSnapshot {
+ export interface RetainedExecutionRecoveryContext {
+   readonly retainedAdmission?: RetainedRunAdmissionRecord
+   readonly receipt?: RunAdmissionReceipt
++  /**
++   * What this process sent. The receipt keeps a copy with secrets and metadata masked, so after a
++   * restart only that copy is left.
++   */
++  readonly sent?: Pick<ExecuteTurnInput, 'profile' | 'text' | 'attachments'>
++  /**
++   * The person cancelled the message, sent later ones, or was told that Braid does not send it
++   * again: recovery finds its run and never sends it.
++   */
++  readonly withdrawn?: true
+   /** Receipt-bound remote workspace request; absent on legacy receipts. */
+   readonly workspaceRequest?: Readonly<WorkspaceRequest>
+   readonly workspaceRoot?: string
+@@ -180,6 +192,14 @@ export interface ExecutionCapabilities {
+   readonly cancel: boolean
+ }
+ 
++/**
++ * How long one message waits for its provider to answer it, and how long a provider that answers
++ * "not ready" is asked again. Both happen on a host under load, where a runner takes minutes to
++ * start: nine fleet lanes ended as unknown on "not ready" while their runners worked on
++ * (2026-12-15 to 12-27). A connection can also stay open and never answer.
++ */
++export const DEFAULT_DISPATCH_LIMIT_MS = 300_000
++
+ export interface ExecutionPort {
+   /** Whether Braid must use the pending admission path for this adapter. */
+   readonly admissionMode?: 'sync' | 'async'
+@@ -190,6 +210,8 @@ export interface ExecutionPort {
+   readonly streamIdleMs?: number
+   /** Deadline for the provider status read that follows a silent stream; defaults to 15 seconds. */
+   readonly statusTimeoutMs?: number
++  /** Replaces `DEFAULT_DISPATCH_LIMIT_MS`. */
++  readonly dispatchLimitMs?: number
+   /** Wait for the exact result after the provider reports its run ended; defaults to 75 seconds. */
+   readonly resultIdleMs?: number
+   /**
+@@ -288,6 +310,7 @@ export interface ExecutionPort {
+       readonly controlRef?: AgentExactRunControlRef
+       readonly signal: AbortSignal
+       readonly onRetainedAdmission?: RetainedRunAdmissionRecorder
++      readonly dispatchLimitMs?: number
+       /**
+        * The run is already terminal from a streamed status and awaits only its final result.
+        * A stream failure then falls back to the exact result instead of ending the replay.
+@@ -407,6 +430,9 @@ export type { NativeContinuationRefusalStatus } from '../domain/native-continuat
+ /** A provider explicitly refused to start this turn, so there is no run to reconnect to. */
+ export class RunStartRefusedError extends Error {}
+ 
++/** The provider is there and cannot serve this runner yet, which says nothing about any run. */
++export class ProviderNotReadyError extends Error {}
++
+ export const NATIVE_CONTINUATION_REFUSED = 'NATIVE_CONTINUATION_REFUSED'
+ 
+ /**
+diff --git a/src/views/shared/command-registry.ts b/src/views/shared/command-registry.ts
+index 6f5156c9..61646f0d 100644
+--- a/src/views/shared/command-registry.ts
++++ b/src/views/shared/command-registry.ts
+@@ -244,7 +244,7 @@ const DEFINITIONS: readonly CommandDefinition[] = [
+   [
+     'reconnect',
+     [],
+-    'Resume a detached retained run',
++    'Follow a detached or lost run again, and send a message its connection never got',
+     '/reconnect [run-id]',
+     'run.reconnect',
+     'explicit',

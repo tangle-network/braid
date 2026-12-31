@@ -189,8 +189,8 @@ for (const { label, response, outcome, expected } of [
       assert.equal(run?.status, outcome, JSON.stringify(run))
       assert.ok(JSON.stringify(run).includes(expected), JSON.stringify(run))
       assert.doesNotMatch(JSON.stringify(state), /fixture-private|cli-bridge 501/iu)
-      if (outcome === 'unknown')
-        assert.match(JSON.stringify(run), /provider returned no run record/iu)
+      // Recovery asks for the session once more, and the Bridge refuses that too.
+      if (outcome === 'unknown') assert.match(JSON.stringify(run), /recovery failed the same way/u)
       assert.equal(bridge.sessions.length, 0)
       assert.equal(bridge.requests.length, 0)
       await rpc.shutdown()

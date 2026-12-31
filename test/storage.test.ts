@@ -134,8 +134,10 @@ const POST_TERMINAL_SIDEBAND_KINDS = [
   'run.focused',
   'run.interaction.responded',
   'run.interaction.response.requested',
+  'run.part.updated',
   'run.queue.removed',
   'run.reconciled',
+  'run.warning',
 ] as const
 
 async function assertPostTerminalJournalPolicy(storage: Pick<StoragePort, 'append' | 'events'>) {
