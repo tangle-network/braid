@@ -19,7 +19,7 @@ export const QUEUED_NOT_SENT = 'QUEUED_NOT_SENT'
 export interface RecoveredMessage {
   readonly text: string
   readonly attachments: readonly TurnAttachment[] | undefined
-  /** The journal masked a part of the only copy that is left, so nobody may send it. */
+  /** The journal masked or cut off a part of the only copy that is left: nobody may send it. */
   readonly masked: boolean
 }
 
