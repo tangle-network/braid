@@ -20,6 +20,7 @@ import { executeControlEffect } from '../src/app/control-effects.js'
 import { effectRequestDigest, SerializedEffectCoordinator } from '../src/app/effect-coordinator.js'
 import { cancelRequestDigest } from '../src/app/operation-ledger.js'
 import { StorageJournal } from '../src/app/storage-journal.js'
+import { createRunId } from '../src/domain/ids.js'
 import { redactSensitiveText } from '../src/domain/redaction.js'
 import type { BraidRuntimeEvent } from '../src/domain/runtime-events.js'
 import { FixedClock } from '../src/ports/clock.js'
@@ -78,7 +79,7 @@ async function openBraid(root: string, { answers = true, profile = DETERMINISTIC
   const execution: ExecutionPort = {
     capabilities: () => interactionResponseRunCapabilities(),
     async *streamTurn(input): AsyncIterable<BraidRuntimeEvent> {
-      if (!answers)
+      if (!answers && !input.signal.aborted)
         await new Promise<void>((resolve) =>
           input.signal.addEventListener('abort', () => resolve()),
         )
@@ -113,6 +114,17 @@ type Braid = Awaited<ReturnType<typeof openBraid>>
 
 type Options = Parameters<typeof openBraid>[1]
 
+/** Sends one message and waits until its run is recorded. */
+async function sent({ app }: Braid, text: string) {
+  const send = app.send({ operationId: 'operation-send', text })
+  const deadline = performance.now() + 30_000
+  while (app.state().runs.length === 0) {
+    if (performance.now() >= deadline) throw new Error('The run was never recorded')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  return send
+}
+
 async function withStore(run: (open: (options?: Options) => Promise<Braid>) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'braid-request-digest-'))
   const opened: Braid[] = []
@@ -138,11 +150,16 @@ test(
   },
   () =>
     withStore(async (open) => {
-      const request: AnalysisRequest = { operationId: 'operation-question', question }
       let braid = await open()
-      await braid.app.send({ operationId: 'operation-send', text: 'open the door' }).completion
+      const send = await sent(braid, 'open the door')
+      await send.completion
+      const request: AnalysisRequest = {
+        operationId: 'operation-question',
+        question,
+        runId: createRunId(send.runId),
+      }
       const first = await braid.app.intelligence.analysis.run(request)
-      assert.equal(first.status, 'completed')
+      assert.equal(first.status, 'completed', first.analysis.error)
       assert.deepEqual(braid.analyst.questions, [question])
 
       braid = await open()
@@ -195,8 +212,9 @@ test(
   },
   () =>
     withStore(async (open) => {
-      const { app, journal, storage, stops } = await open({ answers: false })
-      const send = app.send({ operationId: 'operation-send', text: 'wait' })
+      const braid = await open({ answers: false })
+      const { app, journal, storage, stops } = braid
+      const send = await sent(braid, 'wait')
       const stop = { operationId: 'operation-stop', runId: String(send.runId), reason: WORDS }
       const receipt = await app.cancelRun(stop)
       assert.equal(receipt.acknowledgement.outcome, 'accepted')
@@ -294,10 +312,16 @@ test(
         ...DETERMINISTIC_PROFILE,
         prompt: { systemPrompt: `Sign in with ${WORDS}` },
       }
-      const { app } = await open({ profile })
-      const send = app.send({ operationId: 'operation-send', text: WORDS })
+      const braid = await open({ profile })
+      const { app } = braid
+      const send = await sent(braid, WORDS)
       await send.completion
-      await app.intelligence.analysis.run({ operationId: 'operation-question', question })
+      const analysis = await app.intelligence.analysis.run({
+        operationId: 'operation-question',
+        question,
+        runId: createRunId(send.runId),
+      })
+      assert.equal(analysis.status, 'completed', analysis.analysis.error)
       const receipt = app.state().runs[0]?.receipt
       assert.ok(receipt)
       const { content } = await app.conversations.exports.export({

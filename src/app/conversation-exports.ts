@@ -192,15 +192,19 @@ function conversationDocument(
   const records = (name: string) => redacted[name] as readonly Readonly<Record<string, unknown>>[]
   const content = {
     ...redacted,
-    // The references to a provider's run serve nothing after import and hold its request's digest.
-    runs: records('runs').map(({ controlRef: _run, retainedAdmission: _start, ...run }) =>
-      withoutDigests(run),
-    ),
+    runs: records('runs').map((run) => {
+      const digests = digestsIn(run)
+      // The references to a provider's run serve nothing after import and hold its request's digest.
+      const { controlRef: _run, retainedAdmission: _start, ...kept } = run
+      return withoutDigests(kept, digests)
+    }),
     analyses: records('analyses').map(({ source, ...analysis }) => ({
-      ...(withoutDigests(analysis) as object),
+      ...(withoutDigests(analysis, digestsIn(analysis)) as object),
       source,
     })),
-    feedbackDecisions: withoutDigests(redacted.feedbackDecisions),
+    feedbackDecisions: records('feedbackDecisions').map((decision) =>
+      withoutDigests(decision, digestsIn(decision)),
+    ),
   }
   return {
     schemaVersion: 2,
@@ -214,17 +218,35 @@ function conversationDocument(
   }
 }
 
+const DIGEST = /[0-9a-f]{64}/gu
+
+function isDigestField(name: string, value: unknown): value is string {
+  return typeof value === 'string' && /digest$/iu.test(name)
+}
+
+/** The digests a record holds in the fields that are named for one. */
+function digestsIn(value: unknown, found = new Set<string>()): ReadonlySet<string> {
+  if (typeof value !== 'object' || value === null) return found
+  for (const [name, item] of Object.entries(value))
+    if (isDigestField(name, item)) {
+      for (const [digest] of item.matchAll(DIGEST)) found.add(digest)
+    } else digestsIn(item, found)
+  return found
+}
+
 /**
  * A run's digests name the exact profile and request, of which the document shows a masked copy.
- * Import computes its own.
+ * The fields go, and so does each mention in a text, such as an activity line. Import reads none.
  */
-function withoutDigests(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutDigests)
+function withoutDigests(value: unknown, digests: ReadonlySet<string>): unknown {
+  if (typeof value === 'string')
+    return value.replace(DIGEST, (digest) => (digests.has(digest) ? '[digest]' : digest))
+  if (Array.isArray(value)) return value.map((item) => withoutDigests(item, digests))
   if (typeof value !== 'object' || value === null) return value
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([name, item]) => !(typeof item === 'string' && /digest$/iu.test(name)))
-      .map(([name, item]) => [name, withoutDigests(item)]),
+      .filter(([name, item]) => !isDigestField(name, item))
+      .map(([name, item]) => [name, withoutDigests(item, digests)]),
   )
 }
 
