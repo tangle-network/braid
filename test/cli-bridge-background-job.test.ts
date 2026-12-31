@@ -148,12 +148,11 @@ interface Conversation {
   readonly bridge: RuntimeBridgeServer
 }
 
-/** The production execution port on which a silence of `limitMs` with a message waiting is a hang. */
-function withHungLimit(execution: ExecutionPort, limitMs: number): ExecutionPort {
+/** The production execution port with some of its members replaced. */
+function withMembers(execution: ExecutionPort, members: Partial<ExecutionPort>): ExecutionPort {
   return new Proxy(execution, {
     get(target, property) {
-      if (property === 'hungLimitMs') return limitMs
-      if (property === 'streamIdleMs') return 250
+      if (Object.hasOwn(members, property)) return Reflect.get(members, property)
       const value = Reflect.get(target, property, target)
       return typeof value === 'function' ? value.bind(target) : value
     },
@@ -163,7 +162,7 @@ function withHungLimit(execution: ExecutionPort, limitMs: number): ExecutionPort
 async function withConversation(
   bridgeOptions: Pick<RuntimeBridgeServerOptions, 'nativeRunner' | 'refuseSteers' | 'steerFault'>,
   run: (conversation: Conversation) => Promise<void>,
-  hungLimitMs?: number,
+  members?: Partial<ExecutionPort>,
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'braid-background-job-'))
   const bridge = await startRuntimeBridgeServer({
@@ -195,12 +194,12 @@ async function withConversation(
     workspaceRoot: root,
     credentialStore: new MemoryCredentialStore(),
     production,
-    ...(hungLimitMs === undefined
+    ...(members === undefined
       ? {}
       : {
-          execution: withHungLimit(
+          execution: withMembers(
             createProductionComposition({ ...production, workspaceRoot: root }).execution,
-            hungLimitMs,
+            members,
           ),
         }),
     ids: new RandomIds(),
@@ -641,6 +640,49 @@ for (const { fault, title, taken, turns } of [
     )
   })
 
+test('a message whose connection was refused is sent as the next turn, without asking the runner or the person', {
+  timeout: 60_000,
+}, async () => {
+  const runner = new RunnerWithJob()
+  const refused: string[] = []
+  await withConversation(
+    { nativeRunner: runner.play },
+    async (conversation) => {
+      const { app, bridge } = conversation
+      const evidence = evidenceOf(conversation)
+      const runId = await startJob(conversation)
+      app.queueInput({ operationId: 'operation-refused-connection', text: 'Stop now.', runId })
+      await waitUntil('the refused connection', () => refused.length === 1, evidence)
+      runner.say('The suite passed.')
+      runner.turn.settle()
+      await waitUntil(
+        'the answer in the next turn',
+        () => app.state().runs[1]?.status === 'completed' && app.state().queuedInputs.length === 0,
+        evidence,
+      )
+      assert.deepEqual(refused, ['Stop now.'])
+      assert.deepEqual(runner.taken, [])
+      assert.equal(bridge.requests.length, 2, evidence())
+      assert.match(bridge.requests[1]?.rawBody ?? '', /Stop now\./u)
+      const parts = createApplicationUiController(app)
+        .view()
+        .messages.flatMap((message) => message.parts)
+      assert.deepEqual(
+        parts.filter((part) => part.kind === 'warning'),
+        [],
+      )
+    },
+    {
+      steerRun: async ({ text }) => {
+        refused.push(text)
+        // Port 2 of this host has no listener, so this is the error a stopped Bridge gives.
+        await fetch('http://127.0.0.1:2/')
+        throw new Error('port 2 answered')
+      },
+    },
+  )
+})
+
 test('a message that waits behind a background job never ends the run, not even when the job goes quiet', {
   timeout: 60_000,
 }, async () => {
@@ -681,6 +723,7 @@ test('a message that waits behind a background job never ends the run, not even 
       assert.equal(bridge.requests[1]?.sessionId, bridge.requests[0]?.sessionId)
       assert.equal(bridge.cancellations.length, 0, evidence())
     },
-    hungLimitMs,
+    // A silence of `hungLimitMs` with a message waiting is a hang.
+    { hungLimitMs, streamIdleMs: 250 },
   )
 })
