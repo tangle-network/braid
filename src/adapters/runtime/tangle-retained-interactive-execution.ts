@@ -36,6 +36,7 @@ import type {
   DetachedReadFrom,
   NativeInteractiveRunOutcome,
 } from '../../ports/native-interactive-execution.js'
+import { withinDispatchLimit } from './dispatch-limit.js'
 import { messageToSendAgain } from './message-to-send-again.js'
 import type {
   NativeInteractiveRunBroker,
@@ -204,11 +205,15 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   async *reconnect(input: TangleInteractiveRecoveryInput): AsyncIterable<RuntimeEventEnvelope> {
     const admission = requireInteractiveAdmission(input.retainedAdmission)
     assertInteractiveAdmissionMatchesInput(admission, input)
-    const prepared = await this.#resolveRecovery(input, admission)
+    const prepared = await withinDispatchLimit(input, (own) =>
+      this.#resolveRecovery({ ...input, ...own }, admission),
+    )
     assertInteractiveProvider(prepared)
     this.#rememberProvider(input.runId, prepared)
     yield* this.#session(input.runId, input.signal, async (lease) => {
-      const handle = await this.#recoverHandle(prepared, input, admission)
+      const handle = await withinDispatchLimit(input, (own) =>
+        this.#recoverHandle(prepared, { ...input, ...own }, admission),
+      )
       if (handle === null) return { handle: null }
       this.#rememberHandle(input.runId, handle)
       this.#detachRequested.delete(input.runId)
@@ -637,7 +642,9 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
   ): Promise<RetainedInteractiveRunHandle> {
     const current = this.#starting.get(input.runId)
     if (current !== undefined) return current
-    const starting = this.#start(prepared, input)
+    const starting = withinDispatchLimit(input, (own) =>
+      this.#start(prepared, { ...input, ...own }),
+    )
     this.#starting.set(input.runId, starting)
     starting.then(
       () => this.#clearStarting(input.runId, starting),

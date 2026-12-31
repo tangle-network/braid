@@ -196,7 +196,8 @@ export interface ExecutionCapabilities {
  * How long one message waits for its provider to answer it, and how long a provider that answers
  * "not ready" is asked again. Both happen on a host under load, where a runner takes minutes to
  * start: nine fleet lanes ended as unknown on "not ready" while their runners worked on
- * (2026-12-15 to 12-27). A connection can also stay open and never answer.
+ * (2026-12-15 to 12-27). A connection can also stay open and never answer. The start of a native
+ * terminal has this long for each of its steps, the environment and the runner.
  */
 export const DEFAULT_DISPATCH_LIMIT_MS = 300_000
 
