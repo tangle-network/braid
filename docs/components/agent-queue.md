@@ -30,18 +30,22 @@ If the console closes or loses the source's answer, delivery is unknown and noth
 - The source already has the earlier one: Braid shows that receipt and sends nothing. Your new answer stays in the composer, because the agent may ask something else by now. Enter sends it as a new action.
 - The source accepted the earlier one but has not confirmed delivery: Braid says so, sends nothing and keeps the file. The next console reports the outcome once the source has one.
 - The source never received it, and you repeat the same request: Braid sends under the same ID, so a late first attempt still has one effect.
-- The source never received it, and it declines the repeat too: Braid keeps the first file, because the first attempt can still arrive. If it arrived meanwhile, Braid shows that receipt instead. If the source cannot be asked again, Braid says that it does not know whether the first attempt arrived.
+- The source never received it, and it declines the repeat too: Braid keeps the first file, because the first attempt can still arrive. When Fleet declined it because the lane changed (exit 76), or could not find or reach the lane, the ID is spent: Braid never sends under it again, also when the lane matches again, and your next try gets a new ID after a new read of the lane. If it arrived meanwhile, Braid shows that receipt instead. If the source cannot be asked again, Braid says that it does not know whether the first attempt arrived.
 - The source never received it, and your text or the source's revision differs: Braid sends the new request under its own ID and keeps the earlier file. If the first attempt arrives late after all, Braid reports it.
-- The source cannot tell what became of a stop: Braid sends the new one.
+- The source cannot tell yet whether an earlier stop finished: Braid says so once, sends nothing and keeps the file. Confirm again to send a new stop.
+- An older source keeps no receipt of a stop: Braid sends the new one.
 - The source cannot be reached: nothing is sent, and your answer stays in the composer.
 
 | Producer | Refuses an outdated view | Same ID acts once | Receipt lookup |
 | --- | --- | --- | --- |
 | Fleet that reports a `revision` on each row | Yes, when it accepts the answer or stop | Yes | Yes |
-| Older Fleet | No | Answers only | Answers only |
+| Fleet whose `revision` on a row is empty | It cannot tell this prompt from the next, so Braid offers only to open the lane | – | – |
+| Older Fleet, without that field | No | Answers only | Answers only |
 | Discovery workers | No | Within one console | No, so Braid saves no ID and says when delivery is unknown |
 
 An outdated view means the agent changed after you looked: the action is declined, nothing happens, and the next refresh shows the current row. Fleet compares when it accepts the message. A follow-up that it queues behind a running turn or an open prompt is delivered later, whatever the agent does in between.
+
+Braid calls a lane stopped only when Fleet's receipt says so and the lane has left `fleet attention`. An exit status proves nothing, and some Fleet versions recorded a stop although they could not see whether the lane ended. Until both agree, Braid says that Fleet cannot tell yet and asks again for two minutes; the next console asks once more. A new lane under the same name keeps an old stop open in this way until its file is deleted after seven days.
 
 For a run Braid hosts, `attention.since` in `braid-state.json` tells one request from the next: it changes when the run starts to wait for another question, permission or plan, also when several are open at once and one is answered. Fleet makes it part of the `revision` of a Braid lane. Two cases stay open. While a run streams, Braid updates the file at most once a second. A prompt inside a runner's own terminal has no ID, so two such prompts within one update look the same.
 

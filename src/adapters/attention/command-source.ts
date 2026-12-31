@@ -14,6 +14,7 @@ import {
   type AgentEntry,
   type AgentReceipt,
   type AgentSource,
+  type PendingAgentReceipt,
 } from '../../ports/agent-attention.js'
 import type { AgentOperation } from '../../ports/agent-operations.js'
 import { readAttentionProgram } from './reader.js'
@@ -22,8 +23,12 @@ import { runSourceCommand, openTerminal, type AgentHost } from './commands.js'
 // Bound the synchronous projection and subsequent sorting work before visiting any source rows.
 const MAX_ATTENTION_ITEMS_PER_SOURCE = 2048
 
-/** `fleet send` and `fleet stop`: the lane is no longer what the operator saw, and nothing happened. */
+/** `fleet send` and `fleet stop`: the lane is no longer what the operator saw. Final for the ID. */
 const CHANGED = 76
+/** `fleet send` with a revision: no such lane, or no route to it. Final for the ID too. */
+const REFUSED = [64, 69]
+/** `fleet stop` when it cannot find the lane, or did not see it end. */
+const STOP_FAILED = 1
 const changed = 'The agent changed after you looked. Nothing was sent; read it again.'
 /** ssh's own exit status when the connection fails. */
 const SSH_LOST = 255
@@ -101,10 +106,35 @@ function record(output: string): Record<string, unknown> {
   }
 }
 
+/**
+ * Whether Fleet still lists a lane, by its row or by what a stop names. Either can change while the
+ * lane lives on, so one match is enough, and a list that cannot be read leaves the lane there.
+ */
+async function isListed(
+  host: AgentHost,
+  row: string,
+  target: unknown,
+  signal: AbortSignal,
+): Promise<boolean> {
+  try {
+    const rows: unknown = JSON.parse(await readAttentionProgram(host, true, signal))
+    if (!Array.isArray(rows)) return true
+    return rows.map(object).some(({ id, actions }) => {
+      const named = (Array.isArray(actions) ? actions : []).some((offered) => {
+        const { kind, argv } = object(offered)
+        return kind === 'cancel' && Array.isArray(argv) && argv[2] === target
+      })
+      return id === row || named
+    })
+  } catch {
+    return true
+  }
+}
+
 /** What Fleet's journal says about one send or stop. It reads; it never sends or stops anything. */
 async function fleetReceipt(
   host: AgentHost,
-  { id, kind }: Pick<AgentOperation, 'id' | 'kind'>,
+  { id, kind, row }: Pick<AgentOperation, 'id' | 'kind' | 'row'>,
   signal: AbortSignal,
 ): Promise<AgentReceipt> {
   const args = kind === 'answer' ? ['messages', '--id', id, '--json'] : ['operation', id, '--json']
@@ -115,11 +145,13 @@ async function fleetReceipt(
     return { state: 'untracked', message: 'This Fleet keeps no stop receipts' }
   if (code !== 0) throw new Error('Fleet could not look up ' + id)
   if (kind === 'cancel') {
-    const { id: known, state } = record(output)
+    const { id: known, state, target } = record(output)
     if (known !== id) throw new Error('Fleet returned another receipt for ' + id)
-    if (state === 'stopped') return { state: 'settled', message: 'Fleet confirmed the stop' }
     if (state === 'refused') return { state: 'declined', message: 'Fleet refused the stop' }
-    return { state: 'untracked', message: 'Fleet cannot tell whether the stop finished' }
+    // Some versions record a stop although they could not see the lane end, so the list decides too.
+    if (state === 'stopped' && !(await isListed(host, row, target, signal)))
+      return { state: 'settled', message: 'Fleet confirmed the stop' }
+    return { state: 'accepted', message: 'Fleet cannot tell yet whether the stop finished' }
   }
   const rows: unknown = JSON.parse(output)
   const found = (Array.isArray(rows) ? rows : []).map(object).find((row) => row.id === id)
@@ -187,14 +219,18 @@ function entry(
     !attentionStates.includes(v.state as AgentAttentionState)
   )
     return
-  const commands = (Array.isArray(v.actions) ? v.actions : [])
-    .map((a) => action(source, a, readOnly))
-    .filter((a) => a !== undefined)
-    // The mark wins over an offered answer: a message would store the secret on the way.
-    .filter((a) => a.kind !== 'answer' || v.answerSecret !== true)
   // A Fleet that reports revisions also checks them, and answers a stop by its operation ID.
   const revision =
     typeof v.revision === 'string' && /^[\w-]{1,128}$/u.test(v.revision) ? v.revision : undefined
+  // An older Fleet has no such field. An empty one means that Fleet cannot tell this prompt from the
+  // next, so nothing is decided from here: the operator opens the lane.
+  const openOnly = v.revision !== undefined && revision === undefined
+  const commands = (Array.isArray(v.actions) ? v.actions : [])
+    .map((a) => action(source, a, readOnly))
+    .filter((a) => a !== undefined)
+    .filter((a) => a.kind === 'open' || !openOnly)
+    // The mark wins over an offered answer: a message would store the secret on the way.
+    .filter((a) => a.kind !== 'answer' || v.answerSecret !== true)
   const answerEffect = commands.find((command) => command.kind === 'answer')?.effect
   const since =
     typeof v.since === 'string' && Number.isFinite(Date.parse(v.since))
@@ -279,8 +315,21 @@ function entry(
       const command = commands.find((c) => c.kind === intent.kind)
       if (!command) throw new Error('Action is unavailable')
       if (intent.kind === 'open') return openTerminal(host, command.program, command.args, signal)
-      const operation = { id: intent.operationId, kind: intent.kind }
+      const operation = { id: intent.operationId, kind: intent.kind, row: row.id }
       const observed = revision ? ['--if-revision', revision] : []
+      const pending = (message: string): PendingAgentReceipt => ({
+        message: message + ' · ' + intent.operationId,
+        async verify(signal) {
+          // Read-only lookups follow the one action. Never enqueue a body or stop anything again.
+          for (const seconds of [2, 4, 8, 16, 30, 30, 30]) {
+            await delay(seconds * 1000, undefined, { signal })
+            const found = await fleetReceipt(host, operation, signal).catch(() => undefined)
+            if (found?.state === 'settled' || found?.state === 'declined')
+              return row.title + ' · ' + found.message + ' · ' + intent.operationId
+          }
+          return undefined
+        },
+      })
       if (intent.kind === 'cancel') {
         const result = await runSourceCommand(
           host,
@@ -293,16 +342,21 @@ function entry(
           ],
           { timeout: 120_000, signal },
         )
-        if (result.code === CHANGED) throw new AgentActionDeclined(changed)
+        if (result.code === CHANGED) throw new AgentActionDeclined(changed, true)
         if (!revision) {
-          if (result.code !== 0) throw new Error('Fleet declined or could not confirm the stop')
+          if (result.code !== 0 || (await isListed(host, row.id, command.args[1], signal)))
+            throw new Error('Fleet declined or could not confirm the stop')
           return 'Fleet confirmed the stop'
         }
         if (result.code === SSH_LOST) throw new Error('The connection ended before Fleet answered')
+        // The exit status alone never says that the lane ended.
         const { state, message } = await fleetReceipt(host, operation, signal)
         if (state === 'settled') return message + ' · ' + intent.operationId
+        if (state === 'accepted') return pending(message)
         if (state === 'untracked') throw new Error(message)
-        throw new AgentActionDeclined(state === 'absent' ? 'Fleet did not take the stop' : message)
+        throw state === 'absent'
+          ? new AgentActionDeclined('Fleet did not take the stop', result.code === STOP_FAILED)
+          : new AgentActionDeclined(message)
       }
       if (intent.kind !== 'answer') throw new Error('Unsupported action')
       const { code, output } = await runSourceCommand(
@@ -311,13 +365,17 @@ function entry(
         [...command.args, '--id', intent.operationId, ...observed, '--json'],
         { input: intent.text, timeout: 120_000, signal },
       )
-      if (code === CHANGED) throw new AgentActionDeclined(changed)
+      if (code === CHANGED) throw new AgentActionDeclined(changed, true)
       const receipt = record(output)
       if (receipt.id !== intent.operationId || receipt.accepted !== true) {
         // Fleet itself ended, so an ID it does not know was never sent. A lost connection proves nothing.
         if (code !== 0 && code !== SSH_LOST) {
           const { state, message } = await fleetReceipt(host, operation, signal)
-          if (state === 'absent') throw new AgentActionDeclined('Fleet did not accept the message')
+          if (state === 'absent')
+            throw new AgentActionDeclined(
+              'Fleet did not accept the message',
+              revision !== undefined && REFUSED.includes(code),
+            )
           if (state === 'settled') return message + ' · ' + intent.operationId
         }
         throw new Error('Fleet returned no matching receipt')
@@ -329,19 +387,7 @@ function entry(
           receipt.delivery === 'bridge_accepted' &&
           object(receipt.receipt).transport === 'bridge')
       if (verified) return 'Fleet receipt ' + state + ' · ' + intent.operationId
-      return {
-        message: 'Delivery unconfirmed ' + state + ' · ' + intent.operationId,
-        async verify(signal: AbortSignal) {
-          // A read-only lookup follows the one accepted send. Never enqueue or retry its body.
-          for (const seconds of [2, 4, 8, 16, 30, 30, 30]) {
-            await delay(seconds * 1000, undefined, { signal })
-            const found = await fleetReceipt(host, operation, signal).catch(() => undefined)
-            if (found?.state === 'settled' || found?.state === 'declined')
-              return row.title + ' · ' + found.message + ' · ' + intent.operationId
-          }
-          return undefined
-        },
-      }
+      return pending('Delivery unconfirmed ' + state)
     },
   }
 }

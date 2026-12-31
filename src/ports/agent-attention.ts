@@ -12,7 +12,15 @@ export class AgentSourceUnavailable extends Error {
 }
 
 /** The action was not sent, or the producer proved it had no effect, so the operator can decide again. */
-export class AgentActionDeclined extends Error {}
+export class AgentActionDeclined extends Error {
+  constructor(
+    message: string,
+    /** The producer takes nothing under this ID any more: another try needs its own. */
+    readonly spent = false,
+  ) {
+    super(message)
+  }
+}
 
 /**
  * What a producer says became of one operation. `absent`: it never admitted that ID, so the same ID

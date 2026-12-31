@@ -285,7 +285,7 @@ export class AgentQueueController {
       if (receipt.state === 'absent') {
         // An attempt can still be late. Under the same ID it is this request's one effect; any other
         // request needs its own ID, or the late one would answer for it.
-        if (known.digest === operation.digest) {
+        if (known.digest === operation.digest && !known.spent) {
           repeated = known
           operation = { ...operation, id: known.id }
         } else replaced.push(known)
@@ -330,7 +330,7 @@ export class AgentQueueController {
       const receipt = await this.#lookup(source, repeated).catch(() => undefined)
       if (receipt !== undefined && receipt.state !== 'absent')
         await this.#resolveEarlier(repeated, receipt, operations)
-      else await operations.save(repeated)
+      else await operations.save(error.spent ? { ...repeated, spent: true } : repeated)
       if (receipt === undefined)
         throw new AgentActionDeclined(
           `Unknown whether your earlier ${kind} arrived. This one was not sent; repeat it to check first · ${id}`,
@@ -382,8 +382,8 @@ export class AgentQueueController {
       if (this.#abort.signal.aborted) return
       // Its delivery was reported open when the producer took it; the next news is the outcome.
       if (receipt?.state === 'accepted' && operation.accepted) continue
-      // The operator sent another request instead; only its late arrival is news.
-      if (receipt?.state === 'absent' && operation.replaced) continue
+      // The operator sent or decided something else instead; only its late arrival is news.
+      if (receipt?.state === 'absent' && (operation.replaced || operation.spent)) continue
       this.#onReceipt(
         what +
           (receipt === undefined
