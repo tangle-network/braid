@@ -1,4 +1,5 @@
 import type { BraidEvent } from './events.js'
+import { QUEUED_NOT_SENT } from './recovered-message.js'
 import type { BackgroundWait } from './runtime-projection.js'
 import type { BraidState } from './state.js'
 
@@ -22,6 +23,8 @@ export function withBackgroundWait(state: BraidState, event: BraidEvent): BraidS
   if (run === undefined) return state
   if (event.kind === 'run.provider.event' && SILENT_ON_WORK.has(event.envelope.event.type))
     return state
+  // Braid's own line about a waiting message, not a word of the runner.
+  if (event.kind === 'run.warning' && event.code === QUEUED_NOT_SENT) return state
   const wait = backgroundWaitFrom(state, runId, event)
   if (wait === undefined && run.backgroundWait === undefined) return state
   return {

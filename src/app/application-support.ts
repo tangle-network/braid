@@ -247,7 +247,6 @@ export function restoreApplicationOperations(
         ...(providerSessionId === undefined ? {} : { providerSessionId }),
         ...(event.binding?.cursor === undefined ? {} : { cursor: event.binding.cursor }),
         ...(event.reason === undefined ? {} : { reason: event.reason }),
-        ...(event.text === undefined ? {} : { text: event.text }),
       })
     } else if (event.kind === 'application.shutdown.requested') {
       target.ledger.setShutdown(event.operationId, {

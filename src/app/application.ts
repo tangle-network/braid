@@ -10,6 +10,7 @@ import type {
   NativeContextBoundaryProof,
   RunAdmissionReceipt,
 } from '../domain/receipts.js'
+import { QUEUED_NOT_SENT } from '../domain/recovered-message.js'
 import { redactSensitiveText } from '../domain/redaction.js'
 import { replayEvents } from '../domain/reducer.js'
 import { conversationView } from '../domain/reducer-conversation-events.js'
@@ -19,6 +20,7 @@ import {
   type BraidState,
   initialState,
   isLiveRunStatus,
+  type QueuedInput,
 } from '../domain/state.js'
 import type { Clock } from '../ports/clock.js'
 import type { ExecuteTurnInput, ExecutionPort } from '../ports/execution.js'
@@ -71,6 +73,7 @@ import { MemoryJournal } from './journal.js'
 import { JournalFollower } from './journal-follower.js'
 import { legacyCancel } from './legacy-cancel.js'
 import { deliverToHeldRun } from './queued-delivery.js'
+import { isSameQueuedInput, notSentReason, refuseMaskedInputs } from './queued-input.js'
 import {
   admitRun,
   continueNative,
@@ -80,7 +83,7 @@ import {
   validateNativeProof,
 } from './run-admission.js'
 import { nativeContinuationSource } from './run-continuation.js'
-import { cancelRun, detachRun, queueRunInput, steerRun } from './run-controls.js'
+import { cancelRun, detachRun, queueConflict, queueRunInput, steerRun } from './run-controls.js'
 import {
   type RunExecutionSnapshot,
   snapshotRunExecution,
@@ -257,7 +260,12 @@ export class BraidApplication {
     const runtime = wireApplicationRuntime({
       currentState: () => this.#state,
       setState: (state) => {
+        const waited = this.#state.queuedInputs
         this.#state = state
+        if (state.queuedInputs === waited) return
+        const waiting = new Set(state.queuedInputs.map(({ operationId }) => operationId))
+        for (const { operationId } of waited)
+          if (!waiting.has(operationId)) this.#ledger.forgetQueuedInput(operationId)
       },
       // Only compared with a refused run's profile before its message is sent again.
       profile: () => this.runtimeSelection.loadedProfile(),
@@ -427,6 +435,11 @@ export class BraidApplication {
       // A run still live in its provider re-attaches as /reconnect would, without waiting for it.
       void this.#restartReconciliation.then(
         () => {
+          if (!this.#lifecycle.isClosed())
+            void refuseMaskedInputs(
+              this.#portViews.queue,
+              (runId) => this.#journal.runOwnership?.owns(runId) ?? true,
+            ).catch(() => undefined)
           for (const run of this.#lifecycle.isClosed() ? [] : this.#state.runs)
             if (replayable.includes(run.id) && isLiveRunStatus(run.status))
               ActiveReconnects.reattach(run.id, (input) => this.reconnectRun(input))
@@ -774,6 +787,8 @@ export class BraidApplication {
     readonly attachments?: NonNullable<SendInput['attachments']>
     readonly runId?: string
   }): QueueReceipt {
+    if (Buffer.byteLength(input.text, 'utf8') > MAX_MESSAGE_BYTES)
+      throw new AppError('MESSAGE_TOO_LARGE', 'Message must not exceed 1 MiB')
     const receipt = queueRunInput(this.#portViews.queue, {
       ...input,
       operationId: operationId(input.operationId, 'queue'),
@@ -785,12 +800,23 @@ export class BraidApplication {
     return receipt
   }
 
+  /** Refuses a queue operation asked again with other input, or whose message was never sent. */
+  assertQueuedInput(queued: QueuedInput, input: Pick<SendInput, 'text' | 'attachments'>): void {
+    if (!isSameQueuedInput(this.#portViews.queue, queued, input))
+      throw queueConflict(queued.operationId)
+    const reason = notSentReason(this.#portViews.queue, queued.operationId)
+    if (reason !== undefined) throw new AppError(QUEUED_NOT_SENT, reason)
+  }
+
   /** A message that cannot be handed over now stays queued, and the next heartbeat asks again. */
   #deliverQueued(runId: string): void {
     if (this.#lifecycle.isClosed()) return
-    void deliverToHeldRun(this.#portViews.executionRun, this.#portViews.control, runId).catch(
-      () => undefined,
-    )
+    void deliverToHeldRun(
+      this.#portViews.executionRun,
+      this.#portViews.control,
+      runId,
+      this.#journal.runOwnership?.owns(runId) ?? true,
+    ).catch(() => undefined)
   }
 
   async steer(input: {

@@ -1,4 +1,5 @@
 import type { BraidControlKind, BraidEventEnvelope } from '../domain/events.js'
+import { type SentMessage, sentMessageDigest } from '../domain/recovered-message.js'
 import { isLiveRunStatus, type BraidState } from '../domain/state.js'
 import type {
   ControlOperationRecord,
@@ -44,8 +45,17 @@ export interface RunLedger {
   /** The refused run whose message Braid sends once more; taking it answers true once. */
   readonly markSendAgain: (runId: string) => void
   readonly takeSendAgain: (runId: string) => boolean
+  /** A message this process queued, as typed. The journal keeps a masked copy of it. */
+  readonly queuedInput: (operationId: string) => SentMessage | undefined
+  /** Outlives the message, so the same operation asked again is still told from another one. */
+  readonly queuedInputDigest: (operationId: string) => string | undefined
+  readonly keepQueuedInput: (operationId: string, input: SentMessage) => void
+  /** The message left the queue: its text is needed no more. */
+  readonly forgetQueuedInput: (operationId: string) => void
   readonly claimQueueDrain: (operationId: string) => boolean
   readonly releaseQueueDrain: (operationId: string) => void
+  /** This process is sending the message out of the queue right now. */
+  readonly isQueueDraining: (operationId: string) => boolean
   readonly hasProviderEvent: (key: string) => boolean
   readonly addProviderEvent: (key: string) => void
   readonly restore: (events: readonly BraidEventEnvelope[], state: () => BraidState) => void
@@ -62,6 +72,8 @@ export function createRunLedger(): RunLedger {
   const pendingCancellations = new Set<string>()
   const cancelStatuses = new Map<string, 'cancelled' | 'aborted'>()
   const sendAgain = new Set<string>()
+  const queuedInputs = new Map<string, SentMessage>()
+  const queuedInputDigests = new Map<string, string>()
   const queueDrains = new Set<string>()
   const providerEvents = new Set<string>()
 
@@ -97,12 +109,20 @@ export function createRunLedger(): RunLedger {
     clearCancelStatus: (runId) => cancelStatuses.delete(runId),
     markSendAgain: (runId) => sendAgain.add(runId),
     takeSendAgain: (runId) => sendAgain.delete(runId),
+    queuedInput: (operationId) => queuedInputs.get(operationId),
+    queuedInputDigest: (operationId) => queuedInputDigests.get(operationId),
+    keepQueuedInput: (operationId, input) => {
+      queuedInputs.set(operationId, input)
+      queuedInputDigests.set(operationId, sentMessageDigest(input))
+    },
+    forgetQueuedInput: (operationId) => queuedInputs.delete(operationId),
     claimQueueDrain: (operationId) => {
       if (queueDrains.has(operationId)) return false
       queueDrains.add(operationId)
       return true
     },
     releaseQueueDrain: (operationId) => queueDrains.delete(operationId),
+    isQueueDraining: (operationId) => queueDrains.has(operationId),
     hasProviderEvent: (key) => providerEvents.has(key),
     addProviderEvent: (key) => providerEvents.add(key),
     restore: (events, state) => {
