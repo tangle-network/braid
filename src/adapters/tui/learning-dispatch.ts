@@ -73,7 +73,7 @@ function measurementLines(result: CandidateMeasurement): string[] {
 }
 
 const MASKED_PROMPT =
-  'Braid masked a part of its text, such as a key, so a replay does not ask exactly what the run was asked'
+  'Braid masked a part of its text, such as a key, or cut off its end, so a replay does not ask exactly what the run was asked'
 
 function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`

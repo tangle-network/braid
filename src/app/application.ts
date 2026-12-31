@@ -260,7 +260,12 @@ export class BraidApplication {
     const runtime = wireApplicationRuntime({
       currentState: () => this.#state,
       setState: (state) => {
+        const waited = this.#state.queuedInputs
         this.#state = state
+        if (state.queuedInputs === waited) return
+        const waiting = new Set(state.queuedInputs.map(({ operationId }) => operationId))
+        for (const { operationId } of waited)
+          if (!waiting.has(operationId)) this.#ledger.forgetQueuedInput(operationId)
       },
       // Only compared with a refused run's profile before its message is sent again.
       profile: () => this.runtimeSelection.loadedProfile(),
@@ -809,9 +814,12 @@ export class BraidApplication {
   /** A message that cannot be handed over now stays queued, and the next heartbeat asks again. */
   #deliverQueued(runId: string): void {
     if (this.#lifecycle.isClosed()) return
-    void deliverToHeldRun(this.#portViews.executionRun, this.#portViews.control, runId).catch(
-      () => undefined,
-    )
+    void deliverToHeldRun(
+      this.#portViews.executionRun,
+      this.#portViews.control,
+      runId,
+      this.#journal.runOwnership?.owns(runId) ?? true,
+    ).catch(() => undefined)
   }
 
   async steer(input: {
