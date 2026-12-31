@@ -5,6 +5,7 @@ import type { AutomationRuleRecord } from '../domain/entities-runtime.js'
 import type { BraidEventEnvelope } from '../domain/events.js'
 import { createFeedbackDecisionId } from '../domain/ids.js'
 import { interactionRemainingMs, interactionRequestedAt } from '../domain/interaction-timeout.js'
+import type { BraidInteraction } from '../domain/runtime-projection.js'
 import { type ExecutionPort, supportsInteractionResponse } from '../ports/execution.js'
 import type { JournalWriter, StateReader } from './application-ports.js'
 import type { InteractionReceipt } from './application-types.js'
@@ -167,6 +168,23 @@ export async function respondInteraction(
       allowUnknownOutcome: retryUnknown,
       ...(requestedOutcome === undefined ? {} : { requestedOutcome }),
     })
+  // After a restart a snapshot can stand for the events that recorded the answer. The state still
+  // names the operation that settled the question, and the effect record holds the digest of
+  // exactly what it sent; a different answer was refused above.
+  if (
+    durableRequest?.operationId === input.operationId &&
+    existing?.requestDigest === digest &&
+    durableRequest.outcome === checked.response.outcome &&
+    isAnswered(interaction.status)
+  )
+    return {
+      operationId: input.operationId,
+      runId: input.runId,
+      interactionId: input.interactionId,
+      replayed: true,
+      acknowledgement: { operationId: input.operationId, outcome: 'already-applied' },
+      completion: Promise.resolve(input.state.currentState()),
+    }
   if (!supportsInteractionResponse(run.receipt.capabilities))
     throw new AppError(
       'CAPABILITY_UNAVAILABLE',
@@ -307,6 +325,11 @@ function assertBinding(
       'The response belongs to a different run, provider session, or environment',
     )
   }
+}
+
+/** The provider took an answer to it, whichever outcome the answer named. */
+function isAnswered(status: BraidInteraction['status']): boolean {
+  return status === 'resolved' || status === 'declined' || status === 'cancelled'
 }
 
 function assertInteractionIsOpen(

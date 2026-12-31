@@ -80,7 +80,12 @@ async function openBraid(root: string, field: Field) {
       return { operationId: command.operationId, outcome: 'accepted' as const }
     },
   }
-  const app = createBraidApplication({ fixture: 'deterministic', execution, journal })
+  const app = createBraidApplication({
+    fixture: 'deterministic',
+    execution,
+    journal,
+    clock: new FixedClock(NOW),
+  })
   app.initialize('/workspace')
   await app.whenDurable()
   return { app, journal, received, release, storage }
@@ -158,13 +163,24 @@ for (const field of [
       for (const digest of [guessDigest(question, right), canonicalDigest(right)])
         assert.ok(!stored.includes(digest), 'a stored digest confirms the right guess')
 
-      const repeat = await braid.app.respondInteraction(answerWith(question, right))
-      assert.equal(repeat.replayed, true)
-      assert.equal(repeat.acknowledgement.outcome, 'already-applied')
-      await assert.rejects(
-        braid.app.respondInteraction(answerWith(question, { [field.name]: '4822' })),
-        { code: 'OPERATION_CONFLICT' },
+      const same = answerWith(question, right)
+      const { id } = same.response
+      const refused = [
+        ['OPERATION_CONFLICT', answerWith(question, { [field.name]: '4822' })],
+        ['OPERATION_CONFLICT', { ...same, response: { id, outcome: 'declined' as const } }],
+        ['INTERACTION_STALE', { ...same, operationId: 'operation-other-answer' }],
+      ] as const
+      // The snapshot of the finished run stands for the events that recorded the answer.
+      assert.ok(
+        !braid.journal.all().some(({ event }) => event.kind === 'run.interaction.responded'),
       )
+      for (const time of ['first', 'second']) {
+        for (const [code, input] of refused)
+          await assert.rejects(braid.app.respondInteraction(input), { code }, `${time} ${code}`)
+        const repeat = await braid.app.respondInteraction(same)
+        assert.equal(repeat.replayed, true)
+        assert.equal(repeat.acknowledgement.outcome, 'already-applied')
+      }
       assert.deepEqual(braid.received, [], 'a repeated answer was sent to the agent again')
     } finally {
       braid?.release()
