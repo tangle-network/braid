@@ -326,7 +326,7 @@ If storage fails, ingestion stops, the cursor does not advance, and the interfac
 
 An event duplicate is acknowledged by its existing unique key and produces no second reducer transition.
 
-A run's first durable terminal event closes its output. A later output event or a second outcome for that run, such as a provider's own end racing a confirmed cancellation, is declined before it is reduced, with the same post-terminal rule storage enforces (`canAppendAfterTerminal` in `src/ports/storage.ts`); it is not a storage failure.
+A run's first durable terminal event closes its output. A later output event or a second outcome for that run, such as a provider's own end racing a confirmed cancellation, is declined before it is reduced, with the same post-terminal rule storage enforces (`canAppendAfterTerminal` in `src/ports/storage.ts`); it is not a storage failure. Braid's own line on a message that waited behind the run, which the runner took or nobody may send any more, is no output of the run and can follow its end.
 
 A sequence gap pauses reduction for that run and requests replay from the last committed cursor.
 

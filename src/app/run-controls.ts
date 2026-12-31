@@ -1,5 +1,6 @@
 import { canonicalDigest } from '../domain/canonical.js'
 import type { BraidEvent } from '../domain/events.js'
+import { redactSensitiveText } from '../domain/redaction.js'
 import { usageSnapshotForRun } from '../domain/run-usage.js'
 import type { BraidRun } from '../domain/state.js'
 import type { TurnAttachment } from '../domain/turn-input.js'
@@ -14,6 +15,7 @@ import type {
 } from './application-ports.js'
 import type { ControlOperationRecord, ControlReceipt, QueueReceipt } from './application-types.js'
 import { AppError } from './errors.js'
+import { isSameQueuedInput } from './queued-input.js'
 import { commitWhile, whileRunStatus } from './run-guarded-commit.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
 import { isStoppableRun, isTerminal } from './run-status.js'
@@ -48,11 +50,7 @@ export function queueRunInput(
   const run = resolveRunTarget(context.currentState(), input, existing?.runId)
   const runId = run.id
   if (existing) {
-    if (
-      existing.text !== input.text ||
-      existing.runId !== runId ||
-      canonicalDigest(existing.attachments ?? []) !== canonicalDigest(input.attachments ?? [])
-    )
+    if (existing.runId !== runId || !isSameQueuedInput(context, existing, input))
       throw queueConflict(input.operationId)
     return {
       operationId: input.operationId,
@@ -67,6 +65,10 @@ export function queueRunInput(
   if (context.currentState().queuedInputs.length >= 4096)
     throw new AppError('QUEUE_FULL', 'The durable input queue is full')
   const position = context.currentState().queuedInputs.length + 1
+  context.ledger.keepQueuedInput(input.operationId, {
+    text: input.text,
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
+  })
   const durable = context.commitAndWait({
     kind: 'run.queue.added',
     runId,
@@ -172,17 +174,22 @@ async function control(
   cancelStatus?: 'cancelled' | 'aborted',
 ): Promise<ControlReceipt> {
   const run = context.findRun(request.runId)
+  // The digest is journaled, so it covers the masked text: a digest of a short secret gives the
+  // secret away to whoever tries all of them. The exact text is compared in memory below.
   const digest = canonicalDigest({
     control: controlKind,
     runId: request.runId,
     providerSessionId: request.providerSessionId ?? null,
     reason: request.reason ?? null,
-    text: request.text ?? null,
+    text: request.text === undefined ? null : redactSensitiveText(request.text),
     cursor: request.cursor ?? null,
   })
   const previous = context.ledger.getControl(request.operationId)
   if (previous) {
-    if (previous.digest !== digest)
+    if (
+      previous.digest !== digest ||
+      (previous.text !== undefined && previous.text !== request.text)
+    )
       throw new AppError(
         'OPERATION_CONFLICT',
         `Operation ${request.operationId} has different input`,
