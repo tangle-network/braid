@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -872,6 +873,46 @@ for (const holder of ['lives', 'was killed'] as const) {
     }
   })
 }
+
+test('a message that a second braid called never sent is not sent by the first one after all', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-refused-meanwhile-'))
+  const bridge = await startRuntimeBridgeServer({ holdStreams: true })
+  const configuration = production(bridge.endpoint)
+  const masked = { operationId: 'operation-masked', text: 'Then sign in with key: heron-4471' }
+  const plain = { operationId: 'operation-plain', text: 'And then run the tests.' }
+  let client: Awaited<ReturnType<typeof startClient>> | undefined
+  let second: DurableBraidApplication | undefined
+  try {
+    client = await startClient(root, configuration, {
+      RESTART_QUEUED: JSON.stringify([masked, plain]),
+      RESTART_HOLD_NEXT: 'yes',
+    })
+    // The turn has ended and the next one is not recorded yet: no run shows that a Braid still
+    // holds the message, so another one that starts now tells the person to send it again.
+    bridge.complete(client.runId)
+    await waitFor(() => existsSync(join(root, 'held')))
+    second = await restartWithoutReconnect(root, configuration)
+    const { app } = second
+    await waitFor(() => app.state().queuedInputs.length === 1)
+    assert.equal(app.state().queuedInputs[0]?.operationId, plain.operationId)
+
+    // The first braid goes on. The message behind the refused one is next.
+    await writeFile(join(root, 'go'), '')
+    await waitFor(() => bridge.requests.length === 2)
+    assert.ok(
+      !bridge.requests[1]?.rawBody.includes(masked.text),
+      'the runner got a message that the person was told to send again',
+    )
+    assert.ok(bridge.requests[1]?.rawBody.includes(plain.text), bridge.requests[1]?.rawBody)
+    assert.equal(app.storageFailure(), undefined)
+  } finally {
+    bridge.complete()
+    await client?.kill()
+    await second?.app.close().catch(() => undefined)
+    await bridge.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 for (const kept of [
   { length: 600_000, as: 'cut off' },

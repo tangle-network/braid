@@ -1,6 +1,12 @@
+import { existsSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createDurableBraidApplication } from '../../src/app/composition.js'
-import type { ProductionCompositionConfig } from '../../src/app/production-composition.js'
+import {
+  createProductionComposition,
+  type ProductionCompositionConfig,
+} from '../../src/app/production-composition.js'
+import type { ExecuteTurnInput, ExecutionPort } from '../../src/ports/execution.js'
 import { RandomIds } from '../../src/ports/ids.js'
 import { FileCredentialStore } from './file-credentials.js'
 
@@ -8,17 +14,43 @@ import { FileCredentialStore } from './file-credentials.js'
 // live until the parent kills it, as a fleet lane's braid client dies mid-turn. RESTART_QUEUED names
 // messages it queues behind the turn first, RESTART_DELIVERED has the runner confirm them, as one does
 // just before the kill, and RESTART_DETACH has it detach the turn and close.
+// RESTART_HOLD_NEXT stops the turn after the first one just before it is recorded: the file "held"
+// says so, and the file "go" lets it go on.
 // RESTART_LOST_LENGTH has it send a message of that length and report it as soon as its admission
 // is stored.
 const root = process.env.RESTART_ROOT ?? ''
 const configuration = JSON.parse(
   process.env.RESTART_CONFIGURATION ?? '{}',
 ) as ProductionCompositionConfig
+const holdNext = (execution: ExecutionPort): ExecutionPort => {
+  let turns = 0
+  return new Proxy(execution, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target)
+      if (typeof value !== 'function') return value
+      if (property !== 'admit') return value.bind(target)
+      return async (input: ExecuteTurnInput) => {
+        if (++turns > 1) {
+          await writeFile(join(root, 'held'), '')
+          while (!existsSync(join(root, 'go'))) await new Promise((done) => setTimeout(done, 5))
+        }
+        return value.call(target, input)
+      }
+    },
+  })
+}
 const { app } = await createDurableBraidApplication({
   path: join(root, 'braid.db'),
   workspaceRoot: root,
   credentialStore: new FileCredentialStore(join(root, 'credentials')),
   production: configuration,
+  ...(process.env.RESTART_HOLD_NEXT === 'yes'
+    ? {
+        execution: holdNext(
+          createProductionComposition({ ...configuration, workspaceRoot: root }).execution,
+        ),
+      }
+    : {}),
   ids: new RandomIds(),
 })
 app.initialize(root)

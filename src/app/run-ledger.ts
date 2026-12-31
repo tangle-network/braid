@@ -54,6 +54,8 @@ export interface RunLedger {
   readonly forgetQueuedInput: (operationId: string) => void
   readonly claimQueueDrain: (operationId: string) => boolean
   readonly releaseQueueDrain: (operationId: string) => void
+  /** This process is sending the message out of the queue right now. */
+  readonly isQueueDraining: (operationId: string) => boolean
   readonly hasProviderEvent: (key: string) => boolean
   readonly addProviderEvent: (key: string) => void
   readonly restore: (events: readonly BraidEventEnvelope[], state: () => BraidState) => void
@@ -120,6 +122,7 @@ export function createRunLedger(): RunLedger {
       return true
     },
     releaseQueueDrain: (operationId) => queueDrains.delete(operationId),
+    isQueueDraining: (operationId) => queueDrains.has(operationId),
     hasProviderEvent: (key) => providerEvents.has(key),
     addProviderEvent: (key) => providerEvents.add(key),
     restore: (events, state) => {

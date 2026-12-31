@@ -83,7 +83,7 @@ import {
   validateNativeProof,
 } from './run-admission.js'
 import { nativeContinuationSource } from './run-continuation.js'
-import { cancelRun, detachRun, queueRunInput, steerRun } from './run-controls.js'
+import { cancelRun, detachRun, queueConflict, queueRunInput, steerRun } from './run-controls.js'
 import {
   type RunExecutionSnapshot,
   snapshotRunExecution,
@@ -803,10 +803,7 @@ export class BraidApplication {
   /** Refuses a queue operation asked again with other input, or whose message was never sent. */
   assertQueuedInput(queued: QueuedInput, input: Pick<SendInput, 'text' | 'attachments'>): void {
     if (!isSameQueuedInput(this.#portViews.queue, queued, input))
-      throw new AppError(
-        'OPERATION_CONFLICT',
-        'The queue operation is already bound to different input',
-      )
+      throw queueConflict(queued.operationId)
     const reason = notSentReason(this.#portViews.queue, queued.operationId)
     if (reason !== undefined) throw new AppError(QUEUED_NOT_SENT, reason)
   }
