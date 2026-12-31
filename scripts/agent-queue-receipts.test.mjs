@@ -333,7 +333,6 @@ test('an action happens once across a killed console, and a secret answer never 
     await view.until('the second lost receipt', /Delivery unknown/u)
     await mode('')
     await lanes(lane('alpha', 'a2', { summary: 'Release today?' }), lane('beta', 'b1'), secret)
-    view.write('\u001b')
     await view.find('alpha')
     view.write('r')
     await view.until('the next question', /Release today\?/u)
