@@ -27,14 +27,11 @@ export function exportedRun(run: Fields): unknown {
 }
 
 /** An analysis keeps its source with the source's digest, and its findings as they were found. */
-export const exportedAnalysis = changed(
-  {
-    request: withoutOwnDigests,
-    provenance: withoutOwnDigests,
-    comparison: changed({ fields: exportedComparisonFields }),
-  },
-  withoutOwnDigests,
-)
+export const exportedAnalysis = changed({
+  request: withoutOwnDigests,
+  provenance: withoutOwnDigests,
+  comparison: changed({ fields: exportedComparisonFields }),
+})
 
 export const exportedFeedbackDecision = changed({
   taskTrajectory: changed({
