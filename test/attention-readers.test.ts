@@ -383,14 +383,16 @@ test('the state file tells the next question of a run from the one just answered
       await new Promise((resolve) => setTimeout(resolve, 20))
       first = await waiting()
     }
+    // Braid gives a question its own ID, and an answer names that one.
+    const interactionId = app.state().runs[0]?.interactions[0]?.request.id ?? ''
     const answered = await app.respondInteraction({
       operationId: 'operation-first-answer',
       runId: sent.runId,
-      interactionId: 'interaction-first',
-      response: { id: 'interaction-first', outcome: 'accepted', data: { go: true } },
+      interactionId,
+      response: { id: interactionId, outcome: 'accepted', data: { go: true } },
     })
     await answered.completion
-    assert.deepEqual(statuses(), ['accepted', 'pending'])
+    assert.deepEqual(statuses(), ['resolved', 'pending'])
     let second = await waiting()
     while (second?.since === first.since) {
       assert.ok(
