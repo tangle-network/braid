@@ -1,7 +1,11 @@
 import { NativeContextBoundaryProofSchema } from '@tangle-network/agent-interface'
 import { harnessDisplayName } from '@tangle-network/agent-interface/harness'
 import { providerCause } from '../../domain/provider-values.js'
-import { NativeContinuationRefusedError, RunStartRefusedError } from '../../ports/execution.js'
+import {
+  NativeContinuationRefusedError,
+  ProviderNotReadyError,
+  RunStartRefusedError,
+} from '../../ports/execution.js'
 
 /** The provider carries the Bridge's HTTP response in the rejected-request error's message. */
 export function bridgeStartFailure(error: unknown, runner: string): unknown {
@@ -21,6 +25,7 @@ export function bridgeStartFailure(error: unknown, runner: string): unknown {
       // An explicit, uncertain dispatch outcome takes precedence over an admission-looking error.
       const dispatch = body?.provider_dispatch
       if (dispatch !== undefined && dispatch !== 'not_started') return new Error(reason)
+      if (body?.type === 'backend_not_ready') return new ProviderNotReadyError(reason)
       if (status === 404 && body?.type === 'unknown_session') {
         return new NativeContinuationRefusedError({
           status: 'unknown_session',

@@ -6,6 +6,7 @@ import type {
 } from '@tangle-network/agent-interface'
 import type { RetainedRunHandle } from '@tangle-network/agent-runtime/kernel'
 import { canonicalDigest } from '../../domain/canonical.js'
+import { recoveredMessage } from '../../domain/recovered-message.js'
 import type { RunnerCommand } from '../../domain/runner-commands.js'
 import type { RuntimeEventEnvelope } from '../../domain/runtime-events.js'
 import type {
@@ -21,6 +22,8 @@ import type {
 } from '../../ports/execution.js'
 import { runSupportsNativeContinuation } from '../../ports/execution.js'
 import { canonicalAgentProfileDigestHex } from '../agent-interface/profile-runtime.js'
+import { DispatchLimit } from './dispatch-limit.js'
+import { maskedCopyError } from './message-to-send-again.js'
 import type {
   RetainedExecutionDriver,
   RetainedExecutionPlan,
@@ -28,7 +31,6 @@ import type {
 } from './retained-execution-contract.js'
 import { RetainedExecutionState, retainedExecutionKey } from './retained-execution-state.js'
 import { streamRetainedExecution } from './retained-execution-stream.js'
-import type { RetainedNativeContinuation } from './retained-native-continuation.js'
 import {
   continueRetainedNative,
   controlRefFromBoundaryProof,
@@ -52,6 +54,10 @@ interface ResolvedRetainedHandle {
 interface RetainedRunStart {
   readonly handle: RetainedRunHandle
   readonly terminalResult?: Promise<RetainedTurnResult>
+}
+
+interface AttachedRun extends RetainedRunStart {
+  readonly plan: RetainedExecutionPlan
 }
 
 /** Provider-neutral durable execution lifecycle used by Braid adapters. */
@@ -109,22 +115,26 @@ export class RetainedExecutionPort implements ExecutionPort {
     if (plan === undefined) {
       throw new Error('Retained run was not admitted with this exact request')
     }
-    const starting = Promise.resolve().then(async (): Promise<RetainedRunStart> => {
-      if (input.nativeContextBoundaryProof === undefined) return { handle: await plan.start(input) }
-      return continueRetainedNative(plan, input)
-    })
-    const startingHandle = starting.then(({ handle }) => handle)
-    this.#state.rememberStartingHandle(input.runId, startingHandle)
-    let handle: RetainedRunHandle
-    let terminalResult: Promise<RetainedTurnResult> | undefined
+    const limit = new DispatchLimit(input.dispatchLimitMs)
+    let started: RetainedRunStart
     try {
-      const started = await starting
-      handle = started.handle
-      terminalResult = started.terminalResult
-      this.#state.rememberHandle(input.runId, plan, handle)
+      started = await this.#start(input.runId, plan, limit, async () => {
+        if (input.nativeContextBoundaryProof === undefined)
+          return {
+            handle: await plan.start({
+              ...input,
+              ...(input.onRetainedAdmission === undefined
+                ? {}
+                : { onRetainedAdmission: limit.onAdmission(input.onRetainedAdmission) }),
+            }),
+          }
+        limit.start()
+        return continueRetainedNative(plan, input)
+      })
     } finally {
-      this.#state.clearStartingHandle(input.runId, startingHandle)
+      limit.stop()
     }
+    const { handle, terminalResult } = started
     if (this.#state.isDetached(input.runId)) return
     this.#state.markDetached(input.runId, false)
     yield* streamRetainedExecution({
@@ -150,98 +160,115 @@ export class RetainedExecutionPort implements ExecutionPort {
       readonly afterTerminalStatus?: boolean
     } & RetainedExecutionRecoveryContext & {
         readonly onRetainedAdmission?: RetainedRunAdmissionRecorder
+        readonly dispatchLimitMs?: number
       },
   ): AsyncGenerator<RuntimeEventEnvelope> {
-    if (input.after !== undefined && input.afterSequence === undefined) {
-      throw new Error('Retained reconnect requires the saved event sequence')
+    const limit = new DispatchLimit(input.dispatchLimitMs)
+    limit.start()
+    let attached: AttachedRun | null
+    try {
+      attached = await this.#attach(input, limit)
+    } finally {
+      limit.stop()
     }
-    assertRecoveryIdentity(input.retainedAdmission, input.providerSessionId, input.controlRef)
-    const persistedControlRef = controlRefFromAdmission(input.retainedAdmission)
-    const suppliedControlRef = input.controlRef ?? persistedControlRef
-    const continuationInput =
-      suppliedControlRef === undefined
-        ? nativeContinuationInputFromRecovery(input.runId, input, input.signal)
-        : undefined
-    const recoveryControlRef =
-      continuationInput === undefined
-        ? suppliedControlRef
-        : controlRefFromBoundaryProof(continuationInput.nativeContextBoundaryProof)
-    const providerSessionId = this.#recoverySessionId(input.providerSessionId, recoveryControlRef)
-    const plan = await this.#planFor(
-      input.runId,
-      providerSessionId,
-      recoveryControlRef,
-      input,
-      input.signal,
-    )
-    if (continuationInput !== undefined) {
-      if (!runSupportsNativeContinuation(plan.capabilities)) {
-        throw new Error('Provider does not support verified same-session continuation')
-      }
-      const starting = continueRetainedNative(plan, continuationInput)
-      const startingHandle = starting.then(({ handle }) => handle)
-      this.#state.rememberStartingHandle(input.runId, startingHandle)
-      let continued: RetainedNativeContinuation
-      try {
-        continued = await starting
-      } finally {
-        this.#state.clearStartingHandle(input.runId, startingHandle)
-      }
-      this.#state.rememberHandle(input.runId, plan, continued.handle)
-      this.#state.markDetached(input.runId, false)
-      yield* streamRetainedExecution({
-        runId: input.runId,
-        handle: continued.handle,
-        plan,
-        state: this.#state,
-        signal: input.signal,
-        includeObservation: true,
-        afterSequence: 0,
-        terminalResult: continued.terminalResult,
-      })
-      return
-    }
-    const recovered = await this.#recoverHandle(plan, input, input.onRetainedAdmission)
-    if (recovered !== undefined) {
-      if (recovered === null) return
-      assertRecoveredControlRef(this.#state, plan, suppliedControlRef, recovered)
-      this.#state.rememberHandle(input.runId, plan, recovered)
-      this.#state.markDetached(input.runId, false)
-      yield* streamRetainedExecution({
-        runId: input.runId,
-        handle: recovered,
-        plan,
-        state: this.#state,
-        signal: input.signal,
-        includeObservation: (input.afterSequence ?? 0) === 0,
-        afterSequence: input.afterSequence ?? 0,
-        ...(input.after === undefined ? {} : { after: input.after }),
-        ...(input.afterTerminalStatus === true ? { afterTerminalStatus: true } : {}),
-      })
-      return
-    }
-    const controlRef = await this.#controlRefFor(
-      input.runId,
-      plan,
-      suppliedControlRef,
-      input.signal,
-    )
-    if (!controlRef) return
-    const handle = await plan.reconnect(controlRef, input.signal)
-    if (!handle) return
+    if (attached === null) return
+    const { plan, handle, terminalResult } = attached
     this.#state.rememberHandle(input.runId, plan, handle)
     this.#state.markDetached(input.runId, false)
+    // A continuation is a new run, so its events are read from the first one.
+    const read = terminalResult === undefined ? (input.afterSequence ?? 0) : 0
     yield* streamRetainedExecution({
       runId: input.runId,
       handle,
       plan,
       state: this.#state,
       signal: input.signal,
-      includeObservation: (input.afterSequence ?? 0) === 0,
-      afterSequence: input.afterSequence ?? 0,
-      ...(input.after === undefined ? {} : { after: input.after }),
-      ...(input.afterTerminalStatus === true ? { afterTerminalStatus: true } : {}),
+      includeObservation: read === 0,
+      afterSequence: read,
+      ...(terminalResult === undefined
+        ? {
+            ...(input.after === undefined ? {} : { after: input.after }),
+            ...(input.afterTerminalStatus === true ? { afterTerminalStatus: true } : {}),
+          }
+        : { terminalResult }),
     })
+  }
+
+  /**
+   * The provider's run of this message: the one it holds, or the one that asking again starts.
+   * A cancel that arrives meanwhile waits for it.
+   */
+  async #attach(
+    input: Parameters<RetainedExecutionPort['reconnect']>[0],
+    limit: DispatchLimit,
+  ): Promise<AttachedRun | null> {
+    if (input.after !== undefined && input.afterSequence === undefined) {
+      throw new Error('Retained reconnect requires the saved event sequence')
+    }
+    assertRecoveryIdentity(input.retainedAdmission, input.providerSessionId, input.controlRef)
+    const persistedControlRef = controlRefFromAdmission(input.retainedAdmission)
+    const suppliedControlRef = input.controlRef ?? persistedControlRef
+    const continuationInput = continuationToRecover(
+      input.runId,
+      input,
+      suppliedControlRef,
+      input.signal,
+    )
+    if (
+      continuationInput !== undefined &&
+      input.receipt !== undefined &&
+      recoveredMessage(input.receipt.requested, input.sent).masked
+    )
+      throw maskedCopyError()
+    const recoveryControlRef =
+      continuationInput === undefined
+        ? suppliedControlRef
+        : controlRefFromBoundaryProof(continuationInput.nativeContextBoundaryProof)
+    const providerSessionId = this.#recoverySessionId(input.providerSessionId, recoveryControlRef)
+    const plan = await limit.wait(
+      this.#planFor(input.runId, providerSessionId, recoveryControlRef, input, input.signal),
+    )
+    if (continuationInput !== undefined) {
+      if (!runSupportsNativeContinuation(plan.capabilities)) {
+        throw new Error('Provider does not support verified same-session continuation')
+      }
+      const started = await this.#start(input.runId, plan, limit, () =>
+        continueRetainedNative(plan, continuationInput),
+      )
+      return { plan, ...started }
+    }
+    if (isUndispatched(input.retainedAdmission)) {
+      const { handle } = await this.#start(input.runId, plan, limit, async () => ({
+        handle: await this.#recoverHandle(plan, input, input.onRetainedAdmission),
+      }))
+      if (handle === null) return null
+      if (handle !== undefined) return { plan, handle }
+    }
+    const controlRef = await limit.wait(
+      this.#controlRefFor(input.runId, plan, suppliedControlRef, input.signal),
+    )
+    if (!controlRef) return null
+    const held = await limit.wait(plan.reconnect(controlRef, input.signal))
+    return held ? { plan, handle: held } : null
+  }
+
+  /** One attempt to start or find the run; the controls of the run wait for it, within `limit`. */
+  async #start<Started extends { readonly handle: RetainedRunHandle | null | undefined }>(
+    runId: string,
+    plan: RetainedExecutionPlan,
+    limit: DispatchLimit,
+    attempt: () => Promise<Started>,
+  ): Promise<Started> {
+    const starting = limit.wait(Promise.resolve().then(attempt))
+    const handle = starting.then((started) => started.handle ?? null)
+    this.#state.rememberStartingHandle(runId, handle)
+    try {
+      const started = await starting
+      if (started.handle) this.#state.rememberHandle(runId, plan, started.handle)
+      return started
+    } finally {
+      this.#state.clearStartingHandle(runId, handle)
+    }
   }
 
   async detachRun(
@@ -451,21 +478,17 @@ export class RetainedExecutionPort implements ExecutionPort {
       readonly statusOnly?: boolean
     } & RetainedExecutionRecoveryContext,
   ): Promise<ProviderRunSnapshot | null> {
-    if (
-      input.controlRef === undefined &&
-      controlRefFromAdmission(input.retainedAdmission) === undefined
-    ) {
-      const continuation = nativeContinuationInputFromRecovery(
-        input.runId,
-        input,
-        input.signal ?? new AbortController().signal,
-      )
-      if (continuation !== undefined) {
-        return {
-          runId: input.runId,
-          status: 'reconnecting',
-          sessionId: continuation.nativeContextBoundaryProof.sessionId,
-        }
+    const continuation = continuationToRecover(
+      input.runId,
+      input,
+      input.controlRef ?? controlRefFromAdmission(input.retainedAdmission),
+      input.signal ?? new AbortController().signal,
+    )
+    if (continuation !== undefined) {
+      return {
+        runId: input.runId,
+        status: 'reconnecting',
+        sessionId: continuation.nativeContextBoundaryProof.sessionId,
       }
     }
     const resolved = await this.#handleFor(
@@ -475,7 +498,7 @@ export class RetainedExecutionPort implements ExecutionPort {
       input.signal,
       input,
     )
-    if (!resolved) return null
+    if (!resolved) return this.#undispatchedTurn(input)
     const snapshot = await resolved.handle.status({
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     })
@@ -506,6 +529,22 @@ export class RetainedExecutionPort implements ExecutionPort {
         error: error instanceof Error ? error.message : 'Retained result unavailable',
       }
     }
+  }
+
+  /** The provider holds no run for a turn that recovery will send: it waits for that, not lost. */
+  #undispatchedTurn(
+    input: { readonly runId: string } & RetainedExecutionRecoveryContext,
+  ): ProviderRunSnapshot | null {
+    const admission = input.retainedAdmission
+    if (
+      input.receipt === undefined ||
+      input.withdrawn === true ||
+      !isUndispatched(admission) ||
+      this.#state.isCancellationRequested(input.runId) ||
+      this.#state.plan(input.runId)?.resumesUndispatchedTurn !== true
+    )
+      return null
+    return { runId: input.runId, status: 'reconnecting', sessionId: admission.sessionId }
   }
 
   async respondInteraction(input: {
@@ -589,11 +628,10 @@ export class RetainedExecutionPort implements ExecutionPort {
     if (active !== undefined || starting !== undefined) {
       if (activePlan === undefined) throw new Error('Retained run state is incomplete')
       this.#state.assertProviderSession(activePlan, providerSessionId)
-      let handle = active
-      if (handle === undefined) {
-        if (starting === undefined) throw new Error('Retained run state is incomplete')
-        handle = await starting
-      }
+      const handle = active ?? (await starting?.catch(() => null))
+      // Nothing started, or its answer was lost: the provider says whether it holds the run.
+      if (handle === null || handle === undefined)
+        return this.#handleFor(runId, providerSessionId, supplied, signal, recovery)
       if (providerSessionId !== undefined && handle.controlRef.sessionId !== providerSessionId) {
         throw new Error('retained provider session conflicts with the active run')
       }
@@ -739,6 +777,29 @@ export class RetainedExecutionPort implements ExecutionPort {
     const exact = this.#state.validateControlRef(plan, controlRef)
     if (active !== undefined) this.#state.assertSameControlRef(active.controlRef, exact)
   }
+}
+
+/**
+ * The native continuation to ask for again: a run that has neither a provider run nor an admission
+ * of its own. A receipt can carry a boundary proof while the message itself went as an ordinary
+ * turn; that turn recorded its admission, and only that admission finds or resends it. Asking for a
+ * continuation instead would be a second request, which the provider refuses while the first runs.
+ */
+function continuationToRecover(
+  runId: string,
+  recovery: RetainedExecutionRecoveryContext,
+  controlRef: AgentExactRunControlRef | undefined,
+  signal: AbortSignal,
+): ReturnType<typeof nativeContinuationInputFromRecovery> {
+  if (controlRef !== undefined || recovery.retainedAdmission !== undefined) return undefined
+  return nativeContinuationInputFromRecovery(runId, recovery, signal)
+}
+
+/** Braid recorded that it was about to send the message, and no run of the provider's. */
+function isUndispatched(
+  admission: RetainedRunAdmissionRecord | undefined,
+): admission is Extract<RetainedRunAdmissionRecord, { readonly phase: 'intent' | 'environment' }> {
+  return admission?.phase === 'intent' || admission?.phase === 'environment'
 }
 
 function controlRefFromAdmission(

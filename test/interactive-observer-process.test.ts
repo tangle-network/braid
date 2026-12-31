@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { BraidEventEnvelope } from '../src/domain/events.js'
+import { runOutcomeDetail } from '../src/domain/provider-values.js'
 import type { BraidState } from '../src/domain/state.js'
 import { interactiveProviderServer } from './support/interactive-provider-network.js'
 
@@ -1288,6 +1289,93 @@ test('a review of a native terminal session that ended quotes what Braid journal
     await owner.request('shutdown')
   } finally {
     await owner.kill()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+/** The journal masks what follows `key:`, and the runner must get it as the person wrote it. */
+const PROMPT_WITH_KEY = 'Inspect the workspace. Answer with key: word'
+
+/** What a person reads on the run when Braid gave up on it. */
+function givenUp(reply: Reply): string | undefined {
+  const run = reply.state.runs[0]
+  return run?.status === 'unknown' || run?.status === 'failed' ? runOutcomeDetail(run) : undefined
+}
+
+for (const lost of ['create', 'startInteractive'] as const)
+  for (const text of ['Inspect the workspace.', PROMPT_WITH_KEY])
+    test(`a native terminal start whose ${lost} reply is lost recovers with the keys of the first start: ${text}`, {
+      timeout: 60_000,
+    }, async () => {
+      const root = await mkdtemp(join(tmpdir(), 'braid-terminal-lost-reply-'))
+      const server = await interactiveProviderServer()
+      const owner = await braid(root, server.endpoint)
+      try {
+        const { fixture } = server
+        server.loseReply(lost)
+        void owner.request('send', { text }).catch(() => undefined)
+        const settledStart = await owner.journal(
+          'the start whose reply was lost was neither recovered nor given up',
+          (reply) =>
+            (reply.state.runs[0]?.lastProviderSequence ?? 0) > 0 || givenUp(reply) !== undefined,
+        )
+        const reason = givenUp(settledStart)
+        assert.equal(reason, undefined, `Braid gave up on the terminal: ${reason}`)
+        const run = settledStart.state.runs[0]
+        assert.equal(run?.retainedAdmission?.phase, 'interactive_started')
+        // Recovery read this admission: the journal had already masked both keys.
+        assert.equal(run?.retainedAdmission?.idempotencyKey, '[redacted]')
+
+        // One environment and one runner, each asked for in the words of the first request.
+        assert.equal(fixture.creates, lost === 'create' ? 2 : 1)
+        assert.equal(fixture.starts.length, lost === 'create' ? 1 : 2)
+        assert.equal(new Set(fixture.createKeys).size, 1, fixture.createKeys.join(', '))
+        assert.notEqual(fixture.createKeys[0], '[redacted]')
+        assert.equal(new Set(fixture.starts.map((start) => start.run.requestDigest)).size, 1)
+        assert.deepEqual([...new Set(fixture.starts.map((start) => start.initialPrompt))], [text])
+        assert.deepEqual(fixture.destroyedIds, [])
+        await owner.request('cancel', { runId: run?.id })
+        await owner.request('shutdown')
+      } finally {
+        await owner.kill()
+        await server.close()
+        await rm(root, { recursive: true, force: true })
+      }
+    })
+
+test('after a restart, a native terminal start that Braid keeps only masked is not repeated, and its run says so', {
+  timeout: 60_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-terminal-masked-start-'))
+  const server = await interactiveProviderServer()
+  const children: Awaited<ReturnType<typeof braid>>[] = []
+  const start = async () => {
+    const value = await braid(root, server.endpoint)
+    children.push(value)
+    return value
+  }
+  try {
+    const { fixture } = server
+    const owner = await start()
+    server.loseRequest('create')
+    void owner.request('send', { text: PROMPT_WITH_KEY }).catch(() => undefined)
+    await settled(() => server.calls.includes('create'), 'Braid never asked for an environment')
+    await owner.kill()
+
+    // Braid attaches again by itself to a run its journal holds as live.
+    const next = await start()
+    const refused = await next.journal(
+      'the start that Braid keeps only masked was never given up',
+      (reply) => givenUp(reply) !== undefined,
+    )
+    assert.match(givenUp(refused) ?? '', /never reached the runner\. .+ Send it again yourself\./u)
+    assert.equal(refused.state.runs[0]?.status, 'failed')
+    assert.equal(fixture.creates, 0, 'no environment is created')
+    assert.equal(fixture.starts.length, 0, 'no runner is started')
+    await next.request('shutdown')
+  } finally {
+    await Promise.all(children.map((value) => value.kill()))
     await server.close()
     await rm(root, { recursive: true, force: true })
   }
