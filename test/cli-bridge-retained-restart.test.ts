@@ -954,7 +954,7 @@ for (const kept of [
       )
       assert.equal(bridge.requests.length, 0, 'the beginning of a message was sent as the whole')
       const refused = run()
-      assert.ok(refused?.status === 'failed', refused?.status)
+      assert.ok(refused?.status === 'failed', refused?.status ?? 'no run')
       assert.match(
         runOutcomeDetail(refused) ?? '',
         /never reached the runner\. .+ Send it again yourself\./u,
