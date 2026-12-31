@@ -773,6 +773,12 @@ for (const left of ['was killed', 'detached the turn and closed'] as const) {
       assert.equal(app.storageFailure(), undefined)
     } finally {
       bridge.complete()
+      await restarted?.app.close().catch(() => undefined)
+      await bridge.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
 
 test('a waiting message the runner confirmed before the restart is not sent again when its run ends', async () => {
   const root = await mkdtemp(join(tmpdir(), 'braid-delivered-queue-'))
