@@ -521,7 +521,6 @@ test('an export of a handoff holds nothing of its transfer, and imports with its
   const app = createBraidApplication({
     fixture: 'deterministic',
     execution: bridge.execution,
-    clock: new FixedClock(NOW),
   })
   try {
     app.initialize('/workspace')
@@ -643,7 +642,7 @@ test('an exported run drops the digests of an answer, a refusal and an error, an
     ],
     interactions: [
       {
-        request: { title: image, binding: { requestDigest: own } },
+        request: { title: image, requestDigest: own, binding: { requestDigest: own } },
         responseBinding: { requestDigest: own },
         responseOperation: {
           dataDigest: own,

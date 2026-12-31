@@ -18,7 +18,7 @@ export function exportedRun(run: Fields): unknown {
     activity: each(exportedActivity),
     interactions: each(
       changed({
-        request: changed({ binding: withoutDigests }),
+        request: changed({ binding: withoutDigests }, withoutOwnDigests),
         responseBinding: withoutDigests,
         responseOperation: changed(
           { automationRule: changed({ matcher: withoutOwnDigests }) },
