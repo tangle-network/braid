@@ -1,3 +1,4 @@
+import { QUEUED_NOT_SENT } from '../domain/recovered-message.js'
 import { UNKNOWN_TURN_USAGE } from '../domain/run-usage.js'
 import { type BraidRuntimeEvent, isRuntimeEventEnvelope } from '../domain/runtime-events.js'
 import { activeRunForBranch, type BraidRun, type QueuedInput } from '../domain/state.js'
@@ -7,6 +8,7 @@ import {
   RunStartRefusedError,
 } from '../ports/execution.js'
 import type { ExecutionRunPort, SendAccess } from './application-ports.js'
+import { AppError } from './errors.js'
 import { freshSessionAfterFailureNotice } from './native-continuation-refusal.js'
 import { runtimeFailure } from './provider-values.js'
 import { isDelivered, queuedMessage, refuseMaskedInput, settleDelivered } from './queued-input.js'
@@ -475,7 +477,12 @@ async function sendQueued(
     source === undefined || (source.proof === undefined && source.run.status === 'completed')
       ? context.send(message)
       : await continueNative(context, { ...selected, ...message })
-  if (receipt.admissionReady !== undefined) await receipt.admissionReady
+  try {
+    await receipt.admissionReady
+  } catch (error) {
+    if (error instanceof AppError && error.code === QUEUED_NOT_SENT) return false
+    throw error
+  }
   const removed = context.commitAndWait({
     kind: 'run.queue.removed',
     runId: next.runId,

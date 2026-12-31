@@ -12,6 +12,7 @@ import {
   createTurnId,
 } from '../src/domain/ids.js'
 import { runOutcomeDetail } from '../src/domain/provider-values.js'
+import { MASKED_COPY_NOT_SENT, QUEUED_NOT_SENT } from '../src/domain/recovered-message.js'
 import { replayEvents } from '../src/domain/reducer.js'
 import { initialState } from '../src/domain/state.js'
 
@@ -93,6 +94,18 @@ test('a run that spent its content bound keeps the code and reason of its final 
   })
   assert.equal(run.error, 'RUNTIME_FINAL_ERROR')
   assert.equal(runOutcomeDetail(run), CAUSE)
+})
+
+test('a run that spent its content bound still says that a waiting message was never sent', () => {
+  const { message } = afterLongOutput(LONG_TEXT, {
+    kind: 'run.warning',
+    runId,
+    code: QUEUED_NOT_SENT,
+    message: `${MASKED_COPY_NOT_SENT}\n\nThen sign in with [redacted secret]`,
+    provider: provider(10),
+  })
+  const line = message?.parts.find((part) => part.kind === 'warning')?.text ?? ''
+  assert.ok(line.startsWith(MASKED_COPY_NOT_SENT), `the line reads: ${JSON.stringify(line)}`)
 })
 
 test('a run whose tools filled their share still shows its answer', () => {

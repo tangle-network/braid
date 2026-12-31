@@ -1,5 +1,6 @@
-import { reserveText, reserveValue } from './content-budget.js'
+import { reserveCause, reserveText, reserveValue } from './content-budget.js'
 import type { BraidEvent } from './events.js'
+import { QUEUED_NOT_SENT } from './recovered-message.js'
 import {
   activity,
   addActivity,
@@ -190,7 +191,12 @@ export function reduceContentEvent(
         run = reservation.run
         title = reservation.value
       } else {
-        const reservation = reserveText(run, event.message)
+        // Nothing but this line says that the message was never sent.
+        const reserve =
+          event.kind === 'run.warning' && event.code === QUEUED_NOT_SENT
+            ? reserveCause
+            : reserveText
+        const reservation = reserve(run, event.message)
         run = reservation.run
         text = reservation.value
       }
