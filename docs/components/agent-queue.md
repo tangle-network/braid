@@ -21,4 +21,36 @@ The Fleet and native CLI readers accept up to 2,048 items and 8 MiB per source r
 
 `braid agents --json` takes one snapshot. It returns all sorted rows, their reported `waitsOn` recipients and `ownerRepliedAt` times, the names of unavailable sources, and `sourceIssues` with each failure's name, reason and suggested command when available. A partial snapshot exits with status 1. Raw process output, capability handles and conversation transcripts stay outside this projection.
 
+## One effect for each action
+
+Braid gives every answer and stop an ID and saves it before sending, one owner-only file for each under `~/.local/state/braid/agent-operations`. The file names the source, the row, its title, the kind and the time. It never holds the message. It does hold a SHA-256 digest of the kind, row, revision and text, so Braid can tell a repeat from another request. The digest is not secret protection: someone who can read the file can check a guess at a short answer against it. When the source confirms the outcome, Braid deletes the file.
+
+If the console closes or loses the source's answer, delivery is unknown and nothing is sent again on its own. The next console asks the source what became of each saved ID and shows every reply until your next action; it deletes a file only after showing its outcome, except that a file older than seven days is deleted without a report. Acting on that row again checks first:
+
+- The source already has the earlier one: Braid shows that receipt and sends nothing. Your new answer stays in the composer, because the agent may ask something else by now. Enter sends it as a new action.
+- The source accepted the earlier one but has not confirmed delivery: Braid says so, sends nothing and keeps the file. The next console reports the outcome once the source has one.
+- The source never received it, and you repeat the same request: Braid sends under the same ID, so a late first attempt still has one effect.
+- The source never received it, and it declines the repeat too: Braid keeps the first file, because the first attempt can still arrive. When Fleet declined it because the lane changed (exit 76), or could not find or reach the lane, the ID is spent: Braid never sends under it again, also when the lane matches again, and your next try gets a new ID after a new read of the lane. If it arrived meanwhile, Braid shows that receipt instead. If the source cannot be asked again, Braid says that it does not know whether the first attempt arrived.
+- The source never received it, and your text or the source's revision differs: Braid sends the new request under its own ID and keeps the earlier file. If the first attempt arrives late after all, Braid reports it.
+- The source cannot tell yet whether an earlier stop finished: Braid says so once, sends nothing and keeps the file. Confirm again to send a new stop.
+- An older source keeps no receipt of a stop: Braid sends the new one.
+- The source cannot be reached: nothing is sent, and your answer stays in the composer.
+
+| Producer | Refuses an outdated view | Same ID acts once | Receipt lookup |
+| --- | --- | --- | --- |
+| Fleet that reports a `revision` on each row | Yes, when it accepts the answer or stop | Yes | Yes |
+| Fleet whose `revision` on a row is empty | It cannot tell this prompt from the next, so Braid offers only to open the lane | – | – |
+| Older Fleet, without that field | No | Answers only | Answers only |
+| Discovery workers | No | Within one console | No, so Braid saves no ID and says when delivery is unknown |
+
+An outdated view means the agent changed after you looked: the action is declined, nothing happens, and the next refresh shows the current row. If the agent still takes an answer, yours stays in the composer, now under the current question; Enter sends it there. Fleet compares when it accepts the message. A follow-up that it queues behind a running turn or an open prompt is delivered later, whatever the agent does in between.
+
+Braid calls a lane stopped only when Fleet's receipt says so and the lane has left `fleet attention`. An exit status proves nothing, and some Fleet versions recorded a stop although they could not see whether the lane ended. While the lane is listed, or the list cannot be read, Braid says that Fleet cannot tell yet and asks again for two minutes; the next console asks once more. When the lane is gone but Fleet recorded no end, as after a `fleet stop` that died halfway, Braid says exactly that and closes the matter. A new lane under the same name has another run ID, so it does not keep the old stop open. Only a lane that Fleet names by its pane, not by a run ID, can still do that, until the file is deleted after seven days.
+
+For a run Braid hosts, `attention.since` in `braid-state.json` tells one request from the next: it changes when the run starts to wait for another question, permission or plan, also when several are open at once and one is answered. Fleet makes it part of the `revision` of a Braid lane. Two cases stay open. While a run streams, Braid updates the file at most once a second. A prompt inside a runner's own terminal has no ID, so two such prompts within one update look the same.
+
+## Secret answers
+
+When the asker marks an answer secret, the row says **Secret answer** and offers no message, whatever the source lists. Open the agent and type it into its own prompt. The mark comes from the asker's own field type, so it holds for a word that looks ordinary. A run Braid hosts passes the mark to its supervisor as `attention.secret` in `braid-state.json`, and `braid agents --json` reports it as `answerSecret`, for a lane and for a conversation of the current workspace alike.
+
 Queue messages go to the selected producer as ordinary text. Drafts are masked while editing. Braid refuses text changed by its credential or terminal sanitizer before dispatch. Use a credential reference or the original protected interaction for secret values.

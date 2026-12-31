@@ -51,6 +51,7 @@ export function journalSource(options: CliOptions, host: AgentHost): AgentSource
                 reason: active?.need ?? '',
                 since: run?.updatedAt ?? c.updatedAt,
                 summary: '',
+                ...(active?.secret ? { answerSecret: true as const } : {}),
                 actions: ['open'],
               },
               act: (_intent, signal) =>
