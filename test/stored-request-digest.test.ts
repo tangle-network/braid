@@ -35,6 +35,7 @@ const WORDS = 'password: 4821'
 /** Answers every question at once, and keeps what it was asked. */
 class CountingAnalyst implements AnalysisAnalyst {
   readonly questions: (string | undefined)[] = []
+  readonly findings: Readonly<Record<string, unknown>>[] = []
   list() {
     return [
       {
@@ -55,7 +56,7 @@ class CountingAnalyst implements AnalysisAnalyst {
       correlation_id: 'counter',
       started_at: NOW,
       ended_at: NOW,
-      findings: [],
+      findings: this.findings,
       per_analyst: [],
       total_cost_usd: 0,
       execution_plan: {},
@@ -141,6 +142,8 @@ async function withStore(run: (open: (options?: Options) => Promise<Braid>) => P
   }
 }
 
+/** A digest that a person, an agent or a tool may write, which is none of Braid's own. */
+const image = `sha256:${'c5'.repeat(32)}`
 const question = `Why was ${WORDS} refused?`
 
 test(
@@ -302,7 +305,7 @@ test(
 )
 
 test(
-  'an export holds no digest of the exact profile or request, and imports again',
+  'an export holds no digest of the exact profile or request, and imports each quoted one again',
   {
     timeout: 120_000,
   },
@@ -310,28 +313,55 @@ test(
     withStore(async (open) => {
       const profile = {
         ...DETERMINISTIC_PROFILE,
-        prompt: { systemPrompt: `Sign in with ${WORDS}` },
+        prompt: { systemPrompt: `Start ${image}. Sign in with ${WORDS}` },
       }
       const braid = await open({ profile })
       const { app } = braid
-      const send = await sent(braid, WORDS)
+      const finding = {
+        text: `The image ${image} is pinned`,
+        metadata: { imageDigest: image, seen: [{ digest: image }] },
+      }
+      braid.analyst.findings.push({
+        finding_id: 'finding-image',
+        claim: finding.text,
+        metadata: finding.metadata,
+        evidence_refs: [],
+      })
+      const send = await sent(braid, `Start ${image}. ${WORDS}`)
       await send.completion
+      const second = app.send({ operationId: 'operation-second', text: WORDS })
+      await second.completion
       const analysis = await app.intelligence.analysis.run({
         operationId: 'operation-question',
         question,
         runId: createRunId(send.runId),
       })
       assert.equal(analysis.status, 'completed', String(analysis.analysis.error))
-      const receipt = app.state().runs[0]?.receipt
-      assert.ok(receipt)
+      await app.intelligence.comparison.compareAndStore({
+        operationId: 'operation-comparison',
+        baseline: { runId: createRunId(send.runId) },
+        candidate: { runId: createRunId(second.runId) },
+      })
+      const reason = `It did not start ${image}`
+      await app.feedback.record({
+        operationId: 'operation-feedback',
+        runId: send.runId,
+        outcome: 'reject',
+        reason,
+      })
+      const before = app.state()
+      const receipts = before.runs.map(({ receipt }) => receipt)
+      assert.equal(receipts.length, 2)
       const { content } = await app.conversations.exports.export({
         operationId: 'operation-export',
       })
       assert.ok(content)
       for (const digest of [
-        receipt.profileDigest,
-        receipt.requestDigest,
-        receipt.digest,
+        ...receipts.flatMap((receipt) => [
+          receipt.profileDigest,
+          receipt.requestDigest,
+          receipt.digest,
+        ]),
         canonicalAgentProfileDigestHex(profile),
       ])
         assert.ok(!content.includes(digest))
@@ -339,12 +369,34 @@ test(
       const document = JSON.parse(content) as {
         content: { analyses: { source: { digest?: string } }[]; runs: unknown[] }
       }
-      assert.equal(document.content.runs.length, 1)
-      assert.match(document.content.analyses[0]?.source.digest ?? '', /^[0-9a-f]{64}$/u)
+      assert.equal(document.content.runs.length, 2)
+      assert.equal(document.content.analyses.length, 2)
+      for (const { source } of document.content.analyses)
+        assert.match(source.digest ?? '', /^[0-9a-f]{64}$/u)
       const imported = await app.conversations.imports.import({
         operationId: 'operation-import',
         content,
       })
       assert.equal(imported.replayed, false)
+      const added = <T extends { readonly id: string }>(
+        read: (state: typeof before) => readonly T[],
+      ) => {
+        const known = new Set(read(before).map(({ id }) => id))
+        return read(app.state()).filter(({ id }) => !known.has(id))
+      }
+      const findings = added((state) => state.analyses).flatMap((record) => record.findings)
+      assert.deepEqual(
+        findings.map(({ text, metadata }) => ({ text, metadata })),
+        [finding],
+      )
+      const requests = added((state) => state.runs).map(({ receipt }) => receipt.requested)
+      assert.equal(requests.length, 2)
+      assert.ok(requests.some(({ text }) => text.startsWith(`Start ${image}.`)))
+      for (const { profile } of requests)
+        assert.ok(profile.prompt?.systemPrompt?.startsWith(`Start ${image}.`))
+      assert.deepEqual(
+        added((state) => state.feedbackDecisions).map(({ feedback }) => feedback),
+        [reason],
+      )
     }),
 )

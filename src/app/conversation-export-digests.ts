@@ -1,0 +1,122 @@
+type Fields = Readonly<Record<string, unknown>>
+type Change = (value: unknown) => unknown
+
+/**
+ * A run's digests name the exact profile and request, of which an export shows a masked copy.
+ * Only the places where Braid or a provider writes a digest are listed here. What a person, an
+ * agent or a tool wrote stays as it is, digests and all: a prompt, a finding, an answer, a reason.
+ */
+export function exportedRun(run: Fields): unknown {
+  // The references to a provider's run serve nothing after import and hold its request's digest.
+  const { controlRef: _run, retainedAdmission: _start, ...kept } = run
+  return changed({
+    receipt: exportedReceipt,
+    nativeContinuationRefusal: withoutDigests,
+    activity: each((item) => (item.type === 'admission' ? without(item, ['detail']) : item)),
+    interactions: each(
+      changed({
+        request: changed({ binding: withoutDigests }),
+        responseBinding: withoutDigests,
+        responseOperation: changed(
+          { automationRule: changed({ matcher: withoutOwnDigests }) },
+          withoutOwnDigests,
+        ),
+      }),
+    ),
+  })(kept)
+}
+
+/** An analysis keeps its source with the source's digest, and its findings as they were found. */
+export const exportedAnalysis = changed(
+  {
+    request: withoutOwnDigests,
+    provenance: withoutOwnDigests,
+    comparison: changed({ fields: exportedComparisonFields }),
+  },
+  withoutOwnDigests,
+)
+
+export const exportedFeedbackDecision = changed({
+  taskTrajectory: changed({
+    tags: withoutOwnDigests,
+    metadata: withoutOwnDigests,
+    attempts: each(changed({ artifact: withoutOwnDigests })),
+  }),
+})
+
+const exportedRequest = changed(
+  {
+    portableContextTransferRequest: changed({ plan: withoutOwnDigests }, withoutOwnDigests),
+    portableContextTransferReceipt: withoutOwnDigests,
+  },
+  withoutOwnDigests,
+)
+
+function exportedReceipt(value: unknown): unknown {
+  if (!isFields(value)) return value
+  const { requested, ...own } = value
+  return {
+    ...(withoutDigests(own) as Fields),
+    ...(requested === undefined ? {} : { requested: exportedRequest(requested) }),
+  }
+}
+
+/** A comparison names each value of the two receipts in a field of its own. */
+function exportedComparisonFields(value: unknown): unknown {
+  if (!Array.isArray(value)) return value
+  return value
+    .filter((field) => !isFields(field) || field.name !== 'receipt.profile_digest')
+    .map((field) =>
+      isFields(field) && field.name === 'receipt.requested'
+        ? changed({ baseline: exportedRequest, candidate: exportedRequest })(field)
+        : field,
+    )
+}
+
+function isFields(value: unknown): value is Fields {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isDigest([name, value]: readonly [string, unknown]): boolean {
+  return typeof value === 'string' && /digest$/iu.test(name)
+}
+
+/** Applies `first` to a record, then each change to the field it is named for. */
+function changed(changes: Readonly<Record<string, Change>>, first?: Change): Change {
+  return (value) => {
+    const record = first === undefined ? value : first(value)
+    if (!isFields(record)) return record
+    return Object.fromEntries(
+      Object.entries(record).map(([name, item]) => {
+        const change = Object.hasOwn(changes, name) ? changes[name] : undefined
+        return [name, change === undefined ? item : change(item)]
+      }),
+    )
+  }
+}
+
+function each(change: (item: Fields) => unknown): Change {
+  return (value) =>
+    Array.isArray(value) ? value.map((item) => (isFields(item) ? change(item) : item)) : value
+}
+
+function without(record: Fields, names: readonly string[]): Fields {
+  return Object.fromEntries(Object.entries(record).filter(([name]) => !names.includes(name)))
+}
+
+/** Leaves out a record's own digest fields, and enters none of the values it holds. */
+function withoutOwnDigests(value: unknown): unknown {
+  if (!isFields(value)) return value
+  return Object.fromEntries(Object.entries(value).filter((entry) => !isDigest(entry)))
+}
+
+/** Leaves out the digest fields at every depth, for a record that holds nobody's own words. */
+function withoutDigests(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutDigests)
+  if (!isFields(value)) return value
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter((entry) => !isDigest(entry))
+      .map(([name, item]) => [name, withoutDigests(item)]),
+  )
+}
