@@ -1,0 +1,176 @@
+diff --git a/src/adapters/runtime/dispatch-limit.ts b/src/adapters/runtime/dispatch-limit.ts
+index ac876054..740db7c8 100644
+--- a/src/adapters/runtime/dispatch-limit.ts
++++ b/src/adapters/runtime/dispatch-limit.ts
+@@ -14,19 +14,35 @@ export class DispatchLimit {
+   readonly #ms: number
+   readonly #expired = Promise.withResolvers<never>()
+   #timer: ReturnType<typeof setTimeout> | undefined
++  #stopped = false
++  #left = false
+ 
+   constructor(ms = DEFAULT_DISPATCH_LIMIT_MS) {
+     this.#ms = ms
+     this.#expired.promise.catch(() => undefined)
+   }
+ 
++  /** The attempt ran out of time, and whoever waited for it went on without it. */
++  get left(): boolean {
++    return this.#left
++  }
++
+   start(): void {
++    if (this.#stopped) return
+     this.#timer ??= setTimeout(() => {
++      this.#left = true
+       const limit = durationText(this.#ms)
+       this.#expired.reject(new Error(`the connection did not answer this message in ${limit}`))
+     }, this.#ms)
+   }
+ 
++  /** The provider answered one step, so the next one has the whole time again. */
++  renew(): void {
++    clearTimeout(this.#timer)
++    this.#timer = undefined
++    this.start()
++  }
++
+   /** Starts once the environment is recorded: creating it has its own bounds, the send has none. */
+   onAdmission(record: RetainedRunAdmissionRecorder): RetainedRunAdmissionRecorder {
+     return async (admission) => {
+@@ -40,6 +56,52 @@ export class DispatchLimit {
+   }
+ 
+   stop(): void {
++    this.#stopped = true
+     clearTimeout(this.#timer)
+   }
+ }
++
++interface AttemptControls {
++  readonly signal?: AbortSignal
++  readonly onRetainedAdmission?: RetainedRunAdmissionRecorder
++}
++
++/**
++ * Bounds one attempt to start or find a terminal session. Each step the provider has to answer,
++ * the environment and then the runner, may take the whole limit, so a slow start goes on.
++ *
++ * An attempt that was left can still get its answer later, when another attempt holds the same
++ * session. Its records are refused then, so it goes no further. An abort of the run no longer
++ * reaches it either, because Runtime answers that by destroying the environment.
++ */
++export async function withinDispatchLimit<T>(
++  input: AttemptControls & { readonly dispatchLimitMs?: number },
++  attempt: (own: AttemptControls & { readonly signal: AbortSignal }) => Promise<T>,
++): Promise<T> {
++  const limit = new DispatchLimit(input.dispatchLimitMs)
++  const own = new AbortController()
++  const { signal, onRetainedAdmission: record } = input
++  const abort = () => own.abort(signal?.reason)
++  if (signal?.aborted === true) abort()
++  else signal?.addEventListener('abort', abort, { once: true })
++  limit.start()
++  try {
++    return await limit.wait(
++      attempt({
++        signal: own.signal,
++        ...(record === undefined
++          ? {}
++          : {
++              onRetainedAdmission: async (admission) => {
++                if (limit.left) throw new Error('this start was given up before it was answered')
++                await record(admission)
++                limit.renew()
++              },
++            }),
++      }),
++    )
++  } finally {
++    limit.stop()
++    signal?.removeEventListener('abort', abort)
++  }
++}
+diff --git a/src/adapters/runtime/tangle-retained-interactive-contract.ts b/src/adapters/runtime/tangle-retained-interactive-contract.ts
+index ca69cf37..0d6b5f82 100644
+--- a/src/adapters/runtime/tangle-retained-interactive-contract.ts
++++ b/src/adapters/runtime/tangle-retained-interactive-contract.ts
+@@ -65,7 +65,9 @@ type StatusInput = Parameters<NonNullable<ExecutionPort['status']>>[0]
+ type ReconnectInput = Parameters<NonNullable<ExecutionPort['reconnect']>>[0]
+ 
+ export type TangleInteractiveRecoveryInput = StatusInput &
+-  Partial<Pick<ReconnectInput, 'after' | 'afterSequence' | 'onRetainedAdmission'>>
++  Partial<
++    Pick<ReconnectInput, 'after' | 'afterSequence' | 'dispatchLimitMs' | 'onRetainedAdmission'>
++  >
+ 
+ export function assertInteractiveProvider(prepared: PreparedTerminalConnection): void {
+   const interactive = prepared.capabilities.interactiveAgent
+diff --git a/src/adapters/runtime/tangle-retained-interactive-execution.ts b/src/adapters/runtime/tangle-retained-interactive-execution.ts
+index f41a6d60..f0eb44d4 100644
+--- a/src/adapters/runtime/tangle-retained-interactive-execution.ts
++++ b/src/adapters/runtime/tangle-retained-interactive-execution.ts
+@@ -36,6 +36,7 @@ import type {
+   DetachedReadFrom,
+   NativeInteractiveRunOutcome,
+ } from '../../ports/native-interactive-execution.js'
++import { withinDispatchLimit } from './dispatch-limit.js'
+ import { messageToSendAgain } from './message-to-send-again.js'
+ import type {
+   NativeInteractiveRunBroker,
+@@ -204,11 +205,15 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
+   async *reconnect(input: TangleInteractiveRecoveryInput): AsyncIterable<RuntimeEventEnvelope> {
+     const admission = requireInteractiveAdmission(input.retainedAdmission)
+     assertInteractiveAdmissionMatchesInput(admission, input)
+-    const prepared = await this.#resolveRecovery(input, admission)
++    const prepared = await withinDispatchLimit(input, (own) =>
++      this.#resolveRecovery({ ...input, ...own }, admission),
++    )
+     assertInteractiveProvider(prepared)
+     this.#rememberProvider(input.runId, prepared)
+     yield* this.#session(input.runId, input.signal, async (lease) => {
+-      const handle = await this.#recoverHandle(prepared, input, admission)
++      const handle = await withinDispatchLimit(input, (own) =>
++        this.#recoverHandle(prepared, { ...input, ...own }, admission),
++      )
+       if (handle === null) return { handle: null }
+       this.#rememberHandle(input.runId, handle)
+       this.#detachRequested.delete(input.runId)
+@@ -637,7 +642,9 @@ export class TangleRetainedInteractiveExecutionPort implements ExecutionPort {
+   ): Promise<RetainedInteractiveRunHandle> {
+     const current = this.#starting.get(input.runId)
+     if (current !== undefined) return current
+-    const starting = this.#start(prepared, input)
++    const starting = withinDispatchLimit(input, (own) =>
++      this.#start(prepared, { ...input, ...own }),
++    )
+     this.#starting.set(input.runId, starting)
+     starting.then(
+       () => this.#clearStarting(input.runId, starting),
+diff --git a/src/app/run-stall.ts b/src/app/run-stall.ts
+index 3f2e8005..8e9c3e05 100644
+--- a/src/app/run-stall.ts
++++ b/src/app/run-stall.ts
+@@ -240,7 +240,7 @@ export function awaitsDispatch(run: RunRecord): boolean {
+   const admission = run.retainedAdmission
+   return admission === undefined
+     ? run.receipt.nativeContextBoundaryProof !== undefined
+-    : admission.phase === 'intent' || admission.phase === 'environment'
++    : admission.phase !== 'dispatched' && admission.phase !== 'interactive_started'
+ }
+ 
+ export function stallDetail(execution: ExecutionPort): string {
+diff --git a/src/ports/execution.ts b/src/ports/execution.ts
+index 576a05ef..483e9469 100644
+--- a/src/ports/execution.ts
++++ b/src/ports/execution.ts
+@@ -196,7 +196,8 @@ export interface ExecutionCapabilities {
+  * How long one message waits for its provider to answer it, and how long a provider that answers
+  * "not ready" is asked again. Both happen on a host under load, where a runner takes minutes to
+  * start: nine fleet lanes ended as unknown on "not ready" while their runners worked on
+- * (2026-12-15 to 12-27). A connection can also stay open and never answer.
++ * (2026-12-15 to 12-27). A connection can also stay open and never answer. The start of a native
++ * terminal has this long for each of its steps, the environment and the runner.
+  */
+ export const DEFAULT_DISPATCH_LIMIT_MS = 300_000
+ 

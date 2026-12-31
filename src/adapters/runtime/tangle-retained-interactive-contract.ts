@@ -65,9 +65,7 @@ type StatusInput = Parameters<NonNullable<ExecutionPort['status']>>[0]
 type ReconnectInput = Parameters<NonNullable<ExecutionPort['reconnect']>>[0]
 
 export type TangleInteractiveRecoveryInput = StatusInput &
-  Partial<
-    Pick<ReconnectInput, 'after' | 'afterSequence' | 'dispatchLimitMs' | 'onRetainedAdmission'>
-  >
+  Partial<Pick<ReconnectInput, 'after' | 'afterSequence' | 'onRetainedAdmission'>>
 
 export function assertInteractiveProvider(prepared: PreparedTerminalConnection): void {
   const interactive = prepared.capabilities.interactiveAgent
