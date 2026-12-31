@@ -1137,10 +1137,23 @@ test('a message cancelled while Braid sends it again is stopped, and never runs 
     })
     // Released now, a runner that still held the message would answer it.
     chat.releaseRunner()
-    await dispatchSend(chat.app, 'operation-next', 'what word did I ask you to keep?')
+    // This connection continues no branch whose last turn was stopped, so the person starts anew.
+    const opened = await createApplicationUiController(chat.app).dispatch({
+      type: 'run-command',
+      operationId: 'operation-new',
+      command: 'new',
+      args: [],
+    })
+    assert.equal(opened.kind, 'accepted', JSON.stringify(opened))
+    const sent = await dispatchSend(chat.app, 'operation-next', 'what word did I ask you to keep?')
+    assert.equal(sent.kind, 'accepted', JSON.stringify(sent))
     const [, stopped, next] = chat.app.state().runs
     assert.ok(stoppedStatuses.includes(stopped?.status ?? 'no run'), chat.evidence())
     assert.equal(next?.status, 'completed', chat.evidence())
+    // The stop can overtake the message on its way to the runner; it never gets there twice.
+    const heard = chat.runnerTurns()
+    assert.ok(heard.filter((turn) => turn.startsWith('slow:')).length <= 1, chat.evidence())
+    assert.equal(heard.at(-1), 'what word did I ask you to keep?', chat.evidence())
     assert.doesNotMatch(JSON.stringify(chat.app.state().messages), /The slow work is done/u)
   } finally {
     await chat.close()
