@@ -23,6 +23,9 @@ export async function interactiveProviderServer() {
   const provider = fixture.provider()
   let environment: AgentEnvironment | undefined
   const delays = new Map<string, number>()
+  /** Methods whose next request never arrives, or whose next reply is lost on its way. */
+  const lostRequests = new Set<string>()
+  const lostReplies = new Set<string>()
   const calls: string[] = []
   const callsByClient = new Map<string, string[]>()
   /** Every call one Braid process made, by its process id. */
@@ -39,6 +42,7 @@ export async function interactiveProviderServer() {
       if (method !== 'observedAfter') calls.push(method)
       const client = request.headers[CLIENT_HEADER]
       if (typeof client === 'string') callsByClient.set(client, [...callsFrom(client), method])
+      if (lostRequests.delete(method)) return
       let result: unknown
       if (method === 'capabilities') result = await provider.capabilities()
       else if (method === 'create') {
@@ -87,6 +91,10 @@ export async function interactiveProviderServer() {
           result = await (action as (argument: unknown) => Promise<unknown>)(args[1])
         }
       }
+      if (lostReplies.delete(method)) {
+        response.destroy()
+        return
+      }
       response.setHeader('content-type', 'application/json')
       response.end(JSON.stringify({ result }))
     } catch (error) {
@@ -100,6 +108,10 @@ export async function interactiveProviderServer() {
     calls,
     callsFrom,
     endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    /** The provider does what the next request asks, and the connection ends without its reply. */
+    loseReply: (method: 'create' | 'startInteractive') => lostReplies.add(method),
+    /** The next request never reaches the provider, and its caller waits for an answer. */
+    loseRequest: (method: 'create' | 'startInteractive') => lostRequests.add(method),
     /** Holds each call of one session method for `ms`; zero answers at once again. */
     delay: (method: 'sendPrompt' | 'stop' | 'status', ms: number) => {
       if (ms > 0) delays.set(method, ms)

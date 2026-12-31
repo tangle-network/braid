@@ -8,6 +8,7 @@ import {
 } from '@tangle-network/agent-interface'
 import type { RetainedRunHandle } from '@tangle-network/agent-runtime/kernel'
 import { canonicalDigest } from '../../domain/canonical.js'
+import { recoveredMessage } from '../../domain/recovered-message.js'
 import {
   type ExecuteTurnInput,
   type NativeContinuationRefusalStatus,
@@ -188,15 +189,14 @@ export function nativeContinuationInputFromRecovery(
   const parsed = NativeContextBoundaryProofSchema.safeParse(receipt?.nativeContextBoundaryProof)
   if (receipt === undefined || !parsed.success) return undefined
   const proof = parsed.data
+  const { text, attachments } = recoveredMessage(receipt.requested, recovery.sent)
   return {
     operationId: receipt.operationId,
     runId,
     turnId: receipt.turnId,
-    text: receipt.requested.text,
-    ...(receipt.requested.attachments === undefined
-      ? {}
-      : { attachments: receipt.requested.attachments }),
-    profile: receipt.requested.profile,
+    text,
+    ...(attachments === undefined ? {} : { attachments }),
+    profile: recovery.sent?.profile ?? receipt.requested.profile,
     ...(receipt.requested.mode === undefined ? {} : { mode: receipt.requested.mode }),
     ...(receipt.requested.interactions === undefined
       ? {}

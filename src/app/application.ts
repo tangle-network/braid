@@ -88,7 +88,7 @@ import {
   snapshotRunnerRefusal,
   snapshotSendRefusal,
 } from './run-execution-snapshot.js'
-import { drainQueue } from './run-execution.js'
+import { continueAfterRun } from './run-execution.js'
 import { recoverPendingFinalResults } from './run-final-recovery.js'
 import { createRunLedger } from './run-ledger.js'
 import { reconcileRun, reconnectRun } from './run-replay.js'
@@ -929,8 +929,8 @@ export class BraidApplication {
       if (this.#journal.runOwnership?.claim(input.runId) === false)
         throw new AppError('RUN_OWNED', 'Another live Braid process owns this run')
       return reconnectRun(this.#portViews.replay, attempt).then((state) => {
-        // The turn's own end empties the queue; a run followed again after a restart ends here.
-        void drainQueue(this.#portViews.executionRun).catch(() => undefined)
+        // The turn's own end goes on itself; a run followed again after a restart ends here.
+        void continueAfterRun(this.#portViews.executionRun, input.runId).catch(() => undefined)
         return state
       })
     })

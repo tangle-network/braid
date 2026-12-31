@@ -1,7 +1,9 @@
 import { TerminalControlSanitizer } from './terminal-sanitizer.js'
 
 export const MAX_SANITIZED_TEXT_BYTES = 512 * 1024
-export const SECRET_TRUNCATION_MARKER = '… [truncated]'
+/** Ends every text Braid cut off. */
+export const TRUNCATION_MARKER = '… [truncated]'
+const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, 'utf8')
 const MAX_PENDING_BYTES = 4096
 const MAX_LOOKBEHIND_CHARS = 1024
 const BIDI_CONTROLS = /\p{Bidi_Control}/gu
@@ -144,9 +146,15 @@ function splitTail(value: string, bytes: number): [string, string] {
   return [prefix, value.slice(prefix.length)]
 }
 
+/**
+ * A text past the limit always ends in the whole truncation marker: the last bytes before the limit
+ * are held until it is known whether the text goes on.
+ */
 export class SecretTextSanitizer {
   readonly #terminal = new TerminalControlSanitizer()
   readonly #maxOutputBytes: number
+  readonly #releasedBytes: number
+  #held = ''
   #pending = ''
   #pendingSecret: PendingSecret | undefined
   #outputBytes = 0
@@ -154,6 +162,11 @@ export class SecretTextSanitizer {
 
   constructor(maxOutputBytes = MAX_SANITIZED_TEXT_BYTES) {
     this.#maxOutputBytes = maxOutputBytes
+    // A limit too small for the marker keeps as much of the text as fits.
+    this.#releasedBytes =
+      maxOutputBytes > TRUNCATION_MARKER_BYTES
+        ? maxOutputBytes - TRUNCATION_MARKER_BYTES
+        : maxOutputBytes
   }
 
   push(input: string): string {
@@ -172,7 +185,8 @@ export class SecretTextSanitizer {
 
   /** A replaceable, sanitized preview; incomplete credentials never become committed text. */
   preview(additional = ''): string {
-    if (this.#pendingSecret !== undefined) return ''
+    if (this.#truncated) return ''
+    if (this.#pendingSecret !== undefined) return this.#held
     const pending = this.#pending + this.#terminal.preview(additional)
     const secret = incompleteSecret(pending, 'x')
     const bare = incompleteBareCredential(pending, 'x')
@@ -183,7 +197,7 @@ export class SecretTextSanitizer {
         ? pending
         : `${pending.slice(0, unsafe.start)}${'boundary' in unsafe ? unsafe.boundary : ''}[redacted incomplete value]`
     return takeUtf8Prefix(
-      redactStable(visible),
+      this.#held + redactStable(visible),
       Math.max(0, this.#maxOutputBytes - this.#outputBytes),
     )
   }
@@ -191,13 +205,12 @@ export class SecretTextSanitizer {
   finish(): string {
     this.#pending += this.#terminal.finish()
     const result = this.#drain(true)
-    if (this.#truncated && this.#outputBytes < this.#maxOutputBytes) {
-      const marker = SECRET_TRUNCATION_MARKER
-      const boundedMarker = takeUtf8Prefix(marker, this.#maxOutputBytes - this.#outputBytes)
-      this.#outputBytes += Buffer.byteLength(boundedMarker, 'utf8')
-      return result + boundedMarker
-    }
-    return result
+    const end = this.#truncated
+      ? takeUtf8Prefix(TRUNCATION_MARKER, this.#maxOutputBytes - this.#outputBytes)
+      : this.#held
+    this.#held = ''
+    this.#outputBytes += Buffer.byteLength(end, 'utf8')
+    return result + end
   }
 
   #drain(final: boolean): string {
@@ -250,15 +263,16 @@ export class SecretTextSanitizer {
   }
 
   #append(value: string): string {
-    const remaining = this.#maxOutputBytes - this.#outputBytes
-    if (remaining <= 0) {
-      if (value.length > 0) this.#truncated = true
-      return ''
+    if (this.#truncated) return ''
+    const text = this.#held + value
+    const released = takeUtf8Prefix(text, this.#releasedBytes - this.#outputBytes)
+    this.#outputBytes += Buffer.byteLength(released, 'utf8')
+    this.#held = text.slice(released.length)
+    if (this.#outputBytes + Buffer.byteLength(this.#held, 'utf8') > this.#maxOutputBytes) {
+      this.#truncated = true
+      this.#held = ''
     }
-    const bounded = takeUtf8Prefix(value, remaining)
-    this.#outputBytes += Buffer.byteLength(bounded, 'utf8')
-    if (bounded.length !== value.length) this.#truncated = true
-    return bounded
+    return released
   }
 
   #consumePendingSecret(final: boolean): void {
@@ -470,6 +484,21 @@ function incompleteBareCredential(
 export function redactSensitiveText(input: string, maxBytes = MAX_SANITIZED_TEXT_BYTES): string {
   const sanitizer = new SecretTextSanitizer(maxBytes)
   return `${sanitizer.push(input)}${sanitizer.finish()}`
+}
+
+const REDACTION_MARK = /\[redacted (?:secret|bearer|credential|link)\]/u
+
+/**
+ * True when `redactSensitiveText` may have replaced part of this text, or cut it off. Earlier Braid
+ * versions cut a text at the limit without the marker, which left it at most three bytes short of
+ * the limit, so a text of that size counts as cut.
+ */
+export function holdsRedactedText(text: string): boolean {
+  return (
+    REDACTION_MARK.test(text) ||
+    text.endsWith(TRUNCATION_MARKER) ||
+    Buffer.byteLength(text, 'utf8') >= MAX_SANITIZED_TEXT_BYTES - 3
+  )
 }
 
 export function sanitizeTextChunks(

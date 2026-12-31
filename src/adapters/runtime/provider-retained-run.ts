@@ -20,6 +20,8 @@ import type {
   RetainedRunAdmissionRecord,
   RetainedRunAdmissionRecorder,
 } from '../../ports/execution.js'
+import { canonicalAgentProfileDigestHex } from '../agent-interface/profile-runtime.js'
+import { messageToSendAgain } from './message-to-send-again.js'
 import { exactTurnId, safeExecutionId } from './production-backend-common.js'
 import type { ConnectionResourceRequest } from '../../domain/entities.js'
 import type { ExecutionObservationSource } from './prepared-execution.js'
@@ -106,7 +108,8 @@ export function createProviderRetainedPlan(
     (admission?.phase === 'intent' || admission?.phase === 'environment'
       ? admission.executionId
       : (prepared.executionId ?? safeExecutionId(runId)))
-  const environmentIdempotencyKey = admission?.idempotencyKey ?? prepared.environmentIdempotencyKey
+  // Never the admission's own key: the journal masks every field named like a key.
+  const { environmentIdempotencyKey } = prepared
   const plan: ProviderRetainedPlan = {
     runId,
     prepared,
@@ -233,9 +236,14 @@ async function recoverProviderRetainedRun(
   }
   if (admission.phase === 'intent') {
     if (input.receipt === undefined || input.onRetainedAdmission === undefined) return null
+    const message = messageToSendAgain(
+      input.receipt,
+      input.sent,
+      canonicalAgentProfileDigestHex(plan.prepared.profile) === input.receipt.profileDigest,
+    )
     const result = await recoverRetainedRun({
       provider: plan.provider,
-      admission,
+      admission: { ...admission, idempotencyKey: plan.environmentIdempotencyKey },
       replay: {
         ...(input.receipt.requested.portableContextTransferReceipt === undefined
           ? {}
@@ -254,14 +262,14 @@ async function recoverProviderRetainedRun(
             : { secrets: [...plan.prepared.secretNames] }),
           name: plan.prepared.environmentName,
           metadata: plan.prepared.environmentMetadata,
-          idempotencyKey: admission.idempotencyKey,
+          idempotencyKey: plan.environmentIdempotencyKey,
         },
         turn: {
           ...(input.receipt.requested.portableContextTransferRequest === undefined
             ? {}
             : { contextTransfer: input.receipt.requested.portableContextTransferRequest }),
           ...subscriptionTurnProfile(plan.prepared.profile),
-          ...providerTurnContent(input.receipt.requested.text, input.receipt.requested.attachments),
+          ...providerTurnContent(message.text, message.attachments),
           turnId: admission.turnId,
           interactions: input.receipt.requested.interactions ?? {},
           ...(input.signal === undefined ? {} : { signal: input.signal }),
