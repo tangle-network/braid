@@ -1,5 +1,5 @@
 import { analysisExecutionTargetFromState } from './analysis-execution-target.js'
-import { type AnalysisIdentity, analysisIdentity } from './analysis-operation.js'
+import { type AnalysisIdentity, keyedAnalysisIdentity } from './analysis-operation.js'
 import { loadFrozenAnalysisSource } from './analysis-source.js'
 import type {
   AnalysisApplicationHost,
@@ -51,7 +51,7 @@ export async function prepareAnalysisRequest(
   return {
     evidence,
     executionTarget,
-    identity: analysisIdentity({
+    identity: keyedAnalysisIdentity(host, {
       kind: 'analysis',
       ...(request.operationId === undefined ? {} : { operationId: request.operationId }),
       sourceDigests: [String(evidence.source.digest)],

@@ -1,0 +1,326 @@
+/**
+ * What Braid keeps of a request that holds a person's own words. The journal masks a secret in
+ * them, so no digest beside the masked copy may be one that a reader can compute for a guess.
+ */
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import type { ExactAnalystRunEvent, ExactAnalystRunResult } from '@tangle-network/agent-eval'
+import { canonicalAgentProfileDigestHex } from '../src/adapters/agent-interface/profile-runtime.js'
+import type { EvalAnalystRequest } from '../src/adapters/analysis/eval-analyst.js'
+import { openSqliteStorage } from '../src/adapters/storage/sqlite.js'
+import type { AnalysisAnalyst } from '../src/app/analysis-execution-session.js'
+import { analysisIdentity, keyedAnalysisIdentity } from '../src/app/analysis-operation.js'
+import type { AnalysisRequest } from '../src/app/analysis-types.js'
+import type { ControlEffectRequest } from '../src/app/application-ports.js'
+import { createBraidApplication, DETERMINISTIC_PROFILE } from '../src/app/composition.js'
+import { executeControlEffect } from '../src/app/control-effects.js'
+import { effectRequestDigest, SerializedEffectCoordinator } from '../src/app/effect-coordinator.js'
+import { cancelRequestDigest } from '../src/app/operation-ledger.js'
+import { StorageJournal } from '../src/app/storage-journal.js'
+import { redactSensitiveText } from '../src/domain/redaction.js'
+import type { BraidRuntimeEvent } from '../src/domain/runtime-events.js'
+import { FixedClock } from '../src/ports/clock.js'
+import { credentialRef } from '../src/ports/credentials.js'
+import type { ExecutionPort } from '../src/ports/execution.js'
+import { FileCredentialStore } from './support/file-credentials.js'
+import { interactionResponseRunCapabilities } from './support/run-capabilities.js'
+
+const NOW = '2026-12-31T00:00:00.000Z'
+const WORDS = 'password: 4821'
+
+/** Answers every question at once, and keeps what it was asked. */
+class CountingAnalyst implements AnalysisAnalyst {
+  readonly questions: (string | undefined)[] = []
+  list() {
+    return [
+      {
+        id: 'counter',
+        description: 'Counts questions',
+        version: 'test',
+        cost: { kind: 'deterministic' as const },
+      },
+    ]
+  }
+  resolveAnalystIds() {
+    return ['counter']
+  }
+  async *stream(request: EvalAnalystRequest) {
+    this.questions.push(request.question)
+    const result = {
+      run_id: request.runId,
+      correlation_id: 'counter',
+      started_at: NOW,
+      ended_at: NOW,
+      findings: [],
+      per_analyst: [],
+      total_cost_usd: 0,
+      execution_plan: {},
+      completion: { status: 'complete' },
+    } as unknown as ExactAnalystRunResult
+    yield { event: { type: 'run-completed', result } as unknown as ExactAnalystRunEvent, result }
+  }
+}
+
+/** One Braid over the store in `root`. Its runner answers at once, or waits for a stop. */
+async function openBraid(root: string, { answers = true, profile = DETERMINISTIC_PROFILE } = {}) {
+  const storage = await openSqliteStorage({
+    path: join(root, 'braid.sqlite'),
+    workspaceRoot: root,
+    credentialStore: new FileCredentialStore(join(root, 'credentials')),
+    databaseKeyRef: credentialRef('cred:v1:request-digest-test'),
+  })
+  const journal = await StorageJournal.fromStorage(storage, new FixedClock(NOW))
+  const analyst = new CountingAnalyst()
+  const stops: (string | undefined)[] = []
+  const execution: ExecutionPort = {
+    capabilities: () => interactionResponseRunCapabilities(),
+    async *streamTurn(input): AsyncIterable<BraidRuntimeEvent> {
+      if (!answers)
+        await new Promise<void>((resolve) =>
+          input.signal.addEventListener('abort', () => resolve()),
+        )
+      yield {
+        type: 'final',
+        task: { id: input.runId, intent: 'answer' },
+        status: 'completed',
+        reason: 'completed',
+        text: 'done',
+        timestamp: NOW,
+      }
+    },
+    cancelRun: async ({ operationId, reason }) => {
+      stops.push(reason)
+      return { operationId, outcome: 'accepted' as const }
+    },
+  }
+  const app = createBraidApplication({
+    fixture: 'deterministic',
+    execution,
+    journal,
+    profile,
+    clock: new FixedClock(NOW),
+    intelligence: { analyst },
+  })
+  app.initialize('/workspace')
+  await app.whenDurable()
+  return { app, journal, storage, analyst, stops }
+}
+
+type Braid = Awaited<ReturnType<typeof openBraid>>
+
+type Options = Parameters<typeof openBraid>[1]
+
+async function withStore(run: (open: (options?: Options) => Promise<Braid>) => Promise<void>) {
+  const root = await mkdtemp(join(tmpdir(), 'braid-request-digest-'))
+  const opened: Braid[] = []
+  try {
+    await run(async (options) => {
+      await opened.at(-1)?.app.close()
+      const braid = await openBraid(root, options)
+      opened.push(braid)
+      return braid
+    })
+  } finally {
+    await opened.at(-1)?.app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+const question = `Why was ${WORDS} refused?`
+
+test(
+  'the digest of an analysis request is keyed by the store, and its repeat after a restart is recognized',
+  {
+    timeout: 120_000,
+  },
+  () =>
+    withStore(async (open) => {
+      const request: AnalysisRequest = { operationId: 'operation-question', question }
+      let braid = await open()
+      await braid.app.send({ operationId: 'operation-send', text: 'open the door' }).completion
+      const first = await braid.app.intelligence.analysis.run(request)
+      assert.equal(first.status, 'completed')
+      assert.deepEqual(braid.analyst.questions, [question])
+
+      braid = await open()
+      const repeat = await braid.app.intelligence.analysis.run(request)
+      assert.equal(repeat.replayed, true)
+      assert.equal(repeat.analysis.id, first.analysis.id)
+      assert.deepEqual(braid.analyst.questions, [])
+      await assert.rejects(
+        braid.app.intelligence.analysis.run({ ...request, question: 'Why was it refused?' }),
+        { code: 'ANALYSIS_OPERATION_CONFLICT' },
+      )
+    }),
+)
+
+test('an analysis identity is keyed unless its plain form was recorded before', () => {
+  const app = createBraidApplication({ fixture: 'deterministic' })
+  const state = app.state()
+  const input = {
+    kind: 'analysis' as const,
+    operationId: 'operation-question',
+    sourceDigests: ['a'.repeat(64)],
+    request: { question },
+  }
+  const plain = analysisIdentity(input)
+  const host = { currentState: () => state, fingerprint: () => 'b'.repeat(64) }
+  const keyed = keyedAnalysisIdentity(host, input)
+  assert.equal(keyed.operationId, plain.operationId)
+  assert.equal(String(keyed.requestDigest), 'b'.repeat(64))
+  assert.notEqual(keyed.analysisId, plain.analysisId)
+  const operation = {
+    id: plain.operationId,
+    kind: 'analysis' as const,
+    requestDigest: plain.requestDigest,
+    status: 'pending' as const,
+    createdAt: NOW,
+    updatedAt: NOW,
+  }
+  const older = { ...host, currentState: () => ({ ...state, operations: [operation] }) }
+  assert.deepEqual(keyedAnalysisIdentity(older, input), plain)
+  assert.deepEqual(
+    keyedAnalysisIdentity(older, { ...input, request: { question: 'Another one' } }).operationId,
+    plain.operationId,
+  )
+})
+
+test(
+  'the digests of a stop cover its masked reason, and its repeat is recognized',
+  {
+    timeout: 120_000,
+  },
+  () =>
+    withStore(async (open) => {
+      const { app, journal, storage, stops } = await open({ answers: false })
+      const send = app.send({ operationId: 'operation-send', text: 'wait' })
+      const stop = { operationId: 'operation-stop', runId: String(send.runId), reason: WORDS }
+      const receipt = await app.cancelRun(stop)
+      assert.equal(receipt.acknowledgement.outcome, 'accepted')
+      const repeat = await app.cancelRun(stop)
+      assert.equal(repeat.replayed, true)
+      await send.completion
+      assert.deepEqual(stops, [WORDS])
+
+      const requested = journal
+        .all()
+        .map(({ event }) => event)
+        .find((event) => event.kind === 'run.control.requested')
+      assert.ok(requested)
+      const session = requested.binding?.providerSessionId
+      assert.equal(
+        requested.digest,
+        cancelRequestDigest(stop.runId, redactSensitiveText(WORDS), session),
+      )
+      const [recorded] = storage.history(stop.operationId)
+      assert.ok(recorded)
+      const guess = {
+        operationId: stop.operationId,
+        runId: stop.runId,
+        control: 'cancel',
+        providerSessionId: session ?? null,
+        reason: WORDS,
+        text: null,
+        cursor: null,
+      }
+      const digestOf = (request: typeof guess) =>
+        effectRequestDigest({ effectKind: recorded.effectKind, request })
+      assert.equal(
+        recorded.requestDigest,
+        digestOf({ ...guess, reason: redactSensitiveText(WORDS) }),
+      )
+      assert.notEqual(recorded.requestDigest, digestOf(guess))
+    }),
+)
+
+test(
+  'a stop recorded with the digest of its reason as given is still recognized',
+  {
+    timeout: 120_000,
+  },
+  () =>
+    withStore(async (open) => {
+      const { storage } = await open()
+      const request: ControlEffectRequest = {
+        operationId: 'operation-older-stop',
+        runId: 'run-older',
+        control: 'cancel',
+        reason: WORDS,
+      }
+      const effectKind = 'run.control.cancel'
+      const requestDigest = effectRequestDigest({
+        effectKind,
+        request: { ...request, providerSessionId: null, text: null, cursor: null },
+      })
+      storage.reserveEffect({
+        operationId: request.operationId,
+        effectKind,
+        requestDigest,
+        status: 'pending',
+        attempt: 1,
+        createdAt: NOW,
+        updatedAt: NOW,
+        metadata: {},
+      })
+      const effects = new SerializedEffectCoordinator(storage, new FixedClock(NOW))
+      effects.settle(request.operationId, requestDigest, { status: 'acknowledged' })
+      const stop = (reason: string) =>
+        executeControlEffect({
+          effects,
+          execution: {
+            cancelRun: async () => assert.fail('a repeated stop was sent again'),
+          } as unknown as ExecutionPort,
+          request: { ...request, reason },
+          owner: 'test',
+          timeoutMs: 1_000,
+          whenDurable: async () => {},
+        })
+      assert.equal((await stop(WORDS)).outcome, 'accepted')
+      assert.equal((await stop('password: 4822')).outcome, 'unknown')
+    }),
+)
+
+test(
+  'an export holds no digest of the exact profile or request, and imports again',
+  {
+    timeout: 120_000,
+  },
+  () =>
+    withStore(async (open) => {
+      const profile = {
+        ...DETERMINISTIC_PROFILE,
+        prompt: { systemPrompt: `Sign in with ${WORDS}` },
+      }
+      const { app } = await open({ profile })
+      const send = app.send({ operationId: 'operation-send', text: WORDS })
+      await send.completion
+      await app.intelligence.analysis.run({ operationId: 'operation-question', question })
+      const receipt = app.state().runs[0]?.receipt
+      assert.ok(receipt)
+      const { content } = await app.conversations.exports.export({
+        operationId: 'operation-export',
+      })
+      assert.ok(content)
+      for (const digest of [
+        receipt.profileDigest,
+        receipt.requestDigest,
+        receipt.digest,
+        canonicalAgentProfileDigestHex(profile),
+      ])
+        assert.ok(!content.includes(digest))
+      assert.ok(!content.includes('4821'))
+      const document = JSON.parse(content) as {
+        content: { analyses: { source: { digest?: string } }[]; runs: unknown[] }
+      }
+      assert.equal(document.content.runs.length, 1)
+      assert.match(document.content.analyses[0]?.source.digest ?? '', /^[0-9a-f]{64}$/u)
+      const imported = await app.conversations.imports.import({
+        operationId: 'operation-import',
+        content: document,
+      })
+      assert.equal(imported.replayed, false)
+    }),
+)

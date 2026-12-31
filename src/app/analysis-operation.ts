@@ -4,6 +4,7 @@ import type { AnalysisId, Digest, OperationId } from '../domain/ids.js'
 import {
   createAnalysisId,
   createAnalysisRunId,
+  createDigest,
   createOperationId,
   isOperationId,
 } from '../domain/ids-values.js'
@@ -42,17 +43,47 @@ function operationIdFor(raw: string | undefined, input: unknown): OperationId {
   return createOperationId(`operation-analysis-${canonicalDigest({ raw, input }).slice(0, 40)}`)
 }
 
-export function analysisIdentity(input: {
+interface AnalysisIdentityInput {
   readonly kind: AnalysisOperationKind
   readonly operationId?: string
   readonly sourceDigests: readonly string[]
   readonly request: unknown
-}): AnalysisIdentity {
-  const requestDigest = canonicalDigest({
-    kind: input.kind,
-    sourceDigests: input.sourceDigests,
-    request: input.request,
-  })
+}
+
+function identifiedRequest(input: AnalysisIdentityInput) {
+  return { kind: input.kind, sourceDigests: input.sourceDigests, request: input.request }
+}
+
+export function analysisIdentity(input: AnalysisIdentityInput): AnalysisIdentity {
+  return identityFor(input, canonicalDigest(identifiedRequest(input)))
+}
+
+/**
+ * The identity of a request that holds a person's own words. Its digest is keyed by the store, as
+ * the digest of an answer is. A request recorded with a plain digest keeps its identity, so its
+ * repeat is still recognized.
+ */
+export function keyedAnalysisIdentity(
+  host: Pick<AnalysisApplicationHost, 'currentState' | 'fingerprint'>,
+  input: AnalysisIdentityInput,
+): AnalysisIdentity {
+  const plain = analysisIdentity(input)
+  if (host.fingerprint === undefined) return plain
+  const { analyses, operations } = host.currentState()
+  const recorded =
+    analyses.some(({ id }) => id === plain.analysisId) ||
+    operations.some(
+      ({ id, requestDigest }) => id === plain.operationId && requestDigest === plain.requestDigest,
+    )
+  if (recorded) return plain
+  const request = identifiedRequest(input)
+  return identityFor(
+    input,
+    createDigest(host.fingerprint({ effectKind: 'analysis.request', request })),
+  )
+}
+
+function identityFor(input: AnalysisIdentityInput, requestDigest: Digest): AnalysisIdentity {
   const operationId = operationIdFor(input.operationId, {
     kind: input.kind,
     sourceDigests: input.sourceDigests,

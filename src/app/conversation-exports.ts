@@ -165,7 +165,7 @@ function conversationDocument(
       )
       .map((node) => node.id),
   )
-  const content = redactStructuredValueWithNumericTelemetry(
+  const redacted = redactStructuredValueWithNumericTelemetry(
     {
       conversation,
       branches,
@@ -189,6 +189,19 @@ function conversationDocument(
       maxBytes: MAX_CONVERSATION_DOCUMENT_BYTES,
     },
   ) as Readonly<Record<string, unknown>>
+  const records = (name: string) => redacted[name] as readonly Readonly<Record<string, unknown>>[]
+  const content = {
+    ...redacted,
+    // The references to a provider's run serve nothing after import and hold its request's digest.
+    runs: records('runs').map(({ controlRef: _run, retainedAdmission: _start, ...run }) =>
+      withoutDigests(run),
+    ),
+    analyses: records('analyses').map(({ source, ...analysis }) => ({
+      ...(withoutDigests(analysis) as object),
+      source,
+    })),
+    feedbackDecisions: withoutDigests(redacted.feedbackDecisions),
+  }
   return {
     schemaVersion: 2,
     format: 'braid-conversation',
@@ -199,6 +212,20 @@ function conversationDocument(
     redacted: true,
     externalControlsDisabled: true,
   }
+}
+
+/**
+ * A run's digests name the exact profile and request, of which the document shows a masked copy.
+ * Import computes its own.
+ */
+function withoutDigests(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutDigests)
+  if (typeof value !== 'object' || value === null) return value
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([name, item]) => !(typeof item === 'string' && /digest$/iu.test(name)))
+      .map(([name, item]) => [name, withoutDigests(item)]),
+  )
 }
 
 function conversationMarkdown(state: BraidState, document: ConversationExportDocument): string {

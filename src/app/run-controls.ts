@@ -176,18 +176,23 @@ async function control(
   const run = context.findRun(request.runId)
   // The digest is journaled, so it covers the masked text: a digest of a short secret gives the
   // secret away to whoever tries all of them. The exact text is compared in memory below.
-  const digest = canonicalDigest({
-    control: controlKind,
-    runId: request.runId,
-    providerSessionId: request.providerSessionId ?? null,
-    reason: request.reason ?? null,
-    text: request.text === undefined ? null : redactSensitiveText(request.text),
-    cursor: request.cursor ?? null,
-  })
+  const digestWith = (reason: string | null) =>
+    canonicalDigest({
+      control: controlKind,
+      runId: request.runId,
+      providerSessionId: request.providerSessionId ?? null,
+      reason,
+      text: request.text === undefined ? null : redactSensitiveText(request.text),
+      cursor: request.cursor ?? null,
+    })
+  const digest = digestWith(
+    request.reason === undefined ? null : redactSensitiveText(request.reason),
+  )
   const previous = context.ledger.getControl(request.operationId)
   if (previous) {
     if (
-      previous.digest !== digest ||
+      // An older journal's digest covers the reason as it was given.
+      (previous.digest !== digest && previous.digest !== digestWith(request.reason ?? null)) ||
       (previous.text !== undefined && previous.text !== request.text)
     )
       throw new AppError(
