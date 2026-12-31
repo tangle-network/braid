@@ -12,6 +12,7 @@ export async function executeInteractionEffect(input: {
   readonly effects: SerializedEffectCoordinator
   readonly execution: ExecutionPort
   readonly request: InteractionEffectRequest
+  readonly requestDigest: string
   readonly owner: string
   readonly timeoutMs: number
   readonly whenDurable: () => Promise<void>
@@ -23,6 +24,7 @@ export async function executeInteractionEffect(input: {
       operationId: request.operationId,
       effectKind: 'interaction.respond',
       request,
+      requestDigest: input.requestDigest,
       serializationKey: `run:${request.binding.runId}:interaction`,
       metadata: {
         runId: request.binding.runId,
