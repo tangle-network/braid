@@ -38,6 +38,14 @@ export interface RuntimeBridgeRequest {
 export interface RuntimeBridgeNativeTurn {
   readonly runId: string
   readonly sessionId: string
+  /** What a question of this run names, so its answer can reach no other run. */
+  readonly binding: {
+    readonly runId: string
+    readonly provider: string
+    readonly environmentId: string
+    readonly sessionId: string
+    readonly executionId: string
+  }
   /** Stores one event of the run and sends it to every reader. */
   emit(event: StreamEvent): void
   /** Ends the run: nothing of it works any more. */
@@ -769,6 +777,13 @@ export async function startRuntimeBridgeServer(
   const nativeTurnOf = (run: RetainedFixtureRun): RuntimeBridgeNativeTurn => ({
     runId: run.id,
     sessionId: run.sessionId,
+    binding: {
+      runId: run.id,
+      provider: run.provider,
+      environmentId: run.environmentId,
+      sessionId: run.sessionId,
+      executionId: run.executionId,
+    },
     emit: (event) => emitCanonical(run, event),
     settle: () => completeRun(run),
     onSteer: (take) => {
