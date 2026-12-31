@@ -36,11 +36,12 @@ export function selectedRunConfiguration(
 
 /**
  * Resolve one branch's durable choices into the immutable profile sent to agent-runtime.
- * A profile bound by a profile-changing fork replaces the selected profile for its branch.
+ * A profile bound by a profile-changing fork replaces the selected profile for its branch, so a
+ * selected profile given as a function is not asked for there.
  */
 export function effectiveRunConfiguration(
   state: BraidState,
-  authoredProfile: Readonly<AgentProfile>,
+  authoredProfile: Readonly<AgentProfile> | (() => Readonly<AgentProfile>),
   input: Pick<SendInput, 'conversationId' | 'branchId' | 'mode'> & {
     readonly operationId?: string
   },
@@ -60,8 +61,11 @@ export function effectiveRunConfiguration(
   )
   if (branch === undefined)
     throw new AppError('UNKNOWN_BRANCH', 'The requested branch is unavailable')
+  const profile =
+    boundBranchProfile(state, branch) ??
+    (typeof authoredProfile === 'function' ? authoredProfile() : authoredProfile)
   const resolved = resolveEffectiveProfile({
-    profile: { profile: boundBranchProfile(state, branch) ?? authoredProfile },
+    profile: { profile },
     ...(input.mode === undefined ? {} : { nextRunOverrides: { mode: input.mode } }),
     branchOverrides: {
       ...(branch.overrides.runner === undefined ? {} : { harness: branch.overrides.runner }),

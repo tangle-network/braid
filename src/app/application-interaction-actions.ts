@@ -20,6 +20,7 @@ import type { SerializedEffectCoordinator } from './effect-coordinator.js'
 import { AppError } from './errors.js'
 import { InteractionAutomationCoordinator } from './interaction-automation-coordinator.js'
 import { respondInteraction as respondInteractionController } from './interaction-controller.js'
+import type { OperationFingerprintPort } from './operation-fingerprint.js'
 import type { RunLedger } from './run-ledger.js'
 
 const DEFAULT_INTERACTION_RESPONSE_TIMEOUT_MS = 5_000
@@ -32,6 +33,7 @@ export interface ApplicationInteractionActionsOptions {
   readonly execution: ExecutionPort
   readonly ledger: RunLedger
   readonly effects: SerializedEffectCoordinator
+  readonly fingerprint: OperationFingerprintPort['fingerprint']
   readonly owner: string
   readonly ports: () => Pick<PortViews, 'state' | 'journal'>
   readonly whenDurable: () => Promise<void>
@@ -129,6 +131,7 @@ export class ApplicationInteractionActions {
           commitAndWait: ports.journal.commitAndWait,
           ledger: this.#options.ledger,
           effects: this.#options.effects,
+          fingerprint: this.#options.fingerprint,
           execution: this.#options.execution,
           owner: this.#options.owner,
           responseTimeoutMs:
