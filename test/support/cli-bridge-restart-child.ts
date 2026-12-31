@@ -5,7 +5,8 @@ import { RandomIds } from '../../src/ports/ids.js'
 import { FileCredentialStore } from './file-credentials.js'
 
 // Sends one CLI Bridge turn, reports its run once the provider cursor is committed, and stays
-// live until the parent kills it, as a fleet lane's braid client dies mid-turn.
+// live until the parent kills it, as a fleet lane's braid client dies mid-turn. RESTART_LOST_LENGTH
+// has it send a message of that length and report it as soon as its admission is stored.
 const root = process.env.RESTART_ROOT ?? ''
 const configuration = JSON.parse(
   process.env.RESTART_CONFIGURATION ?? '{}',
@@ -19,12 +20,22 @@ const { app } = await createDurableBraidApplication({
 })
 app.initialize(root)
 await app.whenDurable()
+const lostLength = Number(process.env.RESTART_LOST_LENGTH ?? '0')
 const send = app.send({
   operationId: 'operation-killed-client-send',
-  text: 'Keep working while Braid is killed.',
+  text:
+    lostLength === 0
+      ? 'Keep working while Braid is killed.'
+      : 'Read this line. '.repeat(Math.ceil(lostLength / 16)).slice(0, lostLength),
 })
 await send.admissionReady
-while ((app.state().runs[0]?.lastProviderSequence ?? 0) < 2) {
+const ready = () => {
+  const run = app.state().runs[0]
+  return lostLength === 0
+    ? (run?.lastProviderSequence ?? 0) >= 2
+    : run?.retainedAdmission !== undefined
+}
+while (!ready()) {
   await new Promise((resolve) => setTimeout(resolve, 1))
 }
 await app.whenDurable()
