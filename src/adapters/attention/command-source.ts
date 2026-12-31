@@ -106,9 +106,17 @@ function record(output: string): Record<string, unknown> {
   }
 }
 
+/** One start of an agent. A lane started again under the same name has another one. */
+const RUN_ID = /^run_[\da-f]{32}$/u
+
+function isRunId(value: unknown): value is string {
+  return typeof value === 'string' && RUN_ID.test(value)
+}
+
 /**
- * Whether Fleet still lists a lane, by its row or by what a stop names. Either can change while the
- * lane lives on, so one match is enough, and a list that cannot be read leaves the lane there.
+ * Whether Fleet still lists the lane of a stop. Two run IDs settle that. Otherwise its row or its
+ * target can change while the lane lives on, so one match is enough. A list that cannot be read
+ * leaves the lane there.
  */
 async function isListed(
   host: AgentHost,
@@ -120,11 +128,11 @@ async function isListed(
     const rows: unknown = JSON.parse(await readAttentionProgram(host, true, signal))
     if (!Array.isArray(rows)) return true
     return rows.map(object).some(({ id, actions }) => {
-      const named = (Array.isArray(actions) ? actions : []).some((offered) => {
-        const { kind, argv } = object(offered)
-        return kind === 'cancel' && Array.isArray(argv) && argv[2] === target
-      })
-      return id === row || named
+      const offered = (Array.isArray(actions) ? actions : []).map(object)
+      const argv = offered.find(({ kind }) => kind === 'cancel')?.argv
+      const listed: unknown = Array.isArray(argv) ? argv[2] : undefined
+      if (isRunId(listed) && isRunId(target)) return listed === target
+      return id === row || (listed !== undefined && listed === target)
     })
   } catch {
     return true
@@ -148,10 +156,17 @@ async function fleetReceipt(
     const { id: known, state, target } = record(output)
     if (known !== id) throw new Error('Fleet returned another receipt for ' + id)
     if (state === 'refused') return { state: 'declined', message: 'Fleet refused the stop' }
-    // Some versions record a stop although they could not see the lane end, so the list decides too.
-    if (state === 'stopped' && !(await isListed(host, row, target, signal)))
-      return { state: 'settled', message: 'Fleet confirmed the stop' }
-    return { state: 'accepted', message: 'Fleet cannot tell yet whether the stop finished' }
+    // Some versions record a stop although they could not see the lane end, so the list decides. A
+    // stop that died after it ended the lane never gets another record than `unknown`.
+    const ended =
+      state === 'stopped'
+        ? 'Fleet confirmed the stop'
+        : state === 'unknown'
+          ? 'The lane is gone; Fleet did not record the end'
+          : undefined
+    return ended && !(await isListed(host, row, target, signal))
+      ? { state: 'settled', message: ended }
+      : { state: 'accepted', message: 'Fleet cannot tell yet whether the stop finished' }
   }
   const rows: unknown = JSON.parse(output)
   const found = (Array.isArray(rows) ? rows : []).map(object).find((row) => row.id === id)

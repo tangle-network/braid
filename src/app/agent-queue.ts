@@ -11,6 +11,9 @@ import type {
 } from '../ports/agent-attention.js'
 import type { AgentOperation, AgentOperationStore } from '../ports/agent-operations.js'
 
+/** The row changed after the operator looked, so a typed answer stays theirs to send. */
+const OUTDATED = 'This action is no longer available. Nothing was sent; read the agent again.'
+
 interface QueueItem {
   readonly entry: AgentEntry
   readonly source: AgentSource
@@ -203,7 +206,7 @@ export class AgentQueueController {
   async #currentAction(intent: AgentIntent): Promise<string | PendingAgentReceipt> {
     const observed = this.#items.get(intent.id)
     if (!observed || observed.entry.row.binding !== intent.binding)
-      throw new Error('This action is no longer available')
+      throw new AgentActionDeclined(OUTDATED)
     // Fleet owns answers and cancellation. Opening a matched lane also depends on the session
     // continuing to advertise the same terminal (or still lacking one for the Fleet fallback).
     const sources =
@@ -227,7 +230,7 @@ export class AgentQueueController {
       current.entry.row.binding !== intent.binding ||
       !current.entry.row.actions.includes(intent.kind)
     )
-      throw new Error('This action is no longer available')
+      throw new AgentActionDeclined(OUTDATED)
     if (intent.kind === 'open') return current.entry.act(intent, this.#abort.signal)
     // Without a receipt to read back, a saved ID could never settle.
     if (!this.#operations || !current.source.receipt) return this.#send(intent, current.entry)

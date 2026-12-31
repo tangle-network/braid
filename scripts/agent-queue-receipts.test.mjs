@@ -37,6 +37,8 @@ const print = (value, code = 0) => {
   process.exitCode = code
 }
 const lanes = JSON.parse(readFileSync(file('lanes.json'), 'utf8'))
+/** What a send or stop names: Fleet takes the run of a lane, not its row. */
+const target = (lane) => lane.actions.at(-1).argv[2]
 const mode = existsSync(file('mode')) ? readFileSync(file('mode'), 'utf8') : ''
 const act = (kind, body) => {
   const id = option('--id')
@@ -54,13 +56,14 @@ const act = (kind, body) => {
   if (known && known.body !== body) return process.exit(78)
   if (!known) {
     // Fleet ends with an error of its own before it stores anything.
-    if (mode === 'busy') return process.exit(75)
+    const failed = { busy: 75, unrouted: 69, unfound: 1 }[mode]
+    if (failed) return process.exit(failed)
     // The first attempt lands while Fleet still compares the revision of its repeat.
     if (mode === 'raced') {
       keep(JSON.parse(readFileSync(file('late.json'), 'utf8')))
       return print({ id, accepted: false, state: 'DECLINED' }, 76)
     }
-    const { revision } = lanes.find((lane) => lane.project === args[0])
+    const { revision } = lanes.find((lane) => target(lane) === args[0])
     if (revision && option('--if-revision') !== (mode === 'moved' ? revision + '-moved' : revision))
       return print({ id, accepted: false, state: 'DECLINED' }, 76)
     keep({ id, kind, lane: args[0], body })
@@ -73,11 +76,13 @@ const act = (kind, body) => {
   print(kind === 'send' ? { id, accepted: true, state: 'READ' } : { stopped: true })
 }
 // A stopped lane leaves the list, unless Fleet only believes that it stopped.
-const listed = ({ project }) =>
-  existsSync(file('lives-on')) ||
-  !effects().some(({ kind, lane }) => kind === 'stop' && lane === project)
-if (command === 'attention') print(lanes.filter(listed))
-else if (command === 'send') act('send', readFileSync(0, 'utf8'))
+const stopped = (lane) =>
+  effects().some((effect) => effect.kind === 'stop' && effect.lane === target(lane))
+const listed = (lane) => existsSync(file('lives-on')) || !stopped(lane)
+if (command === 'attention') {
+  if (existsSync(file('unreadable')) && lanes.some(stopped)) process.exit(1)
+  print(lanes.filter(listed))
+} else if (command === 'send') act('send', readFileSync(0, 'utf8'))
 else if (command === 'stop') act('stop')
 else if (command === 'messages') {
   if (existsSync(file('silent'))) process.exit(70)
@@ -99,7 +104,7 @@ else if (command === 'messages') {
 }
 `
 
-function lane(project, revision, extra = {}) {
+function lane(project, revision, { run = project, ...extra } = {}) {
   return {
     schema: 'attention/0',
     revision,
@@ -115,8 +120,8 @@ function lane(project, revision, extra = {}) {
     summary: 'Which fix?',
     // The producer still offers an answer on every lane, so the mark alone must withhold it.
     actions: [
-      { kind: 'answer', via: 'fleet-send', argv: ['fleet', 'send', project], effect: 'steer' },
-      { kind: 'cancel', via: 'fleet-stop', argv: ['fleet', 'stop', project] },
+      { kind: 'answer', via: 'fleet-send', argv: ['fleet', 'send', run], effect: 'steer' },
+      { kind: 'cancel', via: 'fleet-stop', argv: ['fleet', 'stop', run] },
     ],
     ...extra,
   }
@@ -155,6 +160,12 @@ function openQueue(directory, record) {
       await delay(25)
     }
   }
+  const compose = async (text) => {
+    child.write('a')
+    await until('composer', /Enter steers/u)
+    child.write(text)
+    await delay(100)
+  }
   return {
     screen,
     until,
@@ -169,12 +180,15 @@ function openQueue(directory, record) {
       child.write('\r')
       await until(`the ${project} row`, new RegExp(`· /${project}`, 'u'))
     },
+    compose,
     async answer(text) {
-      child.write('a')
-      await until('composer', /Enter steers/u)
-      child.write(text)
-      await delay(100)
+      await compose(text)
       child.write('\r')
+    },
+    async stop(project) {
+      child.write('x')
+      await until('the confirmation', new RegExp(`Cancel ${project}\\?`, 'u'))
+      child.write('y')
     },
     /** The terminal closed under the console: no handler gets to tidy up. */
     async kill() {
@@ -478,23 +492,25 @@ test('an accepted answer is kept until it is delivered', { timeout: 120_000 }, a
   }
 })
 
-/** The first console died before its answer arrived, and a new one is about to repeat it. */
-async function lostAnswer(at, text) {
+/** The first console died before its action arrived, and a new one is about to repeat it. */
+async function lostAction(at, act) {
   await at.lanes(lane('beta', 'b1'))
   await at.mode('lost-before')
   let view = at.open()
   await view.until('the lane', /beta/u)
   await view.find('beta')
-  await view.answer(text)
+  await act(view)
   await at.reached()
   const [first] = await at.saved()
   await view.kill()
   await at.mode('')
   view = at.open()
-  await view.until('the missing message', /beta · earlier answer: it never arrived/u)
+  await view.until('the missing action', /beta · earlier (?:answer|cancel): it never arrived/u)
   await view.find('beta')
   return { first, view }
 }
+
+const lostAnswer = (at, text) => lostAction(at, (view) => view.answer(text))
 
 test('a declined repeat keeps the record of the first attempt', { timeout: 120_000 }, async () => {
   const at = await workspace()
@@ -580,25 +596,78 @@ test('a declined repeat says unknown when nobody can look up the first attempt',
   }
 })
 
-test('an ID that Fleet declined is never used again', { timeout: 120_000 }, async () => {
+const rebase = (view) => view.answer('Rebase first.')
+const stopBeta = (view) => view.stop('beta')
+for (const { when, mode, act, says, done } of [
+  {
+    when: 'because the lane changed',
+    mode: 'moved',
+    act: rebase,
+    says: /The agent changed after you looked/u,
+    done: /Fleet receipt READ · braid-/u,
+  },
+  {
+    when: 'because no route led to the lane',
+    mode: 'unrouted',
+    act: rebase,
+    says: /Fleet did not accept the message/u,
+    done: /Fleet receipt READ · braid-/u,
+  },
+  {
+    when: 'because it found no lane to stop',
+    mode: 'unfound',
+    act: stopBeta,
+    says: /Fleet did not take the stop/u,
+    done: /Fleet confirmed the stop/u,
+  },
+]) {
+  test(`an ID that Fleet declined ${when} is never used again`, { timeout: 120_000 }, async () => {
+    const at = await workspace()
+    try {
+      const { first, view } = await lostAction(at, act)
+      await at.mode(mode)
+      await act(view)
+      await view.until('the decline', says)
+      assert.deepEqual(await at.effects(), [])
+
+      // Fleet takes it now. The operator tries again: a kept draft, or a new stop.
+      await at.mode('')
+      if (act === rebase) view.write('\r')
+      else await act(view)
+      await view.until('the receipt', done)
+      const [sent, ...more] = await at.effects()
+      assert.deepEqual(more, [])
+      assert.notEqual(sent.id, first.id, 'the console used a declined ID again')
+    } finally {
+      await at.close()
+    }
+  })
+}
+
+test('an answer typed for a lane that changed meanwhile stays in the composer', {
+  timeout: 120_000,
+}, async () => {
   const at = await workspace()
   try {
-    const { first, view } = await lostAnswer(at, 'Rebase first.')
-    await at.mode('moved')
-    await view.answer('Rebase first.')
-    await view.until('the decline', /The agent changed after you looked/u)
-
-    // The lane matches again. The operator sends the kept draft, as a new try.
-    await at.mode('')
-    await view.until('the kept draft', /Enter steers/u)
+    await at.lanes(lane('alpha', 'a1'))
+    const view = at.open()
+    await view.until('the lane', /alpha/u)
+    await view.find('alpha')
+    // The next question comes while the operator types.
+    await view.compose('Wait for Monday.')
+    await at.lanes(lane('alpha', 'a2', { summary: 'Release today?' }))
+    view.write('\r')
+    await view.until('the refusal', /This action is no longer available/u)
+    await delay(500)
+    assert.match(view.screen(), /Enter steers/u, 'the console dropped the typed answer')
+    assert.match(view.screen(), /Release today\?/u)
+    assert.deepEqual(await at.effects(), [])
     view.write('\r')
     await view.until('the receipt', /Fleet receipt READ · braid-/u)
-    const sent = await at.effects()
     assert.deepEqual(
-      sent.map(({ body }) => body),
-      ['Rebase first.'],
+      (await at.effects()).map(({ body }) => body),
+      ['Wait for Monday.'],
     )
-    assert.notEqual(sent[0].id, first.id, 'the console used a declined ID again')
   } finally {
     await at.close()
   }
@@ -635,46 +704,68 @@ test('a lane that Fleet cannot tell from its next prompt can only be opened', {
   }
 })
 
+/** Stops a lane while nobody can say that it ended. */
+async function openStop(at, view, project) {
+  await view.find(project)
+  await view.stop(project)
+  await at.effectCount(1)
+  await view.until('the outcome', /Fleet cannot tell|Fleet confirmed the stop|The lane is gone/u)
+  assert.doesNotMatch(
+    view.screen(),
+    /Fleet confirmed the stop|The lane is gone/u,
+    `the console called ${project} stopped`,
+  )
+  await view.until('the open outcome', /Fleet cannot tell yet whether the stop finished/u)
+}
+
+const FIRST_RUN = `run_${'a'.repeat(32)}`
+const NEXT_RUN = `run_${'c'.repeat(32)}`
+
 test('a stop is confirmed only when Fleet saw it and the lane has left the list', {
-  timeout: 180_000,
+  timeout: 120_000,
 }, async () => {
   const at = await workspace()
-  const livesOn = join(at.directory, 'lives-on')
-  const stop = async (view, project, count) => {
-    await view.find(project)
-    view.write('x')
-    await view.until('the confirmation', new RegExp(`Cancel ${project}\\?`, 'u'))
-    view.write('y')
-    await at.effectCount(count)
-    await view.until('the outcome', /Fleet cannot tell|Fleet confirmed the stop/u)
-    assert.doesNotMatch(
-      view.screen(),
-      /Fleet confirmed the stop/u,
-      `the console called ${project} stopped`,
-    )
-    await view.until('the open outcome', /Fleet cannot tell yet whether the stop finished/u)
-  }
   try {
-    await at.lanes(lane('alpha', 'a1'), lane('beta', 'b1'))
+    // Fleet recorded "stopped" although it could not see whether the lane ended.
+    await at.lanes(lane('alpha', 'a1', { run: FIRST_RUN }))
+    await writeFile(join(at.directory, 'lives-on'), '')
+    const view = at.open()
+    await view.until('the lane', /alpha/u)
+    await openStop(at, view, 'alpha')
 
-    // 1. Fleet recorded "stopped" although it could not read the list that would show the lane.
-    await writeFile(livesOn, '')
-    let view = at.open()
-    await view.until('the lanes', /alpha[\s\S]*beta/u)
-    await stop(view, 'alpha', 1)
-    await rm(livesOn)
-    await view.until('the end of the lane', /alpha · Fleet confirmed the stop/u)
+    // It ends, and another agent starts under its name before the console asks again.
+    await at.lanes(lane('alpha', 'a2', { run: NEXT_RUN }))
+    await view.until('the end of the first alpha', /alpha · Fleet confirmed the stop/u)
     await at.nothingSaved()
+    assert.equal((await at.effects()).length, 1)
+  } finally {
+    await at.close()
+  }
+})
 
-    // 2. Fleet itself says that it does not know. A console opened later asks it again.
+test('a lane that is gone settles a stop whose end Fleet never recorded', {
+  timeout: 120_000,
+}, async () => {
+  const at = await workspace()
+  const unreadable = join(at.directory, 'unreadable')
+  try {
+    await at.lanes(lane('alpha', 'a1', { run: FIRST_RUN }))
+    // While nobody can read the list, the lane can still be there.
     await at.mode('unseen')
-    await stop(view, 'beta', 2)
+    await writeFile(unreadable, '')
+    let view = at.open()
+    await view.until('the lane', /alpha/u)
+    await openStop(at, view, 'alpha')
     await view.kill()
-    await at.mode('')
+
+    await rm(unreadable)
     view = at.open()
-    await view.until('the later outcome', /beta · earlier cancel: Fleet confirmed the stop/u)
+    await view.until(
+      'the end without a record',
+      /alpha · earlier cancel: The lane is gone; Fleet did not record the end/u,
+    )
     await at.nothingSaved()
-    assert.equal((await at.effects()).length, 2, 'a stop was sent twice')
+    assert.equal((await at.effects()).length, 1)
   } finally {
     await at.close()
   }
