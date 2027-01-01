@@ -19,7 +19,6 @@ Read Braid's exact direct versions from [package.json](../package.json), and phy
 | [`@tangle-network/agent-eval`](https://github.com/tangle-network/agent-eval) | Run records, judges, trace analysts, comparisons, and feedback trajectories |
 | `@tangle-network/agent-provider-cli-bridge` | CLI Bridge environment adapter with retained sessions, live streaming, replay, retry-safe turns, exact native session close, durable interaction response, explicit cancel, and host cwd support |
 | `@tangle-network/agent-provider-tangle` | Tangle environment adapter with retained control, interaction response, workspace branching, interactive-agent operations, and stopped-environment recovery |
-| `@tangle-network/agent-provider-daytona` | Bundled registered-provider adapter; its exec-only contract refuses agent execution and context transfer |
 | `@tangle-network/sandbox` | Tangle cloud client used by the provider, including keyed checkpoint/fork and interactive-agent operations |
 
 Braid uses the public Interface subpaths for profile construction, snapshots, security, schema, harness capabilities, and interactions.
