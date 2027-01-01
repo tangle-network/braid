@@ -221,16 +221,8 @@ export function assertPersistablePayload(value: JsonValue): void {
   }
 
   rejectTypedSecretAnswers(value)
-  const canonicalTransfer =
-    value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? persistedContextTransferEventRequest(
-          (value as Readonly<Record<string, JsonValue>>).__braidEvent,
-        )
-      : undefined
-  const canonicalPlanPath =
-    canonicalTransfer === undefined
-      ? undefined
-      : `$.__braidEvent.${canonicalTransfer.path.join('.')}.plan`
+  // Throws when the event carries a handoff request that is not exact.
+  persistedContextTransferEventRequest(jsonRecord(value)?.__braidEvent)
 
   const connectionReferences = hasValidatedConnectionReferences(value)
 
@@ -256,13 +248,6 @@ export function assertPersistablePayload(value: JsonValue): void {
         (isSafeNumericTelemetryField(key, child) ||
           isSafeBooleanTelemetryField(key, child) ||
           isSafeTokenUsageRecord(key, child))
-      const isCanonicalTokenEstimate =
-        !containsSecret &&
-        canonicalTransfer !== undefined &&
-        path === canonicalPlanPath &&
-        key === 'estimatedTokens' &&
-        typeof child === 'number' &&
-        child === canonicalTransfer.request.plan.estimatedTokens
       const isSafeCapability = !containsSecret && isSafeInteractionCapabilityFlag(path, key, child)
       const isSafeSecretMetadata =
         !containsSecret &&
@@ -280,7 +265,6 @@ export function assertPersistablePayload(value: JsonValue): void {
         isJournalSecretFieldName(key) &&
         !isSecretMarker &&
         !isSafeTelemetry &&
-        !isCanonicalTokenEstimate &&
         !isSafeCapability &&
         !isSafeSecretMetadata
       ) {
