@@ -14,21 +14,11 @@ export function persistedContextTransferRequest(value: unknown): ContextTransfer
     throw new RangeError('The canonical handoff request contains unrecognized fields')
   if (Buffer.byteLength(JSON.stringify(request), 'utf8') > MAX_PERSISTED_CONTEXT_REQUEST_BYTES)
     throw new RangeError('The canonical handoff request exceeds the durable payload limit')
-  const sanitized = redactStructuredValueWithNumericTelemetry(request, undefined, {
+  const candidate = redactStructuredValueWithNumericTelemetry(request, undefined, {
     maxDepth: 8,
     maxItems: 20_000,
     maxBytes: MAX_PERSISTED_CONTEXT_REQUEST_BYTES,
-  }) as ContextTransferRequest
-  const candidate = {
-    ...sanitized,
-    plan: {
-      ...sanitized.plan,
-      // This one schema-validated integer is a count, not credential material.
-      ...(request.plan.estimatedTokens === undefined
-        ? {}
-        : { estimatedTokens: request.plan.estimatedTokens }),
-    },
-  }
+  })
   if (canonicalDigest(candidate) !== canonicalDigest(request))
     throw new RangeError(
       'The canonical handoff request cannot be retained without redaction or truncation',

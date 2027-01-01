@@ -12,28 +12,12 @@ const MAX_KEY_BYTES = 128
 /** Bytes a long text leaves every other string of the value: more than any public identifier. */
 const MIN_FAIR_BYTES = 128
 const OPAQUE_REFERENCE = /^(?:cred:v1:|sha(?:256|512):)[A-Za-z0-9._:/-]{1,512}$/u
-const SAFE_NUMERIC_FIELDS = new Set([
-  'inputtokens',
-  'outputtokens',
-  'reasoningtokens',
-  'prompttokens',
-  'completiontokens',
-  'totaltokens',
-  'cachedtokens',
-  'cachedprompttokens',
-  'cachewritetokens',
-  'tokensinput',
-  'tokensoutput',
-  'maxtokens',
-  'maxcompletiontokens',
-  'maxoutputtokens',
-  'maxreasoningtokens',
-  'maxvisibleoutputtokens',
-  'maxtotaloutputtokens',
-  'mintokens',
-  'tokencount',
-  'tokenestimate',
-])
+/**
+ * The name of a count of tokens: `tokens` after words that only say which tokens were counted. Any
+ * other word, as in `accessTokens`, or none at all leaves the field a secret, number or not.
+ */
+const TOKEN_COUNT_NAME =
+  /^(?:(?:estimated|max|min|total|input|output|prompt|completion|reasoning|visible|context|cached|cache|read|write|creation)+tokens|tokens(?:input|output)|token(?:count|estimate))$/u
 const SAFE_BOOLEAN_FIELDS = new Set(['tokensknown'])
 const JOURNAL_SECRET_NAME =
   /(secret|password|passphrase|token|bearer|authorization|credential|private(?:[_-]?key)?|api[-_]?key)/iu
@@ -46,7 +30,7 @@ const SAFE_NAME_LIST_FIELDS = new Set(['secretnames'])
 export function isSafeNumericTelemetryField(key: string, value: unknown): value is number {
   const normalized = key.replace(/[^a-z0-9]/giu, '').toLowerCase()
   return (
-    SAFE_NUMERIC_FIELDS.has(normalized) &&
+    TOKEN_COUNT_NAME.test(normalized) &&
     typeof value === 'number' &&
     Number.isFinite(value) &&
     value >= 0
