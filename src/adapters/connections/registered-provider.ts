@@ -20,13 +20,18 @@ export async function createRegisteredEnvironmentProvider(
       { connectionId: record.id },
     )
   }
+  const factory = options.providerRegistryFactory
+  if (factory === undefined) {
+    throw new ConnectionError(
+      'CONNECTION_UNSUPPORTED',
+      `Braid has no built-in adapter for "${name}". Use a CLI Bridge or Tangle connection to run agents; an application that embeds Braid can register its own adapter.`,
+      { connectionId: record.id },
+    )
+  }
   signal?.throwIfAborted()
   const endpoint = connectionEndpoint(record, options)
   const credential = await readConnectionCredential(record, options, endpoint)
   signal?.throwIfAborted()
-  const factory =
-    options.providerRegistryFactory ??
-    (await import('./bundled-provider-registry.js')).createBundledConnectionProviderRegistry
   const registry = await factory({
     record,
     endpoint,

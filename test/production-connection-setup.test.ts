@@ -108,6 +108,36 @@ test('first-run discovery rejects remote HTTP before transmitting Bridge authent
   }
 })
 
+test('a saved connection without an adapter is refused before its credential is read', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'braid-registered-connection-'))
+  const setup = await loadProductionSetup({ workspace, fetch: bridgeFetch })
+  const base = setup.connections.find((candidate) => candidate.kind === 'tangle-sandbox')
+  if (base === undefined) throw new Error('setup catalog is incomplete')
+  let credentialReads = 0
+  const connection = createProductionConnectionAdapter(
+    {
+      ...base,
+      kind: 'agent-provider',
+      name: 'Daytona',
+      endpoint: 'https://daytona.example.test',
+      credentialRef: 'saved-daytona-key' as NonNullable<typeof base.credentialRef>,
+      providerOptions: { provider: 'daytona', account: 'team', region: 'us' },
+    },
+    {
+      credentials: new MemoryCredentialStore(),
+      credentialRefResolver: () => {
+        credentialReads += 1
+        return credentialRef('cred:v1:saved-daytona-key')
+      },
+    },
+  )
+  await assert.rejects(connection.capabilities(), {
+    code: 'CONNECTION_UNSUPPORTED',
+    message: /no built-in adapter for "daytona"/u,
+  })
+  assert.equal(credentialReads, 0)
+})
+
 test('remote CLI Bridge setup requires protected authentication before persistence', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'braid-remote-bridge-setup-'))
   const setup = await loadProductionSetup({ workspace, fetch: bridgeFetch })

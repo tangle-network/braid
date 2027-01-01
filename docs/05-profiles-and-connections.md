@@ -633,9 +633,8 @@ Linked pre-admission and post-admission records retain the exact requested value
 
 A saved `agent-provider` connection names its installed Runtime adapter in `providerOptions.provider`.
 Its existing endpoint, account, region, credential reference, workspace request and resource fields keep their current meanings.
-The bundled Daytona adapter constructs a Runtime registry with the selected credential, endpoint and explicit target region. Its current exec-only contract refuses agent execution and context transfer before creating a sandbox.
-The bundled E2B route refuses construction until its shared adapter can bind an explicit endpoint; it never falls back to ambient credentials or transport settings.
-An embedding application can construct a Runtime provider registry through `connectionOptions.providerRegistryFactory` for any other adapter and that exact saved connection.
+Braid bundles no such adapter: the `braid` program refuses these connections with an explanation before it reads a credential.
+An embedding application constructs a Runtime provider registry for that exact saved connection through `connectionOptions.providerRegistryFactory`.
 The callback receives only that connection's validated endpoint and origin-bound credential; it must construct adapters for the selected account and region.
 Braid never loads executable provider configuration from a workspace file.
 
@@ -647,6 +646,6 @@ Workspace fork and cleanup lookups use the source run's admitted connection too.
 
 Providers own profile validation, environment creation, retained sessions and context attachment.
 Braid refuses unsupported keyed execution, workspace restore and context attachment before allocation.
-Exec-only adapters such as the currently published Daytona and E2B adapters do not become full agent runners by registering them.
+An adapter that only runs commands, or that cannot create an environment under an idempotency key, does not become an agent runner by registering it.
 A context handoff uses the shared selected-context request builder, the complete accepted destination profile, and a canonical receipt.
 Workspace snapshots contain manifest and archive references only; the accepted plan binds the complete snapshot-reference digest.
