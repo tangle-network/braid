@@ -68,7 +68,8 @@ export class StorageJournal implements JournalPort, EffectStoragePort {
   readonly #runSequences = new Map<RunId, number>()
   /** Runs whose terminal event is durable; storage refuses their further output. */
   readonly #terminalRuns = new Set<RunId>()
-  readonly #fallbackFingerprint = createInMemoryOperationFingerprint()
+  readonly #fingerprint: NonNullable<EffectStoragePort['fingerprint']>
+  readonly fingerprintIsEphemeral: boolean
   readonly #initialState: BraidState | undefined
   #replayEvents: readonly BraidEventEnvelope[] | undefined
   #pending: Promise<void> = Promise.resolve()
@@ -86,6 +87,10 @@ export class StorageJournal implements JournalPort, EffectStoragePort {
     } = {},
   ) {
     this.#storage = storage
+    this.#fingerprint =
+      storage.fingerprint?.bind(storage) ?? createInMemoryOperationFingerprint().fingerprint
+    this.fingerprintIsEphemeral =
+      storage.fingerprint === undefined || storage.fingerprintIsEphemeral === true
     this.#clock = clock
     this.#events = events.slice(-MAX_IN_MEMORY_EVENTS).map((event) => structuredClone(event))
     this.#initialState =
@@ -381,6 +386,6 @@ export class StorageJournal implements JournalPort, EffectStoragePort {
   }
 
   fingerprint(input: { readonly effectKind: string; readonly request: unknown }): string {
-    return this.#storage.fingerprint?.(input) ?? this.#fallbackFingerprint.fingerprint(input)
+    return this.#fingerprint(input)
   }
 }

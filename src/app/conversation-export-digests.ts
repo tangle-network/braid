@@ -72,6 +72,21 @@ export function exportedFeedbackDecision(decision: Fields): unknown {
   })(answered ? without(decision, ['feedback']) : decision)
 }
 
+// A bounded projection can omit a collection or replace it with a truncation marker.
+const removeConversationDigests = changed({
+  branches: each(exportedBranch),
+  messages: each(exportedMessage),
+  messageParts: each(exportedPart),
+  runs: each(exportedRun),
+  analyses: each(exportedAnalysis),
+  graphEdges: each(exportedGraphEdge),
+  feedbackDecisions: each(exportedFeedbackDecision),
+})
+
+export function exportedConversationContent(record: Fields): Fields {
+  return removeConversationDigests(record) as Fields
+}
+
 /** A handoff's transfer holds digests at every depth beside a copy of messages the export has. */
 function exportedRequest(value: unknown): unknown {
   return isFields(value)

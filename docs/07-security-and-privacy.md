@@ -112,7 +112,9 @@ Braid versions before this rule stored plain digests of answers in the encrypted
 An interaction containing a secret answer field cannot be converted into an automation rule; manual response is the only first-release path.
 
 The journal keeps a queued message or a steer with its secrets masked. The exact text of one that lost a part stays in the memory of the process that took it.
-The digest of a steer or a stop that the journal and its effect record keep covers the masked text and reason, because a plain digest of a short secret gives it away to whoever tries every value. The digest of an analysis request, which covers its question, is keyed with the database key.
+The digest of a steer or a stop that the journal and its effect record keep covers the masked text and reason, because a plain digest of a short secret gives it away to whoever tries every value. SQLite also keeps a keyed fingerprint of the exact reason for each new cancellation. Repeating its operation ID with a different reason returns `OPERATION_CONFLICT`, even after a restart and even when the two reasons have the same masked text. A custom store without a stable key still sends the first cancellation. After the application reopens, a retry with the same stored text returns the earlier receipt and explains that the exact reasons cannot be compared. A visibly different reason still conflicts. Older records retain their original comparison.
+
+The digest of an analysis request, which covers its question, is keyed with the database key.
 
 JavaScript cannot guarantee that a secret has been physically erased from process memory, so Braid minimizes copies and lifetime rather than claiming memory erasure.
 

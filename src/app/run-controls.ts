@@ -193,9 +193,8 @@ async function control(
       text: request.text === undefined ? null : redactSensitiveText(request.text),
       cursor: request.cursor ?? null,
     })
-  const digest = digestWith(
-    request.reason === undefined ? null : redactSensitiveText(request.reason),
-  )
+  const maskedReason = request.reason === undefined ? null : redactSensitiveText(request.reason)
+  const digest = digestWith(maskedReason)
   const previous = context.ledger.getControl(request.operationId)
   if (previous) {
     if (
@@ -210,7 +209,7 @@ async function control(
         `Operation ${request.operationId} has different input`,
       )
     const acknowledgement = await previous.acknowledgement
-    if (acknowledgement.outcome === 'unknown') {
+    if (acknowledgement.outcome === 'unknown' && previous.replayNotice === undefined) {
       if (!context.currentEffect(request.operationId))
         return existingControlReceipt(context, request.operationId, controlKind, previous)
       const reconciled = await context.executeControl(request)
@@ -265,7 +264,13 @@ async function control(
       operationId: request.operationId,
       control: controlKind,
       digest,
-      ...(reasonFingerprint === undefined ? {} : { reasonFingerprint }),
+      // A process-local key distinguishes live retries only. Its binding cannot be reopened.
+      ...(context.canRestoreReasonFingerprint && reasonFingerprint !== undefined
+        ? { reasonFingerprint }
+        : {}),
+      ...(!context.canRestoreReasonFingerprint && reasonFingerprint !== undefined
+        ? { reasonComparisonUnavailable: true }
+        : {}),
       binding: {
         ...(request.providerSessionId === undefined
           ? {}
@@ -627,6 +632,7 @@ async function existingControlReceipt(
     runId: record.runId,
     control,
     replayed: true,
+    ...(record.replayNotice === undefined ? {} : { notice: record.replayNotice }),
     acknowledgement,
     status: context.findRun(record.runId).status,
     completion: record.completion,

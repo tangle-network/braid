@@ -35,6 +35,7 @@ export async function dispatchCoreIntent(
         operationId: receipt.operationId,
         runId: receipt.runId,
         control: 'cancel',
+        ...(receipt.notice === undefined ? {} : { notice: receipt.notice }),
         replayed: receipt.replayed,
         outcome: receipt.acknowledgement.outcome,
         revision: context.app.state().revision,

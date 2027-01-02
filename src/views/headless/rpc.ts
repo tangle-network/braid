@@ -426,6 +426,9 @@ export async function runRpc(
             command: generic.command,
             ...(result.runId === undefined ? {} : { runId: result.runId }),
             ...(result.control === undefined ? {} : { control: result.control }),
+            ...(result.control === 'cancel' && result.notice !== undefined
+              ? { notice: result.notice }
+              : {}),
             ...(result.outcome === undefined ? {} : { outcome: result.outcome }),
             ...(result.position === undefined ? {} : { position: result.position }),
             ...(result.replayed === undefined ? {} : { replayed: result.replayed }),

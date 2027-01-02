@@ -57,6 +57,7 @@ export function legacyCancel(host: LegacyCancelHost, input: CancelInput): Cancel
       runId,
       revision: state.revision,
       replayed: true,
+      ...(previous.replayNotice === undefined ? {} : { notice: previous.replayNotice }),
       completion: previous.completion.then(host.snapshot),
     }
   }

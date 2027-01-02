@@ -44,6 +44,7 @@ export function readOnlyEffectStorage(storage: EffectStoragePort): EffectStorage
   const fingerprint = storage.fingerprint?.bind(storage)
   return {
     ...(fingerprint === undefined ? {} : { fingerprint }),
+    ...(storage.fingerprintIsEphemeral ? { fingerprintIsEphemeral: true } : {}),
     reserveEffect: refuse,
     appendEffect: refuse,
     current: (id) => storage.current(id),

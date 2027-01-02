@@ -265,6 +265,7 @@ interface JournalPort {
 }
 
 interface EffectStoragePort {
+  fingerprint?(input: { readonly effectKind: string; readonly request: unknown }): string
   current(operationId: string): EffectRecord | undefined
   latest(operationId: string, requestDigest: string): EffectRecord | undefined
   appendEffect(record: EffectRecord): void
@@ -273,6 +274,8 @@ interface EffectStoragePort {
 ```
 
 The production SQLite implementation makes `appendEffect` durable before it returns and records the canonical request digest with every effect status.
+
+Custom storage adapters that support new direct analysis requests must implement `fingerprint`. Return a keyed 64-character hexadecimal digest of the operation kind and canonical request. Keep the key in protected storage and reuse it when reopening the same store so retries resolve to the original analysis. SQLite uses its database key. The in-memory adapter keeps a key for the lifetime of the store.
 
 The execution adapter must be thin enough that contract tests can run directly against both CLI Bridge and Tangle providers.
 

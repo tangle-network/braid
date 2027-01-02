@@ -130,6 +130,8 @@ export interface OperationRecord {
   readonly id: OperationId
   readonly kind: OperationKind
   readonly requestDigest: Digest
+  readonly cancelReasonFingerprint?: Digest
+  readonly cancelReasonComparisonUnavailable?: true
   readonly status: OperationStatus
   readonly target?: OperationTarget
   readonly result?: Readonly<Record<string, JsonValue>>

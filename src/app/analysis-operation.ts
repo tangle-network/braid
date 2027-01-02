@@ -68,7 +68,6 @@ export function keyedAnalysisIdentity(
   input: AnalysisIdentityInput,
 ): AnalysisIdentity {
   const plain = analysisIdentity(input)
-  if (host.fingerprint === undefined) return plain
   const { analyses, operations } = host.currentState()
   const recorded =
     analyses.some(({ id }) => id === plain.analysisId) ||
@@ -76,6 +75,12 @@ export function keyedAnalysisIdentity(
       ({ id, requestDigest }) => id === plain.operationId && requestDigest === plain.requestDigest,
     )
   if (recorded) return plain
+  if (host.fingerprint === undefined) {
+    throw new AnalysisOperationError(
+      'ANALYSIS_OPERATION_UNAVAILABLE',
+      "This storage adapter has no stable fingerprint, so a new analysis can't be saved safely. Add fingerprint to the adapter.",
+    )
+  }
   const request = identifiedRequest(input)
   return identityFor(
     input,

@@ -152,7 +152,7 @@ export type ControlPort = StateReader &
   LedgerAccess &
   RuntimeStreamSanitizerAccess &
   ControlDispatchAccess &
-  EffectReader
+  EffectReader & { readonly canRestoreReasonFingerprint: boolean }
 
 export type QueuePort = StateReader & JournalWriter & LedgerAccess
 

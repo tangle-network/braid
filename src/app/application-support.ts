@@ -24,6 +24,7 @@ import { AppError } from './errors.js'
 import {
   cancelRequestDigest,
   DEFAULT_CANCEL_REASON,
+  keylessCancelReplayNotice,
   shutdownRequestDigest,
 } from './operation-ledger.js'
 import { snapshotFailure } from './provider-snapshot.js'
@@ -124,6 +125,7 @@ function runOutcome(context: StateReader, runId: string): EffectDispatchResult {
 }
 
 export interface RestoreOperationsTarget {
+  readonly canRestoreReasonFingerprint: boolean
   readonly state: () => BraidState
   readonly ledger: RunLedger
 }
@@ -155,6 +157,12 @@ export function restoreApplicationOperations(
     const detail = operation.result?.detail
     target.ledger.setControl(operation.id, {
       digest: operation.requestDigest,
+      ...(operation.cancelReasonComparisonUnavailable
+        ? { replayNotice: keylessCancelReplayNotice(outcome) }
+        : {}),
+      ...(target.canRestoreReasonFingerprint && operation.cancelReasonFingerprint !== undefined
+        ? { reasonFingerprint: operation.cancelReasonFingerprint }
+        : {}),
       runId: run.id,
       control: 'cancel',
       acknowledgement: Promise.resolve({
@@ -238,9 +246,12 @@ export function restoreApplicationOperations(
         digest,
         runId: event.runId,
         control: event.control,
-        ...(event.reasonFingerprint === undefined
-          ? {}
-          : { reasonFingerprint: event.reasonFingerprint }),
+        ...(event.control === 'cancel' && event.reasonComparisonUnavailable
+          ? { replayNotice: keylessCancelReplayNotice('unknown') }
+          : {}),
+        ...(target.canRestoreReasonFingerprint && event.reasonFingerprint !== undefined
+          ? { reasonFingerprint: event.reasonFingerprint }
+          : {}),
         acknowledgement: Promise.resolve({
           operationId: event.operationId,
           outcome: 'unknown',
@@ -269,6 +280,9 @@ export function restoreApplicationOperations(
     if (record) {
       target.ledger.setControl(operationId, {
         ...record,
+        ...(record.replayNotice === undefined
+          ? {}
+          : { replayNotice: keylessCancelReplayNotice(acknowledgement.outcome) }),
         acknowledgement: Promise.resolve(acknowledgement),
       })
     }

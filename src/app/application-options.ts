@@ -14,7 +14,7 @@ export interface CancelInput {
   readonly reason?: string
 }
 
-export type CancelReceipt = Omit<SendReceipt, 'admission'> & { readonly replayed: boolean }
+export type CancelReceipt = Omit<SendReceipt, 'admission'> & { readonly notice?: string }
 
 export interface BraidApplicationOptions {
   readonly profile: Readonly<AgentProfile>

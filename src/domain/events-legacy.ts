@@ -195,6 +195,7 @@ export type LegacyBraidEvent =
       readonly control: BraidControlKind
       readonly digest: string
       readonly reasonFingerprint?: string
+      readonly reasonComparisonUnavailable?: true
       /** Present even for absent session/cursor values, so restart cannot rebind a retry. */
       readonly binding?: {
         readonly providerSessionId?: string

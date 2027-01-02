@@ -73,12 +73,18 @@ export class AnalysisService {
   }
 
   async *stream(request: AnalysisRequest): AsyncGenerator<AnalysisProgress, void, void> {
-    if (!this.#reconciled) await this.reconcile()
-    if (
+    const hasCommandRecord =
       request.clientRequestDigest !== undefined &&
       request.operationId !== undefined &&
       this.#host.currentState().operations.some((operation) => operation.id === request.operationId)
-    ) {
+    // On a keyless store, recognize an old identity or refuse the new analysis
+    // before startup reconciliation can write to the journal.
+    const legacy =
+      this.#host.fingerprint === undefined && !hasCommandRecord
+        ? await prepareAnalysisRequest(this.#host, request)
+        : undefined
+    if (!this.#reconciled) await this.reconcile()
+    if (hasCommandRecord) {
       const record = this.#host
         .currentState()
         .analyses.find((analysis) => analysis.operationId === request.operationId)
@@ -115,7 +121,7 @@ export class AnalysisService {
       yield this.#lifecycle.replay(record, evidence)
       return
     }
-    const prepared = await prepareAnalysisRequest(this.#host, request)
+    const prepared = legacy ?? (await prepareAnalysisRequest(this.#host, request))
     const existing = this.#lifecycle.existing(prepared.identity)
     if (existing !== undefined) {
       if (existing.status === 'preparing' || existing.status === 'running') {
