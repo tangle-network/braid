@@ -146,12 +146,13 @@ export type ExecutionRunPort = StateReader &
   EffectReader
 
 export type ControlPort = StateReader &
+  Pick<AdmissionReplayAccess, 'fingerprint'> &
   JournalWriter &
   ExecutionAccess &
   LedgerAccess &
   RuntimeStreamSanitizerAccess &
   ControlDispatchAccess &
-  EffectReader
+  EffectReader & { readonly canRestoreReasonFingerprint: boolean }
 
 export type QueuePort = StateReader & JournalWriter & LedgerAccess
 

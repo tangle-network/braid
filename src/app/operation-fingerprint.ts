@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { canonicalJson } from '../domain/canonical.js'
+import type { EffectStoragePort } from '../ports/effect-storage.js'
 
 const FINGERPRINT_DOMAIN = 'braid-operation-fingerprint:v1\u0000'
 
@@ -13,6 +14,10 @@ export interface OperationFingerprintPort {
     readonly effectKind: string
     readonly request: unknown
   }) => string
+}
+
+export function storedOperationFingerprint(storage: EffectStoragePort) {
+  return storage.fingerprintIsEphemeral ? undefined : storage.fingerprint?.bind(storage)
 }
 
 export function createInMemoryOperationFingerprint(): OperationFingerprintPort {

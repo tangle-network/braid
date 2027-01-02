@@ -66,6 +66,12 @@ export function reduceLifecycleEvent(
           id: operationId,
           kind: event.control === 'cancel' ? 'cancel-run' : 'custom',
           requestDigest: parseDigestValue(event.digest),
+          ...(event.control === 'cancel' && event.reasonFingerprint !== undefined
+            ? { cancelReasonFingerprint: parseDigestValue(event.reasonFingerprint) }
+            : {}),
+          ...(event.control === 'cancel' && event.reasonComparisonUnavailable
+            ? { cancelReasonComparisonUnavailable: true }
+            : {}),
           status: 'pending',
           target: { kind: 'run', id: runId },
           createdAt: occurredAt,

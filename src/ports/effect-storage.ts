@@ -68,6 +68,8 @@ export interface EffectStoragePort {
     readonly effectKind: string
     readonly request: unknown
   }) => string
+  /** True when this adapter can fingerprint a live request but its key cannot be reopened. */
+  readonly fingerprintIsEphemeral?: boolean
   /** Atomically admits one operation before any external dispatch. */
   reserveEffect(record: EffectRecord): { readonly record: EffectRecord; readonly created: boolean }
   current(operationId: string): EffectRecord | undefined

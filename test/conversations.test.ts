@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, readFile, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import { AppError } from '../src/app/application.js'
 import { createBraidApplication } from '../src/app/composition.js'
+import {
+  ConversationExports,
+  MAX_CONVERSATION_DOCUMENT_ITEMS,
+} from '../src/app/conversation-exports.js'
 import { canonicalDigest } from '../src/domain/canonical.js'
+import { parseMessageId } from '../src/domain/ids.js'
 import { assertBraidState } from '../src/domain/invariants.js'
 
 async function initializedApp() {
@@ -124,6 +129,77 @@ test('conversation exports are redacted, bounded, and never overwrite a path', a
       }),
     (error: unknown) => error instanceof Error,
   )
+})
+
+test('excess metadata prevents JSON export while Markdown retains visible messages', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-oversized-export-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const app = await initializedApp()
+  await app.send({ operationId: 'op-export-large-turn', text: 'inspect output' }).completion
+  const state = app.state()
+  const part = state.messageParts[0]
+  assert.ok(part)
+  const largeResult = {
+    ...part,
+    kind: 'tool-result' as const,
+    status: 'completed' as const,
+    summary: 'Large tool result',
+    output: Array<number>(MAX_CONVERSATION_DOCUMENT_ITEMS).fill(0),
+  }
+  let receipts = 0
+  const exporter = new ConversationExports({
+    state: () => ({ ...state, messageParts: [largeResult] }),
+    now: () => part.createdAt,
+    commit: async () => {
+      receipts++
+    },
+  })
+  const json = join(root, 'conversation.json')
+  await assert.rejects(
+    exporter.export({ operationId: 'op-large-json', format: 'json', destination: json }),
+    (error: unknown) => error instanceof AppError && error.code === 'EXPORT_TOO_LARGE',
+  )
+  await assert.rejects(stat(json), { code: 'ENOENT' })
+  assert.equal(receipts, 0)
+
+  const destination = join(root, 'conversation.md')
+  const markdown = await exporter.export({
+    operationId: 'op-large-markdown',
+    format: 'markdown',
+    destination,
+  })
+  const file = await readFile(destination, 'utf8')
+  assert.match(file, /inspect output/u)
+  assert.ok(file.includes(markdown.contentDigest))
+  assert.equal(Buffer.byteLength(file), markdown.bytes + 1)
+  assert.equal(receipts, 1)
+})
+
+test('Markdown enforces the byte limit on the rendered transcript', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-oversized-markdown-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const app = await initializedApp()
+  await app.send({ operationId: 'op-transcript-turn', text: 'inspect output' }).completion
+  const state = app.state()
+  const message = state.messages.find((item) => item.role === 'user')
+  assert.ok(message)
+  const text = 'ordinary text '.repeat(2048)
+  const messages = Array.from({ length: 80 }, (_, i) => ({
+    ...message,
+    id: parseMessageId(`message-export-${i}`),
+    text,
+  }))
+  const exporter = new ConversationExports({
+    state: () => ({ ...state, messages }),
+    now: () => message.createdAt,
+    commit: async () => assert.fail('Oversized transcript recorded a receipt'),
+  })
+  const destination = join(root, 'conversation.md')
+  await assert.rejects(
+    exporter.export({ operationId: 'op-transcript-md', format: 'markdown', destination }),
+    (error: unknown) => error instanceof AppError && error.code === 'EXPORT_TOO_LARGE',
+  )
+  await assert.rejects(stat(destination), { code: 'ENOENT' })
 })
 
 test('conversation import round-trips history offline and retries exactly once', async () => {

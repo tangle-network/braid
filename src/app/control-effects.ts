@@ -7,7 +7,7 @@ import type {
 } from '../ports/execution.js'
 import { redactSensitiveText } from '../domain/redaction.js'
 import type { ControlDispatchOptions, ControlEffectRequest } from './application-ports.js'
-import type { SerializedEffectCoordinator } from './effect-coordinator.js'
+import { effectRequestDigest, type SerializedEffectCoordinator } from './effect-coordinator.js'
 import { isConnectionRefused, safeDiagnostic, runtimeFailureDiagnostic } from './provider-values.js'
 
 export async function executeControlEffect(input: {
@@ -26,18 +26,27 @@ export async function executeControlEffect(input: {
   let providerResult: Promise<ControlAcknowledgement> | undefined
   let foregroundTimedOut = false
   let dispatched: ControlAcknowledgement | undefined
+  const effectKind = `run.control.${request.control}`
+  // The effect's record keeps a digest of this request, which must not give a secret away.
+  const effectRequest = {
+    ...durable,
+    providerSessionId: request.providerSessionId ?? null,
+    reason: request.reason === undefined ? null : redactSensitiveText(request.reason),
+    text: request.text === undefined ? null : redactSensitiveText(request.text),
+    cursor: request.cursor ?? null,
+  }
+  // An older record's digest covers the reason as it was given, and its repeat keeps that digest.
+  const asGiven = effectRequestDigest({
+    effectKind,
+    request: { ...effectRequest, reason: request.reason ?? null },
+  })
+  const recorded = input.effects.current(request.operationId)?.requestDigest
   const effect = input.effects.start(
     {
       operationId: request.operationId,
-      effectKind: `run.control.${request.control}`,
-      request: {
-        ...durable,
-        providerSessionId: request.providerSessionId ?? null,
-        reason: request.reason ?? null,
-        // The effect's record keeps a digest of this request, which must not give a secret away.
-        text: request.text === undefined ? null : redactSensitiveText(request.text),
-        cursor: request.cursor ?? null,
-      },
+      effectKind,
+      request: effectRequest,
+      ...(recorded === asGiven ? { requestDigest: asGiven } : {}),
       serializationKey: `run:${request.runId}:control`,
       metadata: {
         runId: request.runId,

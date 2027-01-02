@@ -420,6 +420,15 @@ export function assertOperationRecord(record: OperationRecord): void {
   if (!OPERATION_KINDS.has(record.kind)) fail('operation.kind is not recognized')
   if (!OPERATION_STATUSES.has(record.status)) fail('operation.status is not recognized')
   assertDigest(record.requestDigest, 'operation.requestDigest')
+  if (record.cancelReasonFingerprint !== undefined)
+    assertDigest(record.cancelReasonFingerprint, 'operation.cancelReasonFingerprint')
+  if (
+    record.cancelReasonComparisonUnavailable !== undefined &&
+    (record.cancelReasonComparisonUnavailable !== true ||
+      record.kind !== 'cancel-run' ||
+      record.cancelReasonFingerprint !== undefined)
+  )
+    fail('operation.cancelReasonComparisonUnavailable requires a cancellation without a fingerprint')
   if (record.target !== undefined) {
     const kind = record.target.kind
     assertEntityId(kind, record.target.id, 'operation.target.id')

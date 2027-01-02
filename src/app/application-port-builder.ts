@@ -60,6 +60,7 @@ export interface PortBuilderInput {
   ) => Promise<import('../ports/execution.js').ControlAcknowledgement>
   readonly admitPersistedSend: (operationId: string, digest: string) => SendReceipt | undefined
   readonly fingerprint: AdmissionPort['fingerprint']
+  readonly controlFingerprint: AdmissionPort['fingerprint'] | undefined
   readonly startRun: (
     context: ExecutionRunPort,
     input: RunExecutionSnapshot,
@@ -85,6 +86,8 @@ export function buildPortViews(input: PortBuilderInput): PortViews {
   const currentEffect: EffectReader['currentEffect'] = (operationId) =>
     input.effects.current(operationId)
   const control: ControlPort = {
+    fingerprint: input.controlFingerprint ?? input.fingerprint,
+    canRestoreReasonFingerprint: input.controlFingerprint !== undefined,
     ...input.state,
     ...input.journal,
     execution: input.execution,

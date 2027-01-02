@@ -317,6 +317,9 @@ Markdown export is presentation-only and includes a machine-readable reference t
 Raw provider events and trace content require separate explicit inclusion because they may contain sensitive data.
 
 Export never includes credential values or secret interaction answers.
+Runs, analyses and feedback leave out the digests of their exact profile and request, because the document shows a masked copy of both. An analysis keeps the digest of its source. A digest that a person, an agent or a tool wrote, such as one in a finding, stays as it is.
+The export also leaves out what a handoff sent to its new session, because the document holds those messages already, and the environment identifiers, because a CLI Bridge identifier encodes a digest of the exact profile.
+An analysis that an older version recorded has an identifier made from the plain digest of its request, and the export keeps that identifier.
 
 Import validates schema, identifiers, graph acyclicity, checksums, redaction markers, and version migration before writing.
 

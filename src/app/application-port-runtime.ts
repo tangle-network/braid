@@ -32,6 +32,7 @@ export interface ApplicationPortRuntimeInput {
   readonly journal: ApplicationJournal
   readonly admitPersistedSend: (operationId: string, digest: string) => SendReceipt | undefined
   readonly fingerprint: import('./application-ports.js').AdmissionReplayAccess['fingerprint']
+  readonly controlFingerprint: ApplicationPortRuntimeInput['fingerprint'] | undefined
   readonly executeControl: (
     input: ControlEffectRequest,
     options?: ControlDispatchOptions,
@@ -81,6 +82,7 @@ export function buildApplicationPortRuntime(input: ApplicationPortRuntimeInput):
     executeControl: input.executeControl,
     admitPersistedSend: input.admitPersistedSend,
     fingerprint: input.fingerprint,
+    controlFingerprint: input.controlFingerprint,
     startRun: (context, runInput, admission, abort, requestDigest) =>
       startApplicationRun({
         effects: input.effects,

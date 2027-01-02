@@ -81,6 +81,7 @@ export function wireApplicationRuntime(
     executeControl: input.executeControl,
     admitPersistedSend: input.admitPersistedSend,
     fingerprint: input.fingerprint,
+    controlFingerprint: input.controlFingerprint,
     send: input.send,
     ...(input.afterRuntimeEvent === undefined
       ? {}

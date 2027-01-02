@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { readNoFollow, writePrivateFile } from '../adapters/persistence/safe-file.js'
+import { StructuredValueLimitError } from '../domain/bounded-structured.js'
 import { canonicalDigest, canonicalJson } from '../domain/canonical.js'
 import type { ConversationRecord, MessageRecord } from '../domain/entities.js'
 import { parseConversationId } from '../domain/ids.js'
@@ -9,6 +10,7 @@ import {
 } from '../domain/redaction.js'
 import type { BraidState } from '../domain/state.js'
 import { messagesVisibleOnBranch } from './conversation-context.js'
+import { exportedConversationContent } from './conversation-export-digests.js'
 import {
   acknowledgedOperation,
   coordinateConversationOperation,
@@ -65,7 +67,7 @@ export class ConversationExports {
     const state = this.#host.state()
     const conversation = selectConversation(state, input.conversationId)
     const format = input.format ?? 'json'
-    const document = conversationDocument(state, conversation, this.#host.now())
+    const document = conversationDocument(state, conversation, this.#host.now(), format)
     const content =
       format === 'json' ? canonicalJson(document) : conversationMarkdown(state, document)
     const bytes = Buffer.byteLength(content, 'utf8')
@@ -130,6 +132,7 @@ function conversationDocument(
   state: BraidState,
   conversation: ConversationRecord,
   exportedAt: string,
+  format: ExportConversationResult['format'],
 ): ConversationExportDocument {
   const branches = state.branches.filter((branch) => branch.conversationId === conversation.id)
   const branchIds = new Set(branches.map((branch) => branch.id))
@@ -165,7 +168,7 @@ function conversationDocument(
       )
       .map((node) => node.id),
   )
-  const content = redactStructuredValueWithNumericTelemetry(
+  const redacted = redactExportContent(
     {
       conversation,
       branches,
@@ -182,13 +185,9 @@ function conversationDocument(
         (decision) => decision.conversationId === conversation.id,
       ),
     },
-    undefined,
-    {
-      maxDepth: 24,
-      maxItems: MAX_CONVERSATION_DOCUMENT_ITEMS,
-      maxBytes: MAX_CONVERSATION_DOCUMENT_BYTES,
-    },
-  ) as Readonly<Record<string, unknown>>
+    format,
+  )
+  const content = exportedConversationContent(redacted)
   return {
     schemaVersion: 2,
     format: 'braid-conversation',
@@ -198,6 +197,26 @@ function conversationDocument(
     contentDigest: canonicalDigest(content),
     redacted: true,
     externalControlsDisabled: true,
+  }
+}
+
+function redactExportContent(
+  content: Readonly<Record<string, unknown>>,
+  format: ExportConversationResult['format'],
+) {
+  try {
+    return redactStructuredValueWithNumericTelemetry(content, undefined, {
+      maxDepth: 24,
+      maxItems: MAX_CONVERSATION_DOCUMENT_ITEMS,
+      maxBytes: MAX_CONVERSATION_DOCUMENT_BYTES,
+      overflow: format === 'json' ? 'reject' : 'mark',
+    }) as Readonly<Record<string, unknown>>
+  } catch (error) {
+    if (!(error instanceof StructuredValueLimitError)) throw error
+    throw new AppError(
+      'EXPORT_TOO_LARGE',
+      `Conversation export exceeds the ${error.limit} limit of ${error.bound}`,
+    )
   }
 }
 

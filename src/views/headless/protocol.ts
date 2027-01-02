@@ -238,6 +238,7 @@ export interface AckResponse {
   readonly position?: number
   readonly admission?: RunAdmissionReceipt
   readonly result?: unknown
+  readonly notice?: string
 }
 
 export interface EventResponse {

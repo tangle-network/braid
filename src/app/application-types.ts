@@ -94,6 +94,7 @@ export interface QueueReceipt {
 }
 
 export interface ControlReceipt {
+  readonly notice?: string
   readonly operationId: string
   readonly runId: string
   readonly control: BraidControlKind
@@ -128,6 +129,9 @@ export interface OperationRecord {
 }
 
 export interface ControlOperationRecord {
+  /** Present only after reopening a stop reason that had no storage-owned comparison key. */
+  readonly replayNotice?: string
+  readonly reasonFingerprint?: string
   readonly digest: string
   readonly runId: string
   readonly control: BraidControlKind

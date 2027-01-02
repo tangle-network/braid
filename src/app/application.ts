@@ -23,6 +23,7 @@ import {
   type QueuedInput,
 } from '../domain/state.js'
 import type { Clock } from '../ports/clock.js'
+import type { EffectStoragePort } from '../ports/effect-storage.js'
 import type { ExecuteTurnInput, ExecutionPort } from '../ports/execution.js'
 import type { IdSource } from '../ports/ids.js'
 import { ActiveReconnects } from './active-reconnects.js'
@@ -123,7 +124,10 @@ import {
   type ConfigurationActionTransition,
   createConfigurationActionTransition,
 } from './configuration-action-transition.js'
-import { createInMemoryOperationFingerprint } from './operation-fingerprint.js'
+import {
+  createInMemoryOperationFingerprint,
+  storedOperationFingerprint,
+} from './operation-fingerprint.js'
 import { RuntimeSelection } from './runtime-selection.js'
 import {
   describeStorageFailure,
@@ -199,15 +203,14 @@ export class BraidApplication {
     this.readOnly = options.readOnly === true
     const sharedEffects =
       options.effectStorage ?? (isEffectStorage(this.#journal) ? this.#journal : fallback)
-    const effectStorage = this.readOnly ? readOnlyEffectStorage(sharedEffects) : sharedEffects
-    const fallbackFingerprint = createInMemoryOperationFingerprint()
-    const fingerprint = (input: {
-      readonly effectKind: string
-      readonly request: unknown
-    }): string =>
-      (effectStorage as import('../ports/effect-storage.js').EffectStoragePort).fingerprint?.(
-        input,
-      ) ?? fallbackFingerprint.fingerprint(input)
+    const effectStorage: EffectStoragePort = this.readOnly
+      ? readOnlyEffectStorage(sharedEffects)
+      : sharedEffects
+    const effectFingerprint = effectStorage.fingerprint?.bind(effectStorage)
+    const fingerprint = effectFingerprint ?? createInMemoryOperationFingerprint().fingerprint
+    const storedFingerprint =
+      storedOperationFingerprint(effectStorage) ??
+      (isEffectStorage(this.#journal) ? storedOperationFingerprint(this.#journal) : undefined)
     this.#effects =
       options.effectCoordinator ??
       new SerializedEffectCoordinator(effectStorage, options.clock, {
@@ -306,6 +309,7 @@ export class BraidApplication {
           digest,
         }),
       fingerprint,
+      controlFingerprint: storedFingerprint,
       send: (input) => this.send(input),
       afterRuntimeEvent: (envelope, result) => {
         this.#interactions.acceptRuntimeEvent(envelope, result)
@@ -328,7 +332,7 @@ export class BraidApplication {
     })
     this.intelligence = createIntelligenceActions(
       {
-        fingerprint,
+        ...(storedFingerprint === undefined ? {} : { fingerprint: storedFingerprint }),
         currentState: () => this.#state,
         eventHistory: () => this.#journal.all(),
         loadEventHistory: (source) =>
@@ -388,6 +392,7 @@ export class BraidApplication {
         : { storage: options.conversationStorage }),
     })
     restoreApplicationOperations(persisted, {
+      canRestoreReasonFingerprint: storedFingerprint !== undefined,
       state: () => this.#state,
       ledger: this.#ledger,
     })
@@ -849,7 +854,9 @@ export class BraidApplication {
         state: () => this.#state,
         snapshot: () => this.state(),
         ledger: this.#ledger,
-        cancelRun: (value) => this.cancelRun(value),
+        fingerprint: this.#portViews.control.fingerprint,
+        // The synchronous API has always sent the provider a masked reason.
+        cancelRun: (value) => cancelRun(this.#portViews.control, value, true),
       },
       input,
     )
