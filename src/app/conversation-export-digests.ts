@@ -58,7 +58,11 @@ export const exportedAnalysis = changed(
 const ANSWER_DIGEST = /^answer-digest:(?:sha256:)?[0-9a-f]{64}$/u
 
 export function exportedFeedbackDecision(decision: Fields): unknown {
-  const answered = typeof decision.feedback === 'string' && ANSWER_DIGEST.test(decision.feedback)
+  // Imported task judgments retain their chosen option, but not their trajectory.
+  // Their feedback is the person’s reason, even when it looks like an answer marker.
+  const taskJudgment = decision.chosenOption === 'accept' || decision.chosenOption === 'reject'
+  const answered =
+    !taskJudgment && typeof decision.feedback === 'string' && ANSWER_DIGEST.test(decision.feedback)
   return changed({
     taskTrajectory: changed({
       tags: withoutOwnDigests,

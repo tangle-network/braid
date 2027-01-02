@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { readNoFollow, writePrivateFile } from '../adapters/persistence/safe-file.js'
+import { StructuredValueLimitError } from '../domain/bounded-structured.js'
 import { canonicalDigest, canonicalJson } from '../domain/canonical.js'
 import type { ConversationRecord, MessageRecord } from '../domain/entities.js'
 import { parseConversationId } from '../domain/ids.js'
@@ -174,30 +175,22 @@ function conversationDocument(
       )
       .map((node) => node.id),
   )
-  const redacted = redactStructuredValueWithNumericTelemetry(
-    {
-      conversation,
-      branches,
-      messages,
-      messageParts: state.messageParts.filter((part) => messageIds.has(part.messageId)),
-      turns,
-      runs,
-      analyses,
-      graphNodes: state.graphNodes.filter((node) => nodeIds.has(node.id)),
-      graphEdges: state.graphEdges.filter(
-        (edge) => nodeIds.has(edge.source) && nodeIds.has(edge.destination),
-      ),
-      feedbackDecisions: state.feedbackDecisions.filter(
-        (decision) => decision.conversationId === conversation.id,
-      ),
-    },
-    undefined,
-    {
-      maxDepth: 24,
-      maxItems: MAX_CONVERSATION_DOCUMENT_ITEMS,
-      maxBytes: MAX_CONVERSATION_DOCUMENT_BYTES,
-    },
-  ) as Readonly<Record<string, unknown>>
+  const redacted = redactExportContent({
+    conversation,
+    branches,
+    messages,
+    messageParts: state.messageParts.filter((part) => messageIds.has(part.messageId)),
+    turns,
+    runs,
+    analyses,
+    graphNodes: state.graphNodes.filter((node) => nodeIds.has(node.id)),
+    graphEdges: state.graphEdges.filter(
+      (edge) => nodeIds.has(edge.source) && nodeIds.has(edge.destination),
+    ),
+    feedbackDecisions: state.feedbackDecisions.filter(
+      (decision) => decision.conversationId === conversation.id,
+    ),
+  })
   const records = (name: string) => redacted[name] as readonly Readonly<Record<string, unknown>>[]
   const content = {
     ...redacted,
@@ -218,6 +211,23 @@ function conversationDocument(
     contentDigest: canonicalDigest(content),
     redacted: true,
     externalControlsDisabled: true,
+  }
+}
+
+function redactExportContent(content: Readonly<Record<string, unknown>>) {
+  try {
+    return redactStructuredValueWithNumericTelemetry(content, undefined, {
+      maxDepth: 24,
+      maxItems: MAX_CONVERSATION_DOCUMENT_ITEMS,
+      maxBytes: MAX_CONVERSATION_DOCUMENT_BYTES,
+      overflow: 'reject',
+    }) as Readonly<Record<string, unknown>>
+  } catch (error) {
+    if (!(error instanceof StructuredValueLimitError)) throw error
+    throw new AppError(
+      'EXPORT_TOO_LARGE',
+      `Conversation export exceeds the ${error.limit} limit of ${error.bound}`,
+    )
   }
 }
 

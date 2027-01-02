@@ -849,7 +849,9 @@ export class BraidApplication {
         state: () => this.#state,
         snapshot: () => this.state(),
         ledger: this.#ledger,
-        cancelRun: (value) => this.cancelRun(value),
+        fingerprint: this.#portViews.control.fingerprint,
+        // The synchronous API has always sent the provider a masked reason.
+        cancelRun: (value) => cancelRun(this.#portViews.control, value, true),
       },
       input,
     )

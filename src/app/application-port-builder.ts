@@ -85,6 +85,7 @@ export function buildPortViews(input: PortBuilderInput): PortViews {
   const currentEffect: EffectReader['currentEffect'] = (operationId) =>
     input.effects.current(operationId)
   const control: ControlPort = {
+    fingerprint: input.fingerprint,
     ...input.state,
     ...input.journal,
     execution: input.execution,

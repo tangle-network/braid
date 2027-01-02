@@ -128,6 +128,7 @@ export interface OperationRecord {
 }
 
 export interface ControlOperationRecord {
+  readonly reasonFingerprint?: string
   readonly digest: string
   readonly runId: string
   readonly control: BraidControlKind

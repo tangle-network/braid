@@ -15,6 +15,7 @@ import type {
 } from './application-ports.js'
 import type { ControlOperationRecord, ControlReceipt, QueueReceipt } from './application-types.js'
 import { AppError } from './errors.js'
+import { cancelReasonFingerprint } from './operation-ledger.js'
 import { isSameQueuedInput } from './queued-input.js'
 import { commitWhile, whileRunStatus } from './run-guarded-commit.js'
 import { retainedExecutionRecoveryContext } from './run-recovery-context.js'
@@ -119,6 +120,7 @@ export async function cancelRun(
     readonly terminalStatus?: 'cancelled' | 'aborted'
     readonly legacy?: boolean
   },
+  maskProviderReason = false,
 ): Promise<ControlReceipt> {
   const previous = context.ledger.getControl(input.operationId)
   const run = resolveRunTarget(context.currentState(), input, previous?.runId)
@@ -128,6 +130,10 @@ export async function cancelRun(
     throw new AppError('CAPABILITY_UNAVAILABLE', 'This run does not advertise cancellation support')
   const providerSessionId =
     previous === undefined ? run.providerSessionId : previous.providerSessionId
+  const reasonFingerprint =
+    input.reason === undefined
+      ? undefined
+      : cancelReasonFingerprint(context, input.operationId, input.reason)
   const request: ControlEffectRequest = {
     operationId: input.operationId,
     runId: run.id,
@@ -135,10 +141,11 @@ export async function cancelRun(
     ...(providerSessionId === undefined ? {} : { providerSessionId }),
     ...(run.controlRef === undefined ? {} : { controlRef: run.controlRef }),
     recovery: retainedExecutionRecoveryContext(run, context.currentState().workspace),
-    ...(input.reason === undefined ? {} : { reason: input.reason }),
+    ...(input.reason === undefined
+      ? {}
+      : { reason: maskProviderReason ? redactSensitiveText(input.reason) : input.reason }),
   }
-  const receipt = await control(context, request, 'cancel', input.terminalStatus ?? 'cancelled')
-  return receipt
+  return control(context, request, 'cancel', input.terminalStatus ?? 'cancelled', reasonFingerprint)
 }
 export async function detachRun(
   context: ControlPort,
@@ -172,6 +179,7 @@ async function control(
   request: ControlEffectRequest,
   controlKind: 'cancel' | 'steer' | 'detach',
   cancelStatus?: 'cancelled' | 'aborted',
+  reasonFingerprint?: string,
 ): Promise<ControlReceipt> {
   const run = context.findRun(request.runId)
   // The digest is journaled, so it covers the masked text: a digest of a short secret gives the
@@ -193,6 +201,8 @@ async function control(
     if (
       // An older journal's digest covers the reason as it was given.
       (previous.digest !== digest && previous.digest !== digestWith(request.reason ?? null)) ||
+      (previous.reasonFingerprint !== undefined &&
+        previous.reasonFingerprint !== reasonFingerprint) ||
       (previous.text !== undefined && previous.text !== request.text)
     )
       throw new AppError(
@@ -233,6 +243,7 @@ async function control(
     Promise.withResolvers<void>()
   context.ledger.setControl(request.operationId, {
     digest,
+    ...(reasonFingerprint === undefined ? {} : { reasonFingerprint }),
     runId: request.runId,
     control: controlKind,
     acknowledgement,
@@ -254,6 +265,7 @@ async function control(
       operationId: request.operationId,
       control: controlKind,
       digest,
+      ...(reasonFingerprint === undefined ? {} : { reasonFingerprint }),
       binding: {
         ...(request.providerSessionId === undefined
           ? {}

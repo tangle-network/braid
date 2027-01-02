@@ -238,6 +238,9 @@ export function restoreApplicationOperations(
         digest,
         runId: event.runId,
         control: event.control,
+        ...(event.reasonFingerprint === undefined
+          ? {}
+          : { reasonFingerprint: event.reasonFingerprint }),
         acknowledgement: Promise.resolve({
           operationId: event.operationId,
           outcome: 'unknown',

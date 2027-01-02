@@ -4,11 +4,16 @@ import { operationId } from './application-guards.js'
 import type { CancelInput, CancelReceipt } from './application-options.js'
 import type { ControlReceipt } from './application-types.js'
 import { AppError } from './errors.js'
-import { cancelRequestDigest, DEFAULT_CANCEL_REASON } from './operation-ledger.js'
+import {
+  cancelReasonFingerprint,
+  cancelRequestDigest,
+  DEFAULT_CANCEL_REASON,
+} from './operation-ledger.js'
+import type { OperationFingerprintPort } from './operation-fingerprint.js'
 import type { RunLedger } from './run-ledger.js'
 import { isStoppableRun } from './run-status.js'
 
-export interface LegacyCancelHost {
+export interface LegacyCancelHost extends OperationFingerprintPort {
   readonly state: () => BraidState
   readonly snapshot: () => BraidState
   readonly ledger: Pick<RunLedger, 'getControl'>
@@ -29,13 +34,19 @@ export function legacyCancel(host: LegacyCancelHost, input: CancelInput): Cancel
   const runId = input.runId ?? previous?.runId ?? state.activeRunId
   if (!runId) throw new AppError('UNKNOWN_RUN', 'There is no run to cancel')
   const run = state.runs.find((candidate) => candidate.id === runId)
-  const reason = redactSensitiveText(input.reason ?? DEFAULT_CANCEL_REASON)
+  const exactReason = input.reason ?? DEFAULT_CANCEL_REASON
+  const reason = redactSensitiveText(exactReason)
   const providerSessionId =
     previous === undefined ? run?.providerSessionId : previous.providerSessionId
   const digest = cancelRequestDigest(runId, reason, providerSessionId)
 
   if (previous) {
-    if (previous.digest !== digest) {
+    if (
+      (previous.digest !== digest &&
+        previous.digest !== cancelRequestDigest(runId, exactReason, providerSessionId)) ||
+      (previous.reasonFingerprint !== undefined &&
+        previous.reasonFingerprint !== cancelReasonFingerprint(host, opId, exactReason))
+    ) {
       throw new AppError(
         'OPERATION_CONFLICT',
         `Operation ${opId} was already used with different input`,
@@ -57,7 +68,7 @@ export function legacyCancel(host: LegacyCancelHost, input: CancelInput): Cancel
     .cancelRun({
       operationId: opId,
       runId,
-      reason,
+      reason: exactReason,
       terminalStatus: 'aborted',
       legacy: true,
     })

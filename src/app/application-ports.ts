@@ -146,6 +146,7 @@ export type ExecutionRunPort = StateReader &
   EffectReader
 
 export type ControlPort = StateReader &
+  Pick<AdmissionReplayAccess, 'fingerprint'> &
   JournalWriter &
   ExecutionAccess &
   LedgerAccess &
