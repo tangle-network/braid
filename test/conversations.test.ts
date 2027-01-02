@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, readFile, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createApplicationUiController } from '../src/adapters/tui/application-ui-controller.js'
 import { AppError } from '../src/app/application.js'
 import { createBraidApplication } from '../src/app/composition.js'
+import {
+  ConversationExports,
+  MAX_CONVERSATION_DOCUMENT_ITEMS,
+} from '../src/app/conversation-exports.js'
 import { canonicalDigest } from '../src/domain/canonical.js'
 import { assertBraidState } from '../src/domain/invariants.js'
 
@@ -124,6 +128,36 @@ test('conversation exports are redacted, bounded, and never overwrite a path', a
       }),
     (error: unknown) => error instanceof Error,
   )
+})
+
+test('oversized exports return a size error before writing JSON or Markdown', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'braid-oversized-export-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const app = await initializedApp()
+  await app.send({ operationId: 'op-export-large-turn', text: 'inspect output' }).completion
+  const state = app.state()
+  const part = state.messageParts[0]
+  assert.ok(part)
+  const largeResult = {
+    ...part,
+    kind: 'tool-result' as const,
+    status: 'completed' as const,
+    summary: 'Large tool result',
+    output: Array<number>(MAX_CONVERSATION_DOCUMENT_ITEMS).fill(0),
+  }
+  const exporter = new ConversationExports({
+    state: () => ({ ...state, messageParts: [largeResult] }),
+    now: () => part.createdAt,
+    commit: async () => assert.fail('Oversized export recorded a receipt'),
+  })
+  for (const format of ['json', 'markdown'] as const) {
+    const destination = join(root, format)
+    await assert.rejects(
+      exporter.export({ operationId: `op-large-${format}`, format, destination }),
+      (error: unknown) => error instanceof AppError && error.code === 'EXPORT_TOO_LARGE',
+    )
+    await assert.rejects(stat(destination), { code: 'ENOENT' })
+  }
 })
 
 test('conversation import round-trips history offline and retries exactly once', async () => {

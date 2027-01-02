@@ -411,7 +411,7 @@ test(
         baseline: { runId: createRunId(send.runId) },
         candidate: { runId: createRunId(second.runId) },
       })
-      const reason = `It did not start ${image}`
+      const reason = `answer-digest:${image}`
       await app.feedback.record({
         operationId: 'operation-feedback',
         runId: send.runId,
@@ -468,6 +468,26 @@ test(
         added((state) => state.feedbackDecisions).map(({ feedback }) => feedback),
         [reason],
       )
+      // Import retains historical feedback without restoring the learning trajectory.
+      const exportedAgain = await app.conversations.exports.export({
+        operationId: 'operation-export-imported',
+        conversationId: imported.conversationId,
+      })
+      assert.ok(exportedAgain.content)
+      const importedAgain = await app.conversations.imports.import({
+        operationId: 'operation-import-again',
+        content: exportedAgain.content,
+      })
+      const reimported = app
+        .state()
+        .feedbackDecisions.filter(
+          ({ conversationId }) => conversationId === importedAgain.conversationId,
+        )
+      assert.deepEqual(
+        reimported.map(({ chosenOption, feedback }) => ({ chosenOption, feedback })),
+        [{ chosenOption: 'reject', feedback: reason }],
+      )
+      assert.equal(reimported[0]?.taskTrajectory, undefined)
     }),
 )
 
